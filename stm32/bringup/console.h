@@ -2,16 +2,19 @@
  * 6 / 7).
  *
  * Why text on the link UART, beside the link: a person at the bench with a meter and a scope types
- * a command and reads plain numbers, from any serial terminal, with no tool and no ESP32; the same
- * image still answers the link, so the ESP32's link client works with it too. The two share the
- * byte stream safely:
- *   - the console takes a line only if every byte is printable ASCII (0x20-0x7E), ends in CR or LF
- *     and fits 63 bytes; anything else (a binary link frame) is dropped without a word;
- *   - the link takes a frame only with a valid CRC, so typed text never reaches it;
- *   - the console never sends '{' (0x7B, the link's reply header) and speaks only when spoken to,
- *     apart from its own events, so an ESP32 on the link only resynchronises.
- * Commands that drive a stage are the bench actions of bench.h (single, time-limited, through the
- * core's own stage drivers) and runs of the real burn sequencer through the link's POLL handler.
+ * a command and reads plain numbers. Any serial terminal works, with no tool and no ESP32. The
+ * same image also answers the link, so the link client of the ESP32 works with it too. The two
+ * share the byte stream safely:
+ *   - the console takes a line only if every byte is printable ASCII (0x20-0x7E), the line ends in
+ *     CR or LF and fits 63 bytes; the console ignores all other bytes (a binary link frame);
+ *   - the link takes a frame only with a valid CRC, so typed text never gets to it;
+ *   - the console never sends '{' (0x7B, the reply header of the link). It sends only answers to
+ *     commands and its own events, so an ESP32 on the link only resynchronises.
+ * The commands that operate a stage are the bench actions of bench.h (single, time-limited,
+ * through the stage drivers of the core). The run commands operate the real burn sequencer
+ * through the POLL handler of the link. The console also monitors the timed readings of the glow
+ * period, the arming of the pump overcurrent watchdog and the CO heater pin. It does not change
+ * them, but it can hold the CO heater pin off for a limited time.
  *
  * The console echoes each command line as "> line" and answers with lines that end in "ok" or
  * "err ...". Unrequested lines start with "* ". The output is at most CONSOLE_TX_PER_MS bytes a
@@ -32,6 +35,12 @@
  *   hb <s>                       the heartbeat alone, 1-60 s
  *   pump <n> [<cHz>]             n pump strokes (1-20) at cHz (10-600, default 100)
  *   glow                         one glow probe pulse (a fan action must be turning)
+ *   glow read                    the glow period's timed readings: in the pulse, in the gap
+ *   pump oc <mA>                 one stroke with the overcurrent cut lowered to <mA> (100 up to
+ *                                its setting): with a dummy load, the cut must stop the stroke
+ *   co                           the CO alarm: state, reading, Rs, R0 (live and saved), ratio
+ *   co heater off <s>            CO_HEAT_EN held low, 1-60 s (the safe side; the alarm may then
+ *                                see a sensor fault: clear)
  *   precheck                     the pre-start self-test alone
  *   run fan|heat <power> <s>     the burn sequencer, as the ESP32 asks it, 1-3600 s
  *   run prime <s>                priming
@@ -61,6 +70,7 @@ extern "C" {
 #define CONSOLE_TX_PER_MS 8
 #define CONSOLE_RUN_MAX_S 3600u
 #define CONSOLE_POLL_MS 100u
+#define CONSOLE_CO_OFF_MAX_S 60u
 
 /* The values that the start-up code read before any change. */
 typedef struct {
@@ -93,7 +103,17 @@ typedef struct {
   uint8_t powerup_told;
   uint8_t wdg_stopped;  /* hal_iwdg_refresh does nothing: the watchdog resets the chip */
   uint8_t hang_asked, reset_asked;
-  uint8_t hang;         /* the main loop must stop here (with every timer still running) */
+  uint8_t hang;         /* the main loop stops here (all timers continue to run) */
+  /* The values that the taps saw. */
+  hal_glow_sample glow_last;   /* the last glow period's readings (raw) */
+  hal_glow_sample glow_pulse;  /* the last period that had an in-pulse reading */
+  uint32_t glow_periods, glow_pulse_ms;
+  uint8_t oc_on;               /* the pump overcurrent watchdog is armed */
+  uint16_t oc_threshold_raw, oc_hold_us;
+  uint32_t oc_arms;            /* strokes it guarded (arming edges) */
+  uint8_t co_pin, co_wanted;   /* CO_HEAT_EN as driven, and as the board asked */
+  uint32_t co_off_end_ms;
+  uint8_t co_off;              /* "co heater off" holds the pin low until co_off_end_ms */
 } console;
 
 /* Call after board_init. Prints the boot line. */
@@ -103,12 +123,16 @@ void console_ms(console *c, uint32_t now);
 /* One received byte (the UART tap below calls it for every byte the board reads). */
 void console_feed(console *c, uint8_t byte);
 
-/* The console defines hal_uart_getc() (every byte goes to console_feed, then to the link) and
- * hal_iwdg_refresh() (skipped after "wdg stop") over these, which the chip provides: on the STM32
+/* The console defines hal_uart_getc() (every byte goes to console_feed, then to the link),
+ * hal_iwdg_refresh() (skipped after "wdg stop"), hal_glow_period() and hal_pump_oc_arm() (noted,
+ * passed on unchanged) and hal_co_heater() (passed on, or held low) over these, which the chip provides: on the STM32
  * the driver's own functions, renamed at compile time (build.sh bringup), in the tests the fake
  * chip. */
 int bringup_chip_uart_getc(void);
 void bringup_chip_iwdg_refresh(void);
+uint8_t bringup_chip_glow_period(hal_glow_sample *g);
+void bringup_chip_pump_oc_arm(uint8_t on, uint16_t threshold_raw, uint16_t hold_us);
+void bringup_chip_co_heater(uint8_t on);
 void bringup_sys_reset(void);
 void bringup_sys_read(uint32_t addr, uint8_t *out, size_t n); /* main flash, read only */
 
