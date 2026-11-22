@@ -77,7 +77,12 @@ typedef struct {
 } co_alarm;
 
 void co_init(co_alarm *c, const co_config *cfg);
-/* A stored R0 from a previous run (0: none); the alarm then needs no learning time. */
+/* CO-1: sets the fitted setting (no action when it is the same). The alarm starts again with
+ * warm-up and the heater check. It keeps its configuration and its R0. "Not fitted" clears its
+ * latches (the caller refuses that while the alarm is on). */
+void co_set_fitted(co_alarm *c, uint8_t fitted);
+/* Loads a stored R0 from a previous run (0: none). With a stored R0, the alarm needs no learning
+ * time. */
 void co_load_r0(co_alarm *c, uint32_t r0_ohm);
 /* One reading (about once each second): the ADC count (0..CO_ADC_FULL), read with the heater as
  * co_heater_on() tells, and the board temperature in 0.1 C (CO_UNKNOWN_TEMP if not known). */
