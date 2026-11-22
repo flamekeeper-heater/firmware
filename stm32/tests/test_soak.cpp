@@ -792,6 +792,16 @@ void regressions() {
               {426291, U_FAULT_RESET, 0, 0},
               {449200, U_HEAT, 0, 0}},
              483420 + 10 * SEC);
+  // An MCU reset with a hot heat exchanger: the sequencer is already in the cooldown, not "off".
+  // It must still get the saved parameters from the table, so the cooldown and every later start
+  // run on the saved parameters, not on the defaults.
+  regression("params_after_hot_reset",
+             {{300 * SEC, U_PARAM, 48, 1055619670},
+              {310 * SEC, U_POWER, 92, 0},
+              {320 * SEC, U_APPLY, 1, 0},
+              {330 * SEC, U_HEAT, 0, 0},
+              {650 * SEC, M_RESET, 6, 0}},
+             660 * SEC);
 }
 
 }  // namespace
