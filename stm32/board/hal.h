@@ -66,6 +66,9 @@ const uint8_t *hal_flash_page(uint8_t page);
 /* Programs data into an erased part of the page and does not erase it. offset and len are in
  * 8-byte steps. Returns 0 when done. */
 int hal_flash_program(uint8_t page, uint16_t offset, const uint8_t *data, size_t len);
+/* 1 when a read of the page found a double ECC error since the last write of the page. A power
+ * loss during a write causes this. The data that the read gave is not valid. */
+uint8_t hal_flash_unreadable(uint8_t page);
 
 #ifdef __cplusplus
 }
