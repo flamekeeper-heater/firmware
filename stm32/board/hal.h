@@ -26,11 +26,31 @@ enum {
   HAL_ADC_COUNT
 };
 
-void hal_adc_scan(uint16_t raw[HAL_ADC_COUNT]); /* one fresh conversion of every channel */
+/* The latest conversion of every channel. The ADC scans them all without a break (the ADC schedule
+ * in hal_stm32g0.c), so each is at most one scan old. */
+void hal_adc_scan(uint16_t raw[HAL_ADC_COUNT]);
 uint16_t hal_vrefint_cal(void);                 /* the factory VREFINT reading at VDDA = 3.0 V */
-uint16_t hal_glow_pulse_raw(void);  /* GLOW_ISENSE sampled 100-150 us into the last pulse */
 uint16_t hal_pump_peak_raw(void);   /* the highest PUMP_ISENSE during the last test pulse */
-uint8_t hal_pump_overcurrent(void); /* the ADC watchdog cut a stroke since the last call */
+
+/* The readings of one glow period (GLW-6). The timer of GLOW_PWM picks them from the scan at fixed
+ * instants. */
+typedef struct {
+  uint16_t pulse_i; /* GLOW_ISENSE inside this period's pulse, 105-125 us after it began; 0 when no
+                       pulse was on then */
+  uint16_t gap_i;   /* GLOW_ISENSE at the end of the gap before that pulse */
+  uint16_t gap_vin; /* VIN_SENSE then */
+} hal_glow_sample;
+/* Returns 1 once per glow period (5 ms), after the in-pulse reading, and gives that period's
+ * readings in s. */
+uint8_t hal_glow_period(hal_glow_sample *s);
+
+/* PMP-7: while on is 1, arms the ADC watchdog on PUMP_ISENSE (counts above threshold_raw for
+ * longer than hold_us). Its interrupt sets PUMP_CMD low and stops the heartbeat by itself. Then it
+ * reports through hal_pump_overcurrent. The board calls this every millisecond. The core turns the
+ * watchdog on from the first pulse of a stroke until the end of the coil's decay window after the
+ * last pulse. */
+void hal_pump_oc_arm(uint8_t on, uint16_t threshold_raw, uint16_t hold_us);
+uint8_t hal_pump_overcurrent(void); /* the watchdog cut a stroke since the last call */
 uint16_t hal_hall_rpm(void);        /* 0 when no edge for a while */
 
 uint8_t hal_overheat_n(void);    /* OVERHEAT_N_MCU (PC14): 1 = the latch is armed */
