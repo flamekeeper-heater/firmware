@@ -89,7 +89,11 @@ class LinkClient : public Heater {
   // Clears a latched fault on the MCU (a user reset).
   Outcome reset_fault() override;
   Outcome glow_plug_fitted() override;
-  // The safety-MCU updater, if this board has one (the board's reset and boot lines, and an image).
+  // The MCU's fault log (LINK_CAP_FAULT_LOG). The client reads the full log when the link comes up
+  // and when the log number in Status changes. Then it answers from its copy.
+  size_t fault_log(size_t from, HeaterLogEntry *out, size_t max) const override;
+  Outcome clear_fault_log() override;
+  // The safety MCU updater, if this board has one (the board's reset and boot lines, and an image).
   void set_mcu_updater(McuUpdater *updater) { this->mcu_ = updater; }
   // Starts a job of the updater, with the heater off, after UPDATE_PREPARE (see mcu_update.h).
   Outcome start_mcu_job(McuJob job);
@@ -183,7 +187,15 @@ class LinkClient : public Heater {
   uint8_t param_count_{0};
   size_t refresh_index_{0};
 
-  // what we want
+  // the MCU's fault log, newest first
+  std::vector<link_fault_entry> log_;
+  std::vector<link_fault_entry> log_reading_;  // the read in progress
+  bool log_known_{false};  // log_ is the MCU's log since this link came up
+  bool log_busy_{false};   // a read is in progress
+  bool has_log_() const { return this->up_ && (this->info_.capabilities & LINK_CAP_FAULT_LOG) != 0; }
+  uint8_t log_newest_() const { return this->log_.empty() ? 0 : this->log_.front().seq; }
+
+  // what the client requests
   uint8_t start_{0};
   bool seen_running_{false};  // the MCU reported the start from this client as in progress
   uint8_t mode_{LINK_MODE_OFF};
