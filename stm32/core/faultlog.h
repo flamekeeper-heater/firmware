@@ -3,13 +3,15 @@
  * keeps them over resets in 16-byte flash slots. Plain C99, no hardware access; host-tested in
  * ../tests/.
  *
- * Entries are the link's (link_fault_entry). A fault entry is noted when the sequencer's fault and
- * why change to something other than none: a run or a start that ended with a fault, a fault
- * latched while off, a fan stall that is retried, a dead-man stop. A fault and why already noted
- * makes no new entry until the burn has had neither in between (a new start, a fault reset), so
- * two latched causes the sequencer shows by turns make two entries, not one a pass. A
- * reset entry is noted at boot for every reset except a plain power-up with the heater cold, and
- * only once for the same reason in a row (a reset loop writes one slot, not one per reset).
+ * The entries use the link's format (link_fault_entry). The log adds a fault entry when the
+ * sequencer's fault and why change to a value other than none: a run or a start that ended with a
+ * fault, a fault latched while off, a fan stall with a retry, a dead-man stop, and each further
+ * cause of a latched fault (from safety_step). The first cause of a latched fault stays the one
+ * shown. A fault and why that the log already noted make no new entry until the burn has neither
+ * in between (a new start, a fault reset). Thus a cause that persists, or a reason that goes back
+ * and forth, gets one entry. At boot, the log adds a reset entry for every reset except a plain
+ * power-up with the heater cold. It adds only one entry for the same reason in a row, so a reset
+ * loop writes one slot, not one per reset.
  *
  * The link reads the RAM log at once. The board writes it to flash only with the heater off (the
  * board's rule for every write). Until then, the entries added since the last write are unsaved,
@@ -33,7 +35,8 @@ extern "C" {
  * before it. */
 #define FAULTLOG_SLOT 16u
 #define FAULTLOG_CLEARED 0x43u /* 'C' */
-#define FAULTLOG_SEEN 4         /* faults remembered as noted, until the burn has none */
+#define FAULTLOG_SEEN 12        /* faults that the log remembers as noted, until the burn has none:
+                                   more than the causes and reasons of one latched fault */
 
 typedef struct {
   link_fault_entry e[FAULTLOG_SIZE]; /* a ring: the newest at head - 1 */

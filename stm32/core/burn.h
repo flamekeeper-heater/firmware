@@ -247,6 +247,15 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
 void burn_stop(burn *b, uint8_t why, uint32_t now);
 void burn_set_power(burn *b, uint8_t power);
 int burn_fault_reset(burn *b, const burn_inputs *in);
+/* Gives the causes in `in` that latch a fault, in the order that the sequencer checks them. Each
+ * cause is the fault and reason that it latches alone. Returns the number of causes. While latched,
+ * the first cause stays the fault shown, and a later cause does not replace it. The fault log uses
+ * this list to name the other causes. */
+typedef struct {
+  uint8_t fault, why;
+} burn_cause;
+#define BURN_CAUSES_MAX 6
+int burn_latch_causes(const burn_inputs *in, burn_cause out[BURN_CAUSES_MAX]);
 
 /* One pass of the safety loop. Updates b->out. */
 void burn_step(burn *b, uint32_t now, const burn_inputs *in);

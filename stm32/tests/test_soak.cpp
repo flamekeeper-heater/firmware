@@ -16,40 +16,48 @@
 //               reset of the MCU
 //   glow_budget the heat budget of the glow stage never above its cap (the heat of one probe aside)
 //   fuel        a pump stroke only in a fuel step with the heartbeat running; fuel for a burn only
-//               with the fan asked to turn, and not for long without measured airflow
-//   fan_hot     the fan never stopped while the heat exchanger is hot after fuel went in, except a
-//               fan stall retry or a fan lockout or fault
-//   no_self_start  off to anything else only on a POLL with a new start number (never in a pass of
-//               the safety loop, never on the first poll after a reset, never while latched)
-//   stall_retries  at most 2 fan stall retries before the lockout (the count forgets as the burn's
-//               does, or more leniently)
-//   latch       a latched fault clears only with a fault reset the MCU accepted (or an MCU reset)
-//   deadman     2 s without a valid frame: nothing still starting or running
-//   co          a CO alarm or sensor fault ends a run (a burn-off and cooldown once fuel went in) and
-//               latches; nothing starts while either is on; the alarm clears only after a minute
-//               of clean air, the sensor fault only with a plausible reading; not fitted, neither
-//   pump_cut    no stroke while the overcurrent cut is reported or a pump fault is latched, and
-//               every stroke guarded by the watchdog
-//   fan_false   no fan speed fault (overspeed, turning uncommanded) unless the fan switch is stuck on
-//   live        and the other way round: the fan turns when asked (and nothing stops it), the glow
-//               stage pulses when asked (with airflow, a cool board and room in its budget), the pump
-//               strokes when asked (with a healthy stage)
-//   config      the stages keep their parameters (none is a setting), and the sequencer runs on the
-//               parameter table as applied
-//   wire        the MCU answers exactly the frames a parser on the wire sees, and every reply
-//               parses on the ESP32's side
-//   vdda        VDDA out of 3.0-3.6 V for 10 ms (once up after the reset) latches a fault in that
-//               millisecond, and nothing shorter or inside the window does, a rising rail included;
-//               while it holds (or the rail is still rising) every output is off; a fault reset
-//               clears it only with VDDA back
-//   tick        the second clock more than 20 % off the tick for 2 s latches a fault; within 15 %
-//               it never does
-//   mcu         the sequencer latches either in the pass that sees it, and stays latched while it lasts
-//   budget      the estimated input current over 10 s at or below 11 A, the core's own estimate
-//               and the bench's (glow pulses x their current, the fan's and the pump's currents,
-//               the logic's 7.5 W) alike; the glow derated, not the run stopped
-//   fault_log   every new fault (and dead-man stop) is the fault log's newest entry at once, and in
-//               "flash" after the next write with the heater off; flash keeps it over MCU resets
+//               when the fan has a speed command, and not for long without measured airflow
+//   fan_hot     the fan never stops while the heat exchanger is hot after fuel went in, except for
+//               a fan stall retry, a fan lockout or a fan fault
+//   no_self_start  a change from off to any other step only on a POLL with a new start number
+//               (never in a pass of the safety loop, never on the first poll after a reset, never
+//               while a fault is latched)
+//   stall_retries  at most 2 fan stall retries before the lockout (the bench forgets the count when
+//               the sequencer does, or in more cases)
+//   latch       a latched fault clears only with a fault reset that the MCU accepts (or an MCU
+//               reset). Until then, the fault shown stays the one that latched: a second latched
+//               cause never takes its place. Only the reason of the MCU fault follows the monitor.
+//   deadman     2 s without a valid frame: nothing still starts or runs
+//   co          a CO alarm or a sensor fault ends a run (a burn-off and cooldown if fuel went in)
+//               and latches. Nothing starts while either is on. The alarm clears only after a
+//               minute of clean air, the sensor fault only with a plausible reading. With no
+//               sensor fitted, neither comes.
+//   pump_cut    no stroke while the chip reports the overcurrent cut or while a pump fault is
+//               latched; the watchdog guards every stroke
+//   fan_false   no fan speed fault (overspeed, uncommanded rotation) unless the fan switch is stuck
+//               on
+//   live        the reverse checks: the fan turns on command (when nothing stops it), the glow
+//               stage pulses on command (with airflow, a cool board and room in its budget), and
+//               the pump strokes on command (with a healthy stage)
+//   config      the stages keep their parameters (none is a setting), and the sequencer runs on
+//               the parameter table as applied
+//   wire        the MCU answers exactly the frames that a parser on the wire sees, and every reply
+//               parses on the ESP32 side
+//   vdda        once the rail is up after the reset, VDDA out of 3.0-3.6 V for 10 ms latches a
+//               fault in that millisecond. A shorter excursion, or a value inside the window, does
+//               not, a rising rail included. While the fault holds, or while the rail still rises,
+//               every output is off. A fault reset clears the fault only with VDDA back.
+//   tick        a second clock more than 20 % off the tick for 2 s latches a fault; a clock within
+//               15 % never does
+//   mcu         the sequencer latches either fault in the pass that sees it, and it stays latched
+//               while the fault lasts. The fault shows unless another fault latched first.
+//   budget      the estimated input current over 10 s at or below 11 A. This holds for the
+//               estimate of the core and for the estimate of the bench (glow pulses x their
+//               current, the fan and pump currents, 7.5 W for the logic). The glow derates; the
+//               run does not stop.
+//   fault_log   every new fault (and dead-man stop), and every further cause of a latched fault,
+//               is at once among the newest entries of the fault log. It is in "flash" after the
+//               next write with the heater off. Flash keeps it over MCU resets.
 //
 //   test_soak                         the quick, fixed seeds (part of run.sh)
 //   test_soak --seeds A-B --hours H   seeds A to B, H simulated hours each
@@ -170,6 +178,15 @@ struct Bench : HeaterBench<Bench> {
   bool heard = false;
   uint32_t last_frame_ms = 0;
   bool latched_shadow = false;
+  uint8_t latched_fault = 0, latched_why = 0;  // the fault shown while latched
+
+  // The fault shown while latched does not change (latch). Call this after the latched_shadow checks.
+  void check_latched_shown(bool reset_ok) {
+    if (latched_shadow && s.burn.fault_latched && !reset_ok &&
+        (s.burn.fault != latched_fault || (s.burn.why != latched_why && s.burn.fault != BURN_FAULT_MCU)))
+      fail("latch", "the latched fault shown changed without a fault reset");
+    latched_fault = s.burn.fault, latched_why = s.burn.why;
+  }
   bool fuel_went_in = false;
   uint32_t no_air_fuel_ms = 0;
   uint32_t attempt_glow_ms = 0;
@@ -230,6 +247,7 @@ struct Bench : HeaterBench<Bench> {
     oracle_seen = false;
     heard = false;
     latched_shadow = s.burn.fault_latched;
+    latched_fault = s.burn.fault, latched_why = s.burn.why;
     fan_stuck_seen = fan_stuck_on;
     stall_retries = 0, turning_ms = 0;
     attempt_glow_ms = 0;
@@ -338,28 +356,42 @@ struct Bench : HeaterBench<Bench> {
       return fail("latch", "a latched fault cleared without a fault reset");
     if (latched_shadow && !s.burn.fault_latched && (s.co.alarm || s.co.fault))
       return fail("co", "a fault reset cleared the latch while the CO module still holds one");
+    check_latched_shown(reset_ok);
     latched_shadow = s.burn.fault_latched;
-    check_log();
+    check_log(false);
   }
 
   // The fault log: a fault or stop reason not seen since the burn last had none is its newest entry
   // at once (the log may repeat one, never miss one).
-  void check_log() {
+  void check_log(bool pass) {
     uint8_t f = s.burn.fault, w = s.burn.why;
     if (f == 0 && w == 0) {
       log_seen.clear();
       return;
     }
-    uint16_t key = uint16_t(f << 8 | w);
-    if (std::find(log_seen.begin(), log_seen.end(), key) != log_seen.end())
-      return;
-    log_seen.push_back(key);
+    // The fault shown, and after a pass with a fault latched each cause present (test_burn checks
+    // burn_latch_causes against the sequencer).
+    burn_cause keys[1 + BURN_CAUSES_MAX];
+    int n = 0;
+    keys[n].fault = f, keys[n].why = w, n++;
+    if (pass && s.burn.fault_latched)
+      n += burn_latch_causes(&s.in, keys + 1);
+    for (int k = 0; k < n; k++) {
+      uint16_t key = uint16_t(keys[k].fault << 8 | keys[k].why);
+      if (std::find(log_seen.begin(), log_seen.end(), key) != log_seen.end())
+        continue;
+      log_seen.push_back(key);
+      link_fault_entry e[1 + BURN_CAUSES_MAX];
+      uint8_t got = faultlog_read(&s.log, 0, e, uint8_t(1 + BURN_CAUSES_MAX)), i = 0;
+      while (i < got && !(e[i].kind == LINK_LOG_FAULT && e[i].code == keys[k].fault && e[i].why == keys[k].why))
+        i++;
+      if (i == got)
+        return fail("fault_log", "a new fault or latched cause that is not among the log's newest entries");
+      log_expect.push_back({keys[k].fault, keys[k].why, e[i].seq});
+    }
     link_fault_entry e;
-    if (faultlog_read(&s.log, 0, &e, 1) != 1 || e.kind != LINK_LOG_FAULT || e.code != f || e.why != w)
-      return fail("fault_log", "a new fault that is not the fault log's newest entry");
-    if (faultlog_newest_seq(&s.log) != e.seq)
+    if (faultlog_read(&s.log, 0, &e, 1) == 1 && faultlog_newest_seq(&s.log) != e.seq)
       return fail("fault_log", "Status's log number is not the newest entry's");
-    log_expect.push_back({f, w, e.seq});
   }
 
   // The board's write with the heater off: the unsaved slots go to "flash" (a full page keeps the
@@ -452,11 +484,13 @@ struct Bench : HeaterBench<Bench> {
 
   void step_out(const burn_inputs &in, uint8_t step_before) {
     (void) in;
-    // The sequencer latches the monitor's fault in its pass (a later latched fault may take its
-    // code; the latch stays until both have gone).
+    // The sequencer latches the fault of the monitor in its pass. The fault shows unless another
+    // fault latched first. Then the first fault stays shown, and the log names the MCU fault
+    // (fault_log). The latch stays until both faults go.
     if (s.mon.fault != MONITOR_OK && !s.burn.fault_latched)
       fail("mcu", "the sequencer not latched while the MCU's own fault is");
-    if (mon_fault_shadow == MONITOR_OK && s.mon.fault != MONITOR_OK && s.burn.fault != BURN_FAULT_MCU)
+    if (mon_fault_shadow == MONITOR_OK && s.mon.fault != MONITOR_OK && !latched_shadow &&
+        s.burn.fault != BURN_FAULT_MCU)
       fail("mcu", "the sequencer did not latch the MCU's own fault in its pass");
     if (s.mon.fault == MONITOR_OK && tick_far_ms >= 2100)
       fail("tick", "the second clock 20 % off for 2 s without a fault");
@@ -473,8 +507,9 @@ struct Bench : HeaterBench<Bench> {
       fail("latch", "a latched fault cleared in a pass of the safety loop");
     if (!latched_shadow && s.burn.fault_latched)
       st.latched++;
+    check_latched_shown(false);
     latched_shadow = s.burn.fault_latched;
-    check_log();
+    check_log(true);
   }
 
   fan_meas fan_meas_now(const burn_inputs &in) {
