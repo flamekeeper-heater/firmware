@@ -73,10 +73,18 @@ void hal_uart_write(const uint8_t *data, size_t len);
 
 void hal_iwdg_refresh(void);                 /* WDG-16: only from the safety loop pass */
 
-/* Flash pages for the saved parameters and the plug record (past their images, the parameter page
- * also holds the fault log and the plug page the CO sensor's R0 log: board.c). Erasing stalls the CPU: the board layer only writes
- * while the heater is off. hal_flash_write erases the page and writes an image of up to 256 bytes
- * from its start; hal_flash_read reads up to 256 bytes from the start. */
+/* GLW-1: a second clock for the tick check, on an oscillator of its own (the LSI, which also clocks
+ * the watchdog): a count that rises at HAL_SECOND_CLOCK_HZ nominal and wraps at
+ * HAL_SECOND_CLOCK_WRAP. */
+#define HAL_SECOND_CLOCK_HZ 250u
+#define HAL_SECOND_CLOCK_WRAP 32768u
+uint16_t hal_second_clock(void);
+
+/* Flash pages for the saved parameters and the plug record. After its image, the parameter page
+ * also holds the fault log, and the plug page holds the R0 log of the CO sensor (board.c). An erase
+ * stalls the CPU, so the board layer writes only while the heater is off. hal_flash_write erases
+ * the page and writes an image of up to 256 bytes from its start. hal_flash_read reads up to 256
+ * bytes from the start. */
 enum { HAL_PAGE_PARAMS = 0, HAL_PAGE_PLUG = 1 };
 #define HAL_FLASH_PAGE_SIZE 2048u
 size_t hal_flash_read(uint8_t page, uint8_t *out, size_t cap);
