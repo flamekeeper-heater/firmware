@@ -136,6 +136,8 @@ typedef struct {
   /* Flame, from the heat exchanger, 0.1 C. */
   int16_t flame_rise_c10;     /* rise over the start temperature that means flame */
   int16_t flame_lost_c10;     /* fall below the run's peak that means the flame went out */
+  uint16_t flame_settle_s;    /* after a fuel cut, the peak can follow the fall in temperature this long */
+  uint16_t flame_follow_c10_min; /* ...at most this fast (a flame that goes out cools much faster) */
   uint16_t warm_up_s;         /* fuel and fan ramp to the asked power */
 
   /* Limits. */
@@ -211,7 +213,9 @@ typedef struct {
   held fan_low;            /* the fan below the stall speed while it must turn */
   held supply_bad;         /* the supply outside its range */
   int16_t start_c10, peak_c10;
-  uint32_t flame_ms;       /* when the flame was seen */
+  uint32_t fuel_cut_ms;    /* the last cut of the running fuel (0 = not in this run) */
+  uint32_t follow_acc;     /* the peak's fall after a cut, below one step (0.1 C x ms / min) */
+  uint32_t flame_ms;       /* when the sequencer saw the flame */
   /* Glow on-time: this attempt's, and the last 10 minutes' in one-minute buckets (ms): the
    * current minute and the ten before it. */
   uint32_t glow_attempt_ms;
