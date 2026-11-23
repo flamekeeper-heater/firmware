@@ -13,6 +13,7 @@
 #include "burn.h"
 #include "checks.h"
 #include "fan.h"
+#include "faultlog.h"
 #include "glow.h"
 #include "params.h"
 #include "plug.h"
@@ -34,7 +35,7 @@ extern "C" {
 /* What this firmware can do today (link Info capabilities). */
 #define SAFETY_CAPABILITIES                                                                     \
   (LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_SUPPLY_PRESENT |        \
-   LINK_CAP_OVERHEAT_LATCH | LINK_CAP_DEADMAN | LINK_CAP_PARAMETERS)
+   LINK_CAP_OVERHEAT_LATCH | LINK_CAP_DEADMAN | LINK_CAP_PARAMETERS | LINK_CAP_FAULT_LOG)
 
 /* Supply present (link Status flag): above this the power stages have a supply, 0.01 V. */
 #define SAFETY_SUPPLY_PRESENT_CV 600u
@@ -75,6 +76,7 @@ typedef struct {
   uint32_t now;
   uint32_t run_ms;       /* lifetime burn time that run_time_s does not count yet */
   uint32_t run_time_s;
+  faultlog log;          /* the fault log (faultlog.h); the board keeps it in flash */
 #ifdef SAFETY_BENCH
   /* Only in the bring-up build (stm32/bringup/): single bench actions. The core accepts them only
    * while the burn is off and no self-test runs. They go through the same stage drivers as a run,
@@ -144,7 +146,11 @@ uint32_t safety_co_r0_to_save(const safety *s);
 void safety_co_r0_saved(safety *s, uint32_t r0_ohm);
 #define SAFETY_CO_R0_SAVE_MIN_MS (60u * 60u * 1000u)
 
-/* What the millisecond step asks of the hardware. */
+/* The fault log (faultlog.h). Once at boot, after the board has loaded its slots into s->log: the
+ * reset's own entry. */
+void safety_log_reset(safety *s);
+
+/* What the millisecond step requests from the hardware. */
 typedef struct {
   uint8_t heartbeat;      /* CHECKS_HB_* */
   uint8_t glow_en;        /* a self-test's glow enable (GLOW_EN = this OR the glow planner's) */
