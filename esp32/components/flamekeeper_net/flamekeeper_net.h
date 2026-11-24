@@ -98,7 +98,10 @@ class FlamekeeperNet : public Component {
   std::deque<Inbox> deferred_;  // loop side only: sign-in steps that wait for the next pass
   std::vector<Client> clients_;
   RelaySocket relay_sock_;
-  std::deque<Inbox> relay_inbox_;  // frames from relay channels, handled like the server's
+  std::deque<Inbox> relay_inbox_;  // frames from relay channels; the loop handles them like the server's
+  // The loop's work queues, kept between passes: a std::deque allocates a block when it is made.
+  std::deque<Inbox> work_;
+  std::deque<RelaySocket::Event> relay_events_;
   uint32_t loop_ms_{0};            // the clock of the loop pass running now
 };
 
