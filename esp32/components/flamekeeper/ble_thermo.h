@@ -70,6 +70,12 @@ bool parse_thermo_manufacturer_data(const uint8_t *data, size_t len, ThermoReadi
 bool parse_switchbot_meter(const uint8_t *service, size_t service_len, const uint8_t *manufacturer,
                            size_t manufacturer_len, ThermoReading &out);
 
+// A full advert as received (the advertising data, then any scan response). The function reads its
+// AD structures in place. It returns the first supported reading in the service data (16-bit UUIDs),
+// then in the manufacturer data, or a SwitchBot meter from both. name gets the local name (the
+// complete name before a short name), cut to name_size - 1 characters. It is "" when there is none.
+bool parse_thermo_advert(const uint8_t *ad, size_t len, ThermoReading &out, char *name, size_t name_size);
+
 // "BTHome", "Xiaomi (custom firmware)", "Govee", "SwitchBot", "RuuviTag", "Qingping", "Xiaomi";
 // "none" for NONE.
 const char *thermo_kind_name(ThermoKind k);
