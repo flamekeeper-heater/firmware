@@ -89,6 +89,7 @@ class FlamekeeperNet : public Component {
   uint16_t port_{80};
   httpd_handle_t server_{nullptr};
   bool mdns_added_{false};
+  bool relay_released_{false};  // the boot hold is over (relay_loop_)
   SemaphoreHandle_t lock_{nullptr};
   // The Host header values that the board answers (its mDNS name, its address). The main loop
   // keeps them.
