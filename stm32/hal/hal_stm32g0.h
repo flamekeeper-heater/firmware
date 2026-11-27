@@ -6,7 +6,7 @@
 
 #include "../../common/g030/g030_map.h"
 #include "../board/hal.h"
-#include "stm32g030.h"
+#include "g030_fields.h"
 
 /* The saved pages (HAL_PAGE_*): the last two pages of the flash, the SAVED region of the linker
  * script. hal_flash_write writes a whole image and hal_flash_read reads it back. An image is at
@@ -18,16 +18,16 @@
 /* The flash map and the option bits must agree with the chip map (common/g030/g030_map.h, which
  * the ESP32 updater uses when it writes). Any difference stops the build. */
 #define HAL_SAME_AS_MAP(name, a, b) typedef char hal_same_as_map_##name[(a) == (b) ? 1 : -1]
-HAL_SAME_AS_MAP(flash_base, FLASH_MEM_BASE, G030_FLASH_BASE);
+HAL_SAME_AS_MAP(flash_base, FLASH_BASE, G030_FLASH_BASE);
 HAL_SAME_AS_MAP(page_size, HAL_FLASH_PAGE_SIZE, G030_PAGE_SIZE);
 HAL_SAME_AS_MAP(saved_page, HAL_SAVED_PAGE_FIRST, G030_SAVED_PAGE);
 HAL_SAME_AS_MAP(saved_pages_end, HAL_SAVED_PAGE_FIRST + HAL_SAVED_PAGES, G030_PAGES);
 HAL_SAME_AS_MAP(iwdg_sw, FLASH_OPTR_IWDG_SW, G030_OPTR_IWDG_SW);
 HAL_SAME_AS_MAP(iwdg_stop, FLASH_OPTR_IWDG_STOP, G030_OPTR_IWDG_STOP);
 HAL_SAME_AS_MAP(iwdg_stdby, FLASH_OPTR_IWDG_STDBY, G030_OPTR_IWDG_STDBY);
-HAL_SAME_AS_MAP(nboot_sel, FLASH_OPTR_NBOOT_SEL, G030_OPTR_NBOOT_SEL);
-HAL_SAME_AS_MAP(nboot1, FLASH_OPTR_NBOOT1, G030_OPTR_NBOOT1);
-HAL_SAME_AS_MAP(nboot0, FLASH_OPTR_NBOOT0, G030_OPTR_NBOOT0);
+HAL_SAME_AS_MAP(nboot_sel, FLASH_OPTR_nBOOT_SEL, G030_OPTR_NBOOT_SEL);
+HAL_SAME_AS_MAP(nboot1, FLASH_OPTR_nBOOT1, G030_OPTR_NBOOT1);
+HAL_SAME_AS_MAP(nboot0, FLASH_OPTR_nBOOT0, G030_OPTR_NBOOT0);
 
 void hal_iwdg_start(void);      /* first thing after reset (WDG-2, WDG-3) */
 void hal_clock_init(void);      /* 64 MHz from HSI16 through the PLL; SysTick at 1 ms, polled */
@@ -42,11 +42,11 @@ void ADC_IRQHandler(void);
 void USART2_IRQHandler(void);
 void NMI_Handler(void);
 
-/* The NMI's decision (host-tested): for FLASH_ECCR, the saved page holding a double ECC error, 0 or
- * 1 (HAL_PAGE_*), or -1 for anything else (no ECCD, or the error is in system flash: SYSF_ECC).
- * ADDR_ECC is the failing double word's offset from the start of the flash: its 14 bits span
- * exactly the G0's largest single bank (128 KB) in double words, where a byte offset would reach
- * only 16 KB. UNVERIFIED on silicon. */
+/* The NMI test (host-tested): for FLASH->ECCR, the saved page that holds a double ECC error, 0 or
+ * 1 (HAL_PAGE_*), or -1 for any other case (no ECCD, or the error is in system flash: SYSF_ECC).
+ * ADDR_ECC is the offset of the failing double word from the start of the flash. Its 14 bits cover
+ * exactly the largest single bank of the G0 (128 KB) in double words. A byte offset covers only
+ * 16 KB. UNVERIFIED on silicon. */
 static inline int hal_ecc_saved_page(uint32_t eccr) {
   uint32_t page;
   if (!(eccr & FLASH_ECCR_ECCD) || (eccr & FLASH_ECCR_SYSF_ECC))
@@ -55,15 +55,16 @@ static inline int hal_ecc_saved_page(uint32_t eccr) {
   return page - HAL_SAVED_PAGE_FIRST < HAL_SAVED_PAGES ? (int) (page - HAL_SAVED_PAGE_FIRST) : -1;
 }
 
-/* WDG-1, WDG-4: the option bytes as the ESP32's updater writes them (its optr_required): the IWDG
- * started by hardware (IWDG_SW 0) and running in stop and standby (IWDG_STOP, IWDG_STDBY 1); boot
- * from the BOOT0 pin (nBOOT_SEL 0), main flash while the pin is low and the ROM bootloader while
- * the ESP32 holds it high (nBOOT1 1), nBOOT0 1. Every other bit is free. They are wrong too if they
- * failed to load (FLASH_SR's OPTVERR). Host-tested against the updater's own rule. */
+/* WDG-1, WDG-4: the option bytes as the ESP32 updater writes them (its optr_required): the
+ * hardware starts the IWDG (IWDG_SW 0), and the IWDG runs in stop and standby (IWDG_STOP,
+ * IWDG_STDBY 1); boot from the BOOT0 pin (nBOOT_SEL 0), main flash while the pin is low and the ROM
+ * bootloader while the ESP32 holds it high (nBOOT1 1), nBOOT0 1. Every other bit is free. The
+ * option bytes are also wrong if they did not load (OPTVERR in FLASH->SR). The host tests compare
+ * this check with the rule of the updater. */
 #define HAL_OPTR_CHECKED                                                                     \
-  (FLASH_OPTR_IWDG_SW | FLASH_OPTR_IWDG_STOP | FLASH_OPTR_IWDG_STDBY | FLASH_OPTR_NBOOT_SEL | \
-   FLASH_OPTR_NBOOT1 | FLASH_OPTR_NBOOT0)
-#define HAL_OPTR_REQUIRED (FLASH_OPTR_IWDG_STOP | FLASH_OPTR_IWDG_STDBY | FLASH_OPTR_NBOOT1 | FLASH_OPTR_NBOOT0)
+  (FLASH_OPTR_IWDG_SW | FLASH_OPTR_IWDG_STOP | FLASH_OPTR_IWDG_STDBY | FLASH_OPTR_nBOOT_SEL | \
+   FLASH_OPTR_nBOOT1 | FLASH_OPTR_nBOOT0)
+#define HAL_OPTR_REQUIRED (FLASH_OPTR_IWDG_STOP | FLASH_OPTR_IWDG_STDBY | FLASH_OPTR_nBOOT1 | FLASH_OPTR_nBOOT0)
 static inline int hal_optr_wdg1_ok(uint32_t optr, uint32_t flash_sr) {
   return (optr & HAL_OPTR_CHECKED) == HAL_OPTR_REQUIRED && !(flash_sr & FLASH_SR_OPTVERR);
 }
