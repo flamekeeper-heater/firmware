@@ -44,7 +44,6 @@ class RelayClient : public RelayControl {
   RelayClient(Access &access, relay::Random random) : access_(access), random_(std::move(random)) {}
   void set_io(Io io) { this->io_ = std::move(io); }
   void set_channels(Channels ch) { this->ch_ = std::move(ch); }
-  void set_version(const char *v) { std::strncpy(this->version_, v, relay::VERSION_MAX); }
 
   // Settings (the glue keeps them in flash). The host "" means the default host.
   void configure(bool on, const char *host, const uint8_t *private_key);
@@ -79,9 +78,6 @@ class RelayClient : public RelayControl {
   bool authed() const { return this->authed_; }
   uint32_t seconds_since_connected(uint32_t now) const;
   uint8_t open_channels() const;
-  uint8_t push_mask() const { return this->push_mask_; }
-  uint8_t live_mask() const { return this->live_mask_; }
-  uint8_t startable_mask() const { return this->startable_mask_; }
 
  protected:
   void fail_(uint32_t now, uint32_t wait_ms);
@@ -97,7 +93,6 @@ class RelayClient : public RelayControl {
   relay::Identity id_;
   bool on_{false};
   char host_[relay::HOST_MAX + 1]{};
-  char version_[relay::VERSION_MAX + 1]{};
 
   RelayState state_{RelayState::OFF};
   bool linked_{false};     // the socket is up (between connected() and closed())
@@ -112,9 +107,6 @@ class RelayClient : public RelayControl {
   uint8_t sent_roster_[relay::SLOTS][KEY_ID_SIZE]{};  // the key ids in the last ROSTER
   bool roster_sent_{false};
   int8_t channel_slot_[relay::CHANNELS + 1]{-1, -1, -1, -1};
-  uint8_t push_mask_{0};
-  uint8_t live_mask_{0};
-  uint8_t startable_mask_{0};
 };
 
 }  // namespace flamekeeper

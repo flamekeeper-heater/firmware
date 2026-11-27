@@ -15,6 +15,7 @@ using fk::Result;
 
 // A safety MCU: a small burn state machine behind the link callbacks.
 struct SimMcu {
+  int apply_save = -1;  // PARAM_APPLY's save byte, as last received
   link_start_gate gate;
   link_deadman deadman;
   uint32_t now = 0;
@@ -151,8 +152,8 @@ struct SimMcu {
 static void s_info(void *c, link_info *o) {
   SimMcu *m = static_cast<SimMcu *>(c);
   o->kind = LINK_KIND_STM32;
-  o->capabilities = LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_PARAMETERS | LINK_CAP_GLOW_VI |
-                    LINK_CAP_FAN_V | (m->run_switch ? LINK_CAP_RUN_SWITCH : 0) | (m->has_log ? LINK_CAP_FAULT_LOG : 0);
+  o->capabilities = LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_PARAMETERS |
+                    (m->run_switch ? LINK_CAP_RUN_SWITCH : 0) | (m->has_log ? LINK_CAP_FAULT_LOG : 0);
   o->param_count = uint8_t(m->params.size());
   strcpy(o->text, "sim 1.0");
 }
@@ -210,7 +211,8 @@ static int s_set(void *c, uint16_t id, int32_t v) {
     }
   return LINK_OUT_OF_RANGE;
 }
-static int s_apply(void *c, uint8_t) {
+static int s_apply(void *c, uint8_t save) {
+  static_cast<SimMcu *>(c)->apply_save = save;
   for (auto &p : static_cast<SimMcu *>(c)->params)
     if (p.is_staged) {
       p.value = p.staged;
@@ -490,7 +492,6 @@ static void test_refusals() {
   r.run(200);
   CHECK(r.client.set_mode(Mode::HEAT).result == Result::BUSY);
   r.mcu.no_starts = false;
-  CHECK(r.client.set_heat_mode(fk::HeatMode::TEMPERATURE).result == Result::NOT_SUPPORTED);
   // An MCU that cannot switch heat <-> fan during a run: off first.
   Rig b;
   b.mcu.run_switch = false;
@@ -569,9 +570,10 @@ static void test_params() {
   CHECK_EQ(r.st().params_pending, 1);
   r.run(300);
   CHECK(r.mcu.params[0].is_staged);
-  CHECK(r.client.param_apply(false).accepted());
+  CHECK(r.client.param_apply().accepted());
   r.run(1500);
   CHECK_EQ(r.mcu.params[0].value, 75);
+  CHECK_EQ(r.mcu.apply_save, 1);  // the link's byte: always save
   CHECK_EQ(applied, 1);
   CHECK(r.client.param_get(7, v) && !v.staged && v.value == 75);
   CHECK(changed >= 1);

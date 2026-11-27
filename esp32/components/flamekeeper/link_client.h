@@ -105,7 +105,6 @@ class LinkClient : public Heater {
   Outcome start_firmware_update() override { return this->start_mcu_job(McuJob::UPDATE); }
   const char *firmware_update_text() const override;
   Outcome set_mode(Mode mode) override;
-  Outcome set_heat_mode(HeatMode mode) override;
   Outcome set_power_demand(uint8_t percent) override;
   Outcome set_target(float celsius) override;
   Outcome stop_prime() override;
@@ -115,7 +114,7 @@ class LinkClient : public Heater {
   bool param_get(uint16_t id, ParamValue &out) const override;
   const char *param_help(uint16_t id) const override;
   Outcome param_set(uint16_t id, int32_t value) override;
-  Outcome param_apply(bool save) override;
+  Outcome param_apply() override;
   Outcome param_discard() override;
   const char *param_status_text() const override;
   Outcome reset_parameters() override;

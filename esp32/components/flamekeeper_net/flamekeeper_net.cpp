@@ -229,8 +229,9 @@ void FlamekeeperNet::setup() {
   fk::Controller &c = this->hub_->controller();
   c.on_event([this](fk::Event e, fk::Result r, uint16_t id, const char *text) {
     uint8_t out[fk::ble::RESULT_MAX];
-    size_t n = fk::ble::encode_event(e, r, id, text, out, sizeof(out), this->hub_->controller().event_seq());
-    this->broadcast_(out, n);
+    size_t n = fk::ble::encode_event(e, r, id, text, out, sizeof(out));
+    if (n != 0)
+      this->broadcast_(out, n);
   });
   this->hub_->board().on_record([this](const uint8_t *data, size_t len) { this->broadcast_(data, len); });
 
@@ -389,10 +390,10 @@ void FlamekeeperNet::loop() {
       return;
 #ifdef USE_MDNS
     if (!this->mdns_added_) {
-      // "major.minor", as Info bytes 0-1.
-      static const char PROTOCOL[] = {char('0' + fk::ble::PROTOCOL_MAJOR), '.', char('0' + fk::ble::PROTOCOL_MINOR), 0};
-      static_assert(fk::ble::PROTOCOL_MAJOR < 10 && fk::ble::PROTOCOL_MINOR < 10, "one digit each");
-      static char board[4];  // Info byte 2, in decimal
+      // The protocol major, as Info byte 0.
+      static const char PROTOCOL[] = {char('0' + fk::ble::PROTOCOL_MAJOR), 0};
+      static_assert(fk::ble::PROTOCOL_MAJOR < 10, "one digit");
+      static char board[4];  // Info byte 1, in decimal
       snprintf(board, sizeof(board), "%u", unsigned(this->hub_->board().board()));
       mdns_txt_item_t txt[2] = {{"protocol", PROTOCOL}, {"board", board}};
       if (mdns_service_add(nullptr, "_flamekeeper", "_tcp", this->port_, txt, 2) == ESP_OK)
@@ -523,7 +524,6 @@ class WsLink : public fk::Link {
     const fk::WifiKey *key = this->board_.access().find_key(this->key_id_);
     return key != nullptr && key->kind == fk::KeyKind::BROWSER;
   }
-  uint16_t update_chunk_max() const override { return fk::UPDATE_CHUNK_WIFI; }
   fk::Outcome forget_me() override {
     // A phone app's key belongs to its Bluetooth bond: forgetting the board from anywhere frees both.
     const fk::WifiKey *key = this->board_.access().find_key(this->key_id_);
@@ -611,17 +611,8 @@ void FlamekeeperNet::handle_(Inbox &in, uint32_t now) {
         c->state_ms = c->telemetry_ms = 0;
         c->last_telemetry[0] ^= 0xFF;
       }
-      if ((step == fk::WifiSession::Step::COMMAND || step == fk::WifiSession::Step::UPDATE_DATA) &&
-          !this->hub_->board().access().has_key(c->session->key_id())) {
+      if (step == fk::WifiSession::Step::COMMAND && !this->hub_->board().access().has_key(c->session->key_id())) {
         this->close_(*c, "its Wi-Fi key was removed", fk::relay::CLOSE_KEY_REMOVED);
-        return;
-      }
-      if (step == fk::WifiSession::Step::UPDATE_DATA) {
-        // Board firmware data: taken in order, progress back to this app.
-        fk::BoardUpdate *u = this->hub_->board().board_update();
-        uint8_t report[fk::UPDATE_REPORT_SIZE];
-        if (u != nullptr && u->data(cmd, cmd_len, report))
-          this->send_sealed_(*c, fk::wire::UPDATE, report, sizeof(report));
         return;
       }
       if (step == fk::WifiSession::Step::COMMAND) {

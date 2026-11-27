@@ -90,8 +90,8 @@ void LinkClient::send_next_(uint32_t now) {
     if (!this->polled_once_ || now - this->last_hello_ms_ >= HELLO_MS) {
       this->polled_once_ = true;
       this->last_hello_ms_ = now;
-      const uint8_t ver[2] = {LINK_MAJOR, LINK_MINOR};
-      this->send_(LINK_OP_HELLO, ver, 2, 0, now);
+      const uint8_t major = LINK_MAJOR;
+      this->send_(LINK_OP_HELLO, &major, 1, 0, now);
     }
     return;
   }
@@ -154,8 +154,8 @@ void LinkClient::send_next_(uint32_t now) {
   // update, a different parameter table).
   if (now - this->last_hello_ms_ >= INFO_REFRESH_MS) {
     this->last_hello_ms_ = now;
-    const uint8_t ver[2] = {LINK_MAJOR, LINK_MINOR};
-    this->send_(LINK_OP_HELLO, ver, 2, 0, now);
+    const uint8_t major = LINK_MAJOR;
+    this->send_(LINK_OP_HELLO, &major, 1, 0, now);
     return;
   }
   if (now - this->last_detail_ms_ >= DETAIL_MS) {
@@ -347,10 +347,8 @@ void LinkClient::on_reply_(const uint8_t *f) {
     case LINK_OP_PARAM_APPLY:
       // The PARAM_GET sweep picks up the new values.
       if (this->apply_events_ || result != LINK_OK)
-        this->emit_(this->out_id_ == 1 ? Event::PARAMS_SAVED : Event::PARAMS_APPLIED,
-                  result == LINK_OK ? Result::OK : Result::REFUSED,
-                  0, result == LINK_OK ? (this->out_id_ == 1 ? "saved in the heater" : "applied")
-                                       : "the heater refused the changes");
+        this->emit_(Event::PARAMS_APPLIED, result == LINK_OK ? Result::OK : Result::REFUSED, 0,
+                    result == LINK_OK ? "saved in the heater" : "the heater refused the changes");
       break;
     default:
       break;
@@ -426,7 +424,6 @@ void LinkClient::read_status(HeaterStatus &out) const {
       case HeaterState::PRIMING: out.control = ControlStatus::PRIMING; break;
       case HeaterState::STOPPING:
       case HeaterState::COOLING: out.control = ControlStatus::STOPPING; break;
-      case HeaterState::UPDATING: out.control = ControlStatus::UPDATING; break;
       default:
         // A start is sent but not reported yet: starting, not idle (the heater still reports off).
         out.control = this->mode_ != LINK_MODE_OFF && !this->seen_running_ ? ControlStatus::STARTING
@@ -440,7 +437,6 @@ void LinkClient::read_status(HeaterStatus &out) const {
     out.update_running = true;
     out.update_progress = this->mcu_->progress();
     out.state = HeaterState::UPDATING;
-    out.control = ControlStatus::UPDATING;
   }
   if (!out.answering)
     return;
@@ -496,12 +492,6 @@ Outcome LinkClient::set_mode(Mode mode) {
   this->seen_running_ = false;
   this->last_poll_ms_ = this->now_ - POLL_MS;  // ask at once
   return Outcome::ok();
-}
-
-Outcome LinkClient::set_heat_mode(HeatMode mode) {
-  if (mode == HeatMode::POWER)
-    return Outcome::ok();
-  return Outcome::refuse(Result::NOT_SUPPORTED, "temperature mode is not available yet");
 }
 
 Outcome LinkClient::set_power_demand(uint8_t percent) {
@@ -682,9 +672,9 @@ Outcome LinkClient::param_set(uint16_t id, int32_t value) {
   return o;
 }
 
-Outcome LinkClient::param_apply(bool save) {
-  uint8_t s = save ? 1 : 0;
-  return this->queue_(LINK_OP_PARAM_APPLY, &s, 1, s);
+Outcome LinkClient::param_apply() {
+  const uint8_t save = 1;  // the bench console uses this byte for an apply without a save
+  return this->queue_(LINK_OP_PARAM_APPLY, &save, 1);
 }
 
 Outcome LinkClient::param_discard() {

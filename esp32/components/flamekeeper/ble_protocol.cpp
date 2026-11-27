@@ -301,37 +301,27 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]) {
 }
 
 size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out) {
-  auto nibbles = [](uint8_t low, uint8_t high) {
-    return uint8_t((low > 15 ? 15 : low) | ((high > 15 ? 15 : high) << 4));
-  };
   out[0] = PROTOCOL_MAJOR;
-  out[1] = PROTOCOL_MINOR;
-  out[2] = board;
-  out[3] = (info.window_open ? 0x01 : 0) | (info.bonds_full ? 0x02 : 0);
-  put_u16(out + 4, info.window_left_s);
-  // Bits 0-5 come from the heater; bit 6 from the board.
-  put_u32(out + 6, (heater_capabilities & 0x3Fu) | (info.ha_switchable ? CAP_HA_SWITCH : 0) |
-                       ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
-                       (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) |
-                       ((heater_capabilities & cap::HA_ROOM) ? CAP_HA_ROOM : 0) |
-                       ((heater_capabilities & cap::FAULT_LOG) ? CAP_HEATER_LOG : 0) | CAP_START_AT);
-  out[10] = info.bonds;
-  out[11] = info.max_bonds;
-  out[12] = nibbles(info.app_keys, info.browser_keys);
-  out[13] = nibbles(info.max_app_keys, info.max_browser_keys);
-  out[14] = uint8_t(info.wifi);
-  out[15] = (info.pin_changed ? 0x01 : 0) | (info.web_password_set ? 0x02 : 0);
-  out[16] = uint8_t(info.ha);
-  out[17] = info.version[0];
-  out[18] = info.version[1];
-  out[19] = info.version[2];
-  put_u32(out + 20, info.build_utc);
+  out[1] = board;
+  out[2] = (info.window_open ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0) | (info.web_password_set ? 0x04 : 0);
+  // Bits 0-3 and 5 come from the heater; the rest from the board.
+  put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | (info.ha_switchable ? CAP_HA_SWITCH : 0) |
+                            ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
+                            (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) |
+                            ((heater_capabilities & cap::HA_ROOM) ? CAP_HA_ROOM : 0) |
+                            ((heater_capabilities & cap::FAULT_LOG) ? CAP_HEATER_LOG : 0)));
+  out[5] = uint8_t(info.wifi);
+  out[6] = uint8_t(info.ha);
+  out[7] = info.version[0];
+  out[8] = info.version[1];
+  out[9] = info.version[2];
+  put_u32(out + 10, info.build_utc);
   return INFO_SIZE;
 }
 
 size_t encode_state(const Status &s, uint8_t *out) {
   out[0] = (s.answering ? 0x01 : 0) | (s.failsafe_stopped ? 0x02 : 0) | (s.room_fallback ? 0x04 : 0) |
-           (s.update_running ? 0x08 : 0) | (s.board_updating ? 0x10 : 0) | (s.relay_phones != 0 ? 0x20 : 0) |
+           (s.board_updating ? 0x10 : 0) | (s.relay_phones != 0 ? 0x20 : 0) |
            (s.thermo_paused ? 0x40 : 0);
   out[1] = uint8_t(s.mode);
   out[2] = uint8_t(s.heat_mode);
@@ -391,17 +381,17 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   return TELEMETRY_SIZE;
 }
 
-size_t encode_event(Event event, Result r, uint16_t id, const char *text, uint8_t *out, size_t cap, uint32_t seq) {
+size_t encode_event(Event event, Result r, uint16_t id, const char *text, uint8_t *out, size_t cap) {
+  if (event == Event::PARAMS_DEFAULTS)
+    return 0;  // for the board only (a factory reset waits for it): apps do not get it
   if (event == Event::PARAM_CHANGED) {
     size_t n = result(0, uint8_t(event), r, nullptr, out, cap);
     put_u16(out + n, id);
     return n + 2;
   }
-  if (event == Event::ALERT) {  // u8 alert bit, u32 the log record's sequence number, then the text
+  if (event == Event::ALERT) {  // u8 alert bit, then the text
     size_t n = result(0, uint8_t(event), r, nullptr, out, cap);
     out[n++] = uint8_t(id);
-    put_u32(out + n, seq);
-    n += 4;
     size_t len = text != nullptr ? strlen(text) : 0;
     if (len > cap - n)
       len = cap - n;
@@ -605,11 +595,9 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         break;
       return outcome(req, opcode, c.param_set(get_u16(arg), get_i32(arg + 2), PHONE), out, cap);
     case op::PARAM_APPLY:
-      if (!need(1))
+      if (!need(0))
         break;
-      if (arg[0] > 1)
-        return result(req, opcode, Result::OUT_OF_RANGE, "0 apply, 1 apply and save", out, cap);
-      return outcome(req, opcode, c.param_apply(arg[0] == 1, PHONE), out, cap);
+      return outcome(req, opcode, c.param_apply(PHONE), out, cap);
     case op::PARAM_DISCARD:
       if (!need(0))
         break;
@@ -687,8 +675,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         break;
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
       out[k] = uint8_t(board.ha_state());
-      out[k + 1] = board.ha_key_set() ? 1 : 0;
-      return k + 2;
+      return k + 1;
     }
     case op::HA_SET: {
       if (!need(1))
@@ -768,8 +755,8 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
           break;
         PushPrefs p;
         p.alerts = get_u16(arg);
-        p.events = get_u16(arg + 2);
-        p.flags = arg[4];
+        p.events = arg[2];
+        p.flags = arg[3];
         return outcome(req, opcode, pc->prefs_set(slot, p), out, cap);
       }
       if (!need(0))
@@ -779,10 +766,9 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         return result(req, opcode, Result::KEY_UNKNOWN, "this phone has no Wi-Fi key yet: ask for one first", out, cap);
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
       put_u16(out + k, p.alerts);
-      put_u16(out + k + 2, p.events);
-      out[k + 4] = p.flags;
-      out[k + 5] = uint8_t(slot);
-      return k + 6;
+      out[k + 2] = p.events;
+      out[k + 3] = p.flags;
+      return k + 4;
     }
 
     // ---------------------------------------------------------------- board firmware updates
@@ -797,6 +783,8 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (opcode == op::UPDATE_BEGIN) {
         if (!need(4 + UPDATE_HASH_SIZE))
           break;
+        if (link.transport() != Transport::BLUETOOTH)
+          return result(req, opcode, Result::BLUETOOTH_ONLY, "firmware updates go over Bluetooth", out, cap);
         uint32_t offset = 0;
         Outcome o = u->update_begin(uint32_t(get_i32(arg)), arg + 4, &offset);
         if (o.result != Result::OK)
