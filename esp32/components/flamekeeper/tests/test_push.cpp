@@ -56,19 +56,18 @@ struct Rig {
     relay.set(true, nullptr, 0);
     step(0);
   }
-  void relay_up(uint8_t want, uint8_t live = 0, uint8_t startable = 0) {
+  // The relay connects and the board signs in: ready at once.
+  void relay_up() {
     relay.connected(now);
     std::vector<uint8_t> ch = {0, 1};
     ch.resize(34, 9);
     relay.message(ch.data(), ch.size(), now);
-    const uint8_t w[5] = {0, 8, want, live, startable};
-    relay.message(w, 5, now);
   }
   // The LIVE messages sent since index `from`.
   std::vector<std::vector<uint8_t>> lives(size_t from = 0) const {
     std::vector<std::vector<uint8_t>> out;
     for (size_t i = from; i < sent.size(); i++)
-      if (sent[i].size() >= 14 && sent[i][0] == 0 && sent[i][1] == rl::op::LIVE)
+      if (sent[i].size() >= 9 && sent[i][0] == 0 && sent[i][1] == rl::op::LIVE)
         out.push_back(sent[i]);
     return out;
   }
@@ -76,15 +75,15 @@ struct Rig {
   static std::vector<int> live_slots(const std::vector<uint8_t> &m) {
     std::vector<int> out;
     for (int i = 0; i < 8; i++)
-      if (m[13] & (1u << i))
+      if (m[8] & (1u << i))
         out.push_back(i);
     return out;
   }
   // A LIVE's plain record, if it is for slot `slot`; empty if not.
   static std::vector<uint8_t> live_record(const std::vector<uint8_t> &m, int slot) {
-    if (m.size() != 14 + 33 || !(m[13] & (1u << slot)))
+    if (m.size() != 9 + 28 || !(m[8] & (1u << slot)))
       return {};
-    return std::vector<uint8_t>(m.begin() + 14, m.end());
+    return std::vector<uint8_t>(m.begin() + 9, m.end());
   }
   // A start from the phone in key slot `slot` (as the command handler does it), and the heater follows.
   void phone_start(int slot, Mode mode = Mode::HEAT) {
@@ -144,7 +143,7 @@ static uint32_t u32(const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) <
 
 static void test_alert_reaches_each_phone() {
   Rig r;
-  r.relay_up(0x03);  // both phones registered
+  r.relay_up();
   r.step(SEC);
   size_t mark = r.sent.size();
   r.h.st.co_state = uint8_t(fk::CoState::ALARM);  // CO alarm: bit 10, class 3
@@ -160,11 +159,11 @@ static void test_alert_reaches_each_phone() {
   auto p0 = r.open(m, 0, r.k0), p1 = r.open(m, 1, r.k1);
   CHECK(!p0.empty() && !p1.empty());
   CHECK(r.open(m, 0, r.k1).empty());  // phone 1's key does not open phone 0's blob
-  // Payload: version 1, the alert's log record, class, alert 10, alerts active.
-  CHECK(p0[0] == 1 && p0[9] == 3 && p0[10] == 0 && p0[11] == 10);
-  CHECK(u32(p0.data() + 1) == r.a.log().newest() || u32(p0.data() + 1) <= r.a.log().newest());
-  CHECK(u16(p0.data() + 13) & (1u << 10));
-  CHECK(p0[35] > 0 && p0.size() == 36u + p0[35]);  // the alert's text
+  // Payload: the alert's log record, class, alert 10, alerts active.
+  CHECK(p0[8] == 3 && p0[9] == 0 && p0[10] == 10);
+  CHECK(u32(p0.data() + 0) <= r.a.log().newest());
+  CHECK(u16(p0.data() + 12) & (1u << 10));
+  CHECK(p0[26] > 0 && p0.size() == 27u + p0[26]);  // the alert's text
   // A relay that changes the class breaks the tag.
   auto forged = m;
   forged[2] = 0;
@@ -173,7 +172,7 @@ static void test_alert_reaches_each_phone() {
 
 static void test_prefs_and_filters() {
   Rig r;
-  r.relay_up(0x03);
+  r.relay_up();
   // Phone 1 turns notifications off; phone 0 drops the burn alert (bit 2).
   fk::PushPrefs off;
   off.flags = 0;
@@ -188,10 +187,10 @@ static void test_prefs_and_filters() {
   const uint8_t p2[6] = {3, 3, 3, 3, 3, 3};
   CHECK(r.access.issue_app_key(p2) != nullptr && r.access.app_key(2) != nullptr);
   fk::PushPrefs card;
-  card.alerts = 0x0001;  // only fuel low: GET still shows the CO alarm (bit 10) on
+  card.alerts = 0x0001;  // only fuel low: GET returns it as stored (the CO alarm goes whatever bit 10 says)
   card.flags = 0x0B;
   CHECK(r.push.prefs_set(2, card).accepted());
-  CHECK(r.push.prefs_get(2, got) && got.alerts == 0x0401 && got.flags == 0x0B);
+  CHECK(r.push.prefs_get(2, got) && got.alerts == 0x0001 && got.flags == 0x0B);
   card.flags = 0x10;
   CHECK(r.push.prefs_set(2, card).result == fk::Result::OUT_OF_RANGE);
   CHECK(r.push.prefs_get(2, got) && got.flags == 0x0B);
@@ -203,12 +202,13 @@ static void test_prefs_and_filters() {
   r.h.st.answering = true;
   r.step(5 * SEC);
   CHECK(r.pushes(mark).empty());  // nobody wants it
-  // The CO alarm still goes to both.
+  // The CO alarm still goes to every phone with a key, all three (the relay drops those without a
+  // device token).
   r.h.st.fault = fk::Fault::NONE;
   r.h.st.co_state = uint8_t(fk::CoState::ALARM);
   r.step(5 * SEC);
   auto ps = r.pushes(mark);
-  CHECK(ps.size() == 1 && ps[0][3] == 2);
+  CHECK(ps.size() == 1 && ps[0][3] == 3);
   // A new key for phone 0 starts from the defaults.
   const uint8_t p0[6] = {1, 1, 1, 1, 1, 1};
   r.access.issue_app_key(p0);
@@ -218,7 +218,7 @@ static void test_prefs_and_filters() {
 
 static void test_coalescing_and_hold_off() {
   Rig r;
-  r.relay_up(0x01);
+  r.relay_up();
   r.step(SEC);
   size_t mark = r.sent.size();
   // Two alerts within 3 s: one push, led by the more urgent.
@@ -229,7 +229,7 @@ static void test_coalescing_and_hold_off() {
   auto ps = r.pushes(mark);
   CHECK(ps.size() == 1);
   auto p = r.open(ps[0], 0, r.k0);
-  CHECK(!p.empty() && p[11] == 11 && (u16(p.data() + 15) & (1u << 2)));
+  CHECK(!p.empty() && p[10] == 11);  // the CO sensor fault leads
   // The burn alert clears and rises again within the hour: held off.
   r.h.st.fault = fk::Fault::NONE;
   r.a.clear_alerts(fk::alert::BURN);
@@ -242,7 +242,7 @@ static void test_coalescing_and_hold_off() {
 
 static void test_co_repeats() {
   Rig r;
-  r.relay_up(0x01);
+  r.relay_up();
   r.step(SEC);
   size_t mark = r.sent.size();
   r.h.st.co_state = uint8_t(fk::CoState::ALARM);
@@ -253,7 +253,7 @@ static void test_co_repeats() {
   CHECK(ps.size() == 2);
   if (ps.size() == 2) {
     auto p = r.open(ps[1], 0, r.k0);
-    CHECK(!p.empty() && p[11] == 10 && ((p[19] >> 1) & 3) == 1);  // repeat 1
+    CHECK(!p.empty() && p[10] == 10 && ((p[14] >> 1) & 3) == 1);  // repeat 1
   }
   // Someone signs in: no third.
   r.push.app_seen();
@@ -269,13 +269,13 @@ static void test_held_while_relay_down() {
   CHECK(r.pushes().empty());
   // Back: the held alert goes out, flagged delayed, with its original record.
   uint32_t seq_at = r.a.log().newest();
-  r.relay_up(0x01);
+  r.relay_up();
   r.step(SEC);
   auto ps = r.pushes();
   CHECK(ps.size() == 1);
   if (!ps.empty()) {
     auto p = r.open(ps[0], 0, r.k0);
-    CHECK(!p.empty() && p[11] == 2 && (p[19] & 1) && u32(p.data() + 1) <= seq_at);
+    CHECK(!p.empty() && p[10] == 2 && (p[14] & 1) && u32(p.data() + 0) <= seq_at);
   }
   // The board does not send an alert that cleared while the relay was down.
   Rig q;
@@ -284,14 +284,14 @@ static void test_held_while_relay_down() {
   q.step(10 * SEC);
   q.h.st.co_state = uint8_t(fk::CoState::OK);
   q.step(2 * SEC);
-  q.relay_up(0x01);
+  q.relay_up();
   q.step(SEC);
   CHECK(q.pushes().empty());
 }
 
 static void test_events() {
   Rig r;
-  r.relay_up(0x01);
+  r.relay_up();
   fk::PushPrefs p;
   p.events = (1u << fk::push::EV_STARTED_BY_OTHER) | (1u << fk::push::EV_STOPPED_BY_OTHER);
   CHECK(r.push.prefs_set(0, p).accepted());
@@ -304,8 +304,8 @@ static void test_events() {
   CHECK(ps.size() == 1);
   if (!ps.empty()) {
     auto pl = r.open(ps[0], 0, r.k0);
-    CHECK(!pl.empty() && pl[9] == 0 && pl[10] == 1 && pl[11] == fk::push::EV_STARTED_BY_OTHER &&
-          pl[12] == uint8_t(Source::HOME_ASSISTANT));
+    CHECK(!pl.empty() && pl[8] == 0 && pl[9] == 1 && pl[10] == fk::push::EV_STARTED_BY_OTHER &&
+          pl[11] == uint8_t(Source::HOME_ASSISTANT));
   }
   // Phone 1 (no events wanted) gets nothing.
   CHECK(ps.empty() || ps[0][3] == 1);
@@ -324,12 +324,12 @@ static void test_payload_layout() {
   s.run_end_utc = 0;
   fk::PushEngine::Item lead{0, 0, 0, 77, 1790000000u};
   uint8_t out[100];
-  size_t n = fk::PushEngine::encode_payload(lead, 0x0008, 0x0010, 0x01, s, "fuel low: 12 % left", out, sizeof(out));
-  CHECK(n == 36 + 19);
-  CHECK(out[0] == 1 && u32(out + 1) == 77 && u32(out + 5) == 1790000000u && out[9] == 1 && out[10] == 0 && out[11] == 0);
-  CHECK(u16(out + 13) == 0x0401 && u16(out + 15) == 0x0008 && u16(out + 17) == 0x0010 && out[19] == 1);
-  CHECK(out[20] == 12 && u16(out + 21) == 1234 && u16(out + 25) == 0xFFFF && u16(out + 27) == 48 && u16(out + 29) == 0x8000);
-  CHECK(out[35] == 19 && std::memcmp(out + 36, "fuel low: 12 % left", 19) == 0);
+  size_t n = fk::PushEngine::encode_payload(lead, 0x01, s, "fuel low: 12 % left", out, sizeof(out));
+  CHECK(n == 27 + 19);
+  CHECK(u32(out + 0) == 77 && u32(out + 4) == 1790000000u && out[8] == 1 && out[9] == 0 && out[10] == 0);
+  CHECK(u16(out + 12) == 0x0401 && out[14] == 1);
+  CHECK(out[15] == 12 && u16(out + 16) == 1234 && u16(out + 18) == 48 && u16(out + 20) == 0x8000 && u32(out + 22) == 0);
+  CHECK(out[26] == 19 && std::memcmp(out + 27, "fuel low: 12 % left", 19) == 0);
   // Classes.
   CHECK(fk::push::alert_class(10) == 3 && fk::push::alert_class(11) == 2 && fk::push::alert_class(0) == 1 &&
         fk::push::alert_class(8) == 0 && fk::push::alert_class(4) == 0);
@@ -339,7 +339,7 @@ static void test_payload_layout() {
 // urgent burn problem carrying the fault (7) and the reason (7).
 static void test_fan_retry_not_pushed() {
   Rig r;
-  r.relay_up(0x01);
+  r.relay_up();
   r.step(SEC);
   CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
   r.h.st.state = HeaterState::FAN_ONLY;
@@ -362,7 +362,7 @@ static void test_fan_retry_not_pushed() {
   if (ps.size() == 1) {
     CHECK_EQ(ps[0][2], 2);  // urgent
     auto p = r.open(ps[0], 0, r.k0);
-    CHECK(!p.empty() && p[10] == 0 && p[11] == 2 && p[23] == 7 && p[24] == 7);
+    CHECK(!p.empty() && p[9] == 0 && p[10] == 2);  // the burn problem (its text says the fan stalled)
   }
 }
 
@@ -371,7 +371,7 @@ static void test_fan_retry_not_pushed() {
 // whose preferences take the run, as one plain record with the phones it is for.
 static void test_live_card() {
   Rig r;
-  r.relay_up(0x03, 0x00, 0x03);  // both phones can be sent a card's start
+  r.relay_up();
   r.step(6 * SEC);
   // A run from Home Assistant: others' runs are off by default, so no card.
   size_t mark = r.sent.size();
@@ -392,18 +392,16 @@ static void test_live_card() {
   if (ls.size() != 1)
     return;
   CHECK(ls[0][2] == fk::push::LIVE_START && ls[0][3] == fk::push::LIVE_IMPORTANT);
-  CHECK(u16(ls[0].data() + 4) == 360 && u16(ls[0].data() + 6) == 0 && ls[0][8] == 0);
-  const uint32_t run = u32(ls[0].data() + 9);  // the controller's run id
+  const uint32_t run = u32(ls[0].data() + 4);  // the controller's run id
   CHECK(run != 0 && run == r.c.status().run_id);
   CHECK(Rig::live_slots(ls[0]) == std::vector<int>({0}));
   auto rec = Rig::live_record(ls[0], 0);
-  CHECK_EQ(rec.size(), 33);
-  if (rec.size() == 33) {
-    CHECK(rec[0] == 1 && rec[9] == uint8_t(HeaterState::HEATING) && rec[11] == uint8_t(Source::PHONE));
-    CHECK(rec[10] == 1);  // heat by power (the controller's default)
+  CHECK_EQ(rec.size(), 28);
+  if (rec.size() == 28) {
+    CHECK(rec[4] == uint8_t(HeaterState::HEATING) && rec[6] == uint8_t(Source::PHONE));
+    CHECK(rec[5] == 1);  // heat by power (the controller's default)
   }
   CHECK(Rig::live_record(ls[0], 1).empty());
-  const uint32_t seq0 = rec.size() == 33 ? u32(rec.data() + 1) : 0;
 
   // A power change 1 s after the start goes 5 s after it, not important.
   mark = r.sent.size();
@@ -414,9 +412,9 @@ static void test_live_card() {
   ls = r.lives(mark);
   CHECK_EQ(ls.size(), 1);
   if (ls.size() == 1) {
-    CHECK(ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == 0 && u32(ls[0].data() + 9) == run);
+    CHECK(ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == 0 && u32(ls[0].data() + 4) == run);
     rec = Rig::live_record(ls[0], 0);
-    CHECK(rec.size() == 33 && rec[19] == 70 && u32(rec.data() + 1) > seq0);
+    CHECK(rec.size() == 28 && rec[14] == 70);
   }
   // A room change waits for the 20 s window.
   mark = r.sent.size();
@@ -428,7 +426,7 @@ static void test_live_card() {
   CHECK_EQ(ls.size(), 1);
   if (ls.size() == 1) {
     rec = Rig::live_record(ls[0], 0);
-    CHECK(rec.size() == 33 && int16_t(u16(rec.data() + 15)) == 180);
+    CHECK(rec.size() == 28 && int16_t(u16(rec.data() + 10)) == 180);
   }
   // Nothing changes: a heartbeat every 120 s.
   mark = r.sent.size();
@@ -436,7 +434,7 @@ static void test_live_card() {
   CHECK(r.lives(mark).empty());
   r.step(10 * SEC);
   CHECK_EQ(r.lives(mark).size(), 1);
-  // The end: at off, 300 s dismissal.
+  // The end: at off, not after a fault.
   r.step(125 * SEC);
   mark = r.sent.size();
   r.heater_off();
@@ -444,10 +442,9 @@ static void test_live_card() {
   ls = r.lives(mark);
   CHECK_EQ(ls.size(), 1);
   if (ls.size() == 1) {
-    CHECK(ls[0][2] == fk::push::LIVE_END && ls[0][3] == fk::push::LIVE_IMPORTANT && u16(ls[0].data() + 6) == 300 &&
-          u32(ls[0].data() + 9) == run);
+    CHECK(ls[0][2] == fk::push::LIVE_END && ls[0][3] == fk::push::LIVE_IMPORTANT && u32(ls[0].data() + 4) == run);
     rec = Rig::live_record(ls[0], 0);
-    CHECK(rec.size() == 33 && rec[9] == uint8_t(HeaterState::OFF) && rec[11] == uint8_t(Source::PHONE));
+    CHECK(rec.size() == 28 && rec[4] == uint8_t(HeaterState::OFF) && rec[6] == uint8_t(Source::PHONE));
   }
   mark = r.sent.size();
   r.step(200 * SEC);
@@ -469,7 +466,7 @@ static void test_live_card() {
 
 static void test_live_card_rules() {
   Rig r;
-  r.relay_up(0x03, 0x01, 0x02);
+  r.relay_up();
   r.step(6 * SEC);
   // A timer's run: the board's runs are on by default, so both phones.
   size_t mark = r.sent.size();
@@ -477,8 +474,8 @@ static void test_live_card_rules() {
   r.h.st.state = HeaterState::STARTING;
   r.step(SEC);
   auto ls = r.lives(mark);
-  CHECK(ls.size() == 1 && Rig::live_slots(ls[0]) == std::vector<int>({0, 1}) && ls[0][8] == 0xFF);
-  // Starting to heating: a state change is important, and goes 5 s after the last frame.
+  CHECK(ls.size() == 1 && Rig::live_slots(ls[0]) == std::vector<int>({0, 1}));
+  // STARTING to HEATING: a state change is important, and goes 5 s after the last frame.
   r.step(3 * SEC);
   mark = r.sent.size();
   r.h.st.state = HeaterState::HEATING;
@@ -496,7 +493,7 @@ static void test_live_card_rules() {
   r.step(125 * SEC);
   ls = r.lives(mark);
   CHECK(ls.size() == 1 && Rig::live_slots(ls[0]) == std::vector<int>({0}));
-  // A fault stop: the end carries flags bit 1 and 900 s.
+  // A fault stop: the end carries flags bit 1 (the relay keeps such a card longer).
   r.step(25 * SEC);
   mark = r.sent.size();
   r.h.st.fault = fk::Fault::FLAME_OUT;
@@ -508,7 +505,7 @@ static void test_live_card_rules() {
   for (auto &m : ls)
     if (m[2] == fk::push::LIVE_END) {
       end = true;
-      CHECK(m[3] == (fk::push::LIVE_IMPORTANT | fk::push::LIVE_FAULT_END) && u16(m.data() + 6) == 900);
+      CHECK(m[3] == (fk::push::LIVE_IMPORTANT | fk::push::LIVE_FAULT_END));
     }
   CHECK(end);
   // Priming never gets a card.
@@ -522,7 +519,7 @@ static void test_live_card_rules() {
 
 static void test_live_card_relay_down() {
   Rig r;
-  r.relay_up(0x01, 0x01, 0x01);
+  r.relay_up();
   r.step(6 * SEC);
   r.phone_start(0);
   r.step(SEC);
@@ -533,7 +530,7 @@ static void test_live_card_relay_down() {
   r.step(300 * SEC);
   r.link_ok = true;
   size_t mark = r.sent.size();
-  r.relay_up(0x01, 0x01, 0x01);
+  r.relay_up();
   r.step(SEC);
   auto ls = r.lives(mark);
   CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == fk::push::LIVE_IMPORTANT);
@@ -545,17 +542,10 @@ static void test_live_card_relay_down() {
   r.step(30 * SEC);
   r.link_ok = true;
   mark = r.sent.size();
-  r.relay_up(0x01, 0x01, 0x01);
+  r.relay_up();
   r.step(SEC);
   ls = r.lives(mark);
   CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_END);
-  // The sequence only grows over a restart: a new engine starts above the saved floor.
-  auto rec = ls.empty() ? std::vector<uint8_t>() : Rig::live_record(ls[0], 0);
-  const uint32_t last = rec.size() == 33 ? u32(rec.data() + 1) : 0;
-  CHECK(last > 0 && r.last_saved.live_floor > last);
-  fk::PushEngine again{r.c, r.a, r.access, r.relay, RNG};
-  again.load(r.last_saved);
-  CHECK(r.last_saved.check == fk::PushEngine::SAVED_CHECK);
 }
 
 int main() {

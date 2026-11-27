@@ -125,7 +125,6 @@ void RelayClient::connected(uint32_t now) {
   this->authed_ = false;
   this->linked_ms_ = now;
   this->roster_sent_ = false;
-  this->push_mask_ = this->live_mask_ = this->startable_mask_ = 0;
 }
 
 void RelayClient::fail_(uint32_t now, uint32_t wait_ms) {
@@ -146,7 +145,6 @@ void RelayClient::closed(uint16_t code, uint32_t now) {
   const bool was_authed = this->authed_;
   this->close_all_channels_(relay::CLOSE_NORMAL);
   this->linked_ = this->authed_ = this->trying_ = false;
-  this->push_mask_ = this->live_mask_ = this->startable_mask_ = 0;
   if (!this->on_) {
     this->state_ = RelayState::OFF;
     return;
@@ -187,8 +185,8 @@ void RelayClient::message(const uint8_t *data, size_t len, uint32_t now) {
     return;  // an unknown or malformed control message: ignored
   switch (c.op) {
     case relay::op::CHALLENGE: {
-      uint8_t m[2 + relay::PUBLIC_KEY_SIZE + relay::SIGNATURE_SIZE + 1 + relay::VERSION_MAX];
-      size_t n = relay::encode_auth(this->id_, c.challenge, this->host(), this->version_, this->random_, m, sizeof(m));
+      uint8_t m[2 + relay::PUBLIC_KEY_SIZE + relay::SIGNATURE_SIZE];
+      size_t n = relay::encode_auth(this->id_, c.challenge, this->host(), this->random_, m, sizeof(m));
       if (n != 0 && this->io_.send && this->io_.send(m, n)) {
         this->authed_ = true;
         this->state_ = RelayState::CONNECTED;
@@ -212,11 +210,6 @@ void RelayClient::message(const uint8_t *data, size_t len, uint32_t now) {
         if (this->ch_.close)
           this->ch_.close(c.channel, c.code);
       }
-      return;
-    case relay::op::WANT:
-      this->push_mask_ = c.push_mask;
-      this->live_mask_ = c.live_mask;
-      this->startable_mask_ = c.startable_mask;
       return;
     default:
       return;
@@ -283,7 +276,7 @@ void RelayClient::send_roster_() {
     if (relay::relay_token(k->secret, KEY_SECRET_SIZE, t) && crypto::sha256({{t, relay::TOKEN_SIZE}}, e[n].hash))
       n++;
   }
-  uint8_t m[3 + relay::SLOTS * 33];
+  uint8_t m[2 + relay::SLOTS * 33];
   size_t len = relay::encode_roster(e, n, m, sizeof(m));
   if (len != 0 && this->io_.send && this->io_.send(m, len))
     this->roster_sent_ = true;

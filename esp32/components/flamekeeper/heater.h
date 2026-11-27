@@ -55,7 +55,6 @@ enum class ControlStatus : uint8_t {
   PRIMING = 3,
   STOPPING = 4,
   NO_REPLY = 5,
-  UPDATING = 6,
 };
 
 // Heater faults, mapped by the backend from the heater's own code (PROTOCOL.md).
@@ -308,8 +307,8 @@ struct ParamValue {
 
 // Things a backend reports as they happen.
 enum class Event : uint8_t {
-  PARAMS_APPLIED = 0x01,
-  PARAMS_SAVED = 0x02,
+  PARAMS_APPLIED = 0x01,  // applied and saved in the heater, or refused
+  // 0x02 (saved) is not sent: every Apply saves.
   PARAM_CHANGED = 0x03,
   FAILSAFE_STOP = 0x04,
   // 0x05 is the app protocol's Wi-Fi event (ble_protocol.h).
@@ -338,7 +337,6 @@ class Heater {
   virtual float max_target() const { return 35.0f; }
 
   virtual Outcome set_mode(Mode mode) = 0;  // PRIME starts priming
-  virtual Outcome set_heat_mode(HeatMode mode) = 0;
   virtual Outcome set_power_demand(uint8_t percent) = 0;  // 0..100
   virtual Outcome set_target(float celsius) = 0;
   virtual Outcome stop_prime() { return Outcome::refuse(Result::NOT_SUPPORTED, "stop priming is not supported"); }
@@ -390,10 +388,8 @@ class Heater {
     (void) value;
     return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters");
   }
-  virtual Outcome param_apply(bool save) {
-    (void) save;
-    return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters");
-  }
+  // The staged changes applied and saved in the heater.
+  virtual Outcome param_apply() { return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters"); }
   virtual Outcome param_discard() { return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters"); }
   // What the parameter does (PARAM_HELP_MAX bytes at most), "" if not known (yet).
   virtual const char *param_help(uint16_t id) const {

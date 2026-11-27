@@ -102,31 +102,30 @@ static void test_identity_and_auth() {
   rl::Identity c;
   CHECK(c.generate(RNG) && std::memcmp(a.id(), c.id(), 16) != 0);
 
-  // The signed bytes: the plan's vector.
+  // The signed bytes: the spec's vector.
   uint8_t ch[32];
   std::memset(ch, 0x01, 32);
   uint8_t sb[160];
-  size_t n = rl::auth_signed_bytes(ch, "relay.flamekeeper.app", "1.4.0", sb, sizeof(sb));
-  CHECK(n == 75);
-  uint8_t h[32];
-  fk::crypto::sha256({{sb, n}}, h);
-  CHECK(hex(h, 32) == "74fb627cbe5d30589bd59e83f30b9e88c4d78629a0111bd22f2d516259d54600");
+  size_t n = rl::auth_signed_bytes(ch, "relay.flamekeeper.app", sb, sizeof(sb));
+  CHECK(n == 69);
+  CHECK(hex(sb, n) ==
+        "666b312072656c617920626f61726401010101010101010101010101010101010101010101010101010101010101011572656c61792e"
+        "666c616d656b65657065722e617070");
 
-  // AUTH: key, a signature that verifies over those bytes, the version.
+  // AUTH: key and a signature that verifies over those bytes, nothing after it.
   uint8_t m[200];
-  size_t k = rl::encode_auth(a, ch, "relay.flamekeeper.app", "1.4.0", RNG, m, sizeof(m));
-  CHECK(k == 2 + 65 + 64 + 1 + 5);
+  size_t k = rl::encode_auth(a, ch, "relay.flamekeeper.app", RNG, m, sizeof(m));
+  CHECK(k == 131);
   CHECK(m[0] == 0 && m[1] == rl::op::AUTH && std::memcmp(m + 2, a.public_key(), 65) == 0);
   CHECK(verify(m + 2, sb, n, m + 67));
-  CHECK(m[131] == 5 && std::memcmp(m + 132, "1.4.0", 5) == 0);
   // Over another host: does not verify.
   uint8_t sb2[160];
-  size_t n2 = rl::auth_signed_bytes(ch, "relay.example.com", "1.4.0", sb2, sizeof(sb2));
+  size_t n2 = rl::auth_signed_bytes(ch, "relay.example.com", sb2, sizeof(sb2));
   CHECK(!verify(m + 2, sb2, n2, m + 67));
-  // Too long a host or version: nothing.
+  // Too long a host, or no identity: nothing.
   std::string long_host(64, 'a');
-  CHECK(rl::encode_auth(a, ch, long_host.c_str(), "1", RNG, m, sizeof(m)) == 0);
-  CHECK(rl::encode_auth(rl::Identity{}, ch, "h", "1", RNG, m, sizeof(m)) == 0);
+  CHECK(rl::encode_auth(a, ch, long_host.c_str(), RNG, m, sizeof(m)) == 0);
+  CHECK(rl::encode_auth(rl::Identity{}, ch, "h", RNG, m, sizeof(m)) == 0);
 }
 
 static void test_tokens() {
@@ -149,9 +148,9 @@ static void test_messages() {
   std::memset(e[0].hash, 0xAA, 32);
   std::memset(e[1].hash, 0xBB, 32);
   uint8_t m[300];
-  CHECK(rl::encode_roster(e, 2, m, sizeof(m)) == 3 + 66);
-  CHECK(m[0] == 0 && m[1] == 3 && m[2] == 1 && m[3] == 2 && m[4] == 0xAA && m[36] == 5 && m[37] == 0xBB);
-  CHECK(rl::encode_roster(e, 0, m, sizeof(m)) == 3);
+  CHECK(rl::encode_roster(e, 2, m, sizeof(m)) == 2 + 66);
+  CHECK(m[0] == 0 && m[1] == 3 && m[2] == 2 && m[3] == 0xAA && m[35] == 5 && m[36] == 0xBB);
+  CHECK(rl::encode_roster(e, 0, m, sizeof(m)) == 2);
   uint8_t c[5];
   CHECK(rl::encode_close(2, 4001, c) == 5 && c[1] == 5 && c[2] == 2 && c[3] == 0xA1 && c[4] == 0x0F);
 
@@ -165,8 +164,7 @@ static void test_messages() {
   CHECK(!rl::parse_control(open_bad, 4, k) && !rl::parse_control(open_slot, 4, k) && !rl::parse_control(open_zero, 4, k));
   CHECK(rl::parse_control(c, 5, k) && k.op == rl::op::CLOSE && k.channel == 2 && k.code == 4001);
   const uint8_t want[] = {0, 8, 0x05, 0x01, 0x03};
-  CHECK(rl::parse_control(want, 5, k) && k.push_mask == 5 && k.live_mask == 1 && k.startable_mask == 3);
-  CHECK(!rl::parse_control(want, 4, k));  // the three masks, always
+  CHECK(!rl::parse_control(want, 5, k));  // op 8 (WANT, unused): ignored
   const uint8_t not_control[] = {1, 4, 1, 2}, unknown[] = {0, 0x7F};
   CHECK(!rl::parse_control(not_control, 4, k) && !rl::parse_control(unknown, 2, k));
 
@@ -186,7 +184,6 @@ struct ClientRig {
   std::vector<std::string> events;  // "open 1 0", "close 1 1000", "frame 1 n"
   uint32_t now = 1000;
   ClientRig() {
-    rc.set_version("0.1.0");
     rc.set_io({[this](const char *h, const char *p) { connects.push_back(std::string(h) + p); },
                [this]() { disconnects++; },
                [this](const uint8_t *d, size_t n) {
@@ -234,13 +231,13 @@ static void test_client() {
   uint8_t ch[32];
   std::memset(ch, 1, 32);
   uint8_t sb[160];
-  size_t n = rl::auth_signed_bytes(ch, "relay.flamekeeper.app", "0.1.0", sb, sizeof(sb));
+  size_t n = rl::auth_signed_bytes(ch, "relay.flamekeeper.app", sb, sizeof(sb));
   CHECK(auth[1] == rl::op::AUTH && verify(auth.data() + 2, sb, n, auth.data() + 67));
   const std::vector<uint8_t> &roster = r.sent[1];
   uint8_t t[32], th[32];
   rl::relay_token(k->secret, 32, t);
   fk::crypto::sha256({{t, 32}}, th);
-  CHECK(roster.size() == 3 + 33 && roster[1] == rl::op::ROSTER && roster[3] == 0 && std::memcmp(roster.data() + 4, th, 32) == 0);
+  CHECK(roster.size() == 2 + 33 && roster[1] == rl::op::ROSTER && roster[2] == 0 && std::memcmp(roster.data() + 3, th, 32) == 0);
   // A phone on channel 1; its frames both ways.
   r.msg({0, 4, 1, 0});
   CHECK(r.events.back() == "open 1 0" && r.rc.open_channels() == 1);
@@ -251,22 +248,19 @@ static void test_client() {
   CHECK(!r.rc.send_frame(2, f, 2));  // no phone there
   r.msg({2, 0x11});                  // nor frames from there
   CHECK(r.events.back() == "frame 1 2");
-  // WANT.
-  r.msg({0, 8, 0x01, 0x00, 0x02});
-  CHECK(r.rc.push_mask() == 1 && r.rc.live_mask() == 0 && r.rc.startable_mask() == 2);
   // A second phone key: a new roster on the next pass.
   size_t before = r.sent.size();
   const uint8_t phone2[6] = {8, 8, 8, 8, 8, 8};
   r.access.issue_app_key(phone2);
   r.step(10);
-  CHECK(r.sent.size() == before + 1 && r.sent.back().size() == 3 + 66);
+  CHECK(r.sent.size() == before + 1 && r.sent.back().size() == 2 + 66);
   r.step(10);
   CHECK(r.sent.size() == before + 1);  // unchanged: the client does not send it again
   // Forget the first phone: the roster leaves it out, and the client closes
   // its session (4100).
   r.access.revoke(k->id);
   r.step(10);
-  CHECK(r.sent.back().size() == 3 + 33 && r.events.back() == "close 1 4100" && r.rc.open_channels() == 0);
+  CHECK(r.sent.back().size() == 2 + 33 && r.events.back() == "close 1 4100" && r.rc.open_channels() == 0);
   // The relay closes a channel.
   r.msg({0, 4, 2, 1});
   r.msg({0, 5, 2, 0xE8, 0x03});
