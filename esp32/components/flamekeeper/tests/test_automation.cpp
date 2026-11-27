@@ -1,6 +1,7 @@
-// The board's automation (automation.h): fuel meters and tank, frost protection, timers, automatic
-// starts disarmed on doubt, alerts, the clock, Bluetooth thermometers as a room source, and the 1.3
-// protocol commands that reach them.
+// Tests of the board's automation (automation.h): fuel meters and tank, frost protection, timers,
+// alerts and the clock. Also automatic starts disarmed on doubt, Bluetooth thermometers as a room
+// source, and the 1.3 protocol commands that reach them.
+#include <cmath>
 #include "fake_heater.h"
 
 #include "../automation.h"
@@ -687,6 +688,121 @@ static void test_fading_flame() {
     CHECK(r.c.status().mode == Mode::HEAT);
     CHECK(!(r.c.status().alerts & al::AUTO_OFF));
     CHECK(r.count(2) == 1);
+  }
+}
+
+static void test_fast_fall() {
+  // A power drop with a healthy flame: the pump falls from 4.0 to 1.5 Hz and the heat exchanger
+  // settles 70 C lower over minutes (about 40 C in the first 2). No alert.
+  {
+    Rig r;
+    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    r.heater_follows();
+    r.h.st.pump_hz = 4.0f;
+    r.h.st.fan_rpm = 3800.0f;
+    r.h.st.heat_exchanger_c = 200.0f;
+    r.step(30 * MIN);
+    r.h.st.pump_hz = 1.5f;
+    r.h.st.fan_rpm = 2000.0f;
+    for (int i = 1; i <= 60; i++) {
+      r.h.st.heat_exchanger_c = 130.0f + 70.0f * std::exp(-float(i) * 10.0f / 150.0f);
+      r.step(10 * SEC);
+    }
+    CHECK(!(r.c.status().alerts & al::BURN));
+  }
+  // The flame goes out: 4 C every 10 s. The alert comes on the second sample 30 C down, within 2
+  // minutes. With a steady pump rate, the fading-flame warning (10 C down) comes first. Here the
+  // heater does not report the pump rate, so only the fast-fall check acts.
+  {
+    Rig r;
+    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    r.heater_follows();
+    burn_steady(r, 187.0f, 30 * MIN);
+    r.h.st.pump_hz = NAN;
+    int at = -1;
+    for (int i = 1; i <= 18 && at < 0; i++) {
+      r.h.st.heat_exchanger_c -= 4.0f;
+      r.step(10 * SEC);
+      if (r.c.status().alerts & al::BURN)
+        at = i;
+    }
+    CHECK(at >= 9 && at <= 12);
+  }
+  // The flame goes out at the same time as the power drops. The board finds it after the 2 minutes
+  // that follow the cut, and within 4 minutes of the cut.
+  {
+    Rig r;
+    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    r.heater_follows();
+    r.h.st.pump_hz = 4.0f;
+    r.h.st.fan_rpm = 3800.0f;
+    r.h.st.heat_exchanger_c = 200.0f;
+    r.step(30 * MIN);
+    r.h.st.pump_hz = 1.5f;
+    int at = -1;
+    for (int i = 1; i <= 30 && at < 0; i++) {
+      r.h.st.heat_exchanger_c -= 4.0f;
+      r.step(10 * SEC);
+      if (r.c.status().alerts & al::BURN)
+        at = i;
+    }
+    CHECK(at > 12 && at <= 24);
+  }
+  // One odd reading 40 C low, then back: no fast-fall alert. (The fading-flame warning still takes
+  // one sample 10 C under its top with the pump steady: unchanged for now.)
+  {
+    Rig r;
+    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    r.heater_follows();
+    r.h.st.pump_hz = NAN;
+    r.h.st.heat_exchanger_c = 187.0f;
+    r.step(30 * MIN);
+    r.h.st.heat_exchanger_c = 147.0f;
+    r.step(10 * SEC);
+    r.h.st.heat_exchanger_c = 187.0f;
+    r.step(10 * MIN);
+    CHECK(!(r.c.status().alerts & al::BURN));
+  }
+}
+
+static void test_fade_two_readings() {
+  // One reading 17 C low with the fuel steady: no warning.
+  {
+    Rig r;
+    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    r.heater_follows();
+    burn_steady(r, 187.0f, 30 * MIN);
+    r.h.st.heat_exchanger_c = 170.0f;
+    r.step(10 * SEC);
+    burn_steady(r, 187.0f, 10 * MIN);
+    CHECK(!(r.c.status().alerts & al::BURN));
+  }
+  // A real fade, 0.5 C every 10 s: the warning comes on the reading after the one 10 C down, the
+  // stop on the reading after the one 25 C under where the fading began; one reading past the stop
+  // line on the way does not stop the heater.
+  {
+    Rig r;
+    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    r.heater_follows();
+    burn_steady(r, 187.0f, 30 * MIN);
+    int warned = -1, stopped = -1, odd_at = -1;
+    for (int i = 1; i <= 120 && stopped < 0; i++) {
+      float hx = 187.0f - 0.5f * float(i);
+      if (warned > 0 && odd_at < 0 && hx < 187.0f - 20.0f) {
+        odd_at = i;
+        hx = 187.0f - 40.0f;  // one odd reading past the stop line
+      }
+      r.h.st.heat_exchanger_c = hx;
+      r.step(10 * SEC);
+      if (warned < 0 && (r.c.status().alerts & al::BURN))
+        warned = i;
+      if (stopped < 0 && r.c.status().mode == Mode::OFF)
+        stopped = i;
+    }
+    CHECK(warned == 21);              // 10 C down at reading 20, confirmed by reading 21
+    CHECK(odd_at > 0 && stopped > odd_at + 1);
+    CHECK(stopped == 51);             // 25 C under 187 at reading 50, confirmed by reading 51
+    CHECK(r.count(2) == 2);           // the warning, then the stop
   }
 }
 
@@ -1491,6 +1607,8 @@ int main() {
   test_timers();
   test_burn_alerts();
   test_fading_flame();
+  test_fast_fall();
+  test_fade_two_readings();
   test_run_until();
   test_start_at();
   test_bluetooth_room();
