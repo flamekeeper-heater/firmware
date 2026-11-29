@@ -46,8 +46,10 @@ struct TimerSpec {
 // Why an alert, a heater fault or "stopped by itself" was logged (LOG_DETAIL, an alert record's b).
 namespace snap {
 static const uint8_t HEATER_FAULT = 1, STOPPED_BY_ITSELF = 2, FAST_FALL = 3, FADE_WARNING = 4, FADE_STOP = 5;
-// 6-17: the other alerts, one rule each: 6 + bit for bits 0-1, 5 + bit for bits 3-12.
-inline uint8_t of_alert(uint8_t bit) { return bit < 2 ? uint8_t(6 + bit) : uint8_t(5 + bit); }
+// 6-18: the other alerts, one rule each: 6 + bit for bits 0-1, 5 + bit for bits 3-13.
+constexpr uint8_t of_alert(uint8_t bit) { return bit < 2 ? uint8_t(6 + bit) : uint8_t(5 + bit); }
+// A fan-only or priming run that stopped by itself (alert bit 13).
+static const uint8_t HEATER_STOPPED = of_alert(13);
 }  // namespace snap
 
 namespace alert {
@@ -64,6 +66,7 @@ static const uint16_t BURNOFF_DUE = 1u << 9;
 static const uint16_t CO_ALARM = 1u << 10;
 static const uint16_t CO_SENSOR = 1u << 11;
 static const uint16_t GLOW_PLUG_TYPE = 1u << 12;  // a run started with a plug-type warning
+static const uint16_t HEATER_STOPPED = 1u << 13;  // a fan-only or priming run stopped by itself
 }  // namespace alert
 // An alert bit's name, as Home Assistant's "Alerts" lists it; nullptr past the last bit.
 const char *alert_name(uint8_t bit);
@@ -244,6 +247,8 @@ class Automation {
   void set_alert_(uint16_t bit, bool on, const char *text);
   void raise_(uint16_t bit, const char *text, uint8_t reason = 0);  // 0: the bit's own rule
   void snapshot_(uint32_t seq, uint8_t reason);
+  // Nothing burns in this run (or the one that just ended): fan only, or a fuel prime.
+  bool no_burn_run_(const Status &s) const;
   // Starts a run as asked; false when it was refused (then disarmed, unless it only waits for the
   // cooldown: *wait).
   bool start_(Source source, Mode mode, HeatMode heat_mode, uint8_t power, float target_c, bool *wait);
@@ -297,6 +302,10 @@ class Automation {
 
   // burn check: the heat exchanger every 10 s over 5 minutes, and the fuel and air it burns on
   bool priming_run_{false};  // the current run is a fuel prime
+  Mode run_mode_{Mode::OFF};  // the current run's mode, or the last run's once it is over
+  Status last_run_{};         // the last status while a run was on: a stop's snapshot shows it
+  bool snap_last_run_{false};  // snapshot_ takes last_run_'s readings (a stop is being logged)
+  uint8_t stop_snap_{snap::STOPPED_BY_ITSELF};  // the snapshot reason of a "stopped by itself"
   float hx_window_[30];
   size_t hx_count_{0};
   uint32_t hx_last_ms_{0};

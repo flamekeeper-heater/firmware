@@ -84,7 +84,7 @@ enum class Fault : uint8_t {
 enum class Reason : uint8_t {
   NONE = 0,
   ASKED = 1,            // a normal stop
-  DEADMAN = 2,          // the board went silent during a burn
+  DEADMAN = 2,          // the board went silent (the safety MCU: during a burn)
   NO_FLAME = 3,         // every ignition attempt failed
   FLAME_LOST = 4,
   OVERHEAT_LIMIT = 5,   // the firmware's limit
