@@ -1383,7 +1383,7 @@ the tag. Payload, 27 bytes before the text:
 | 18 | i16 | room temperature, 0.1 °C (`0x8000` unknown) |
 | 20 | i16 | target temperature, 0.1 °C (`0x8000` unknown) |
 | 22 | u32 | the run's end, UTC: its timer's, or `RUN_UNTIL`'s (0 none) |
-| 26 | u8 | n, then n bytes of UTF-8 text (at most 48): the alert's reason, as event `08` |
+| 26 | u8 | n, then n bytes of UTF-8 text (at most 48): the alert's reason, as event `08`; for bit 13 only what follows its first ": " (the reason or the fault). A longer text is cut after its last whole word that fits, with no ellipsis |
 
 The longest blob is 12 + 27 + 48 + 16 = 103 bytes; with 8 phones a PUSH stays under 1 KB.
 

@@ -384,6 +384,10 @@ static void test_fan_retry_not_pushed() {
     CHECK_EQ(ps[0][2], 2);  // urgent
     auto p = r.open(ps[0], 0, r.k0);
     CHECK(!p.empty() && p[9] == 0 && p[10] == 13);  // heater stopped (its text says the fan stalled)
+    // Its text: the fault without "heater fault: ", cut at the last whole word within 48 bytes.
+    if (!p.empty())
+      CHECK(std::string(reinterpret_cast<const char *>(p.data() + 27), p[26]) ==
+            "Fan (the fan stalled again: locked out until the");
   }
 }
 
