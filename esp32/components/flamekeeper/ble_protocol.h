@@ -27,7 +27,7 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]);
 
 enum Board : uint8_t { BOARD_FLAMEKEEPER_REV_A2 = 2 };  // other codes are for other boards
 
-static const size_t INFO_SIZE = 14;
+static const size_t INFO_SIZE = 16;
 static const size_t STATE_SIZE = 39;
 static const size_t TELEMETRY_SIZE = 45;
 // What a result or event record may grow to: one indication at the minimum ATT MTU of 135.

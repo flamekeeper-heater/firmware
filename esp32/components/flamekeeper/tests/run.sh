@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds and runs the host tests of the shared core: the controller (checks, run source, Home
 # Assistant failsafe, room temperature), the protocol codec and command handler, the pairing
-# window and label PIN, the Wi-Fi key tables, the Wi-Fi sign-in and frames, and the safety-MCU updater.
+# rate limit and label PIN, the Wi-Fi key tables, the Wi-Fi sign-in and frames, and the safety-MCU updater.
 #
 # The Wi-Fi tests use the mbedTLS sources that ESP-IDF supplies (the board uses the same library).
 # The script builds them one time into a cache. If ESPHome's ESP-IDF is not in its usual cache, set

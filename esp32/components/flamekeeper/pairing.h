@@ -1,7 +1,8 @@
-// BLE pairing rules (PROTOCOL.md): a new phone may pair only while a
-// pairing window is open (power-up, BOOT, the Home Assistant button), the window closes after one
-// pairing or three failed ones, and the bond table has a fixed size. The passkey is the board's
-// PIN: the label's (from its eFuse key, "The PIN"), or the one the user set.
+// BLE pairing rules (PROTOCOL.md): a new phone may pair at any time while the bond table has room,
+// with LE Legacy passkey entry and the board's PIN as the passkey: the label's (from its eFuse key,
+// "The PIN"), or the one the user set. Pairing attempts are rate-limited, counted across every
+// phone (an attacker changes address freely); a bonded phone reconnecting is not a pairing and is
+// never delayed.
 //
 // Plain C++. Host tests are in tests/test_pairing.cpp.
 #pragma once
@@ -13,52 +14,58 @@
 namespace esphome {
 namespace flamekeeper {
 
-class PairingWindow {
+// The pairing rate limits. After an accepted pairing request, the next request waits
+// attempt_gap_ms. Thus parallel pairings also get slower. The first free_failures failed pairings
+// (a wrong PIN) after the last good pairing add no wait. Each failure after them makes the next
+// pairing wait first_delay_ms, then twice as long each time, up to max_delay_ms, from that failure.
+// A good pairing, or quiet_ms without a failure, clears the count. The count is in memory only: a
+// restart or power cycle clears it.
+struct PairingLimits {
+  uint32_t attempt_gap_ms;
+  uint8_t free_failures;
+  uint32_t first_delay_ms;
+  uint32_t max_delay_ms;
+  uint32_t quiet_ms;
+};
+
+// Three free failures (a typing mistake adds no wait), then 10 s, doubled each time to 5 minutes.
+// A good pairing or an hour without a failure clears the count.
+static constexpr PairingLimits PAIRING_LIMITS{
+    /*attempt_gap_ms=*/2000,
+    /*free_failures=*/3,
+    /*first_delay_ms=*/10 * 1000,
+    /*max_delay_ms=*/5 * 60 * 1000,
+    /*quiet_ms=*/60 * 60 * 1000,
+};
+
+class PairingLimiter {
  public:
-  static const uint32_t DEFAULT_MS = 2 * 60 * 1000;
+  explicit PairingLimiter(const PairingLimits &limits = PAIRING_LIMITS) : limits_(limits) {}
 
-  void open(uint32_t now, uint32_t duration_ms = DEFAULT_MS);
-  void close() { this->open_ = false; }
-  bool is_open(uint32_t now) const;
-  uint16_t seconds_left(uint32_t now) const;
+  // A pairing request from a new phone: accepted when the wait is over and the table has room.
+  // An accepted request starts the next wait.
+  bool accept(uint32_t now, uint8_t bonds, uint8_t max_bonds);
+  // How long a pairing request made now would still have to wait (0: it would be accepted).
+  uint32_t wait_ms(uint32_t now) const;
+  // The wait that remains because of failed pairings (after the free ones), 0 when there is none.
+  // Info reports it as "locked".
+  uint32_t locked_ms(uint32_t now) const;
+  // An accepted pairing failed (a wrong PIN, or any other failure).
+  void failed(uint32_t now);
+  // A phone paired: clears the failures.
+  void paired() { this->failures_ = 0; }
 
-  // A pairing request from a new phone: accepted while the window is open and the table has room.
-  bool accept(uint32_t now, uint8_t bonds, uint8_t max_bonds) const;
-  // A phone paired: one phone per window. Clears the failures kept across windows.
-  void paired() {
-    this->open_ = false;
-    if (this->stray_ != 0)
-      this->stray_dirty_ = true;
-    this->stray_ = 0;
-  }
-  // A pairing failed (a wrong PIN): the third one in a window closes it.
-  void failed() {
-    if (++this->failures_ >= MAX_FAILURES)
-      this->open_ = false;
-    if (this->stray_ < 255)
-      this->stray_++;
-    this->stray_dirty_ = true;
-  }
-
-  // Failed pairings since the last good one, kept over restarts (the board stores them). A phone
-  // that fails on purpose learns the PIN a bit at a time, so after POWER_UP_LIMIT of them a power-up
-  // no longer opens a window: only a deliberate one (BOOT, Home Assistant) does.
-  void load_failures(uint8_t n) { this->stray_ = n; }
-  uint8_t failures_since_paired() const { return this->stray_; }
-  bool power_up_allowed() const { return this->stray_ < POWER_UP_LIMIT; }
-  bool failures_dirty() const { return this->stray_dirty_; }
-  void failures_saved() { this->stray_dirty_ = false; }
-
-  static const uint8_t MAX_FAILURES = 3;
-  static const uint8_t POWER_UP_LIMIT = 5;
+  // Failed pairings after the last good pairing (0 after quiet_ms without a failure).
+  uint8_t failures(uint32_t now) const;
+  // The wait after the n-th failure after the last good pairing.
+  uint32_t delay_after(uint8_t failures) const;
 
  protected:
-  bool open_{false};
+  PairingLimits limits_;
   uint8_t failures_{0};
-  uint8_t stray_{0};
-  bool stray_dirty_{false};
-  uint32_t opened_ms_{0};
-  uint32_t duration_ms_{0};
+  uint32_t last_ms_{0};    // the last accepted request or failure
+  uint32_t delay_ms_{0};   // the wait from last_ms_
+  uint32_t failed_ms_{0};  // the last failure (for quiet_ms)
 };
 
 static const uint32_t PASSKEY_LIMIT = 1000000;  // six digits: 000000..999999

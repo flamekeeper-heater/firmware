@@ -1,4 +1,4 @@
-// Pairing window and passkey.
+// Pairing rate limit and passkey.
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -7,36 +7,77 @@
 #include "../pairing.h"
 #include "fake_heater.h"
 
-static void test_window() {
-  fk::PairingWindow w;
-  CHECK(!w.is_open(0));
-  CHECK(!w.accept(0, 0, 8));
-  CHECK_EQ(w.seconds_left(0), 0);
+// The limits: 2 s between attempts; three free failures, then 10 s doubling to 5 minutes.
+static void test_limiter() {
+  fk::PairingLimiter l;
+  CHECK_EQ(l.delay_after(1), 2000);
+  CHECK_EQ(l.delay_after(3), 2000);
+  CHECK_EQ(l.delay_after(4), 10000);
+  CHECK_EQ(l.delay_after(5), 20000);
+  CHECK_EQ(l.delay_after(8), 160000);
+  CHECK_EQ(l.delay_after(9), 300000);
+  CHECK_EQ(l.delay_after(255), 300000);
+
   uint32_t t = 1000;
-  w.open(t);
-  CHECK(w.is_open(t));
-  CHECK_EQ(w.seconds_left(t), 120);
-  CHECK_EQ(w.seconds_left(t + 500), 120);
-  CHECK_EQ(w.seconds_left(t + 1000), 119);
-  CHECK(w.accept(t + 119999, 7, 8));
-  CHECK(!w.accept(t + 1000, 8, 8));  // table full
-  CHECK(!w.is_open(t + 120000));
-  CHECK(!w.accept(t + 120000, 0, 8));
-  // One phone per window.
-  w.open(t);
-  w.paired();
-  CHECK(!w.accept(t + 1, 0, 8));
-  // Re-opening restarts the two minutes; millis() wrapping is fine.
-  t = UINT32_MAX - 1000;
-  w.open(t);
-  CHECK(w.is_open(t + 60000));
-  CHECK_EQ(w.seconds_left(t + 60000), 60);
-  CHECK(!w.is_open(t + 121000));
-  w.open(t, 0);
-  CHECK(!w.is_open(t));
-  w.open(t);
-  w.close();
-  CHECK(!w.is_open(t));
+  CHECK_EQ(l.wait_ms(t), 0);
+  CHECK(l.accept(t, 0, 8));
+  CHECK(!l.accept(t + 1999, 0, 8));  // a second phone, or a second attempt, waits
+  CHECK_EQ(l.wait_ms(t + 1500), 500);
+  CHECK_EQ(l.locked_ms(t + 1500), 0);  // the gap is not a lock
+  CHECK(l.accept(t + 2000, 0, 8));
+  CHECK(!l.accept(t + 9000, 8, 8));  // table full
+  // Three wrong PINs cost 2 s each.
+  for (int i = 0; i < 3; i++) {
+    t += 5000;
+    CHECK(l.accept(t, 0, 8));
+    l.failed(t + 100);
+    CHECK_EQ(l.locked_ms(t + 100), 0);
+    CHECK_EQ(l.wait_ms(t + 100), 2000);
+  }
+  // The fourth: 10 s, and locked_ms reports a lock. The fifth: 20 s.
+  t += 5000;
+  CHECK(l.accept(t, 0, 8));
+  l.failed(t);
+  CHECK_EQ(l.failures(t), 4);
+  CHECK_EQ(l.locked_ms(t + 1), 9999);
+  CHECK(!l.accept(t + 9999, 0, 8));
+  CHECK(l.accept(t + 10000, 0, 8));
+  l.failed(t + 10000);
+  CHECK_EQ(l.wait_ms(t + 10000), 20000);
+  // A good pairing clears the count: the next failure is free again.
+  CHECK(l.accept(t + 30000, 0, 8));
+  l.paired();
+  CHECK_EQ(l.failures(t + 30000), 0);
+  CHECK(l.accept(t + 32000, 0, 8));
+  l.failed(t + 32000);
+  CHECK_EQ(l.locked_ms(t + 32000), 0);
+  CHECK_EQ(l.wait_ms(t + 32000), 2000);
+  // The limiter works across the millis() wrap.
+  fk::PairingLimiter w;
+  uint32_t u = UINT32_MAX - 500;
+  CHECK(w.accept(u, 0, 8));
+  CHECK(!w.accept(u + 1000, 0, 8));
+  CHECK(w.accept(u + 2000, 0, 8));
+}
+
+// An hour without a failure clears the count. The cap holds for any number of failures.
+static void test_quiet_hour() {
+  fk::PairingLimiter l;
+  uint32_t t = 0;
+  for (int i = 0; i < 12; i++) {
+    t += l.wait_ms(t);
+    CHECK(l.accept(t, 0, 8));
+    l.failed(t);
+  }
+  CHECK_EQ(l.failures(t), 12);
+  CHECK_EQ(l.locked_ms(t), 300000);
+  CHECK_EQ(l.failures(t + 3599999), 12);
+  CHECK_EQ(l.failures(t + 3600000), 0);
+  CHECK_EQ(l.locked_ms(t + 3600000), 0);
+  CHECK(l.accept(t + 3600000, 0, 8));
+  l.failed(t + 3600000);
+  CHECK_EQ(l.failures(t + 3600000), 1);
+  CHECK_EQ(l.wait_ms(t + 3600000), 2000);
 }
 
 static void test_passkey() {
@@ -65,48 +106,6 @@ static void test_passkey() {
   }
   for (int d = 0; d < 10; d++)
     CHECK(digit[d] > 800 && digit[d] < 1200);
-}
-
-static void test_failed_pairings() {
-  fk::PairingWindow w;
-  w.open(0);
-  w.failed();
-  w.failed();
-  CHECK(w.is_open(1));
-  w.failed();  // third wrong PIN
-  CHECK(!w.is_open(1));
-  w.open(10);  // a new window starts the count again
-  w.failed();
-  w.failed();
-  CHECK(w.is_open(11));
-}
-
-// Failed pairings add up across windows; after five, a power-up opens none.
-static void test_failures_across_windows() {
-  fk::PairingWindow w;
-  CHECK(w.power_up_allowed());
-  for (int window = 0; window < 2; window++) {
-    w.open(1000);
-    w.failed();
-    w.failed();
-    w.failed();
-    CHECK(!w.is_open(1001));
-  }
-  CHECK_EQ(w.failures_since_paired(), 6);
-  CHECK(!w.power_up_allowed());
-  CHECK(w.failures_dirty());
-  w.failures_saved();
-  // Kept over a restart.
-  fk::PairingWindow after;
-  after.load_failures(6);
-  CHECK(!after.power_up_allowed());
-  // A deliberate window still opens; a good pairing clears the count.
-  after.open(1000);
-  CHECK(after.is_open(1000));
-  after.paired();
-  CHECK_EQ(after.failures_since_paired(), 0);
-  CHECK(after.power_up_allowed());
-  CHECK(after.failures_dirty());
 }
 
 static void test_label_pin() {
@@ -142,9 +141,8 @@ static void test_label_pin() {
 }
 
 int main() {
-  test_window();
-  test_failed_pairings();
-  test_failures_across_windows();
+  test_limiter();
+  test_quiet_hour();
   test_label_pin();
   test_passkey();
   return report("pairing");
