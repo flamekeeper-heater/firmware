@@ -502,6 +502,47 @@ void FlamekeeperBLE::remove_bond_(const uint8_t addr[6]) {
   this->refresh_bonds_();
 }
 
+// A phone that kept a bond from before Legacy pairing (made with LE Secure Connections) asks to pair
+// again: it lost its own copy (forgotten in the phone's settings). The stack would refuse a Legacy
+// pairing over that bond as a downgrade (BLE_SMP_HARDENED_REPAIRING) and keep it, so the phone could
+// never pair again. Such a bond is recognised by its key: Secure Connections stores the LTK with
+// EDIV and Rand zero, Legacy never does. The board drops it with its Wi-Fi key, refuses this request
+// (removing the bond closes the link) and lets the next one pair afresh with the PIN. Only the
+// phone itself reaches here with that address (its private address resolves through the bond's
+// identity key); a phone with a fixed address could be imitated, which costs it one pairing with the
+// PIN, never access. Bonds made under Legacy re-pair over themselves and never come here.
+bool FlamekeeperBLE::drop_secure_connections_bond_(const uint8_t addr[6]) {
+  int n = esp_ble_get_bond_device_num();
+  if (n <= 0)
+    return false;
+  std::vector<esp_ble_bond_dev_t> list(n);
+  if (esp_ble_get_bond_device_list(&n, list.data()) != ESP_OK)
+    return false;
+  auto secure_connections = [](const esp_ble_bond_dev_t &d) {
+    const esp_ble_penc_keys_t &k = d.bond_key.penc_key;
+    if (!(d.bond_key.key_mask & ESP_LE_KEY_PENC) || k.ediv != 0)
+      return false;
+    for (uint8_t b : k.rand)
+      if (b != 0)
+        return false;
+    return true;
+  };
+  const esp_ble_bond_dev_t *bond = nullptr;
+  for (int i = 0; i < n; i++)
+    if (memcmp(list[i].bd_addr, addr, sizeof(esp_bd_addr_t)) == 0)
+      bond = &list[i];
+  if (bond == nullptr || !secure_connections(*bond))
+    return false;
+  esp_ble_gap_security_rsp(const_cast<uint8_t *>(addr), false);
+  this->hub_->board().access().revoke_owner(addr);
+  esp_ble_remove_bond_device(const_cast<uint8_t *>(addr));
+  ESP_LOGW(TAG, "%02X:%02X:%02X:%02X:%02X:%02X asked to pair over its old Secure Connections bond: bond and Wi-Fi key "
+                "removed; its next pairing starts afresh",
+           addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+  this->refresh_bonds_();
+  return true;
+}
+
 fk::Outcome FlamekeeperBLE::issue_wifi_key_(Conn &c, uint8_t id[fk::KEY_ID_SIZE],
                                             uint8_t secret[fk::KEY_SECRET_SIZE]) {
   const fk::WifiKey *k = this->hub_->board().access().issue_app_key(c.identity);
@@ -523,6 +564,8 @@ void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap
       // the pace the rate limit allows, and with room in the bond table.
       this->refresh_bonds_();
       const uint8_t *addr = param->ble_security.ble_req.bd_addr;
+      if (this->drop_secure_connections_bond_(addr))
+        break;  // refused and its link closed: the phone pairs afresh on its next try, not counted
       const uint32_t wait = this->limiter_.wait_ms(now);
       bool accept = this->limiter_.accept(now, this->bonds_, this->max_bonds_);
       esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, accept);
