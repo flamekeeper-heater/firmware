@@ -86,13 +86,6 @@ class BoardServices : public BoardSettings {
   void on_record(std::function<void(const uint8_t *, size_t)> &&cb) { this->record_cbs_.push_back(std::move(cb)); }
   // Bluetooth registers how to forget all bonds (factory reset).
   void on_forget_bonds(std::function<void()> &&cb) { this->forget_bonds_ = std::move(cb); }
-  // ... and how to forget one phone's bond (FORGET_ME over Wi-Fi).
-  void on_forget_bond(std::function<void(const uint8_t addr[6])> &&cb) { this->forget_bond_ = std::move(cb); }
-  void forget_bond(const uint8_t addr[6]) {
-    if (this->forget_bond_)
-      this->forget_bond_(addr);
-  }
-  // Something changed that the transports' Info should show soon.
 
   // BOOT held for 10 s: sets the settings and access to the factory state, then restarts.
   void factory_reset();
@@ -173,7 +166,6 @@ class BoardServices : public BoardSettings {
   std::vector<std::function<void(uint32_t)>> pin_cbs_;
   std::vector<std::function<void(const uint8_t *, size_t)>> record_cbs_;
   std::function<void()> forget_bonds_;
-  std::function<void(const uint8_t addr[6])> forget_bond_;
   bool resetting_{false};
   bool bluetooth_settled_{false};
   std::unique_ptr<RelayClient> relay_;

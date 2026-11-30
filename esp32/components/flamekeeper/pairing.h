@@ -1,8 +1,9 @@
-// BLE pairing rules (PROTOCOL.md): a new phone may pair at any time while the bond table has room,
-// with LE Legacy passkey entry and the board's PIN as the passkey: the label's (from its eFuse key,
-// "The PIN"), or the one the user set. Pairing attempts are rate-limited, counted across every
-// phone (an attacker changes address freely); a bonded phone reconnecting is not a pairing and is
-// never delayed.
+// BLE pairing rules (PROTOCOL.md). A new phone can pair at any time, with LE Legacy passkey entry.
+// The passkey is the board's PIN: the PIN on the label (from its eFuse key, "The PIN"), or the PIN
+// that the user set. A rate limit applies to pairing attempts, counted across all phones (an
+// attacker can change the address freely). The reconnection of a bonded phone is not a pairing and
+// never gets a delay. When the bond table is full, the phone with the oldest connection gives its
+// place to the phone that paired (BondRecency).
 //
 // Plain C++. Host tests are in tests/test_pairing.cpp.
 #pragma once
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 namespace esphome {
 namespace flamekeeper {
@@ -42,10 +44,10 @@ class PairingLimiter {
  public:
   explicit PairingLimiter(const PairingLimits &limits = PAIRING_LIMITS) : limits_(limits) {}
 
-  // A pairing request from a new phone: accepted when the wait is over and the table has room.
-  // An accepted request starts the next wait.
-  bool accept(uint32_t now, uint8_t bonds, uint8_t max_bonds);
-  // How long a pairing request made now would still have to wait (0: it would be accepted).
+  // A pairing request from a new phone: accepted when the wait is over (a full bond table never
+  // causes a refusal). An accepted request starts the next wait.
+  bool accept(uint32_t now);
+  // The wait that remains for a pairing request at this time (0: the limiter accepts it).
   uint32_t wait_ms(uint32_t now) const;
   // The wait that remains because of failed pairings (after the free ones), 0 when there is none.
   // Info reports it as "locked".
@@ -66,6 +68,45 @@ class PairingLimiter {
   uint32_t last_ms_{0};    // the last accepted request or failure
   uint32_t delay_ms_{0};   // the wait from last_ms_
   uint32_t failed_ms_{0};  // the last failure (for quiet_ms)
+};
+
+// A stored bond as the Bluetooth stack lists it: the address of the bond (the address that the
+// stack reports for the phone's connections), and the phone's identity address from its identity
+// key (zero if the phone sent none).
+struct BondAddrs {
+  uint8_t addr[6];
+  uint8_t identity[6];
+};
+// The bonds of a phone known by any of these addresses. The match uses both addresses of each bond
+// (a zero identity never matches). Each bond appears once, in list order.
+std::vector<size_t> bonds_of(const std::vector<BondAddrs> &bonds, const std::vector<const uint8_t *> &addrs);
+
+// The order of the most recent connections of bonded phones, kept over restarts. When a new phone
+// pairs into a full table, it selects the bond to drop. The list holds the bond addresses, most
+// recent first. It changes (and needs a save) only when a phone that is not the most recent one
+// connects. Thus one phone in daily use writes nothing.
+class BondRecency {
+ public:
+  static const size_t MAX = 16;
+  static const size_t SERIALIZED_MAX = 1 + MAX * 6;
+
+  // A bonded phone connected (or paired): it becomes the most recent. True when the order
+  // changed.
+  bool touch(const uint8_t addr[6]);
+  // A bond was removed: its place is also removed. True when the list had it.
+  bool forget(const uint8_t addr[6]);
+  // The index of the bond with the oldest connection, never the bond of `keep` (matched by its own
+  // address). Bonds that are not in this list count as older than all listed bonds. -1 when none.
+  int oldest(const std::vector<BondAddrs> &bonds, const uint8_t keep[6]) const;
+  size_t size() const { return this->n_; }
+
+  size_t serialize(uint8_t *out, size_t cap) const;
+  bool deserialize(const uint8_t *in, size_t len);
+
+ protected:
+  int find_(const uint8_t addr[6]) const;
+  uint8_t list_[MAX][6]{};
+  size_t n_{0};
 };
 
 static const uint32_t PASSKEY_LIMIT = 1000000;  // six digits: 000000..999999

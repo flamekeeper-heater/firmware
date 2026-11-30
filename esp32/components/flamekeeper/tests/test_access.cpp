@@ -36,6 +36,15 @@ static void test_app_keys() {
   CHECK_EQ(a.count(fk::KeyKind::APP), 8);
   CHECK_EQ(a.revoke_owner(phone2), 1);
   CHECK_EQ(a.count(fk::KeyKind::APP), 7);
+  // Keys of phones that have no bond make room. Only those keys go.
+  const uint8_t phone9[6] = {9, 9, 9, 9, 9, 9};
+  a.issue_app_key(phone2);
+  CHECK(a.issue_app_key(phone9) == nullptr);
+  CHECK_EQ(a.revoke_unbonded([](const uint8_t o[6]) { return o[0] != 3 && o[0] != 5; }), 2);
+  CHECK_EQ(a.count(fk::KeyKind::APP), 6);
+  CHECK(a.app_slot_of_owner(phone1) >= 0 && a.app_slot_of_owner(phone2) >= 0);
+  CHECK(a.issue_app_key(phone9) != nullptr);
+  CHECK_EQ(a.revoke_unbonded([](const uint8_t *) { return true; }), 0);
 }
 
 static void test_browser_keys_lru() {

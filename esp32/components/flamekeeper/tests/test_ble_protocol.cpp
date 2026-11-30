@@ -184,7 +184,7 @@ static void test_info() {
   CHECK_EQ(u16(out + 3), 0x0041);
   CHECK_EQ(out[2], 0x06);
   CHECK_EQ(u16(out + 14), 0);
-  // Pairing locked by failed PINs, with the seconds left; the bond table full.
+  // Pairing locked by failed PINs, with the seconds left.
   p.pin_changed = false;
   p.web_password_set = false;
   p.pairing_locked = true;
@@ -193,9 +193,8 @@ static void test_info() {
   CHECK_EQ(out[2], 0x01);
   CHECK_EQ(u16(out + 14), 300);
   p.pairing_locked = false;  // the seconds count only while locked
-  p.bonds_full = true;
   ble::encode_info(ble::Board(1), 0, p, out);
-  CHECK_EQ(out[2], 0x08);
+  CHECK_EQ(out[2], 0x00);  // bit 3 (once "bond table full") stays 0
   CHECK_EQ(u16(out + 14), 0);
 }
 
