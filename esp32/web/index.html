@@ -1,0 +1,272 @@
+<!doctype html>
+<!-- Flamekeeper: the web page of the board. It uses the HTTP API of the board (/api/http/v1/) with a
+     bearer token. It has no build step, no dependencies and no pictures, and one appearance: dark.
+     One switch in the Flamekeeper app ("Web page and API") controls the page and the API, off by
+     default. The script attaches the handlers, never inline (the board policy allows only its hashed
+     script). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Flamekeeper</title>
+<style>
+:root{--bg:#0d0c0b;--card:#1b1a18;--ink:#f4f1ec;--ink2:#aaa59d;--ink3:#8a8680;--line:rgba(255,244,230,.13);--fill:rgba(255,244,230,.1);--track:rgba(255,244,230,.12);--inv:#f4f1ec;--oninv:#1b1a18;--fault:#ff7067;--fwash:rgba(255,80,70,.14);--caut:#ffc857;--cwash:rgba(255,180,20,.13);--fuel:#d6a630;
+--off:#aaa59d;--starting:#f2b84a;--heating:#ffa348;--fan:#5cb6e0;--cooling:#9d95e8;--priming:#c9a27a;--error:#ff7067;
+--a-off:#9a958e;--a-starting:#e8a317;--a-heating:#f0731a;--a-fan:#2f9fd0;--a-cooling:#7a6ee0;--a-priming:#b08a5e;--a-error:#ff7067;
+font:17px/1.35 -apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,sans-serif;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}
+main{max-width:560px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:2rem;margin:8px 0 16px}h2{font-size:.78rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2);margin:22px 4px 8px}
+.card{background:var(--card);border-radius:26px;padding:16px;box-shadow:0 0 0 .5px var(--line)}
+.sub{color:var(--ink2);font-size:.88rem;margin:4px 0 0}
+.dial{position:relative;width:min(100%,280px);margin:0 auto}.dial svg{display:block;width:100%}
+.dial circle{fill:none;stroke-width:14;stroke-linecap:round}.dial .tr{stroke:var(--track)}.dial .v{transition:stroke-dasharray .4s}
+.dial .dot{fill:var(--ink);stroke:var(--card);stroke-width:3}
+.mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 18%}
+.state{font-size:1.1rem;font-weight:700;margin:0}.big{font-size:2.9rem;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;margin:4px 0}
+.mid .sub{margin:0}
+.why{text-align:center}.steps{display:flex;justify-content:center;gap:14px;margin-top:-18px}
+.steps .btn{width:56px;font-size:1.4rem}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{background:var(--card);border-radius:20px;padding:12px 14px;box-shadow:0 0 0 .5px var(--line)}
+.tile span{color:var(--ink2);font-size:.78rem}.tile b{display:block;font-size:1.3rem;font-variant-numeric:tabular-nums;margin-top:2px}
+.tile small{display:block;color:var(--ink2);font-size:.78rem;margin-top:2px}
+.gauge{height:6px;border-radius:3px;background:var(--track);margin-top:8px;overflow:hidden}.gauge i{display:block;height:100%;background:var(--fuel);border-radius:3px}
+.stale .state,.stale .big,.stale b{color:var(--ink3)!important}.stale .v{stroke:var(--ink3)!important}
+.seg{display:flex;gap:4px;background:var(--fill);border-radius:999px;padding:3px}
+.seg button{flex:1;border:0;background:none;color:var(--ink);font:inherit;font-size:.94rem;font-weight:600;min-height:40px;border-radius:999px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--inv);color:var(--oninv)}.seg button:disabled{opacity:.45;cursor:default}
+.row{display:flex;align-items:center;gap:10px;margin-top:12px}.row label{flex:1;color:var(--ink2);font-size:.88rem}
+.btn{border:0;font:inherit;font-weight:600;font-size:.94rem;min-height:44px;padding:8px 18px;border-radius:999px;background:var(--fill);color:var(--ink);cursor:pointer}
+.btn.p{background:var(--inv);color:var(--oninv)}.btn:disabled{opacity:.45;cursor:default}
+input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%}
+input.min{width:84px;text-align:center}
+.bar{border-radius:16px;padding:12px 14px;margin-bottom:12px;font-size:.94rem}
+.bar.f{background:var(--fwash);color:var(--fault)}.bar.c{background:var(--cwash);color:var(--caut)}
+.alert{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.foot{color:var(--ink2);font-size:.78rem;margin:24px 4px 0}.foot a{color:inherit}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<section id="tokenView" hidden>
+  <h1>Flamekeeper</h1>
+  <form class="card" id="tokenForm">
+    <p class="state" style="font-size:1.3rem">Paste the token</p>
+    <p class="sub">Create it in the Flamekeeper app: Settings › Web page and API. Or use “Open on a computer” there.</p>
+    <div class="row"><input id="token" autocomplete="off" spellcheck="false" placeholder="Token" aria-label="Token"></div>
+    <p class="sub" id="tokenErr" style="color:var(--fault)" hidden></p>
+    <div class="row"><button class="btn p">Connect</button></div>
+  </form>
+</section>
+
+<section id="mainView" hidden>
+  <h1>Flamekeeper</h1>
+  <div id="bar" class="bar" hidden></div>
+  <div class="card">
+    <div class="dial" role="status" aria-live="polite">
+      <svg viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="tr" cx="100" cy="100" r="84" stroke-dasharray="395.8 527.8" transform="rotate(135 100 100)"/>
+        <circle class="v" id="arc" cx="100" cy="100" r="84" stroke-dasharray="0 527.8" transform="rotate(135 100 100)"/>
+        <circle class="dot" id="dot" r="7" style="display:none"/>
+      </svg>
+      <div class="mid"><p class="state" id="state">…</p><p class="big" id="room">—</p><p class="sub" id="set">—</p></div>
+    </div>
+    <div class="steps" role="group" id="stepper"><button class="btn" id="minus">−</button><button class="btn" id="plus">+</button></div>
+    <p class="sub why" id="why"></p>
+    <p class="sub why" id="faultNote" hidden></p>
+  </div>
+  <h2>Readings</h2>
+  <div class="grid">
+    <div class="tile"><span>Heat exchanger</span><b id="hx">—</b></div>
+    <div class="tile"><span>Fan</span><b id="fan">—</b></div>
+    <div class="tile"><span>Fuel pump</span><b id="pump">—</b></div>
+    <div class="tile"><span>Fuel tank</span><b id="fuel">—</b><small id="fuelNote"></small><div class="gauge" id="gauge"><i id="level"></i></div></div>
+  </div>
+  <div id="alertsBox" hidden><h2>Alerts</h2><div class="card alert"><span id="alerts"></span><button class="btn" id="clear">Clear</button></div></div>
+  <h2>Control</h2>
+  <div class="card">
+    <div class="seg" id="modes"><button data-m="off">Off</button><button data-m="heat">Heat</button><button data-m="fan">Fan only</button></div>
+    <div class="row"><label for="mins">Run for (minutes, optional)</label><input class="min" id="mins" type="number" min="1" max="1440" inputmode="numeric" placeholder="—"></div>
+    <div class="seg" id="hmodes" style="margin-top:12px"><button data-h="power">Power</button><button data-h="temperature">Temperature</button></div>
+    <p class="sub" id="refused" style="color:var(--fault)" hidden></p>
+  </div>
+  <div class="row"><label>Units</label><div class="seg" id="units" style="width:190px"><button data-u="C">°C · L</button><button data-u="F">°F · gal</button></div></div>
+  <p class="foot"><span id="volt"></span>Settings, timers, history and updates are in the Flamekeeper app. <a href="#" id="signOut">Sign out</a></p>
+</section>
+</main>
+<script>
+const API = '/api/http/v1', KEY = 'fk-token', UNIT = 'fk-unit', SWITCH = 'Settings › Web page and API';
+const GAL = 3.785411784;
+const $ = (id) => document.getElementById(id);
+const WORDS = { off: 'Off', starting: 'Starting', heating: 'Heating', cooling: 'Cooling down', fan_only: 'Fan only', priming: 'Priming', error: 'Fault' };
+const BY = { phone: 'a phone', wifi_app: 'a phone on Wi-Fi', relay_app: 'a phone via internet', home_assistant: 'Home Assistant', board: 'the board', frost: 'frost protection', timer: 'a timer', browser: 'a web browser', http_api: 'the web page or API' };
+let token = null, last = null, timer = null, unit = 'C';
+try { token = localStorage.getItem(KEY); unit = localStorage.getItem(UNIT) || (/-US$/i.test(navigator.language) ? 'F' : 'C'); } catch {}
+const keep = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
+
+// ---- the API: one call; each error has a name ----
+async function call(method, path, body, auth = true) {
+  let r;
+  try {
+    const headers = { ...(auth ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) };
+    r = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(4000) });
+  } catch { throw { error: 'down' }; }
+  // A reply that is not API JSON (the page of an older firmware, a proxy) is no answer.
+  const data = await r.json().catch(() => null);
+  if (r.ok && data) return data;
+  throw { error: data?.error || 'down', text: data?.text };
+}
+
+function show(view) { $('tokenView').hidden = view !== 'token'; $('mainView').hidden = view !== 'main'; }
+function bar(text, tone) { const b = $('bar'); b.hidden = !text; b.textContent = text || ''; b.className = 'bar ' + (tone || 'c'); }
+const num = (v, d, u) => (v == null ? '—' : v.toFixed(d) + u);
+/** A temperature in the chosen unit; °F as a whole number, as the app shows it. */
+const temp = (c, d) => (c == null ? '—' : unit === 'F' ? Math.round(c * 9 / 5 + 32) + ' °F' : c.toFixed(d) + ' °C');
+/** Fuel in the chosen unit: litres with °C, US gallons with °F, as the app pairs them. */
+const fuelN = (l) => (unit === 'F' ? l / GAL : l).toFixed(1);
+const fuel = (l) => fuelN(l) + (unit === 'F' ? ' gal' : ' L');
+
+async function poll() {
+  clearTimeout(timer);
+  try {
+    last = await call('GET', '/status');
+    bar(null); paint(last, false);
+  } catch (e) {
+    if (e.error === 'bad_token') return askToken('This token is not accepted. Paste a new one from the app.');
+    const say = {
+      off: ['The board’s web page and API have been switched off. Switch them on again in the app: ' + SWITCH + '.', 'c'],
+      busy: ['The board is busy. Trying again.', 'c'],
+      too_many_wrong_tokens: ['Too many wrong tokens reached the board just now. Trying again.', 'c'],
+      no_such_endpoint: ['This board’s firmware does not have this page’s API. Update the board in the app.', 'f'],
+      wrong_host: ['The board does not answer to the address this page was opened with. Open it by the board’s name or address, as the app shows them: ' + SWITCH + '.', 'f'],
+      other_origin: ['This page was not opened from the board itself. Open the board’s own page, as the app shows it: ' + SWITCH + '.', 'f'],
+    }[e.error] || ['The board is not answering. The readings below are the last ones it gave.', 'f'];
+    bar(...say);
+    if (last) paint(last, true);
+  }
+  timer = setTimeout(poll, 2000);
+}
+
+// The dial: a 270° sweep (the dash of the circle, turned to start at the lower left).
+const C = 2 * Math.PI * 84, SWEEP = 0.75;
+const frac = (v, lo, hi) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+
+function paint(s, stale) {
+  document.body.classList.toggle('stale', stale);
+  const tone = s.state === 'fan_only' ? 'fan' : WORDS[s.state] ? s.state : 'off', L = s.limits, byTemp = s.heat_mode === 'temperature';
+  const st = $('state'); st.textContent = WORDS[s.state] || s.state; st.style.color = `var(--${tone})`;
+  // The arc: the target in the board range, or the power. The dot: the room on that range.
+  const f = byTemp ? frac(s.target_c, L.target_min_c, L.target_max_c) : (s.power_percent ?? 0) / 100;
+  $('arc').style.stroke = `var(--a-${tone})`;
+  $('arc').setAttribute('stroke-dasharray', `${(SWEEP * C * f).toFixed(1)} ${C.toFixed(1)}`);
+  const dot = $('dot'), room = byTemp && s.room_c != null;
+  dot.style.display = room ? '' : 'none';
+  if (room) {
+    const a = (135 + 270 * frac(s.room_c, L.target_min_c, L.target_max_c)) * Math.PI / 180;
+    dot.setAttribute('cx', (100 + 84 * Math.cos(a)).toFixed(1)); dot.setAttribute('cy', (100 + 84 * Math.sin(a)).toFixed(1));
+  }
+  $('room').textContent = temp(s.room_c, 1);
+  $('set').textContent = byTemp ? 'Target ' + temp(s.target_c, 1) : 'Power ' + num(s.power_percent, 0, ' %');
+  const why = [];
+  if (s.fault) why.push(s.fault.text);
+  if (s.state !== 'off' && s.run_started_by) why.push('Started by ' + (BY[s.run_started_by] || s.run_started_by));
+  if (s.run_ends_at) why.push('until ' + new Date(s.run_ends_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  $('why').textContent = why.join(' · ');
+  // While the heater tries again by itself after a fault (a fan stall), the user has nothing to do.
+  $('faultNote').hidden = !s.fault;
+  if (s.fault) $('faultNote').textContent = s.fault.retrying ? 'The heater is trying again by itself.' : 'Check the heater, then reset the fault in the Flamekeeper app.';
+  $('hx').textContent = temp(s.heat_exchanger_c, 0);
+  $('fan').textContent = s.fan_rpm == null ? '—' : s.fan_rpm + ' rpm';
+  $('pump').textContent = num(s.pump_hz, 1, ' Hz');
+  const tank = s.tank_l != null;
+  $('fuel').textContent = tank ? num(s.fuel_left_percent, 0, ' %') : '—';
+  $('fuelNote').textContent = tank ? `${fuelN(s.fuel_left_l)} of ${fuel(s.tank_l)}` : 'Set the tank size in the app';
+  $('gauge').hidden = !tank;
+  if (tank) $('level').style.width = Math.max(0, Math.min(100, s.fuel_left_percent)) + '%';
+  $('volt').textContent = s.supply_v == null ? '' : `Supply ${s.supply_v.toFixed(1)} V. `;
+  $('alertsBox').hidden = !s.alerts.length;
+  $('alerts').textContent = s.alerts.join(', ');
+  for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.m === s.mode);
+  for (const b of $('hmodes').children) b.setAttribute('aria-pressed', b.dataset.h === s.heat_mode);
+  for (const b of $('units').children) b.setAttribute('aria-pressed', b.dataset.u === unit);
+  $('mins').max = L.minutes_max;
+  const what = byTemp ? 'target' : 'power';
+  $('stepper').setAttribute('aria-label', byTemp ? 'Target temperature' : 'Power');
+  $('minus').setAttribute('aria-label', 'Lower the ' + what); $('plus').setAttribute('aria-label', 'Raise the ' + what);
+  for (const b of document.querySelectorAll('#mainView .card button')) b.disabled = stale;
+  if (!stale) { $('minus').disabled = next(s, -1) === null; $('plus').disabled = next(s, 1) === null; }
+}
+
+/**
+ * The next value that − or + sends, inside the board limits, or null at the end. The page uses larger
+ * steps than the board accepts: 0.5 °C (in °F, the next whole °F that gives a new 0.5 °C), 5 %.
+ */
+function next(s, d) {
+  const L = s.limits;
+  if (s.heat_mode !== 'temperature') {
+    const p = Math.max(L.power_min_percent, Math.min(L.power_max_percent, Math.round(s.power_percent / 5) * 5 + d * 5));
+    return p === s.power_percent ? null : p;
+  }
+  const c = s.target_c, grid = (x) => Math.round(x * 2) / 2;
+  let n;
+  if (unit === 'C') n = grid(c) === c ? c + d * 0.5 : grid(c + d * 0.25);
+  else { let f = Math.round(c * 9 / 5 + 32); n = c; while (n === c) { f += d; n = grid((f - 32) * 5 / 9); } }
+  n = Math.max(L.target_min_c, Math.min(L.target_max_c, n));
+  return n === c ? null : n;
+}
+
+async function send(path, body) {
+  $('refused').hidden = true;
+  try { await call('POST', path, body); }
+  catch (e) {
+    if (e.error === 'bad_token') return askToken('This token is not accepted. Paste a new one from the app.');
+    if (e.error === 'refused' || e.error === 'bad_parameter') { $('refused').hidden = false; $('refused').textContent = 'The board refused: ' + (e.text || e.error); }
+  }
+  poll();
+}
+
+$('modes').onclick = (e) => { const m = e.target.dataset.m; if (!m) return; const mins = +$('mins').value; send('/mode', m === 'off' || !mins ? { mode: m } : { mode: m, minutes: mins }); };
+$('hmodes').onclick = (e) => { const h = e.target.dataset.h; if (h) send('/heat-mode', { heat_mode: h }); };
+const step = (d) => { const v = last && next(last, d); if (v == null) return; last.heat_mode === 'temperature' ? send('/target', { celsius: v }) : send('/power', { percent: v }); };
+$('minus').onclick = () => step(-1); $('plus').onclick = () => step(1);
+$('clear').onclick = () => send('/alerts/clear');
+$('units').onclick = (e) => { const u = e.target.dataset.u; if (!u) return; unit = u; keep(UNIT, u); if (last) paint(last, document.body.classList.contains('stale')); };
+$('signOut').onclick = (e) => { e.preventDefault(); keep(KEY, null); askToken(); };
+
+function askToken(err) {
+  clearTimeout(timer); token = null; last = null; show('token');
+  $('tokenErr').hidden = !err; $('tokenErr').textContent = err || '';
+}
+function signedIn(t) { token = t; keep(KEY, t); show('main'); poll(); }
+$('tokenForm').onsubmit = (e) => {
+  e.preventDefault(); const t = $('token').value.trim(); if (!t) return;
+  $('token').value = ''; signedIn(t);
+};
+
+/**
+ * The app's "Open on a computer": #code=… is a one-time code (10 minutes, one use), never the token.
+ * It leaves the address at once, then is traded for the token (POST /link, no token needed).
+ */
+async function openWithCode() {
+  const m = location.hash.match(/^#code=([^&]+)$/);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  try { signedIn((await call('POST', '/link', { code: decodeURIComponent(m[1]) }, false)).token); }
+  catch (e) {
+    if (e.error === 'bad_code') askToken('This link has expired or was already used. Make a new one in the app (' + SWITCH + ', Open on a computer), or paste the token.');
+    else if (e.error === 'off') askToken('The board’s web page and API are switched off. Switch them on in the app: ' + SWITCH + '.');
+    else if (e.error === 'wrong_host' || e.error === 'other_origin') askToken('The board did not accept the link from here. Open the link exactly as the app gives it.');
+    else askToken('The board is not answering. Try the link again.');
+  }
+  return true;
+}
+addEventListener('hashchange', () => openWithCode());
+
+
+openWithCode().then((linked) => { if (linked) return; if (token) { show('main'); poll(); } else askToken(); });
+</script>
+</body>
+</html>

@@ -72,7 +72,7 @@ esp32_ble_tracker:
 
 flamekeeper_thermo:
 
-# The apps over Wi-Fi: the web page and the encrypted WebSocket (PROTOCOL.md).
+# The apps over Wi-Fi (the encrypted WebSocket), and the board web page and HTTP API (PROTOCOL.md).
 flamekeeper_net:
 
 # ------------------------------------------------------------------ controls

@@ -1,6 +1,7 @@
-// Wi-Fi key tables, the web password and its lockout (PROTOCOL.md).
+// The phone apps' Wi-Fi keys and their record in flash (PROTOCOL.md).
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "../access.h"
@@ -45,80 +46,10 @@ static void test_app_keys() {
   CHECK(a.app_slot_of_owner(phone1) >= 0 && a.app_slot_of_owner(phone2) >= 0);
   CHECK(a.issue_app_key(phone9) != nullptr);
   CHECK_EQ(a.revoke_unbonded([](const uint8_t *) { return true; }), 0);
-}
-
-static void test_browser_keys_lru() {
-  fk::Access a(counter_rng);
-  std::vector<std::vector<uint8_t>> ids;
-  for (int i = 0; i < 8; i++) {
-    const fk::WifiKey *k = a.issue_browser_key(true);
-    ids.emplace_back(k->id, k->id + 16);
-  }
-  CHECK_EQ(a.count(fk::KeyKind::BROWSER), 8);
-  // Browser 0 signs in again; browser 1 is now the least recently used and goes first.
+  // A key lookup writes nothing (the ids go unencrypted).
   a.clean();
-  CHECK(a.find_key(ids[0].data()) != nullptr);
-  CHECK(!a.dirty());  // looking a key up writes nothing
-  a.mark_used(ids[0].data());
-  CHECK(a.dirty());
-  a.issue_browser_key(true);
-  CHECK_EQ(a.count(fk::KeyKind::BROWSER), 8);
-  CHECK(a.find_key(ids[0].data()) != nullptr);
-  CHECK(a.find_key(ids[1].data()) == nullptr);
-  CHECK(a.find_key(ids[2].data()) != nullptr);
-  // A new web password signs every browser out; app keys stay.
-  const uint8_t phone[6] = {9, 9, 9, 9, 9, 9};
-  a.issue_app_key(phone);
-  const uint8_t pw[] = "correct horse";
-  CHECK(a.change_web_password(nullptr, 0, pw, 13).accepted());
-  CHECK_EQ(a.count(fk::KeyKind::BROWSER), 0);
-  CHECK_EQ(a.count(fk::KeyKind::APP), 1);
-}
-
-static void test_web_password() {
-  fk::Access a(counter_rng);
-  CHECK(!a.web_password_set());
-  const uint8_t pw[] = "correct horse", other[] = "battery staple";
-  CHECK(a.change_web_password(nullptr, 0, pw, 13).accepted());
-  CHECK(a.web_password_set() && a.web_password_dirty());
-  // Changing it needs the current one.
-  CHECK(a.change_web_password(other, 14, other, 14).result == fk::Result::WRONG_PASSWORD);
-  CHECK(a.change_web_password(pw, 12, other, 14).result == fk::Result::WRONG_PASSWORD);
-  CHECK(a.change_web_password(pw, 13, other, 7).result == fk::Result::OUT_OF_RANGE);
-  CHECK(a.change_web_password(pw, 13, other, 14).accepted());
-  CHECK(std::memcmp(a.web_password(), other, 14) == 0);
-  // Empty turns web sign-in off.
-  CHECK(a.change_web_password(other, 14, nullptr, 0).accepted());
-  CHECK(!a.web_password_set());
-}
-
-static void test_lockout() {
-  fk::PasswordLockout l;
-  uint32_t t = 1000;
-  for (int i = 0; i < 4; i++) {
-    l.failed(t);
-    CHECK_EQ(l.seconds_left(t), 0);
-  }
-  l.failed(t);  // fifth: a minute
-  CHECK_EQ(l.seconds_left(t), 60);
-  CHECK_EQ(l.seconds_left(t + 59001), 1);
-  CHECK_EQ(l.seconds_left(t + 60000), 0);
-  t += 60000;
-  l.failed(t);  // sixth: two minutes
-  CHECK_EQ(l.seconds_left(t), 120);
-  for (int i = 0; i < 10; i++)
-    l.failed(t);
-  CHECK_EQ(l.seconds_left(t), 3600);  // capped at an hour
-  l.succeeded();
-  CHECK_EQ(l.seconds_left(t), 0);
-  l.failed(t);
-  CHECK_EQ(l.seconds_left(t), 0);
-  // millis() wrapping during a wait
-  fk::PasswordLockout w;
-  uint32_t near = UINT32_MAX - 10000;
-  for (int i = 0; i < 5; i++)
-    w.failed(near);
-  CHECK_EQ(w.seconds_left(near + 30000), 30);
+  CHECK(a.find_key(a.app_key(0)->id) != nullptr);
+  CHECK(!a.dirty());
 }
 
 static void test_persistence() {
@@ -128,32 +59,25 @@ static void test_persistence() {
   uint8_t app_id[16], app_secret[32];
   std::memcpy(app_id, app->id, 16);
   std::memcpy(app_secret, app->secret, 32);
-  const fk::WifiKey *kept = a.issue_browser_key(true);
-  uint8_t kept_id[16];
-  std::memcpy(kept_id, kept->id, 16);
-  const fk::WifiKey *tab = a.issue_browser_key(false);  // this tab only: not saved
-  uint8_t tab_id[16];
-  std::memcpy(tab_id, tab->id, 16);
 
   uint8_t buf[fk::Access::SERIALIZED_MAX];
   size_t n = a.serialize(buf, sizeof(buf));
-  CHECK_EQ(n, 2 + 2 * fk::Access::ENTRY_SIZE);
+  CHECK_EQ(n, 2 + fk::Access::ENTRY_SIZE);
   fk::Access b(counter_rng);
   CHECK(b.deserialize(buf, n));
   const fk::WifiKey *back = b.find_key(app_id);
   CHECK(back != nullptr && back->kind == fk::KeyKind::APP);
   CHECK(back != nullptr && std::memcmp(back->secret, app_secret, 32) == 0);
   CHECK(back != nullptr && std::memcmp(back->owner, phone, 6) == 0);
-  CHECK(b.find_key(kept_id) != nullptr);
-  CHECK(b.find_key(tab_id) == nullptr);
-  // Damaged data is refused.
+  CHECK(!b.dirty());
+  // deserialize refuses damaged data and an older format. deserialize_old reads the older format.
   CHECK(!b.deserialize(buf, n - 1));
-  buf[0] = 3;
-  CHECK(!b.deserialize(buf, n));
   CHECK(!b.deserialize(buf, 1));
+  buf[0] = 2;
+  CHECK(!b.deserialize(buf, n));
   // Factory reset
   b.clear();
-  CHECK_EQ(b.count(fk::KeyKind::APP) + b.count(fk::KeyKind::BROWSER), 0);
+  CHECK_EQ(b.count(fk::KeyKind::APP), 0);
 }
 
 // Phone keys keep their slots over a restart. The slot is the phone's place in the relay roster,
@@ -164,9 +88,6 @@ static void test_slots_kept() {
   const fk::WifiKey *k0 = a.issue_app_key(p0);
   a.issue_app_key(p1);
   a.issue_app_key(p2);
-  const fk::WifiKey *kb = a.issue_browser_key(true);
-  uint8_t b_id[16];
-  std::memcpy(b_id, kb->id, 16);
   uint8_t id1[16], id2[16];
   std::memcpy(id1, a.app_key(1)->id, 16);
   std::memcpy(id2, a.app_key(2)->id, 16);
@@ -178,19 +99,81 @@ static void test_slots_kept() {
   CHECK(b.app_key(0) == nullptr);
   CHECK(b.app_key(1) != nullptr && std::memcmp(b.app_key(1)->id, id1, 16) == 0);
   CHECK(b.app_key(2) != nullptr && std::memcmp(b.app_key(2)->id, id2, 16) == 0);
-  CHECK(b.find_key(b_id) != nullptr && b.find_key(b_id)->kind == fk::KeyKind::BROWSER);
   // A new phone takes the free slot 0.
   const uint8_t p3[6] = {4, 4, 4, 4, 4, 4};
   CHECK(b.issue_app_key(p3) == b.app_key(0));
-  // Format 1 (older builds, no slot) still loads, packed from the first slot.
-  buf[0] = 1;
-  for (size_t i = 0; i < buf[1]; i++)
-    buf[2 + i * fk::Access::ENTRY_SIZE] &= 0x0F;
+}
+
+// The older record format, written by hand: OLD_SERIALIZED_SIZE bytes, 16 slots (8 phone apps,
+// then 8 browsers). Each key is u8 kind | slot << 4 (format 2; format 1 has no slot), id, secret,
+// owner, u32 use counter. The phones keep their keys and slots. The board drops browser keys.
+static std::vector<uint8_t> old_record(uint8_t version, const std::vector<std::pair<uint8_t, uint8_t>> &keys) {
+  std::vector<uint8_t> r(fk::Access::OLD_SERIALIZED_SIZE, 0);
+  CHECK_EQ(r.size(), 946);  // 2 + 16 * 59, the size of the older record
+  r[0] = version;
+  r[1] = uint8_t(keys.size());
+  size_t at = 2;
+  for (const auto &k : keys) {  // (kind, slot); the id, secret and owner bytes come from the slot
+    r[at] = uint8_t(k.first | (version == 2 ? k.second << 4 : 0));
+    for (size_t i = 0; i < 16 + 32 + 6; i++)
+      r[at + 1 + i] = uint8_t(k.second * 16 + i);
+    r[at + 55] = 7;  // the use counter, not kept
+    at += 59;
+  }
+  return r;
+}
+
+static bool is_old_key(const fk::WifiKey *k, uint8_t slot) {
+  if (k == nullptr || k->kind != fk::KeyKind::APP)
+    return false;
+  for (size_t i = 0; i < 16 + 32 + 6; i++) {
+    const uint8_t want = uint8_t(slot * 16 + i);
+    const uint8_t got = i < 16 ? k->id[i] : i < 48 ? k->secret[i - 16] : k->owner[i - 48];
+    if (got != want)
+      return false;
+  }
+  return true;
+}
+
+static void test_old_format() {
+  // Format 2: phones in slots 1 and 3, and browsers in slots 8 and 9 (the board drops them). Also a
+  // phone key with a damaged slot (9) and a key that repeats slot 1 (the board skips them).
+  std::vector<uint8_t> r = old_record(2, {{1, 1}, {2, 8}, {1, 3}, {2, 9}, {1, 9}, {1, 1}});
+  r[2 + 5 * 59 + 1] ^= 0xFF;  // the repeat differs from the first slot-1 key
+  fk::Access a(counter_rng);
+  CHECK(!a.deserialize(r.data(), r.size()));  // not the current format
+  CHECK(a.deserialize_old(r.data(), r.size()));
+  CHECK_EQ(a.count(fk::KeyKind::APP), 2);
+  CHECK(is_old_key(a.app_key(1), 1));
+  CHECK(is_old_key(a.app_key(3), 3));
+  CHECK(a.app_key(0) == nullptr && a.app_key(2) == nullptr);
+  CHECK(a.dirty());  // the board then saves it in the current format
+  // The saved record loads back the same.
+  uint8_t buf[fk::Access::SERIALIZED_MAX];
+  size_t n = a.serialize(buf, sizeof(buf));
+  CHECK_EQ(n, 2 + 2 * fk::Access::ENTRY_SIZE);
+  fk::Access b(counter_rng);
+  CHECK(b.deserialize(buf, n));
+  CHECK(is_old_key(b.app_key(1), 1) && is_old_key(b.app_key(3), 3));
+  CHECK(!b.deserialize_old(buf, n));  // deserialize_old refuses the current format
+
+  // Format 1: phone keys packed from slot 0, browsers after them.
+  std::vector<uint8_t> r1 = old_record(1, {{2, 0}, {1, 0}, {1, 1}});
   fk::Access c(counter_rng);
-  CHECK(c.deserialize(buf, n));
-  CHECK(c.app_key(0) != nullptr && std::memcmp(c.app_key(0)->id, id1, 16) == 0);
-  CHECK(c.app_key(1) != nullptr && std::memcmp(c.app_key(1)->id, id2, 16) == 0);
-  CHECK(c.find_key(b_id) != nullptr);
+  CHECK(c.deserialize_old(r1.data(), r1.size()));
+  CHECK_EQ(c.count(fk::KeyKind::APP), 2);
+  CHECK(is_old_key(c.app_key(0), 0) && is_old_key(c.app_key(1), 1));
+
+  // An empty old record loads as no keys; a damaged one is refused.
+  std::vector<uint8_t> none = old_record(2, {});
+  CHECK(c.deserialize_old(none.data(), none.size()));
+  CHECK_EQ(c.count(fk::KeyKind::APP), 0);
+  r[1] = 17;
+  CHECK(!c.deserialize_old(r.data(), r.size()));
+  r[1] = 6;
+  CHECK(!c.deserialize_old(r.data(), 2 + 5 * 59));
+  r[0] = 3;
+  CHECK(!c.deserialize_old(r.data(), r.size()));
 }
 
 static void test_equal_ct() {
@@ -203,11 +186,9 @@ static void test_equal_ct() {
 
 int main() {
   test_app_keys();
-  test_browser_keys_lru();
-  test_web_password();
-  test_lockout();
   test_persistence();
   test_slots_kept();
+  test_old_format();
   test_equal_ct();
   return report("access");
 }

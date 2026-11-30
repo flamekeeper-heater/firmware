@@ -1,7 +1,8 @@
-// The apps over Wi-Fi (PROTOCOL.md): the board's web page and one
-// WebSocket on ESP-IDF's HTTP server. It only moves frames. The sign-in and the encryption are in
-// flamekeeper/wifi_session.*, the records and commands in flamekeeper/ble_protocol.*, the board
-// settings in the hub's BoardServices: the same code the Bluetooth service uses.
+// The apps over Wi-Fi (PROTOCOL.md): one WebSocket on ESP-IDF's HTTP server. While "Web page and
+// API" is on in the app, also the board's own page and the HTTP API (flamekeeper/http_api.*).
+// This component only moves frames. The sign-in and the encryption are in flamekeeper/wifi_session.*.
+// The records and commands are in flamekeeper/ble_protocol.*. The board settings are in the hub's
+// BoardServices. The Bluetooth service uses the same code.
 //
 // The HTTP server runs its own task. It only queues what comes in. Everything else (the sessions,
 // the controller, the answers) runs in ESPHome's main loop, like every entity change.
@@ -17,10 +18,12 @@
 
 #include <deque>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "esphome/components/flamekeeper/ble_protocol.h"
 #include "esphome/components/flamekeeper/flamekeeper.h"
+#include "esphome/components/flamekeeper/http_api.h"
 #include "esphome/components/flamekeeper/wifi_session.h"
 #include "esphome/core/component.h"
 
@@ -82,6 +85,10 @@ class FlamekeeperNet : public Component {
   void push_(Inbox &&in);
 
   static esp_err_t page_handler_(httpd_req_t *req);
+  static esp_err_t api_handler_(httpd_req_t *req);
+  static bool api_origin_ok_(httpd_req_t *req);
+  static esp_err_t api_send_(httpd_req_t *req, int status, const std::string &body);
+  void api_loop_();
   static esp_err_t ws_handler_(httpd_req_t *req);
   static esp_err_t ws_pre_handshake_(httpd_req_t *req);
   static esp_err_t ws_post_handshake_(httpd_req_t *req);
@@ -110,7 +117,16 @@ class FlamekeeperNet : public Component {
   // The loop's work queues, kept between passes: a std::deque allocates a block when it is made.
   std::deque<Inbox> work_;
   std::deque<RelaySocket::Event> relay_events_;
-  uint32_t loop_ms_{0};            // the clock of the loop pass running now
+  uint32_t loop_ms_{0};            // the clock of the current loop pass
+  // The HTTP API: the server task gives one request at a time to the main loop and waits for its
+  // answer (under lock_, then api_done_). api_on_ is a copy of the switch for the page handler.
+  bool api_on_{false};
+  bool api_pending_{false};
+  uint32_t api_id_{0};
+  uint32_t api_answered_{0};
+  fk::HttpApi::Request api_req_;
+  fk::HttpApi::Reply api_reply_;
+  SemaphoreHandle_t api_done_{nullptr};
 };
 
 }  // namespace flamekeeper_net

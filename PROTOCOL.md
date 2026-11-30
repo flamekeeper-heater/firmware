@@ -1,20 +1,20 @@
 # App protocol
 
-How apps talk to the board: the Flamekeeper phone apps (iOS, Android), and the board's own web
-page in a browser on the home network (the same app, built for the browser and served by the
-board). The same records and commands travel over two transports:
+How apps talk to the board: the Flamekeeper phone apps (iOS, Android). The same records and
+commands travel over two transports:
 
 | Transport | Used by | Carries |
 |---|---|---|
 | Bluetooth LE, one GATT service | the phone apps near the heater, and the first setup | each record in its own characteristic |
-| Wi-Fi, one WebSocket on the board | the phone apps on the same network, the web page, the internet relay | each record in an encrypted binary frame, behind a one-byte record type |
+| Wi-Fi, one WebSocket on the board | the phone apps on the same network, and through the internet relay | each record in an encrypted binary frame, behind a one-byte record type |
 
 So there is one set of record layouts, opcodes and result codes, one command handler
 (`esp32/components/flamekeeper/ble_protocol.cpp`) and one encoder; only the transport code
 differs. A phone paired once over Bluetooth also gets its Wi-Fi key over that link, so it switches
-between the two without the user entering anything again. A browser signs in with the web
-password the user chose during setup. The internet relay forwards the Wi-Fi frames unchanged:
-they are encrypted end to end between the app and the board.
+between the two without the user entering anything again. The internet relay forwards the Wi-Fi
+frames unchanged: they are encrypted end to end between the app and the board. The board also
+serves a page of its own and an HTTP API, described in
+[HTTP API and the board's page](#http-api-and-the-boards-page).
 
 Home Assistant is the third way in, off until the user turns it on from an app. It uses ESPHome's
 native API and its entities, which are thin wrappers over the same controller calls, so it can do
@@ -39,9 +39,10 @@ records) for a client's decoders to be tested against.
    resulting state at once. Neither transport talks to a heater backend.
 2. **Nobody in radio range or on the network may run a fuel-burning heater without having been let
    in.** Everything except the Info read needs a bonded phone over an encrypted, authenticated BLE
-   link (LE Legacy passkey pairing with the board's PIN, MITM protection), or an app or browser
-   signed in over Wi-Fi with a key it got from the board. A new phone needs the board's PIN, and
-   pairing attempts are rate-limited; a new browser needs the web password.
+   link (LE Legacy passkey pairing with the board's PIN, MITM protection), or an app signed in
+   over Wi-Fi with a key it got from the board. A new phone needs the board's PIN, and pairing
+   attempts are rate-limited. The HTTP API (and the board's page, which uses it) needs a token an
+   app made, and is off until an app switches it on.
 3. **No transport weakens a safety behaviour.** Stop-on-restart, starts only from off and the
    priming limits all stay in the controller and the safety MCU and apply whatever the source. The
    board is always in control of its heater: there is no other controller on the line. A dropped
@@ -104,8 +105,8 @@ Authentication `0x05` or Insufficient Encryption `0x0F`); a phone's OS then star
 itself (refused while the [rate limit](#mechanism) makes it wait).
 
 **MTU.** Records are up to 132 bytes (a result or event; State and Telemetry are shorter) and
-notifications are not split; a command is up to 132 bytes (`WEB_PASSWORD_SET` with two 64-byte
-passwords) and must go in one write (long writes are refused). So the app must negotiate an ATT
+notifications are not split; a command is up to 99 bytes (`WIFI_SET` with a 32-byte SSID and a
+63-byte password) and must go in one write (long writes are refused). So the app must negotiate an ATT
 MTU of at least 135 before subscribing (iOS does this itself; Android calls `requestMtu(247)`).
 The board offers 247. With a smaller MTU, notifications are cut by the stack; reads still work
 through Read Blob.
@@ -125,7 +126,7 @@ Readable by anyone in range. 16 bytes.
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper rev A2; other codes other boards |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 a web password is set; bits 3-7 0. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 reserved (0); bits 3-7 0. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -152,6 +153,7 @@ control and the matching command is refused with `13`):
 | 9 | the internet relay and push notifications: `RELAY_*`, `PUSH_*` ([Internet relay](#internet-relay)) |
 | 10 | a Home Assistant room temperature sensor is set up in this build (room source 1 can have a value) |
 | 11 | the heater keeps a fault log: `HEATER_LOG`, State byte 32 |
+| 12 | the board has its web page and HTTP API (`HTTP_API_*`, [HTTP API and the board's page](#http-api-and-the-boards-page)) |
 | 12-15 | unused (0) |
 
 Over Bluetooth Info is a plain read, never notified; over Wi-Fi the board sends it again whenever
@@ -174,7 +176,7 @@ What is asked of the heater and what the controller is doing. 39 bytes. Notified
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
-| 12 | u8 | the run was started from, kept while it stops and cools down: 0 no run, 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 8 a web browser (the board's web page) |
+| 12 | u8 | the run was started from, kept while it stops and cools down: 0 no run, 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API (8 is not used) |
 | 13 | u8 | heater parameter changes staged and not applied yet; board settings apply at once and never count |
 | 14 | u16 | priming seconds left (0 when not priming) |
 | 16 | u16 | failsafe seconds left before it stops the heater; `0xFFFF` while Home Assistant is connected, the heater is off, or the run was not started from Home Assistant |
@@ -294,10 +296,9 @@ after the previous result:
 | `25` | PARAM_GROUP | u8 index | (none): one settings menu, see [Parameters](#parameters) |
 | `26` | PARAM_HELP | u16 id | (none): what a parameter does |
 | `27` | PARAM_DESCRIBE_ID | u16 id | (none): `PARAM_DESCRIBE` for one parameter by id |
-| `30` | FORGET_ME | | (this phone removes the board: its app keys are deleted (Wi-Fi, relay and push all hang on them; a browser's own key alone), over any transport; its Bluetooth bond stays, see [Pairing again](#mechanism). Over Wi-Fi or the relay the result goes out first, then the board closes the connection; over Bluetooth the app closes the link) |
+| `30` | FORGET_ME | | (this phone removes the board: its app keys are deleted (Wi-Fi, relay and push all hang on them), over any transport; its Bluetooth bond stays, see [Pairing again](#mechanism). Over Wi-Fi or the relay the result goes out first, then the board closes the connection; over Bluetooth the app closes the link) |
 | `32` | WIFI_KEY | | (Bluetooth only: issues this phone's Wi-Fi key, see [Wi-Fi keys](#wi-fi-keys)) |
 | `40` | PIN_SET | u32 new PIN, 0-999999 | (none) |
-| `41` | WEB_PASSWORD_SET | u8 length, current password (empty if none) ‖ u8 length, new password (8-64 bytes UTF-8; empty turns the web sign-in off) | (none) |
 | `50` | WIFI_STATUS | | (Wi-Fi signal sensor) |
 | `51` | WIFI_SET | u8 SSID length, SSID, u8 password length, password | (none) |
 | `52` | WIFI_OFF | | (none) |
@@ -333,6 +334,11 @@ after the previous result:
 | `A1` | RELAY_SET | u8 0 off, 1 on, u8 n, host (n bytes, at most 63; n = 0 the default) | (none) |
 | `A2` | PUSH_PREFS | u16 alert mask, u8 event mask, u8 flags | (none), [Push notifications](#push-notifications) |
 | `A3` | PUSH_PREFS_GET | | (none) |
+| `B0` | HTTP_API_STATUS | | (none); answers u8 flags: bit 0 on, bit 1 a token exists, bit 2 a link code waits |
+| `B1` | HTTP_API_SET | u8 0 off, 1 on (off deletes the token and any link code) | (none) |
+| `B2` | HTTP_API_TOKEN_NEW | | (none); answers the token, 22 ASCII characters; refused with `2F` while off |
+| `B3` | HTTP_API_TOKEN_REVOKE | | (none) |
+| `B4` | HTTP_API_LINK_CODE | | (none); answers a one-time code, 22 ASCII characters; refused with `2F` while off or without a token |
 
 `PRIME_START` without the `A5` byte is refused: priming runs fuel into a cold heater and the app
 must ask the user first. The controller's own checks are the same as for the Home Assistant button.
@@ -352,11 +358,8 @@ must ask the user first. The controller's own checks are the same as for the Hom
 | `22` | refused: busy (a heater or board firmware update, or a parameter apply in progress) |
 | `23` | refused: confirmation missing |
 | `24` | sign-in refused: key unknown or revoked (Wi-Fi) |
-| `25` | refused: wrong password (Wi-Fi sign-in, or the current password in `WEB_PASSWORD_SET`) |
-| `26` | refused: locked out after wrong passwords; the data holds u16 seconds left |
 | `27` | refused: key table full |
 | `28` | refused: only over Bluetooth (`WIFI_KEY`, `UPDATE_BEGIN`) |
-| `29` | refused: no web password set |
 | `2A` | refused: the image does not fit the board's update slot |
 | `2B` | refused: the image received does not match its SHA-256 (or bytes are missing) |
 | `2C` | refused: the image is not signed by a key this board trusts, or is not a valid image for it |
@@ -462,35 +465,22 @@ the staged changes. The heater checks the staged set as a whole and may refuse i
 ## Wi-Fi transport (WebSocket)
 
 Once the user has put the board on their network ([Wi-Fi setup](#wi-fi-setup-from-the-app)), it
-runs an HTTP server on port 80:
+runs an HTTP server on port 80. Its WebSocket is the phone apps' Wi-Fi transport:
 
 | Route | |
 |---|---|
-| `GET /` and the page's files | The web page: the app built for the browser, stored gzipped in the firmware image (one update brings the board and its page together). Open to anyone on the network; it holds no data until it signs in |
 | `GET /api/v1` | WebSocket upgrade, subprotocol `flamekeeper.v1` |
 
-Everything else gets `404`. There is no REST API and no second set of endpoints: the web page and
-the phone apps send the same command bytes and get the same records as over Bluetooth. The board
-answers only requests whose `Host` header is its IP address or its mDNS name (`<name>.local`),
-otherwise `421`, so another web page open in a browser on the network cannot reach it through DNS
-rebinding. A WebSocket handshake is refused (no `101`) unless its `Origin` header is absent (a
-native client), the phone apps' web view (`capacitor://localhost` on iOS, `https://localhost` or
-`http://localhost` on Android), or the board's own page (`http://` and one of those two names). A
-web page from anywhere else therefore cannot open connections to the board. It advertises
-`_flamekeeper._tcp` over mDNS (TXT: protocol major, board), so apps find it on the network as they
-find it over Bluetooth by the service UUID.
-
-The page's files, as the board sends them:
-
-- Always gzipped (`Content-Encoding: gzip`), with an `ETag`; a matching `If-None-Match` gets `304`.
-- `index.html` with `Cache-Control: no-cache`, so a board update shows at once. Files whose names
-  carry the build's content hash (`assets/index-CkksxKgm.js`) with
-  `public, max-age=31536000, immutable`.
-- `Content-Security-Policy: default-src 'self'; connect-src 'self' ws://<host>; style-src 'self'
-  'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'`, where `<host>` is the request's
-  own `Host`. No inline scripts and nothing from other sites: the page is the board's alone.
-- Built in at compile time from the app's browser build, through the `web_app` option of
-  `flamekeeper_net`. A build without it serves a placeholder page.
+The phone apps send the same command bytes over it and get the same records as over Bluetooth.
+The board's page and the HTTP API are described in their own section,
+[HTTP API and the board's page](#http-api-and-the-boards-page). The board answers only requests
+whose `Host` header is its IP address or its mDNS name (`<name>.local`), otherwise `421`, so a web
+page open in a browser on the network cannot reach it through DNS rebinding. A WebSocket handshake
+is refused (no `101`) unless its `Origin` header is absent (a native client) or the phone apps' web
+view (`capacitor://localhost` on iOS, `https://localhost` or `http://localhost` on Android). A web
+page, the board's own included, therefore cannot open a WebSocket to the board. The board
+advertises `_flamekeeper._tcp` over mDNS (TXT: protocol major, board), so apps find it on the
+network as they find it over Bluetooth by the service UUID.
 
 The connection is plain HTTP; the protocol encrypts and authenticates every frame itself
 ([below](#what-this-protects)). That keeps the same frames usable through the internet relay,
@@ -506,7 +496,7 @@ the Bluetooth ones.
 |---|---|---|---|
 | `01` | board → app | Info, in the clear | on connect, and whenever it changes |
 | `10` | board → app | Hello: 16 random bytes (the board's nonce), in the clear | on connect, after Info |
-| `11`-`15` | both | sign-in messages, below, in the clear | |
+| `11`, `12` | both | sign-in messages, below, in the clear | |
 | `02` | board → app | State, encrypted | once signed in, then on change (at most 4 per second) |
 | `03` | board → app | Telemetry, encrypted | once signed in, then as the Telemetry notification |
 | `04` | app → board | Command, encrypted | once signed in |
@@ -525,26 +515,22 @@ in after 30 s is closed; a WebSocket ping every 20 s finds dead ones.
 
 ### Wi-Fi keys
 
-Over Wi-Fi an app signs in with a **Wi-Fi key**: a 16-byte id and a 32-byte secret from the board's
-hardware RNG, kept in NVS. There are two tables of 8:
+Over Wi-Fi a phone app signs in with a **Wi-Fi key**: a 16-byte id and a 32-byte secret from the
+board's hardware RNG, kept in NVS. The board keeps a table of 8, one per bonded phone:
 
-| | Phone app keys | Browser keys |
-|---|---|---|
-| Obtained | over Bluetooth, from a bonded phone (`WIFI_KEY`) | over Wi-Fi, with the web password (EC J-PAKE, below) |
-| What the user enters | nothing more: the PIN was entered once, for Bluetooth pairing | the web password, once per browser |
-| Kept by the app in | the iOS Keychain or Android Keystore | the page's local storage ("remember this browser"), or only for the tab |
-| When the table is full | keys of phones no longer bonded are dropped first; a bonded phone is not refused | the least recently used browser key is dropped |
-| Revoked by | `FORGET_ME`, its bond dropped to make room for a new phone, a factory reset | `FORGET_ME`, a new web password, a factory reset, dropped as least recently used |
+- **Obtained** over Bluetooth, from a bonded phone (`WIFI_KEY`). The user enters nothing more: the
+  PIN was entered once, for Bluetooth pairing.
+- **Kept by the app** in the iOS Keychain or Android Keystore.
+- **When the table is full**, keys of phones no longer bonded are dropped first; a bonded phone is
+  not refused.
+- **Revoked by** `FORGET_ME`, its bond dropped to make room for a new phone, or a factory reset.
 
-A connection signed in with a key that is then revoked is closed at once. A key becomes "most
-recently used" only after a sign-in with it succeeds; a failed one changes nothing on the board.
+A connection signed in with a key that is then revoked is closed at once. A sign-in, good or
+failed, changes nothing on the board.
 
 A bonded phone asks for its key right after pairing, so from then on it uses Bluetooth or Wi-Fi,
 whichever reaches the board. One key per bond: asking again replaces it. The key crosses no
-network: the Bluetooth link is encrypted with the bond. A phone app that never pairs over
-Bluetooth can also sign in with the web password, as a browser does.
-
-A browser key not remembered is deleted when its connection closes.
+network: the Bluetooth link is encrypted with the bond.
 
 ### Sign-in with a key
 
@@ -558,69 +544,31 @@ The app checks the board's answer, so it knows it reached the board that issued 
 something else on the network. Both sides then derive the session keys: HKDF-SHA256(key = secret,
 salt = Nb ‖ Na, info = `"fk1 session"`) gives 40 bytes: the app → board key (16), the board → app
 key (16), and the two 4-byte nonce salts (app → board first). The board then sends State and
-Telemetry.
-
-### Sign-in with the web password (EC J-PAKE)
-
-EC J-PAKE on P-256 with SHA-256, as implemented by mbedTLS (`mbedtls_ecjpake_*`, the variant
-Thread commissioning uses), with the web password (UTF-8) as the shared secret. The app is the
-client, the board the server. Message layouts are mbedTLS's round one and round two.
-
-| Step | Frame | Content |
-|---|---|---|
-| 1 | `11` app → board | u8 method 1 ‖ u8 remember (0 this tab only, 1 remember) ‖ the app's round one (the rest of the frame). No browser name: the board's log and "Run started by" say "web browser" |
-| 2 | `13` board → app | u16 length of the board's round one ‖ the board's round one ‖ the board's round two |
-| 3 | `14` app → board | the app's round two |
-| 4 | | both sides derive K = HKDF-SHA256(the 32 bytes of `mbedtls_ecjpake_derive_secret`, salt = Nb, info = `"fk1 password"`) |
-| 5 | `15` app → board | HMAC-SHA256(K, `"fk1 app confirm"` ‖ SHA-256 of the frames `10`, `11`, `13`, `14`, whole) |
-| 6 | `12` board → app | u8 result ‖ on `00`: HMAC-SHA256(K, `"fk1 board confirm"` ‖ the same hash) ‖ the new browser key, AES-128-GCM under the first 16 bytes of K |
-
-After step 6 the app signs in with the new key on the same connection (method 0, from step 2 of
-the previous table).
-
-- Results: `00`; `25` wrong password (the confirmation in step 5 did not match); `26` locked out;
-  `29` no web password set (the page then tells the user to set one in the phone app).
-- **Wrong passwords:** after 5 in a row the board refuses password sign-ins for 1 minute, then
-  doubles the wait after each further wrong one, up to 1 hour. A success resets the count.
-- **Pacing:** password sign-ins start at most once every 5 s on the whole board, right or wrong
-  (the J-PAKE maths runs in the board's main loop). One that comes too soon gets `26` with the
-  seconds to wait, before any J-PAKE work, and does not count as a wrong password. The count is for
-  the whole board, so a stranger on the network can delay browser sign-ins but not guess fast;
-  phones over Bluetooth and keys already issued are not affected.
-- The web password is the user's own and is meant for use from a computer far from the heater.
+Telemetry. Any other sign-in method closes the connection.
 
 ### What this protects
 
-- **Someone who listens** to the network learns nothing: not the web password (J-PAKE gives no
-  offline guess, unlike a password hashed with a challenge), not a key, not the commands or the
+- **Someone who listens** to the network learns nothing: not a key, not the commands or the
   state.
 - **Someone who can change traffic** (a compromised device on the network, a hostile access point)
   cannot sign in, cannot forge, replay or reorder frames, and cannot pose as the board to a phone
-  app. They can cut connections, and make online password guesses at the locked-out rate.
-- **The web page is the exception.** It is served over plain HTTP, so someone who can change
-  traffic can also replace the page itself with one that sends them the password as the user
-  types it. Encryption cannot fix that; only HTTPS with a certificate the browser trusts could, and
-  a board on a home network cannot get one. The phone apps do not have this weakness: their code
-  is on the phone.
+  app. They can cut connections.
 - The board is for the home network. Reaching it from outside goes through the
   [internet relay](#internet-relay), never through a forwarded port.
 
 ## Wi-Fi setup from the app
 
 A new board has Wi-Fi switched off until the user sets it up from the app over Bluetooth, with the
-network name, its password and a web password; the app can change them later. There is no
-fallback access point, no captive portal and no Improv. A board with no Wi-Fi settings, or after a
-factory reset, does not use its Wi-Fi radio at all.
+network name and its password; the app can change them later. There is no fallback access point,
+no captive portal and no Improv. A board with no Wi-Fi settings, or after a factory reset, does not
+use its Wi-Fi radio at all.
 
 | Op | Over | Arguments | Result data |
 |---|---|---|---|
 | `50` WIFI_STATUS | both | | u8 state (as Info byte 5) ‖ i8 signal, dBm ‖ u8[4] IPv4 address ‖ SSID |
 | `51` WIFI_SET | both | u8 SSID length (1-32) ‖ SSID ‖ u8 password length (0 open network, 8-63) ‖ password | |
 | `52` WIFI_OFF | both | | |
-| `41` WEB_PASSWORD_SET | both | current web password ‖ new web password (see the opcode table) | |
 
-- The app's setup screen asks for the three fields together and sends `WIFI_SET`, then
-  `WEB_PASSWORD_SET`.
 - `WIFI_SET` answers `00` at once, then, half a second later, the board drops its current
   connection and tries the new network. Event `05` follows: connected (with the address) once the
   board has connected again, on the new network, or failed. **A change never strands the board:**
@@ -629,12 +577,73 @@ factory reset, does not use its Wi-Fi radio at all.
   goes back to them too.
 - Over Wi-Fi, the app's own connection drops when the board switches networks. The app finds the
   board again by mDNS on the new network, or over Bluetooth, and reads `WIFI_STATUS`.
-- Neither password is ever readable back, over any transport or in Home Assistant. The web
-  password is stored as the J-PAKE secret needs it, in NVS.
-- Changing the web password needs the current one, and signs every browser out. Phone app keys
-  stay.
-- `WIFI_OFF` forgets the network and switches Wi-Fi off; Home Assistant, the web page and Wi-Fi
-  apps lose the board until it is set up again. The app asks the user first.
+- The Wi-Fi password is never readable back, over any transport or in Home Assistant.
+- `WIFI_OFF` forgets the network and switches Wi-Fi off; Home Assistant, the board's page and
+  Wi-Fi apps lose the board until it is set up again. The app asks the user first.
+
+## HTTP API and the board's page
+
+A small HTTP API on the board's port 80, for people who automate with curl, Shortcuts or Node-RED
+and for their own clients, and the board's own web page, which uses it. Both are **one switch, off
+by default**, set from an app (`HTTP_API_SET`). The apps' WebSocket (`/api/v1`) does not depend on
+it.
+
+**The definition.** Every endpoint, its parameters (types, units, ranges), the status fields and
+the errors are declared once, in `esp32/components/flamekeeper/http_api_table.h`. The board routes
+and checks requests from that table, and a host tool writes the OpenAPI 3.1 description from the
+same table to [`esp32/api/openapi.json`](esp32/api/openapi.json); the host tests fail when the
+committed copy is stale (`tests/run.sh --write-api` writes it again). That file is the reference for
+the endpoints; this section gives the rules around them.
+
+**Endpoints** (under `/api/http/v1`): `GET /status` (state, live readings, the current run, fault,
+alerts, fuel and the limits the board enforces), `POST /mode` (off, heat or fan, with optional
+`minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target`, `POST /alerts/clear`,
+and `POST /link` (below). Bodies and answers are JSON; temperatures are °C. Never through it:
+priming, fault reset, burn-off, a new glow plug, firmware updates, heater parameters, and every
+access or security setting (Wi-Fi, Home Assistant, the relay, push, the PIN, the API's own switch
+and token).
+
+**The token.** One token, 16 bytes from the board's RNG, shown as 22 characters (base64url, no
+padding), sent as `Authorization: Bearer <token>`, never in the URL. `HTTP_API_TOKEN_NEW` makes one
+and replaces the old one at once; `HTTP_API_TOKEN_REVOKE` and switching off delete it, as does a
+factory reset. The board keeps the token in NVS (so it can hand it to the page, below). Anyone who
+sees the traffic on the local network can copy it: plain HTTP is accepted for this API, and the
+app says so next to the switch.
+
+**The page's link.** `HTTP_API_LINK_CODE` makes a one-time code (16 bytes, the same text form, valid
+10 minutes, one use, one at a time). The app shows `http://<board>/#code=<code>` as a QR code and a
+link; the page reads the fragment (which no request carries), clears it from the address, and
+sends `POST /api/http/v1/link` with `{"code": ...}`, which answers `{"token": ...}` once. A code in a
+browser history, a synced device or a chat is then already used or expired.
+
+**Every write is an app's command.** Each endpoint becomes the opcode an app sends (`SET_MODE`,
+`RUN_UNTIL`, `SET_HEAT_MODE`, `SET_POWER`, `SET_TARGET`, `ALERTS_CLEAR`) through the same command
+handler, with source 9 ("Web page or API"). So it meets the same checks and refusals; a refusal is
+`409` with the result code and its text. A run started here has no Home Assistant failsafe, like an
+app's.
+
+**Errors** are JSON, `{"error": <name>, "text": ...}`, with a name a client can test:
+`bad_parameter` 400, `bad_token` and `bad_code` 401, `other_origin` 403, `no_such_endpoint` 404,
+`refused` 409, `wrong_host` 421, `too_many_wrong_tokens` 429, `off` and `busy` 503. While switched off
+every API path answers `503 off`, before any token check. Wrong tokens and codes are paced for the
+whole board: at most 5 a second, then `429` (a 128-bit token cannot be guessed, so there is no
+lockout that would let anyone block the right one).
+
+**Other websites.** As for the WebSocket, the `Host` header must be the board's name or address
+(`421` otherwise, against DNS rebinding). A request with an `Origin` other than the board's own page
+is refused (`403`); a browser never sends the token header by itself, and the board answers no
+CORS preflight.
+
+**The page.** While the switch is on, `GET /` serves the board's page (`esp32/web/`, embedded at
+compile time by `flamekeeper_net/web_page.py`, about 7 KB gzipped). Its content security policy
+allows only the board's own origin and the page's inline script by its sha256, computed when it is
+embedded; inline event handlers are refused at build time. While the switch is off, `GET /`
+answers `404` with one line: "This board's web page is off. Switch it on in the Flamekeeper app:
+Settings › Web page and API." Every other path answers a bare `404`.
+
+**Requests and the main loop.** The HTTP server's task hands one request at a time to the main loop
+and waits up to 2 s for the answer (`503 busy` otherwise). Requests use the server's sockets
+(`http_sockets`), not the WebSocket session limit; a body over 512 bytes is refused.
 
 ## Home Assistant on demand
 
@@ -701,7 +710,7 @@ Home Assistant is off on a new board and is switched on from the app (capability
   phones connected most recently in NVS, as a list of bond addresses that is written only when a
   phone other than the most recent one connects (one phone in daily use writes nothing); a bond
   missing from the list counts as the oldest.
-- Bonds, keys, the user's PIN, the passwords and the Home Assistant key live in NVS and survive
+- Bonds, keys, the user's PIN, the Wi-Fi password and the Home Assistant key live in NVS and survive
   firmware updates. A factory reset clears them.
 
 Why Legacy and a rate limit: with a fixed passkey, LE Secure Connections gives away one bit of it
@@ -744,8 +753,8 @@ Forgetting every app is the job of the board's button, not the app's. With the b
 BOOT 10 to 30 s and let go (the reset starts on release; held through a reset or power-up, BOOT is
 the ESP32's download mode instead). The board stops the heater, then restarts:
 
-- **Access:** every Bluetooth bond and Wi-Fi key deleted, the PIN back to the label's, the web
-  password deleted, Wi-Fi settings deleted and Wi-Fi off, Home Assistant off and its key deleted.
+- **Access:** every Bluetooth bond and Wi-Fi key deleted, the PIN back to the label's, Wi-Fi
+  settings deleted and Wi-Fi off, Home Assistant off and its key deleted.
 - **Settings:** every board setting back to its default (heat mode, power, target, room
   temperature source, thermostat tuning, altitude trim, fuel and fan trims), and the safety MCU's
   heater parameters back to its defaults, since they are stored on the board. The board waits up
@@ -759,8 +768,8 @@ the ESP32's download mode instead). The board stops the heater, then restarts:
 ### What an app that is in can do
 
 Everything Home Assistant can do through the entities listed above, plus the Wi-Fi settings, the
-PIN, the web password, the Home Assistant switch and key, and board firmware updates over
-Bluetooth. Phone apps and browsers are equal; there are no roles.
+PIN, the Home Assistant switch and key, and board firmware updates over Bluetooth. All phone apps
+are equal; there are no roles.
 
 ### Home Assistant failsafe
 
@@ -1290,7 +1299,7 @@ SHA-256 of the 65-byte uncompressed public key, written as 26 lowercase base32 c
 generator point G gives `ngf6uy64isruizr76fbjv2qqqq`. A factory reset deletes the key pair, the
 on switch and the host, so the id changes and every phone is cut off with the reset.
 
-**Per phone key** ([Wi-Fi keys](#wi-fi-keys); browser keys never use the relay), both derived by
+**Per phone key** ([Wi-Fi keys](#wi-fi-keys)), both derived by
 the phone itself from its key's secret, so nothing new crosses Bluetooth:
 
 - relay token `T = HKDF-SHA256(key = secret, salt = empty, info = "fk1 relay")`, 32 bytes: the
@@ -1335,10 +1344,9 @@ certificates (and most other public sites), compiled into the firmware.
   live card records.
 
 **A phone's session on a channel** is a Wi-Fi session ([Frames](#frames), [Sign-in with a
-key](#sign-in-with-a-key)) with three differences: Info is not sent in the clear first (the board
-sends Hello when the relay opens the channel); only sign-in with a key is accepted (never the web
-password); and the key must be the one in the slot the relay named when it opened the channel,
-otherwise `24` and the channel closes. After the sign-in the board sends Info sealed (type `01`),
+key](#sign-in-with-a-key)) with two differences: Info is not sent in the clear first (the board
+sends Hello when the relay opens the channel); and the key must be the one in the slot the relay
+named when it opened the channel, otherwise `24` and the channel closes. After the sign-in the board sends Info sealed (type `01`),
 then State and Telemetry as usual. Everything else is the same: the same commands with the same
 checks (run source 7), the same limits, and no firmware updates (`28`). Up to 3 channels; a close
 from either side ends that session (the board sends 1000 for a normal end, 1008 for a protocol
@@ -1473,10 +1481,9 @@ frames for slot 2 (`liveStart`, `liveUpdate`, `liveEnd`).
 - **Wi-Fi transport:** `esp32/components/flamekeeper_net/`, on ESP-IDF's `esp_http_server` (with
   `CONFIG_HTTPD_WS_SUPPORT`), serving the page and the WebSocket. The server task only queues
   frames; the main loop runs the sessions. Records come from the same `encode_*()` functions and
-  every command goes to the same `handle_command()` as on Bluetooth. The sign-in, the key tables,
-  the lockout and the frame encryption are plain C++ on mbedTLS (`flamekeeper/wifi_session.*`,
-  `access.*`, `crypto.*`), host-tested with the mbedTLS sources ESP-IDF ships. EC J-PAKE needs
-  `CONFIG_MBEDTLS_ECJPAKE_C`, which the flamekeeper component sets.
+  every command goes to the same `handle_command()` as on Bluetooth. The sign-in, the key table and
+  the frame encryption are plain C++ on mbedTLS (`flamekeeper/wifi_session.*`, `access.*`,
+  `crypto.*`), host-tested with the mbedTLS sources ESP-IDF ships.
 - **Board firmware updates:** `flamekeeper/board_update.*` (plain C++, host-tested: offsets,
   resume, the heater-off rule, timeouts, the checks at the end, rollback detection) writes through
   ESPHome's OTA backend (`EspUpdateFlash` in `board_services.cpp`), which checks the signature and
@@ -1492,7 +1499,7 @@ frames for slot 2 (`liveStart`, `liveUpdate`, `liveEnd`).
   the event log (alerts, runs started and stopped, board started), so every trigger has the log
   record's sequence number and time; preferences are bound to the key id they were set for.
 - **Board settings:** `flamekeeper/board_services.*`, owned by the hub and used by both
-  transports: the PIN source, the key and password storage, Wi-Fi setup with the 60 s revert,
+  transports: the PIN source, the key storage, Wi-Fi setup with the 60 s revert,
   Home Assistant on demand, factory reset (ESPHome's preferences reset, every bond removed).
 - **Wi-Fi setup:** ESPHome refuses a `wifi:` block with no network, so the board's profile names a
   placeholder network with `enable_on_boot: false`; the radio stays off until `WIFI_SET` saves the

@@ -1,9 +1,11 @@
-"""The board's web page: a browser app's build folder (web_app) turned into a C++
-table of gzipped files at compile time (flamekeeper/web_files.h). Plain Python, no ESPHome.
+"""At compile time, this module turns the board's web page (esp32/web/ in the firmware) into a C++
+table of gzipped files (flamekeeper/web_files.h). It adds the sha256 of each inline script for the
+page's content security policy. Plain Python, no ESPHome.
 """
 
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import re
@@ -29,16 +31,23 @@ TYPES = {
 SKIP = {".map"}
 # Vite's content hash: "index-CkksxKgm.js". Such a file never changes under its name.
 HASHED = re.compile(r"-[A-Za-z0-9_-]{8}\.[a-z0-9]+$")
-# The page's security policy forbids inline scripts (flamekeeper_net.cpp, CSP).
-INLINE_SCRIPT = re.compile(r"<script\b(?![^>]*\bsrc=)[^>]*>\s*\S", re.IGNORECASE)
+# Inline scripts run only by their sha256 in the page's security policy (flamekeeper_net.cpp, CSP). An
+# inline event handler (onclick="...") cannot run at all, so the build refuses it here.
+INLINE_SCRIPT = re.compile(r"<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL)
+EVENT_HANDLER = re.compile(r"<[^>]*\son[a-z]+\s*=", re.IGNORECASE)
 
 
 class WebPageError(Exception):
     pass
 
 
+def script_hashes(files: list[dict]) -> list[str]:
+    """The CSP sources ('sha256-...') of every inline script in the HTML files."""
+    return [h for f in files for h in f.get("script_hashes", [])]
+
+
 def collect(dist: Path) -> list[dict]:
-    """The files to serve: path, type, gzipped bytes, ETag, whether immutable."""
+    """The files to serve: path, type, gzipped bytes, ETag, whether immutable, inline script hashes."""
     if not (dist / "index.html").is_file():
         raise WebPageError(f"{dist} has no index.html")
     files = []
@@ -52,8 +61,14 @@ def collect(dist: Path) -> list[dict]:
         if not re.fullmatch(r"[A-Za-z0-9._/-]+", rel):
             raise WebPageError(f"{rel}: only letters, digits, '.', '_', '-' and '/' in file names")
         raw = f.read_bytes()
-        if f.suffix == ".html" and INLINE_SCRIPT.search(raw.decode("utf-8", "replace")):
-            raise WebPageError(f"{rel}: an inline <script>; the page's security policy blocks it")
+        hashes = []
+        if f.suffix == ".html":
+            text = raw.decode("utf-8")
+            if EVENT_HANDLER.search(text):
+                raise WebPageError(f"{rel}: an inline event handler (on...=); the page's security policy blocks it")
+            for m in INLINE_SCRIPT.finditer(text):
+                digest = hashlib.sha256(m.group(1).encode("utf-8")).digest()
+                hashes.append("'sha256-" + base64.b64encode(digest).decode("ascii") + "'")
         gz = gzip.compress(raw, compresslevel=9, mtime=0)
         files.append(
             {
@@ -63,6 +78,7 @@ def collect(dist: Path) -> list[dict]:
                 "raw_size": len(raw),
                 "etag": '"' + hashlib.sha256(gz).hexdigest()[:16] + '"',
                 "immutable": bool(HASHED.search(f.name)) and f.suffix != ".html",
+                "script_hashes": hashes,
             }
         )
     return files
@@ -98,5 +114,7 @@ def header(files: list[dict], source: str) -> str:
         out.append('  {"", "", "", nullptr, 0, false},  // no web app built in')
     out.append("};")
     out.append(f"static const size_t WEB_FILE_COUNT = {len(files)};")
+    out.append("// The inline scripts' sha256, for the page's Content-Security-Policy (script-src).")
+    out.append(f'static const char WEB_SCRIPT_HASHES[] = "{" ".join(script_hashes(files))}";')
     out += ["", "}  // namespace flamekeeper_net", "}  // namespace esphome", ""]
     return "\n".join(out)

@@ -92,10 +92,6 @@ async def to_code(config):
     if CONF_PIN_EFUSE_KEY in config:
         cg.add(board.set_pin_efuse_key(config[CONF_PIN_EFUSE_KEY]))
     cg.add(board.set_ha_mode(config[CONF_HOME_ASSISTANT]))
-    # The Wi-Fi sign-in (wifi_session.cpp) runs EC J-PAKE, which ESP-IDF's mbedTLS leaves out.
-    from esphome.components.esp32 import add_idf_sdkconfig_option
-
-    add_idf_sdkconfig_option("CONFIG_MBEDTLS_ECJPAKE_C", True)
     if CONF_ROOM_PROBE in config:
         cg.add(var.set_room_probe(await cg.get_variable(config[CONF_ROOM_PROBE])))
     if CONF_ROOM_HA in config:

@@ -4,7 +4,7 @@ Open-source firmware for the **Flamekeeper ECU**, a replacement controller board
 air heaters. The board has two processors:
 
 - an **ESP32-C6** that runs everything the user sees: the phone app over Bluetooth LE and Wi-Fi,
-  a web page, Home Assistant, the thermostat, timers and frost protection;
+  a small web page and HTTP API, Home Assistant, the thermostat, timers and frost protection;
 - an **STM32G030 safety MCU** that owns the burn: the start and stop sequences, the glow plug,
   fuel pump and fan, and every fault check. The ESP32 can only ask it for things.
 
@@ -56,9 +56,9 @@ uv run --with esphome==2026.10.2 esphome compile flamekeeper-rev-a2.yaml
 
 The ESPHome build stops if `stm32/build/safety.bin` is missing, older than any of its sources, or
 not the version in `stm32/core/safety.h`: run `stm32/build.sh` again. The image ends up in
-`esp32/.esphome/build/flamekeeper/build/`. To serve the app's web page from the board, pass its
-build folder at compile time with `-s web_app <folder>`; the build stops if that folder is missing.
-Without `web_app` the board serves a placeholder page.
+`esp32/.esphome/build/flamekeeper/build/`. The board's own web page (`esp32/web/`) is built in;
+it and the HTTP API it uses are switched on from the app ([PROTOCOL.md](PROTOCOL.md), "HTTP API and
+the board's page"; the endpoints in [esp32/api/openapi.json](esp32/api/openapi.json)).
 
 ## Install on your board
 
