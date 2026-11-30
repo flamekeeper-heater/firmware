@@ -43,11 +43,14 @@ async def to_code(config):
     ble = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
     esp32_ble.register_gap_event_handler(ble, var)
     esp32_ble.register_gatts_event_handler(ble, var)
-    # Bonds and their keys live in NVS (they survive OTA updates); room for max_bonds of them.
+    # Bonds and their keys live in NVS (they survive OTA updates). The stack keeps room for one more
+    # than max_bonds: a new phone completes its pairing into the spare place, then the board drops
+    # the phone that connected longest ago (the stack's own overflow rule would drop the oldest
+    # pairing instead, and before the board could choose).
     from esphome.components.esp32 import add_idf_sdkconfig_option
 
     add_idf_sdkconfig_option("CONFIG_BT_SMP_ENABLE", True)
-    add_idf_sdkconfig_option("CONFIG_BT_SMP_MAX_BONDS", max(config[CONF_MAX_BONDS], 8))
+    add_idf_sdkconfig_option("CONFIG_BT_SMP_MAX_BONDS", config[CONF_MAX_BONDS] + 1)
 
     _patch_idf_smp()
 

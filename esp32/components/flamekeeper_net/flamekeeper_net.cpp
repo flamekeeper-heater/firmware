@@ -524,15 +524,25 @@ class WsLink : public fk::Link {
     return key != nullptr && key->kind == fk::KeyKind::BROWSER;
   }
   fk::Outcome forget_me() override {
-    // A phone app's key belongs to its Bluetooth bond: forgetting the board from anywhere frees both.
-    const fk::WifiKey *key = this->board_.access().find_key(this->key_id_);
+    // A phone app's keys go (Wi-Fi, relay and push all hang on them); its Bluetooth bond stays, so
+    // the phone can come back with or without its own copy of the bond (PROTOCOL.md, FORGET_ME). A
+    // browser's key goes alone.
+    fk::Access &access = this->board_.access();
+    const fk::WifiKey *key = access.find_key(this->key_id_);
     uint8_t owner[6] = {};
     bool app = key != nullptr && key->kind == fk::KeyKind::APP;
     if (app)
       memcpy(owner, key->owner, sizeof(owner));
-    this->board_.access().revoke(this->key_id_);
-    if (app)
-      this->board_.forget_bond(owner);
+    size_t n = access.revoke(this->key_id_) ? 1 : 0;
+    if (app) {
+      n += access.revoke_owner(owner);
+      ESP_LOGI(TAG, "A phone (%02X:%02X:%02X:%02X:%02X:%02X) removed this board over %s: %u app key(s) revoked, "
+                    "its Bluetooth bond kept",
+               owner[0], owner[1], owner[2], owner[3], owner[4], owner[5], this->relay_ ? "the relay" : "Wi-Fi",
+               unsigned(n));
+    } else {
+      ESP_LOGI(TAG, "A browser signed itself out for good: its key revoked");
+    }
     *this->forget_ = true;  // closed after the result goes out
     return fk::Outcome::ok();
   }

@@ -92,6 +92,9 @@ class Access {
   void mark_used(const uint8_t id[KEY_ID_SIZE]);
   bool revoke(const uint8_t id[KEY_ID_SIZE]);
   size_t revoke_owner(const uint8_t owner[6]);
+  // Revokes every app key whose phone no longer has a Bluetooth bond (bonded(owner) is false):
+  // a phone that proved the PIN is never refused a key because of them. Returns how many.
+  size_t revoke_unbonded(const std::function<bool(const uint8_t owner[6])> &bonded);
   size_t revoke_browsers();
   void clear();
   uint8_t count(KeyKind kind) const;

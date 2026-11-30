@@ -1,8 +1,8 @@
-// BLE pairing rules (PROTOCOL.md): a new phone may pair at any time while the bond table has room,
-// with LE Legacy passkey entry and the board's PIN as the passkey: the label's (from its eFuse key,
+// BLE pairing rules (PROTOCOL.md): a new phone may pair at any time, with LE Legacy passkey entry and the board's PIN as the passkey: the label's (from its eFuse key,
 // "The PIN"), or the one the user set. Pairing attempts are rate-limited, counted across every
 // phone (an attacker changes address freely); a bonded phone reconnecting is not a pairing and is
-// never delayed.
+// never delayed. When the bond table is full, the phone that connected longest ago makes room for
+// one that has just paired (BondRecency).
 //
 // Plain C++ (host-tested in tests/test_pairing.cpp).
 #pragma once
@@ -43,9 +43,9 @@ class PairingLimiter {
  public:
   explicit PairingLimiter(const PairingLimits &limits = PAIRING_LIMITS) : limits_(limits) {}
 
-  // A pairing request from a new phone: accepted when the wait is over and the table has room.
-  // An accepted request starts the next wait.
-  bool accept(uint32_t now, uint8_t bonds, uint8_t max_bonds);
+  // A pairing request from a new phone: accepted when the wait is over (a full bond table never
+  // refuses it). An accepted request starts the next wait.
+  bool accept(uint32_t now);
   // How long a pairing request made now would still have to wait (0: it would be accepted).
   uint32_t wait_ms(uint32_t now) const;
   // The wait left because of failed pairings (beyond the free ones), 0 when there is none: what
@@ -79,6 +79,34 @@ struct BondAddrs {
 // The bonds that belong to a phone known by any of these addresses, matched against both of each
 // bond's addresses (a zero identity never matches); each bond once, in list order.
 std::vector<size_t> bonds_of(const std::vector<BondAddrs> &bonds, const std::vector<const uint8_t *> &addrs);
+
+// Which bonded phones connected most recently, kept over restarts to pick the one to drop when a new
+// phone pairs into a full table. Stored as the bonds' addresses, most recent first; it changes (and
+// needs saving) only when a phone that is not already the most recent connects, so one phone in
+// daily use writes nothing.
+class BondRecency {
+ public:
+  static const size_t MAX = 16;
+  static const size_t SERIALIZED_MAX = 1 + MAX * 6;
+
+  // A bonded phone connected (or just paired): it becomes the most recent. True when the order
+  // changed.
+  bool touch(const uint8_t addr[6]);
+  // A bond went: its place goes too. True when it was listed.
+  bool forget(const uint8_t addr[6]);
+  // Of these bonds, the index of the one that connected longest ago, never `keep`'s (matched by its
+  // own address); bonds this list does not know count as older than any it does. -1 when none.
+  int oldest(const std::vector<BondAddrs> &bonds, const uint8_t keep[6]) const;
+  size_t size() const { return this->n_; }
+
+  size_t serialize(uint8_t *out, size_t cap) const;
+  bool deserialize(const uint8_t *in, size_t len);
+
+ protected:
+  int find_(const uint8_t addr[6]) const;
+  uint8_t list_[MAX][6]{};
+  size_t n_{0};
+};
 
 static const uint32_t PASSKEY_LIMIT = 1000000;  // six digits: 000000..999999
 

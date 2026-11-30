@@ -127,6 +127,20 @@ size_t Access::revoke_owner(const uint8_t owner[6]) {
   return n;
 }
 
+size_t Access::revoke_unbonded(const std::function<bool(const uint8_t owner[6])> &bonded) {
+  size_t n = 0;
+  for (size_t i = 0; i < APP_KEYS; i++) {
+    WifiKey &k = this->keys_[i];
+    if (k.kind == KeyKind::APP && !bonded(k.owner)) {
+      k = WifiKey{};
+      n++;
+    }
+  }
+  if (n != 0)
+    this->dirty_ = true;
+  return n;
+}
+
 size_t Access::revoke_browsers() {
   size_t n = 0;
   for (WifiKey &k : this->keys_) {

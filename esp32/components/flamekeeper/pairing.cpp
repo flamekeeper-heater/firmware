@@ -29,8 +29,8 @@ uint32_t PairingLimiter::locked_ms(uint32_t now) const {
   return this->failures(now) > this->limits_.free_failures ? this->wait_ms(now) : 0;
 }
 
-bool PairingLimiter::accept(uint32_t now, uint8_t bonds, uint8_t max_bonds) {
-  if (bonds >= max_bonds || this->wait_ms(now) != 0)
+bool PairingLimiter::accept(uint32_t now) {
+  if (this->wait_ms(now) != 0)
     return false;
   this->last_ms_ = now;
   this->delay_ms_ = this->limits_.attempt_gap_ms;
@@ -61,6 +61,65 @@ std::vector<size_t> bonds_of(const std::vector<BondAddrs> &bonds, const std::vec
     }
   }
   return out;
+}
+
+int BondRecency::find_(const uint8_t addr[6]) const {
+  for (size_t i = 0; i < this->n_; i++)
+    if (memcmp(this->list_[i], addr, 6) == 0)
+      return int(i);
+  return -1;
+}
+
+bool BondRecency::touch(const uint8_t addr[6]) {
+  int at = this->find_(addr);
+  if (at == 0)
+    return false;
+  size_t from = at < 0 ? (this->n_ < MAX ? this->n_++ : MAX - 1) : size_t(at);  // a new one drops the last
+  memmove(this->list_[1], this->list_[0], from * 6);
+  memcpy(this->list_[0], addr, 6);
+  return true;
+}
+
+bool BondRecency::forget(const uint8_t addr[6]) {
+  int at = this->find_(addr);
+  if (at < 0)
+    return false;
+  memmove(this->list_[at], this->list_[at + 1], (this->n_ - size_t(at) - 1) * 6);
+  this->n_--;
+  return true;
+}
+
+int BondRecency::oldest(const std::vector<BondAddrs> &bonds, const uint8_t keep[6]) const {
+  int best = -1;
+  int best_rank = -1;
+  for (size_t i = 0; i < bonds.size(); i++) {
+    if (keep != nullptr && memcmp(bonds[i].addr, keep, 6) == 0)
+      continue;
+    int at = this->find_(bonds[i].addr);
+    int rank = at < 0 ? int(MAX) : at;  // unknown: older than every listed one
+    if (rank > best_rank) {
+      best = int(i);
+      best_rank = rank;
+    }
+  }
+  return best;
+}
+
+size_t BondRecency::serialize(uint8_t *out, size_t cap) const {
+  size_t len = 1 + this->n_ * 6;
+  if (cap < len)
+    return 0;
+  out[0] = uint8_t(this->n_);
+  memcpy(out + 1, this->list_, this->n_ * 6);
+  return len;
+}
+
+bool BondRecency::deserialize(const uint8_t *in, size_t len) {
+  if (len < 1 || in[0] > MAX || len < 1 + size_t(in[0]) * 6)
+    return false;
+  this->n_ = in[0];
+  memcpy(this->list_, in + 1, this->n_ * 6);
+  return true;
 }
 
 uint32_t passkey_from_random(const std::function<uint32_t()> &rng) {

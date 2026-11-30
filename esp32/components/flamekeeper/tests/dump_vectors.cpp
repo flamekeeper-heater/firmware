@@ -161,31 +161,30 @@ static void records() {
     struct V {
       const char *name;
       uint32_t mask;  // the capability bits as Info carries them (bits 6 and 8 are the board's; bit 4 is never set)
-      bool locked, pin, webpw, full;
+      bool locked, pin, webpw;
       uint16_t wait_s;
       fk::WifiState wifi;
       fk::HaState ha;
       uint8_t ver[3];
       uint32_t build;
     };
-    // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0-3 likewise.
+    // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0-2 likewise.
     const V vs[] = {
-        {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, false, false, 300,
+        {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, false, 300,
          fk::WifiState::CONNECTED, fk::HaState::WAITING, {1, 2, 3}, 1795000000u},
-        {"info, capabilities 0x2a, flags bits 2 and 3", 0x2A, false, false, true, true, 0, fk::WifiState::FAILED,
+        {"info, capabilities 0x2a, flags bit 2", 0x2A, false, false, true, 0, fk::WifiState::FAILED,
          fk::HaState::CONNECTED, {0, 10, 255}, 1},
-        {"info, capabilities 0x14c, flags bits 0, 1, 2 and 3, pairing locked 65535 s", 0x14C, true, true, true, true,
+        {"info, capabilities 0x14c, flags bits 0, 1 and 2, pairing locked 65535 s", 0x14C, true, true, true,
          65535, fk::WifiState::CONNECTING, fk::HaState::OFF, {255, 0, 7}, 0xFFFFFFFEu},
-        {"info, capabilities 0x60, no flags", 0x60, false, false, false, false, 0, fk::WifiState::OFF,
+        {"info, capabilities 0x60, no flags", 0x60, false, false, false, 0, fk::WifiState::OFF,
          fk::HaState::WAITING, {0, 0, 0}, 0},
-        {"info, capabilities 0x801, the heater's fault log, pairing locked 10 s", 0x801, true, false, false, false, 10,
+        {"info, capabilities 0x801, the heater's fault log, pairing locked 10 s", 0x801, true, false, false, 10,
          fk::WifiState::CONNECTED, fk::HaState::CONNECTED, {0, 2, 0}, 1795000000u},
     };
     for (const V &v : vs) {
       fk::BoardInfo p;
       p.pairing_locked = v.locked;
       p.pairing_wait_s = v.wait_s;
-      p.bonds_full = v.full;
       p.wifi = v.wifi;
       p.pin_changed = v.pin;
       p.web_password_set = v.webpw;
@@ -208,7 +207,7 @@ static void records() {
       Obj e;
       e.add("major", num(ble::PROTOCOL_MAJOR))
           .add("board", num(ble::BOARD_FLAMEKEEPER_REV_A2))
-          .add("pairingLocked", v.locked ? "true" : "false").add("bondsFull", v.full ? "true" : "false")
+          .add("pairingLocked", v.locked ? "true" : "false")
           .add("capabilities", cp.str()).add("wifi", num(int(v.wifi)))
           .add("pinChanged", v.pin ? "true" : "false").add("webPasswordSet", v.webpw ? "true" : "false")
           .add("homeAssistant", num(int(v.ha)))

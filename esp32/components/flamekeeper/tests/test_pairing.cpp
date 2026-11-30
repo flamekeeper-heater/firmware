@@ -20,44 +20,43 @@ static void test_limiter() {
 
   uint32_t t = 1000;
   CHECK_EQ(l.wait_ms(t), 0);
-  CHECK(l.accept(t, 0, 8));
-  CHECK(!l.accept(t + 1999, 0, 8));  // a second phone, or a second attempt, waits
+  CHECK(l.accept(t));
+  CHECK(!l.accept(t + 1999));  // a second phone, or a second attempt, waits
   CHECK_EQ(l.wait_ms(t + 1500), 500);
   CHECK_EQ(l.locked_ms(t + 1500), 0);  // the gap is not a lock
-  CHECK(l.accept(t + 2000, 0, 8));
-  CHECK(!l.accept(t + 9000, 8, 8));  // table full
+  CHECK(l.accept(t + 2000));
   // Three wrong PINs cost 2 s each.
   for (int i = 0; i < 3; i++) {
     t += 5000;
-    CHECK(l.accept(t, 0, 8));
+    CHECK(l.accept(t));
     l.failed(t + 100);
     CHECK_EQ(l.locked_ms(t + 100), 0);
     CHECK_EQ(l.wait_ms(t + 100), 2000);
   }
   // The fourth: 10 s, reported as locked; the fifth: 20 s.
   t += 5000;
-  CHECK(l.accept(t, 0, 8));
+  CHECK(l.accept(t));
   l.failed(t);
   CHECK_EQ(l.failures(t), 4);
   CHECK_EQ(l.locked_ms(t + 1), 9999);
-  CHECK(!l.accept(t + 9999, 0, 8));
-  CHECK(l.accept(t + 10000, 0, 8));
+  CHECK(!l.accept(t + 9999));
+  CHECK(l.accept(t + 10000));
   l.failed(t + 10000);
   CHECK_EQ(l.wait_ms(t + 10000), 20000);
   // A good pairing clears the count: the next failure is free again.
-  CHECK(l.accept(t + 30000, 0, 8));
+  CHECK(l.accept(t + 30000));
   l.paired();
   CHECK_EQ(l.failures(t + 30000), 0);
-  CHECK(l.accept(t + 32000, 0, 8));
+  CHECK(l.accept(t + 32000));
   l.failed(t + 32000);
   CHECK_EQ(l.locked_ms(t + 32000), 0);
   CHECK_EQ(l.wait_ms(t + 32000), 2000);
   // millis() wrapping is fine.
   fk::PairingLimiter w;
   uint32_t u = UINT32_MAX - 500;
-  CHECK(w.accept(u, 0, 8));
-  CHECK(!w.accept(u + 1000, 0, 8));
-  CHECK(w.accept(u + 2000, 0, 8));
+  CHECK(w.accept(u));
+  CHECK(!w.accept(u + 1000));
+  CHECK(w.accept(u + 2000));
 }
 
 // An hour without a failure clears the count; the cap holds however many failures come.
@@ -66,7 +65,7 @@ static void test_quiet_hour() {
   uint32_t t = 0;
   for (int i = 0; i < 12; i++) {
     t += l.wait_ms(t);
-    CHECK(l.accept(t, 0, 8));
+    CHECK(l.accept(t));
     l.failed(t);
   }
   CHECK_EQ(l.failures(t), 12);
@@ -74,7 +73,7 @@ static void test_quiet_hour() {
   CHECK_EQ(l.failures(t + 3599999), 12);
   CHECK_EQ(l.failures(t + 3600000), 0);
   CHECK_EQ(l.locked_ms(t + 3600000), 0);
-  CHECK(l.accept(t + 3600000, 0, 8));
+  CHECK(l.accept(t + 3600000));
   l.failed(t + 3600000);
   CHECK_EQ(l.failures(t + 3600000), 1);
   CHECK_EQ(l.wait_ms(t + 3600000), 2000);
@@ -102,6 +101,52 @@ static void test_bonds_of() {
   CHECK(fk::bonds_of(list, {zero, nullptr}).empty());  // a zero address never matches a missing identity
   got = fk::bonds_of(list, {list[3].addr});
   CHECK(got.size() == 1 && got[0] == 3);
+}
+
+// The phone that connected longest ago is the one a full table drops.
+static void test_recency() {
+  using A = fk::BondAddrs;
+  auto addr = [](uint8_t x) {
+    A a{};
+    for (int i = 0; i < 6; i++)
+      a.addr[i] = uint8_t(x + i);
+    return a;
+  };
+  std::vector<A> bonds = {addr(10), addr(20), addr(30), addr(40)};
+  fk::BondRecency r;
+  // Nothing known: the first bond in the stack's list is "oldest".
+  CHECK_EQ(r.oldest(bonds, nullptr), 0);
+  CHECK(r.touch(bonds[0].addr));
+  CHECK(!r.touch(bonds[0].addr));  // already the most recent: nothing to save
+  CHECK(r.touch(bonds[2].addr));
+  CHECK(r.touch(bonds[1].addr));
+  // Order now 20, 30, 10; 40 never connected since the list began: it goes first.
+  CHECK_EQ(r.oldest(bonds, nullptr), 3);
+  CHECK(r.touch(bonds[3].addr));  // 40, 20, 30, 10
+  CHECK_EQ(r.oldest(bonds, nullptr), 0);
+  CHECK_EQ(r.oldest(bonds, bonds[0].addr), 2);  // the phone just paired is never the one dropped
+  CHECK(r.touch(bonds[0].addr));                 // 10, 40, 20, 30
+  CHECK_EQ(r.oldest(bonds, nullptr), 2);
+  // Forgotten bonds leave the list; a full list drops its last.
+  CHECK(r.forget(bonds[2].addr));
+  CHECK(!r.forget(bonds[2].addr));
+  CHECK_EQ(r.size(), 3);
+  fk::BondRecency big;
+  for (uint8_t i = 0; i < 20; i++)
+    big.touch(addr(uint8_t(i * 7)).addr);
+  CHECK_EQ(big.size(), fk::BondRecency::MAX);
+  std::vector<A> two = {addr(0), addr(19 * 7)};
+  CHECK_EQ(big.oldest(two, nullptr), 0);  // fell off the end: unknown, so oldest
+  // Kept over restarts.
+  uint8_t buf[fk::BondRecency::SERIALIZED_MAX];
+  size_t n = r.serialize(buf, sizeof(buf));
+  CHECK_EQ(n, 1 + 3 * 6);
+  fk::BondRecency back;
+  CHECK(back.deserialize(buf, n));
+  CHECK_EQ(back.oldest(bonds, nullptr), r.oldest(bonds, nullptr));
+  CHECK(!back.deserialize(buf, n - 1));
+  buf[0] = 17;
+  CHECK(!back.deserialize(buf, sizeof(buf)));
 }
 
 static void test_passkey() {
@@ -168,6 +213,7 @@ int main() {
   test_limiter();
   test_quiet_hour();
   test_bonds_of();
+  test_recency();
   test_label_pin();
   test_passkey();
   return report("pairing");
