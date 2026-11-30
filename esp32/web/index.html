@@ -140,6 +140,8 @@ async function poll() {
       busy: ['The board is busy. Trying again.', 'c'],
       too_many_wrong_tokens: ['Too many wrong tokens reached the board just now. Trying again.', 'c'],
       no_such_endpoint: ['This board’s firmware does not have this page’s API. Update the board in the app.', 'f'],
+      wrong_host: ['The board does not answer to the address this page was opened with. Open it by the board’s name or address, as the app shows them: ' + SWITCH + '.', 'f'],
+      other_origin: ['This page was not opened from the board itself. Open the board’s own page, as the app shows it: ' + SWITCH + '.', 'f'],
     }[e.error] || ['The board is not answering. The readings below are the last ones it gave.', 'f'];
     bar(...say);
     if (last) paint(last, true);
@@ -255,6 +257,7 @@ async function openWithCode() {
   catch (e) {
     if (e.error === 'bad_code') askToken('This link has expired or was already used. Make a new one in the app (' + SWITCH + ', Open on a computer), or paste the token.');
     else if (e.error === 'off') askToken('The board’s web page and API are switched off. Switch them on in the app: ' + SWITCH + '.');
+    else if (e.error === 'wrong_host' || e.error === 'other_origin') askToken('The board did not accept the link from here. Open the link exactly as the app gives it.');
     else askToken('The board is not answering. Try the link again.');
   }
   return true;
