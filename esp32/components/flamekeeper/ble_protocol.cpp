@@ -325,11 +325,11 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]) {
 size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out) {
   out[0] = PROTOCOL_MAJOR;
   out[1] = board;
-  out[2] = (info.pairing_locked ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0) | (info.web_password_set ? 0x04 : 0);
+  out[2] = (info.pairing_locked ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0);  // bit 2 reserved (0)
   // Bits 0-3 and 5 come from the heater; the rest from the board.
   put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | (info.ha_switchable ? CAP_HA_SWITCH : 0) |
                             ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
-                            (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) |
+                            (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) | (info.has_http_api ? CAP_HTTP_API : 0) |
                             ((heater_capabilities & cap::HA_ROOM) ? CAP_HA_ROOM : 0) |
                             ((heater_capabilities & cap::FAULT_LOG) ? CAP_HEATER_LOG : 0)));
   out[5] = uint8_t(info.wifi);
@@ -450,7 +450,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
   auto need = [&](size_t want) { return n == want; };
   const Source PHONE = link.transport() == Transport::BLUETOOTH ? Source::PHONE
                        : link.transport() == Transport::RELAY   ? Source::RELAY_APP
-                       : link.browser()                         ? Source::BROWSER
+                       : link.transport() == Transport::HTTP_API ? Source::HTTP_API
                                                                 : Source::WIFI_APP;
   // "u8 length, bytes" fields; false if they run past the end.
   auto field = [&](size_t at, const uint8_t **p, size_t *flen) {
@@ -652,15 +652,6 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         return result(req, opcode, Result::OUT_OF_RANGE, "the PIN has six digits", out, cap);
       return outcome(req, opcode, board.set_pin(pin), out, cap);
     }
-    case op::WEB_PASSWORD_SET: {
-      const uint8_t *cur, *pw;
-      size_t cur_len, pw_len;
-      if (!field(0, &cur, &cur_len) || !field(1 + cur_len, &pw, &pw_len) || 2 + cur_len + pw_len != n)
-        break;
-      if (pw_len != 0 && (pw_len < WEB_PASSWORD_MIN || pw_len > WEB_PASSWORD_MAX))
-        return result(req, opcode, Result::OUT_OF_RANGE, "the web password has 8 to 64 bytes", out, cap);
-      return outcome(req, opcode, board.set_web_password(cur, cur_len, pw, pw_len), out, cap);
-    }
 
     case op::WIFI_STATUS: {
       if (!need(0))
@@ -693,6 +684,37 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         break;
       return outcome(req, opcode, board.wifi_off(), out, cap);
 
+    case op::HTTP_API_STATUS:
+    case op::HTTP_API_SET:
+    case op::HTTP_API_TOKEN_NEW:
+    case op::HTTP_API_TOKEN_REVOKE:
+    case op::HTTP_API_LINK_CODE: {
+      if (!need(opcode == op::HTTP_API_SET ? 1 : 0))
+        break;
+      if (link.transport() == Transport::HTTP_API)  // never through the API itself
+        return result(req, opcode, Result::REFUSED, "set from the app", out, cap);
+      if (!board.http_api_supported())
+        return result(req, opcode, Result::NOT_SUPPORTED, "no web page and API on this board", out, cap);
+      if (opcode == op::HTTP_API_STATUS) {
+        size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+        out[k] = board.http_api_flags();
+        return k + 1;
+      }
+      if (opcode == op::HTTP_API_SET) {
+        if (arg[0] > 1)
+          return result(req, opcode, Result::OUT_OF_RANGE, "0 off, 1 on", out, cap);
+        return outcome(req, opcode, board.http_api_set(arg[0] == 1), out, cap);
+      }
+      if (opcode == op::HTTP_API_TOKEN_REVOKE)
+        return outcome(req, opcode, board.http_api_token_revoke(), out, cap);
+      char text[HTTP_API_TEXT + 1];
+      Outcome o = opcode == op::HTTP_API_TOKEN_NEW ? board.http_api_token_new(text) : board.http_api_link_code(text);
+      if (o.result != Result::OK)
+        return outcome(req, opcode, o, out, cap);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      memcpy(out + k, text, HTTP_API_TEXT);
+      return k + HTTP_API_TEXT;
+    }
     case op::HA_STATUS: {
       if (!need(0))
         break;

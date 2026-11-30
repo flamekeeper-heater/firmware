@@ -11,9 +11,7 @@ using fk::Source;
 struct FakeLink : fk::Link {
   fk::Transport t = fk::Transport::BLUETOOTH;
   int me = 0, keys = 0;
-  bool web = false;
   fk::Transport transport() const override { return t; }
-  bool browser() const override { return web; }
   uint16_t update_chunk_max() const override { return 240; }  // a Bluetooth link at ATT MTU 247
   fk::Outcome forget_me() override {
     me++;
@@ -81,16 +79,11 @@ struct FakeBoard : fk::BoardSettings {
   fk::RelayControl *rel = nullptr;
   fk::RelayControl *relay() override { return rel; }
   uint32_t pin = 0;
-  std::string cur, web, ssid, wifi_pw;
+  std::string ssid, wifi_pw;
   bool switchable = true, ha_on = false, key_set = false;
   int wifi_offs = 0, new_keys = 0;
   fk::Outcome set_pin(uint32_t p) override {
     pin = p;
-    return fk::Outcome::ok();
-  }
-  fk::Outcome set_web_password(const uint8_t *c, size_t cl, const uint8_t *pw, size_t len) override {
-    cur.assign((const char *) c, cl);
-    web.assign((const char *) pw, len);
     return fk::Outcome::ok();
   }
   void wifi_status(fk::WifiStatus &w) const override {
@@ -159,14 +152,13 @@ static void test_info() {
   fk::BoardInfo p;
   p.pin_changed = true;
   p.wifi = fk::WifiState::CONNECTED;
-  p.web_password_set = true;
   p.ha = fk::HaState::WAITING;
   p.version[0] = 1, p.version[1] = 2, p.version[2] = 3;
   p.build_utc = 1795000000u;
   CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 16);
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
-  CHECK_EQ(out[2], 0x06);  // the PIN changed, a web password set
+  CHECK_EQ(out[2], 0x02);  // the PIN changed; bit 2 is reserved (0)
   // The heater's bits 0-3 and 5, bit 7 (Bluetooth thermometers), bit 10 (a Home Assistant room
   // sensor), bit 11 (the heater's fault log); bit 6 is the board's.
   CHECK_EQ(u16(out + 3), 0x0CAF);
@@ -182,11 +174,10 @@ static void test_info() {
   p.pin_changed = true;
   ble::encode_info(ble::Board(1), fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
-  CHECK_EQ(out[2], 0x06);
+  CHECK_EQ(out[2], 0x02);
   CHECK_EQ(u16(out + 14), 0);
   // Pairing locked by failed PINs, with the seconds left.
   p.pin_changed = false;
-  p.web_password_set = false;
   p.pairing_locked = true;
   p.pairing_wait_s = 300;
   ble::encode_info(ble::Board(1), 0, p, out);
@@ -435,13 +426,8 @@ static void test_board_commands() {
   r.cmd({2, ble::op::SET_MODE, 1});
   CHECK_EQ(int(r.c.status().run_source), int(Source::WIFI_APP));
   r.cmd({3, ble::op::SET_MODE, 0});
-  // The board's web page: its own source, so a run shows as started from a web browser.
-  r.link.web = true;
-  r.cmd({4, ble::op::SET_MODE, 1});
-  CHECK_EQ(int(r.c.status().run_source), int(Source::BROWSER));
-  CHECK(std::strcmp(fk::source_name(Source::BROWSER), "Web browser") == 0);
-  r.cmd({5, ble::op::SET_MODE, 0});
-  r.link.web = false;
+  // Source 8 is retired: it has no name.
+  CHECK(std::strcmp(fk::source_name(Source(8)), "None") == 0);
 
   // WIFI_KEY: Bluetooth only.
   r.cmd({4, ble::op::WIFI_KEY});
@@ -461,23 +447,9 @@ static void test_board_commands() {
   r.cmd({5, ble::op::PIN_SET, 1, 2, 3});
   CHECK(r.res() == Result::BAD_LENGTH);
 
-  // WEB_PASSWORD_SET: two length-prefixed fields; the new one 8-64 bytes or empty.
-  r.cmdv(with_fields(6, ble::op::WEB_PASSWORD_SET, "", "correct horse"));
-  CHECK(r.res() == Result::OK);
-  CHECK(r.board.web == "correct horse");
-  r.cmdv(with_fields(6, ble::op::WEB_PASSWORD_SET, "correct horse", ""));
-  CHECK(r.res() == Result::OK);
-  CHECK(r.board.cur == "correct horse");
-  r.cmdv(with_fields(6, ble::op::WEB_PASSWORD_SET, "", "short"));
-  CHECK(r.res() == Result::OUT_OF_RANGE);
-  r.cmdv(with_fields(6, ble::op::WEB_PASSWORD_SET, "", std::string(65, 'x')));
-  CHECK(r.res() == Result::OUT_OF_RANGE);
-  std::vector<uint8_t> bad = with_fields(6, ble::op::WEB_PASSWORD_SET, "a", "abcdefgh");
-  bad.push_back(0);  // a trailing byte
-  r.cmdv(bad);
-  CHECK(r.res() == Result::BAD_LENGTH);
-  r.cmd({6, ble::op::WEB_PASSWORD_SET, 5, 'a'});  // the field runs past the end
-  CHECK(r.res() == Result::BAD_LENGTH);
+  // 0x41 (the old web password) is retired: an unknown opcode.
+  r.cmdv(with_fields(6, 0x41, "", "correct horse"));
+  CHECK(r.res() == Result::UNKNOWN_OPCODE);
 
   // Wi-Fi
   CHECK_EQ(r.cmd({7, ble::op::WIFI_STATUS}), 3 + 6 + 4);
@@ -498,6 +470,14 @@ static void test_board_commands() {
   CHECK(r.res() == Result::OUT_OF_RANGE);
   r.cmdv(with_fields(8, ble::op::WIFI_SET, "Mobius", std::string(64, 'p')));
   CHECK(r.res() == Result::OUT_OF_RANGE);
+  std::vector<uint8_t> bad = with_fields(8, ble::op::WIFI_SET, "Mobius", "password1");
+  bad.push_back(0);  // a trailing byte
+  r.cmdv(bad);
+  CHECK(r.res() == Result::BAD_LENGTH);
+  r.cmd({8, ble::op::WIFI_SET, 5, 'a'});  // the field runs past the end
+  CHECK(r.res() == Result::BAD_LENGTH);
+  // The longest command fits COMMAND_MAX.
+  CHECK(with_fields(8, ble::op::WIFI_SET, std::string(32, 's'), std::string(63, 'p')).size() <= ble::COMMAND_MAX);
   r.cmd({9, ble::op::WIFI_OFF});
   CHECK_EQ(r.board.wifi_offs, 1);
 
@@ -849,7 +829,92 @@ static void test_events() {
   CHECK(std::string((const char *) out + 3, n - 3) == "no answer");
 }
 
+// HTTP_API_* (B0-B4): a build without the API says so; with it, the switch, the token and the link
+// code reach the board, from any app's link but never from the API itself (source 9).
+struct ApiBoard : FakeBoard {
+  bool on = false, token = false;
+  bool http_api_supported() const override { return true; }
+  uint8_t http_api_flags() const override { return (on ? 1 : 0) | (token ? 2 : 0); }
+  fk::Outcome http_api_set(bool v) override {
+    on = v;
+    if (!v)
+      token = false;
+    return fk::Outcome::ok();
+  }
+  fk::Outcome http_api_token_new(char out[fk::HTTP_API_TEXT + 1]) override {
+    if (!on)
+      return fk::Outcome::refuse(fk::Result::REFUSED, "switch it on first");
+    token = true;
+    memcpy(out, "abcdefghijklmnopqrstuv", 23);
+    return fk::Outcome::ok();
+  }
+  fk::Outcome http_api_token_revoke() override {
+    token = false;
+    return fk::Outcome::ok();
+  }
+  fk::Outcome http_api_link_code(char out[fk::HTTP_API_TEXT + 1]) override {
+    if (!on || !token)
+      return fk::Outcome::refuse(fk::Result::REFUSED, "no token");
+    memcpy(out, "0123456789-_0123456789", 23);
+    return fk::Outcome::ok();
+  }
+};
+
+static void test_http_api_commands() {
+  Rig r;  // a FakeBoard: no API on this build
+  r.cmd({1, ble::op::HTTP_API_STATUS});
+  CHECK(r.res() == Result::NOT_SUPPORTED);
+  FakeHeater h;
+  fk::Controller c{&h};
+  FakeLink link;
+  ApiBoard b;
+  uint8_t out[ble::RESULT_MAX];
+  auto run = [&](std::initializer_list<uint8_t> in) {
+    std::vector<uint8_t> v(in);
+    return ble::handle_command(v.data(), v.size(), c, link, b, out, sizeof(out));
+  };
+  CHECK_EQ(run({2, ble::op::HTTP_API_STATUS}), 4);
+  CHECK(out[2] == 0 && out[3] == 0);
+  run({3, ble::op::HTTP_API_TOKEN_NEW});
+  CHECK(Result(out[2]) == Result::REFUSED);
+  CHECK_EQ(run({4, ble::op::HTTP_API_SET, 2}), 3 + strlen("0 off, 1 on"));
+  CHECK(Result(out[2]) == Result::OUT_OF_RANGE);
+  run({5, ble::op::HTTP_API_SET, 1});
+  CHECK(Result(out[2]) == Result::OK && b.on);
+  CHECK_EQ(run({6, ble::op::HTTP_API_TOKEN_NEW}), 3 + 22);
+  CHECK(Result(out[2]) == Result::OK && memcmp(out + 3, "abcdefghijklmnopqrstuv", 22) == 0);
+  CHECK_EQ(run({7, ble::op::HTTP_API_LINK_CODE}), 3 + 22);
+  CHECK(memcmp(out + 3, "0123456789-_0123456789", 22) == 0);
+  run({8, ble::op::HTTP_API_STATUS});
+  CHECK_EQ(out[3], 3);
+  run({9, ble::op::HTTP_API_TOKEN_REVOKE});
+  CHECK(Result(out[2]) == Result::OK && !b.token);
+  run({10, ble::op::HTTP_API_LINK_CODE});
+  CHECK(Result(out[2]) == Result::REFUSED);
+  run({11, ble::op::HTTP_API_STATUS, 0});  // no arguments
+  CHECK(Result(out[2]) == Result::BAD_LENGTH);
+  // Over Wi-Fi and the relay too; never from the API itself.
+  link.t = fk::Transport::WIFI;
+  run({12, ble::op::HTTP_API_SET, 0});
+  CHECK(Result(out[2]) == Result::OK && !b.on);
+  link.t = fk::Transport::HTTP_API;
+  run({13, ble::op::HTTP_API_SET, 1});
+  CHECK(Result(out[2]) == Result::REFUSED && !b.on);
+  // A run started through the API is source 9, "Web page or API".
+  run({14, ble::op::SET_MODE, 2});
+  CHECK(Result(out[2]) == Result::OK);
+  CHECK(c.status().run_source == fk::Source::HTTP_API);
+  CHECK(std::string(fk::source_name(fk::Source::HTTP_API)) == "Web page or API");
+  // Info capability bit 12.
+  fk::BoardInfo p;
+  p.has_http_api = true;
+  uint8_t info[ble::INFO_SIZE];
+  ble::encode_info(ble::Board(1), 0, p, info);
+  CHECK_EQ(u16(info + 3), 0x1000);
+}
+
 int main() {
+  test_http_api_commands();
   test_uuid();
   test_info();
   test_state_and_telemetry();

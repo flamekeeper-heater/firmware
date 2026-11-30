@@ -1,6 +1,6 @@
-// The board's web page: the app's browser build, gzipped into the firmware image at compile time
-// (flamekeeper_net/__init__.py writes the table; PROTOCOL.md). One OTA updates
-// the board and its page together.
+// The board's web page (esp32/web/), gzipped into the firmware image at compile time
+// (flamekeeper_net/web_page.py writes the table; PROTOCOL.md). One OTA updates the board and its page
+// together.
 //
 // Plain C++, no ESPHome or ESP-IDF headers (host-tested through tests/test_web_files.cpp).
 #pragma once

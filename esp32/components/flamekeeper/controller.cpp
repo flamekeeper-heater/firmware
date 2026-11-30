@@ -484,7 +484,7 @@ const char *source_name(Source s) {
     case Source::BOARD: return "Board";
     case Source::WIFI_APP: return "App over Wi-Fi";
     case Source::RELAY_APP: return "App over the internet";
-    case Source::BROWSER: return "Web browser";
+    case Source::HTTP_API: return "Web page or API";
     case Source::FROST: return "Frost protection";
     case Source::TIMER: return "Timer";
     default: return "None";

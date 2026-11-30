@@ -1,5 +1,5 @@
-// What the apps can ask of the board itself, beside the heater (PROTOCOL.md): the PIN, the web
-// password, Wi-Fi, Home Assistant, and the connection the command came in on. The command handler
+// What the apps can ask of the board itself, beside the heater (PROTOCOL.md): the PIN, Wi-Fi,
+// Home Assistant, and the connection the command came in on. The command handler
 // (ble_protocol.h) checks lengths and ranges and calls these; the ESPHome components implement them.
 //
 // Plain C++, no ESPHome or ESP-IDF headers (host-tested through tests/test_ble_protocol.cpp).
@@ -14,15 +14,13 @@
 namespace esphome {
 namespace flamekeeper {
 
-enum class Transport : uint8_t { BLUETOOTH = 0, WIFI = 1, RELAY = 2 };
+enum class Transport : uint8_t { BLUETOOTH = 0, WIFI = 1, RELAY = 2, HTTP_API = 3 };
 enum class WifiState : uint8_t { OFF = 0, CONNECTING = 1, CONNECTED = 2, FAILED = 3 };
 enum class HaState : uint8_t { OFF = 0, WAITING = 1, CONNECTED = 2 };
 
 static const size_t SSID_MAX = 32;
 static const size_t WIFI_PASSWORD_MIN = 8;  // 0 = an open network
 static const size_t WIFI_PASSWORD_MAX = 63;
-static const size_t WEB_PASSWORD_MIN = 8;
-static const size_t WEB_PASSWORD_MAX = 64;
 static const size_t HA_KEY_SIZE = 32;
 static const size_t KEY_ID_SIZE = 16;
 static const size_t KEY_SECRET_SIZE = 32;
@@ -35,17 +33,19 @@ struct WifiStatus {
 };
 
 // Everything Info (1001) reports beyond the heater's capabilities.
+static const size_t HTTP_API_TEXT = 22;  // the token and link code as text: base64url of 16 bytes
+
 struct BoardInfo {
   // Bluetooth's own (0 in Info over Wi-Fi): new pairings wait after failed ones, and how long.
   bool pairing_locked{false};
   uint16_t pairing_wait_s{0};
   WifiState wifi{WifiState::OFF};
   bool pin_changed{false};
-  bool web_password_set{false};
   HaState ha{HaState::OFF};
   bool ha_switchable{false};  // capability bit 6: Home Assistant can be switched from the app
   bool can_update{false};     // capability bit 8: board firmware updates from the app
   bool has_relay{false};      // capability bit 9: the internet relay
+  bool has_http_api{false};   // capability bit 12: the board's web page and HTTP API
   uint8_t version[3]{};       // this build: major, minor, patch
   uint32_t build_utc{0};      // ...and when it was built
 };
@@ -92,8 +92,6 @@ class Link {
   // The phone key slot of this app (the key it signed in with, or the one issued to this bonded
   // phone), -1 if it has none.
   virtual int phone_slot() const { return -1; }
-  // Wi-Fi only: signed in with a browser key (the board's web page), not a phone app's.
-  virtual bool browser() const { return false; }
 };
 
 // The internet relay as the commands see it (PROTOCOL.md).
@@ -157,8 +155,6 @@ class BoardSettings {
  public:
   virtual ~BoardSettings() = default;
   virtual Outcome set_pin(uint32_t pin) = 0;
-  virtual Outcome set_web_password(const uint8_t *current, size_t current_len, const uint8_t *password,
-                                   size_t len) = 0;
   virtual void wifi_status(WifiStatus &out) const = 0;
   virtual Outcome wifi_set(const uint8_t *ssid, size_t ssid_len, const uint8_t *password, size_t len) = 0;
   virtual Outcome wifi_off() = 0;
@@ -173,6 +169,25 @@ class BoardSettings {
   // The internet relay and push notifications; nullptr when this build has none.
   virtual RelayControl *relay() { return nullptr; }
   virtual PushControl *push() { return nullptr; }
+  // The board's web page and HTTP API (http_api.h): the switch, its token and the page's one-time
+  // link code, as text of HTTP_API_TEXT characters. Refused with NOT_SUPPORTED on a build without it.
+  virtual bool http_api_supported() const { return false; }
+  virtual uint8_t http_api_flags() const { return 0; }  // bit 0 on, bit 1 a token, bit 2 a link code waits
+  virtual Outcome http_api_set(bool on) {
+    (void) on;
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
+  virtual Outcome http_api_token_new(char out[HTTP_API_TEXT + 1]) {
+    (void) out;
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
+  virtual Outcome http_api_token_revoke() {
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
+  virtual Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) {
+    (void) out;
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
 };
 
 }  // namespace flamekeeper

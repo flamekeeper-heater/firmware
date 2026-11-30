@@ -50,10 +50,6 @@ static const uint32_t PARAMS_RETRY_MS = 10000; // after the restart: ask again t
 static const uint32_t PARAMS_RETRY_MAGIC = 0x50445231;  // "PDR1": the heater's reset is still owed
 
 namespace {
-struct WebPref {
-  uint8_t len;
-  uint8_t data[WEB_PASSWORD_MAX];
-};
 struct PinPref {
   uint32_t magic;  // PIN_MAGIC: a PIN the user set
   uint32_t pin;
@@ -72,6 +68,26 @@ static const uint32_t WIFI_FALLBACK_CHECK = 0x57464231;  // "WFB1"
 
 struct KeysPref {
   uint8_t data[Access::SERIALIZED_MAX];
+};
+// The same preference as older builds saved it (with browser keys): read once, then saved as above.
+struct OldKeysPref {
+  uint8_t data[Access::OLD_SERIALIZED_SIZE];
+};
+// The web page and HTTP API: the switch and the token (http_api.h).
+struct HttpApiPref {
+  uint8_t data[HttpApi::SERIALIZED_SIZE];
+};
+// The old web password's record (builds before the HTTP API): overwritten with zeros once, so the
+// password does not stay in flash.
+struct OldWebPasswordPref {
+  uint8_t len;
+  uint8_t data[64];
+};
+// The link to the board's own command handler for the HTTP API: its commands come from source 9.
+class HttpApiLink : public Link {
+ public:
+  Transport transport() const override { return Transport::HTTP_API; }
+  Outcome forget_me() override { return Outcome::refuse(Result::REFUSED, "not through the HTTP API"); }
 };
 // The internet relay: on, the host ("" the default) and the board's key pair. A factory reset clears
 // every preference, this one with it.
@@ -113,7 +129,6 @@ BoardServices::BoardServices(Controller *controller)
 
 void BoardServices::setup() {
   this->keys_pref_ = global_preferences->make_preference<KeysPref>(fnv1_hash("flamekeeper_wifi_keys"), true);
-  this->web_pref_ = global_preferences->make_preference<WebPref>(fnv1_hash("flamekeeper_web_password"), true);
   this->pin_pref_ = global_preferences->make_preference<PinPref>(fnv1_hash("flamekeeper_user_pin"), true);
   this->random_pin_pref_ = global_preferences->make_preference<uint32_t>(fnv1_hash("flamekeeper_ble_passkey"), true);
   this->wifi_pref_ = global_preferences->make_preference<uint8_t>(fnv1_hash("flamekeeper_wifi_mode"), true);
@@ -177,6 +192,35 @@ void BoardServices::setup() {
     global_preferences->sync();
   });
 #endif
+  // The web page and HTTP API: every write is the command an app sends, through the command handler.
+  this->http_api_ = std::make_unique<HttpApi>(
+      *this->controller_, [](uint8_t *out, size_t n) { esp_fill_random(out, n); },
+      [this](const uint8_t *in, size_t len, uint8_t *out, size_t cap) {
+        static HttpApiLink link;
+        return ble::handle_command(in, len, *this->controller_, link, *this, out, cap);
+      },
+      [this]() {
+        Automation *a = this->controller_->automation();
+        return a != nullptr ? a->utc(millis()) : uint32_t(0);
+      });
+  this->http_api_pref_ = global_preferences->make_preference<HttpApiPref>(fnv1_hash("flamekeeper_http_api"), true);
+  {
+    HttpApiPref hp{};
+    if (this->http_api_pref_.load(&hp))
+      this->http_api_->deserialize(hp.data, sizeof(hp.data));
+    this->http_api_->clean();
+    crypto::wipe(&hp, sizeof(hp));
+    ESPPreferenceObject old_web =
+        global_preferences->make_preference<OldWebPasswordPref>(fnv1_hash("flamekeeper_web_password"), true);
+    OldWebPasswordPref ow{};
+    if (old_web.load(&ow) && ow.len != 0) {
+      OldWebPasswordPref zero{};
+      old_web.save(&zero);
+      ESP_LOGI(TAG, "The old web password is erased");
+    }
+    crypto::wipe(&ow, sizeof(ow));
+  }
+
   // The heater's answer to "parameters back to defaults" (factory reset, or the retry after it).
   this->controller_->on_event([this](Event e, Result r, uint16_t, const char *) {
     if (e != Event::PARAMS_DEFAULTS)
@@ -186,13 +230,20 @@ void BoardServices::setup() {
     this->params_reset_ok_ = r == Result::OK || r == Result::NOT_SUPPORTED;
   });
 
+  // ESP32 preferences load nothing when the stored length differs, so a record from an older build
+  // fails the first load and is read at its old length.
   KeysPref keys{};
-  if (this->keys_pref_.load(&keys))
+  if (this->keys_pref_.load(&keys)) {
     this->access_.deserialize(keys.data, sizeof(keys.data));
-  WebPref web{};
-  if (this->web_pref_.load(&web) && web.len <= WEB_PASSWORD_MAX)
-    this->access_.load_web_password(web.data, web.len);
-  memset(&web, 0, sizeof(web));
+  } else {
+    OldKeysPref old{};
+    if (this->keys_pref_.load(&old) && this->access_.deserialize_old(old.data, sizeof(old.data))) {
+      ESP_LOGI(TAG, "Wi-Fi keys moved to the new format: %u phone app key(s) kept", this->access_.count(KeyKind::APP));
+      this->save_access_();
+    }
+    crypto::wipe(&old, sizeof(old));
+  }
+  crypto::wipe(&keys, sizeof(keys));
   this->load_pin_();
 
   // Wi-Fi: as configured (a network in the YAML), the app's network, or off.
@@ -278,8 +329,7 @@ void BoardServices::dump_config() {
                 : this->pin_source_ == PinSource::PIN_FIXED ? "from the configuration"
                                                              : "random, kept on the board",
                 this->user_pin_valid_ ? " (changed by the user)" : "");
-  ESP_LOGCONFIG(TAG, "  Wi-Fi keys: %u apps, %u browsers; web password %s", this->access_.count(KeyKind::APP),
-                this->access_.count(KeyKind::BROWSER), this->access_.web_password_set() ? "set" : "not set");
+  ESP_LOGCONFIG(TAG, "  Wi-Fi keys: %u phone apps", this->access_.count(KeyKind::APP));
   if (this->relay_) {
     char id[relay::ID_TEXT_SIZE + 1] = "(none yet)";
     if (this->relay_->identity().valid())
@@ -308,14 +358,13 @@ void BoardServices::loop(uint32_t now) {
 #endif
   if (this->access_.dirty())
     this->save_access_();
-  if (this->access_.web_password_dirty()) {
-    WebPref web{};
-    web.len = uint8_t(this->access_.web_password_len());
-    memcpy(web.data, this->access_.web_password(), web.len);
-    this->web_pref_.save(&web);
-    memset(&web, 0, sizeof(web));
+  if (this->http_api_ && this->http_api_->dirty()) {
+    HttpApiPref hp{};
+    this->http_api_->serialize(hp.data);
+    this->http_api_pref_.save(&hp);
     global_preferences->sync();
-    this->access_.web_password_clean();
+    crypto::wipe(&hp, sizeof(hp));
+    this->http_api_->clean();
   }
 
 #if defined(USE_MDNS) && defined(USE_API)
@@ -424,7 +473,6 @@ void BoardServices::info(BoardInfo &out) const {
   this->wifi_status(w);
   out.wifi = w.state;
   out.pin_changed = this->user_pin_valid_;
-  out.web_password_set = this->access_.web_password_set();
   out.ha = this->ha_state();
   out.ha_switchable = this->ha_switchable();
 #ifdef USE_OTA_SIGNED_VERIFICATION
@@ -445,6 +493,7 @@ void BoardServices::info(BoardInfo &out) const {
 #endif
   out.build_utc = uint32_t(App.get_build_time());
   out.has_relay = this->relay_ != nullptr;
+  out.has_http_api = this->http_api_ != nullptr;
 }
 
 #ifdef USE_OTA_SIGNED_VERIFICATION
@@ -534,6 +583,47 @@ void BoardServices::factory_reset() {
   this->params_deadline_ms_ = millis() + RESET_WAIT_MS;
 }
 
+// ---------------------------------------------------------------- the web page and HTTP API
+
+uint8_t BoardServices::http_api_flags() const {
+  return this->http_api_ ? this->http_api_->status_flags(millis()) : 0;
+}
+
+Outcome BoardServices::http_api_set(bool on) {
+  if (!this->http_api_)
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  this->http_api_->set_on(on);
+  ESP_LOGI(TAG, "Web page and API switched %s", on ? "on" : "off (its token deleted)");
+  return Outcome::ok();
+}
+
+Outcome BoardServices::http_api_token_new(char out[HTTP_API_TEXT + 1]) {
+  if (!this->http_api_)
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  if (!this->http_api_->on())
+    return Outcome::refuse(Result::REFUSED, "switch the web page and API on first");
+  this->http_api_->new_token(out);
+  ESP_LOGI(TAG, "A new HTTP API token was made; the old one no longer works");
+  return Outcome::ok();
+}
+
+Outcome BoardServices::http_api_token_revoke() {
+  if (!this->http_api_)
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  this->http_api_->revoke_token();
+  ESP_LOGI(TAG, "The HTTP API token was revoked");
+  return Outcome::ok();
+}
+
+Outcome BoardServices::http_api_link_code(char out[HTTP_API_TEXT + 1]) {
+  if (!this->http_api_)
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  if (!this->http_api_->new_link_code(millis(), out))
+    return Outcome::refuse(Result::REFUSED,
+                           this->http_api_->on() ? "make a token first" : "switch the web page and API on first");
+  return Outcome::ok();
+}
+
 // ---------------------------------------------------------------- BoardSettings
 
 Outcome BoardServices::set_pin(uint32_t pin) {
@@ -546,14 +636,6 @@ Outcome BoardServices::set_pin(uint32_t pin) {
     cb(pin);
   ESP_LOGI(TAG, "The PIN was changed from an app");
   return Outcome::ok();
-}
-
-Outcome BoardServices::set_web_password(const uint8_t *current, size_t current_len, const uint8_t *password,
-                                        size_t len) {
-  Outcome o = this->access_.change_web_password(current, current_len, password, len);
-  if (o.accepted())
-    ESP_LOGI(TAG, "Web password %s; every browser is signed out", len == 0 ? "removed" : "changed");
-  return o;
 }
 
 void BoardServices::wifi_status(WifiStatus &out) const {

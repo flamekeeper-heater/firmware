@@ -32,10 +32,9 @@ static const size_t STATE_SIZE = 39;
 static const size_t TELEMETRY_SIZE = 45;
 // What a result or event record may grow to: one indication at the minimum ATT MTU of 135.
 static const size_t RESULT_MAX = 132;
-// The longest command with room to spare: WEB_PASSWORD_SET with two 64-byte passwords is request
-// id, opcode, 1 + 64, 1 + 64 = 132 bytes (WIFI_SET is at most 100). handle_command checks every
-// command's own length.
-static const size_t COMMAND_MAX = 160;
+// The longest command with room to spare: WIFI_SET with a 32-byte SSID and a 63-byte password is
+// request id, opcode, 1 + 32, 1 + 63 = 99 bytes. handle_command checks every command's own length.
+static const size_t COMMAND_MAX = 128;
 static const size_t PARAM_NAME_MAX = 40;    // parameter names in PARAM_DESCRIBE
 static const size_t PARAM_DESC_FIXED = 21;  // PARAM_DESCRIBE before the name
 static const uint8_t PRIME_CONFIRM = 0xA5;
@@ -62,7 +61,7 @@ static const uint8_t PARAM_DESCRIBE_ID = 0x27;
 static const uint8_t FORGET_ME = 0x30;
 static const uint8_t WIFI_KEY = 0x32;
 static const uint8_t PIN_SET = 0x40;
-static const uint8_t WEB_PASSWORD_SET = 0x41;
+// 0x41 is retired (the old web password): not reused.
 static const uint8_t WIFI_STATUS = 0x50;
 static const uint8_t WIFI_SET = 0x51;
 static const uint8_t WIFI_OFF = 0x52;
@@ -98,6 +97,11 @@ static const uint8_t RELAY_STATUS = 0xA0;
 static const uint8_t RELAY_SET = 0xA1;
 static const uint8_t PUSH_PREFS = 0xA2;
 static const uint8_t PUSH_PREFS_GET = 0xA3;
+static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1 a token, bit 2 a link code waits
+static const uint8_t HTTP_API_SET = 0xB1;           // u8 0 off, 1 on (off deletes the token)
+static const uint8_t HTTP_API_TOKEN_NEW = 0xB2;     // answers the token, 22 characters
+static const uint8_t HTTP_API_TOKEN_REVOKE = 0xB3;
+static const uint8_t HTTP_API_LINK_CODE = 0xB4;     // answers a one-time code, 22 characters
 }  // namespace op
 
 // Capability bit 6 (Info): Home Assistant can be switched from the app.
@@ -109,7 +113,8 @@ static const uint32_t CAP_BOARD_UPDATE = 1u << 8;
 // Capability bit 9: the internet relay and push notifications (RELAY_*, PUSH_*).
 static const uint32_t CAP_RELAY = 1u << 9;
 static const uint32_t CAP_HA_ROOM = 1u << 10;  // a Home Assistant room temperature sensor is set up
-static const uint32_t CAP_HEATER_LOG = 1u << 11;  // the heater keeps a fault log (HEATER_LOG, State byte 32)
+static const uint32_t CAP_HEATER_LOG = 1u << 11;
+static const uint32_t CAP_HTTP_API = 1u << 12;  // the board's web page and HTTP API (HTTP_API_* opcodes)  // the heater keeps a fault log (HEATER_LOG, State byte 32)
 static const size_t HEATER_LOG_ENTRY_SIZE = 14;
 static const size_t HEATER_LOG_PAGE = 8;  // entries in one HEATER_LOG result
 static const size_t PUSH_PREFS_SIZE = 4;  // u16 alerts, u8 events, u8 flags

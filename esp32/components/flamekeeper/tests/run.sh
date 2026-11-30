@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds and runs the host tests of the shared core: the controller (checks, run source, Home
 # Assistant failsafe, room temperature), the protocol codec and command handler, the pairing
-# rate limit and label PIN, the Wi-Fi key tables, the Wi-Fi sign-in and frames, and the safety-MCU updater.
+# rate limit and label PIN, the Wi-Fi key tables, the Wi-Fi sign-in and frames, the HTTP API and its
+# OpenAPI description, and the safety-MCU updater.
 #
 # The Wi-Fi tests use the mbedTLS sources ESP-IDF ships (the same library the board runs), built
 # once into a cache. Set MBEDTLS_DIR to another mbedTLS 3.6 source tree if ESPHome's ESP-IDF is not
@@ -31,6 +32,22 @@ $cxx "$here/test_automation.cpp" "$src/automation.cpp" "$src/ble_thermo.cpp" "$s
 "$out/test_ble_thermo"
 $cxx "$here/test_web_files.cpp" -o "$out/test_web_files"
 "$out/test_web_files"
+# The HTTP API, and its OpenAPI description: written again from the table and compared with the
+# committed esp32/api/openapi.json, which must not be stale.
+api_core="$src/http_api.cpp $src/access.cpp $src/automation.cpp $src/ble_thermo.cpp $src/ble_protocol.cpp $src/controller.cpp $src/tuning.cpp $src/thermostat.cpp"
+$cxx "$here/test_http_api.cpp" $api_core -o "$out/test_http_api"
+"$out/test_http_api"
+$cxx -DFK_API_DOCS "$here/dump_api.cpp" $api_core -o "$out/dump_api"
+"$out/dump_api" "$out/openapi.json" >/dev/null
+if [ "$1" = "--write-api" ]; then
+  cp "$out/openapi.json" "$here/../../../api/openapi.json"
+  echo "openapi.json: written"
+elif ! cmp -s "$out/openapi.json" "$here/../../../api/openapi.json"; then
+  echo "FAIL esp32/api/openapi.json is stale: write it again with tests/run.sh --write-api"
+  exit 1
+else
+  echo "openapi.json: up to date"
+fi
 # The link client against a simulated safety MCU (the shared C codec in ../../../../common/link/).
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -g -c "$src/link.c" -o "$out/link.o"
 $cxx "$here/test_link_client.cpp" "$src/link_client.cpp" "$src/heater_log.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" "$out/link.o" -o "$out/test_link_client"
@@ -46,7 +63,7 @@ $cxx "$here/test_mcu_update.cpp" "$src/mcu_update.cpp" "$src/stm32_boot.cpp" "$s
 if [ -z "$MBEDTLS_DIR" ]; then
   for d in "$HOME"/Library/Caches/esphome/idf/frameworks/*/components/mbedtls/mbedtls \
            "$HOME"/.cache/esphome/idf/frameworks/*/components/mbedtls/mbedtls; do
-    [ -f "$d/include/mbedtls/ecjpake.h" ] && MBEDTLS_DIR=$d
+    [ -f "$d/include/mbedtls/build_info.h" ] && MBEDTLS_DIR=$d
   done
 fi
 if [ -z "$MBEDTLS_DIR" ]; then

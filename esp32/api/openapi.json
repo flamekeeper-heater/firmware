@@ -1,0 +1,176 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Flamekeeper board HTTP API",
+    "version": "1",
+    "description": "Read and control a Flamekeeper heater board over the local network, for curl, Shortcuts, Node-RED and your own clients. Switched on, with its token, in the Flamekeeper app (Settings, Web page and API); off by default. Plain HTTP on the local network: anyone who sees the traffic can copy the token, so make a new one in the app if you think it was seen. Every write meets the same checks as the app (a start only from off, the battery, lockouts). Temperatures are in degrees Celsius."
+  },
+  "servers": [{"url": "http://{board}/api/http/v1", "variables": {"board": {"default": "flamekeeper.local", "description": "The board's name or address, as the app shows it"}}}],
+  "security": [{"token": []}],
+  "paths": {
+    "/status": {
+      "get": {
+        "summary": "The heater's state and live readings",
+        "description": "Everything in one answer: what is asked of the heater, what it is doing, its readings, the current run, faults, alerts, fuel and the limits the board enforces. A reading the heater or the board does not have is null.",
+        "responses": {
+          "200": {"description": "The status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Status"}, "example": {"state":"heating","controller":"running","heater_answering":true,"mode":"heat","heat_mode":"power","power_percent":60,"running_power_percent":60,"target_c":20.0,"room_c":null,"room_source":"board","room_fallback":false,"heat_exchanger_c":142.5,"intake_c":null,"supply_v":12.62,"fan_rpm":3150,"fan_v":9.80,"pump_hz":2.50,"glow_w":0,"glow_v":0.00,"glow_a":0.00,"co_ppm":null,"co_sensor":"not_fitted","altitude_m":185,"run_started_by":"http_api","run_s":0,"run_ends_at":null,"fault":null,"panel_code":null,"alerts":[],"fuel_left_percent":null,"fuel_left_l":null,"tank_l":null,"failsafe_left_s":null,"limits":{"target_min_c":5.0,"target_max_c":35.0,"target_step_c":0.1,"power_min_percent":0,"power_max_percent":100,"power_step_percent":1,"minutes_max":1440}}}}},
+          "401": {"description": "bad_token: No token, or a wrong one (Authorization: Bearer <token>).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_token", "text": "No token, or a wrong one (Authorization: Bearer <token>)"}}}},
+          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
+          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
+          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
+          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
+          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
+        }
+      }
+    },
+    "/mode": {
+      "post": {
+        "summary": "Start or stop the heater",
+        "description": "Starts a heat or fan-only run, or stops the heater. A start is accepted only from off, as from any app; a run started here has no failsafe and runs until stopped or until its minutes are up.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"mode": {"type": "string", "description": "off stops the heater (it cools down first if it was burning); heat starts a heat run; fan runs the fan only, at the power level as its speed.", "enum": ["off", "heat", "fan"]}, "minutes": {"type": "integer", "description": "Optional, with heat or fan: the run stops by itself after this many minutes. Needs the board to know the time.", "x-unit": "min", "minimum": 1, "maximum": 1440}}, "required": ["mode"]}, "example": {"mode": "heat", "minutes": 60}}}},
+        "responses": {
+          "200": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}, "example": {"ok": true}}}},
+          "400": {"description": "bad_parameter: A parameter is missing, of the wrong type or out of range; text names it.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_parameter", "text": "A parameter is missing, of the wrong type or out of range; text names it"}}}},
+          "401": {"description": "bad_token: No token, or a wrong one (Authorization: Bearer <token>).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_token", "text": "No token, or a wrong one (Authorization: Bearer <token>)"}}}},
+          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
+          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
+          "409": {"description": "refused: The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "refused", "text": "The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why"}}}},
+          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
+          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
+          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
+        }
+      }
+    },
+    "/heat-mode": {
+      "post": {
+        "summary": "Choose power level or temperature mode",
+        "description": "How a heat run is controlled.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"heat_mode": {"type": "string", "description": "power runs at a fixed power level; temperature lets the thermostat hold the target.", "enum": ["power", "temperature"]}}, "required": ["heat_mode"]}, "example": {"heat_mode": "temperature"}}}},
+        "responses": {
+          "200": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}, "example": {"ok": true}}}},
+          "400": {"description": "bad_parameter: A parameter is missing, of the wrong type or out of range; text names it.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_parameter", "text": "A parameter is missing, of the wrong type or out of range; text names it"}}}},
+          "401": {"description": "bad_token: No token, or a wrong one (Authorization: Bearer <token>).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_token", "text": "No token, or a wrong one (Authorization: Bearer <token>)"}}}},
+          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
+          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
+          "409": {"description": "refused: The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "refused", "text": "The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why"}}}},
+          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
+          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
+          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
+        }
+      }
+    },
+    "/power": {
+      "post": {
+        "summary": "Set the power level",
+        "description": "The power used in power-level mode, and the fan speed in fan-only mode.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"percent": {"type": "integer", "description": "The power level: 0 is the low end of the heater's range, 100 its maximum. Also the fan speed in fan-only mode.", "x-unit": "%", "minimum": 0, "maximum": 100}}, "required": ["percent"]}, "example": {"percent": 60}}}},
+        "responses": {
+          "200": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}, "example": {"ok": true}}}},
+          "400": {"description": "bad_parameter: A parameter is missing, of the wrong type or out of range; text names it.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_parameter", "text": "A parameter is missing, of the wrong type or out of range; text names it"}}}},
+          "401": {"description": "bad_token: No token, or a wrong one (Authorization: Bearer <token>).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_token", "text": "No token, or a wrong one (Authorization: Bearer <token>)"}}}},
+          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
+          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
+          "409": {"description": "refused: The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "refused", "text": "The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why"}}}},
+          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
+          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
+          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
+        }
+      }
+    },
+    "/target": {
+      "post": {
+        "summary": "Set the target temperature",
+        "description": "The room temperature temperature mode holds.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"celsius": {"type": "number", "description": "The target room temperature in temperature mode, within status.limits.target_min_c to target_max_c (the heater's own range), in steps of 0.1.", "x-unit": "degC", "multipleOf": 0.1}}, "required": ["celsius"]}, "example": {"celsius": 21.5}}}},
+        "responses": {
+          "200": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}, "example": {"ok": true}}}},
+          "400": {"description": "bad_parameter: A parameter is missing, of the wrong type or out of range; text names it.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_parameter", "text": "A parameter is missing, of the wrong type or out of range; text names it"}}}},
+          "401": {"description": "bad_token: No token, or a wrong one (Authorization: Bearer <token>).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_token", "text": "No token, or a wrong one (Authorization: Bearer <token>)"}}}},
+          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
+          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
+          "409": {"description": "refused: The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "refused", "text": "The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why"}}}},
+          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
+          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
+          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
+        }
+      }
+    },
+    "/alerts/clear": {
+      "post": {
+        "summary": "Clear the alerts",
+        "description": "Clears the alerts that can be cleared; an alert whose cause is still there comes back.",
+        "responses": {
+          "200": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}, "example": {"ok": true}}}},
+          "401": {"description": "bad_token: No token, or a wrong one (Authorization: Bearer <token>).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_token", "text": "No token, or a wrong one (Authorization: Bearer <token>)"}}}},
+          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
+          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
+          "409": {"description": "refused: The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "refused", "text": "The board refused the command (for example a start while the heater is not off); result is the protocol's result code, text says why"}}}},
+          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
+          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
+          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
+        }
+      }
+    },
+    "/link": {
+      "post": {
+        "summary": "Exchange a one-time link code for the token",
+        "description": "Used by the board's own page: the app's \"Open on a computer\" link carries a one-time code in its fragment, and the page exchanges it here for the token, once. No token needed.",
+        "security": [],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"code": {"type": "string", "description": "The one-time code from the page's link (the app's \"Open on a computer\"): valid 10 minutes, for one use."}}, "required": ["code"]}, "example": {"code": "q2V0..."}}}},
+        "responses": {
+          "200": {"description": "The token", "content": {"application/json": {"schema": {"type": "object", "properties": {"token": {"type": "string"}}}, "example": {"token": "Zm9v..."}}}},
+          "400": {"description": "bad_parameter: A parameter is missing, of the wrong type or out of range; text names it.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_parameter", "text": "A parameter is missing, of the wrong type or out of range; text names it"}}}},
+          "401": {"description": "bad_code: POST /link: the code is wrong, used or expired.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_code", "text": "POST /link: the code is wrong, used or expired"}}}},
+          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
+          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
+          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
+          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
+          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"token": {"type": "http", "scheme": "bearer", "description": "The token from the app (Settings, Web page and API): Authorization: Bearer <token>. Never in the URL."}},
+    "schemas": {
+      "Ok": {"type": "object", "properties": {"ok": {"type": "boolean", "const": true}}},
+      "Error": {"type": "object", "required": ["error", "text"], "properties": {"error": {"type": "string", "enum": ["bad_parameter", "bad_token", "bad_code", "other_origin", "no_such_endpoint", "refused", "wrong_host", "too_many_wrong_tokens", "off", "busy"]}, "text": {"type": "string"}, "result": {"type": "integer", "description": "With refused: the protocol's result code"}}},
+      "Status": {"type": "object", "properties": {
+        "state": {"type": "string", "description": "unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating"},
+        "controller": {"type": "string", "description": "idle, starting, running, priming, stopping, no_reply"},
+        "heater_answering": {"type": "boolean", "description": "Whether the heater answers the board"},
+        "mode": {"type": "string", "description": "The requested mode: off, heat, fan, priming"},
+        "heat_mode": {"type": "string", "description": "power or temperature"},
+        "power_percent": {"type": "integer", "description": "The power level set (also the fan speed in fan-only mode)", "x-unit": "%"},
+        "running_power_percent": {"type": ["integer", "null"], "description": "The power the heater is running at", "x-unit": "%"},
+        "target_c": {"type": "number", "description": "The target temperature", "x-unit": "degC"},
+        "room_c": {"type": ["number", "null"], "description": "The room temperature in use", "x-unit": "degC"},
+        "room_source": {"type": "string", "description": "board, home_assistant or bluetooth: where room_c comes from"},
+        "room_fallback": {"type": "boolean", "description": "True when another source stands in for the chosen one"},
+        "heat_exchanger_c": {"type": ["number", "null"], "description": "Heat exchanger temperature", "x-unit": "degC"},
+        "intake_c": {"type": ["number", "null"], "description": "Intake air temperature", "x-unit": "degC"},
+        "supply_v": {"type": ["number", "null"], "description": "Supply voltage", "x-unit": "V"},
+        "fan_rpm": {"type": ["integer", "null"], "description": "Fan speed", "x-unit": "rpm"},
+        "fan_v": {"type": ["number", "null"], "description": "The fan's drive voltage", "x-unit": "V"},
+        "pump_hz": {"type": ["number", "null"], "description": "Fuel pump rate", "x-unit": "Hz"},
+        "glow_w": {"type": ["number", "null"], "description": "Glow plug power", "x-unit": "W"},
+        "glow_v": {"type": ["number", "null"], "description": "Glow plug voltage", "x-unit": "V"},
+        "glow_a": {"type": ["number", "null"], "description": "Glow plug current", "x-unit": "A"},
+        "co_ppm": {"type": ["integer", "null"], "description": "Carbon monoxide", "x-unit": "ppm"},
+        "co_sensor": {"type": "string", "description": "not_fitted, warming_up, learning, ok, alarm, fault, too_cold"},
+        "altitude_m": {"type": ["integer", "null"], "description": "Altitude", "x-unit": "m"},
+        "run_started_by": {"type": ["string", "null"], "description": "Who started the current run: home_assistant, phone, board, wifi_app, frost, timer, relay_app, http_api; null with no run"},
+        "run_s": {"type": "integer", "description": "How long the current run has run (0 with no run)", "x-unit": "s"},
+        "run_ends_at": {"type": ["string", "null"], "description": "When the current run stops by itself, UTC (ISO 8601): a timer's end or the end its minutes set"},
+        "fault": {"type": ["object", "null"], "description": "The heater's fault: {\"code\", \"text\", \"retrying\"}; retrying is true while the heater is still trying again by itself. null with none. A fault is reset in the app, not here."},
+        "panel_code": {"type": ["integer", "null"], "description": "The fault code as the heater's own panel shows it"},
+        "alerts": {"type": "array", "description": "The active alerts, by name"},
+        "fuel_left_percent": {"type": ["integer", "null"], "description": "Fuel left; null with no tank size set in the app", "x-unit": "%"},
+        "fuel_left_l": {"type": ["number", "null"], "description": "Fuel left; null with no tank size set in the app", "x-unit": "L"},
+        "tank_l": {"type": ["number", "null"], "description": "The tank size set in the app; null with none", "x-unit": "L"},
+        "failsafe_left_s": {"type": ["integer", "null"], "description": "Seconds before the Home Assistant failsafe stops a run Home Assistant started; null when not counting", "x-unit": "s"},
+        "limits": {"type": "object", "description": "What the board enforces: target_min_c, target_max_c, target_step_c, power_min_percent, power_max_percent, power_step_percent, minutes_max"}
+      }}
+    }
+  }
+}

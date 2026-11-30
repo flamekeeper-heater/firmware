@@ -19,7 +19,7 @@
 #endif
 
 #include "esphome/components/flamekeeper/web_files.h"
-#include "flamekeeper_web_files.h"  // generated in src/ by __init__.py from the web_app option
+#include "flamekeeper_web_files.h"  // generated in src/ by __init__.py from esp32/web/
 
 namespace esphome {
 namespace flamekeeper_net {
@@ -37,15 +37,12 @@ static const uint32_t PING_MS = 20000;
 
 static FlamekeeperNet *g_net = nullptr;  // the HTTP server's handlers reach the component through it
 
-// Served when the firmware was built without the app (no web_app, or its folder missing).
-static const char PAGE[] =
-    "<!doctype html><html lang=en><head><meta charset=utf-8>"
-    "<meta name=viewport content=\"width=device-width,initial-scale=1\">"
-    "<title>Flamekeeper</title><style>body{font-family:system-ui,sans-serif;margin:2rem;max-width:36rem;"
-    "line-height:1.5}code{background:#eee;padding:0 .2em}</style></head><body>"
-    "<h1>Flamekeeper</h1><p>The web app is not built into this firmware yet. Use the phone app, or Home "
-    "Assistant.</p><p>Apps talk to the board over the WebSocket at <code>/api/v1</code> "
-    "(protocol <code>flamekeeper.v1</code>).</p></body></html>";
+// While "Web page and API" is switched off: one line instead of the page, so someone who types the
+// board's address knows where to switch it on. Nothing else (PROTOCOL.md).
+static const char POINTER[] =
+    "This board's web page is off. Switch it on in the Flamekeeper app: Settings \xe2\x80\xba Web page and API.\n";
+static const uint32_t API_WAIT_MS = 2000;  // the main loop answers an API request within this, or 503 busy
+static const size_t API_BODY_MAX = 512;
 
 // ---------------------------------------------------------------- server task side
 
@@ -71,27 +68,21 @@ bool FlamekeeperNet::host_ok_(httpd_req_t *req) {
 }
 
 // WebSockets are not bound by the same-origin rule: a page from anywhere could open one to the
-// board. Accepted: no Origin (a native client), the phone apps' own web views (Capacitor:
-// "capacitor://localhost" on iOS, "https://localhost" / "http://localhost" on Android), and the
-// board's own page. Anything else is a page from some other site.
+// board. Accepted: no Origin (a native client) and the phone apps' own web views (Capacitor:
+// "capacitor://localhost" on iOS, "https://localhost" / "http://localhost" on Android). Anything
+// else is a web page, the board's own included.
 bool FlamekeeperNet::origin_ok_(httpd_req_t *req) {
   size_t len = httpd_req_get_hdr_value_len(req, "Origin");
   if (len == 0)
     return true;
-  char origin[104] = {};
+  char origin[32] = {};
   if (len >= sizeof(origin) || httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK)
     return false;
   static const char *const APPS[] = {"capacitor://localhost", "https://localhost", "http://localhost"};
   for (const char *app : APPS)
     if (strcasecmp(origin, app) == 0)
       return true;
-  static const char HTTP[] = "http://";
-  if (strncasecmp(origin, HTTP, sizeof(HTTP) - 1) != 0)
-    return false;
-  char *host = origin + sizeof(HTTP) - 1;
-  if (strchr(host, '/') != nullptr)
-    return false;
-  return host_match_(host);
+  return false;
 }
 
 esp_err_t FlamekeeperNet::page_handler_(httpd_req_t *req) {
@@ -100,38 +91,36 @@ esp_err_t FlamekeeperNet::page_handler_(httpd_req_t *req) {
     httpd_resp_set_status(req, "421 Misdirected Request");
     return httpd_resp_send(req, nullptr, 0);
   }
-  char checked[sizeof(host)];
-  memcpy(checked, host, sizeof(host));
-  if (!host_match_(checked)) {
+  if (!host_match_(host)) {
     httpd_resp_set_status(req, "421 Misdirected Request");
     return httpd_resp_send(req, nullptr, 0);
   }
-  // The WebSocket is named in full: older Safari does not count ws:// as 'self'. The Host is one
-  // of the board's own names (checked above), so it is safe to repeat. Inline styles: Svelte's
-  // style directives and transitions; inline scripts stay forbidden.
-  char csp[224];
-  snprintf(csp, sizeof(csp),
-           "default-src 'self'; connect-src 'self' ws://%s; style-src 'self' 'unsafe-inline'; "
-           "img-src 'self' data:; frame-ancestors 'none'",
-           host);
+  bool on = false;
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    on = g_net->api_on_;
+    xSemaphoreGive(g_net->lock_);
+  }
   httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
   httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
-  if (WEB_FILE_COUNT == 0) {
-    if (strcmp(req->uri, "/") != 0 && strcmp(req->uri, "/index.html") != 0) {
-      httpd_resp_send_404(req);
-      return ESP_OK;
-    }
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Content-Security-Policy", csp);
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    return httpd_resp_send(req, PAGE, sizeof(PAGE) - 1);
+  if (!on) {
+    httpd_resp_set_status(req, "404 Not Found");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (strcmp(req->uri, "/") != 0 && strncmp(req->uri, "/?", 2) != 0)
+      return httpd_resp_send(req, nullptr, 0);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_send(req, POINTER, sizeof(POINTER) - 1);
   }
+  // The page's own inline scripts run by their sha256 (web_page.py); inline styles are allowed.
+  static std::string csp = std::string("default-src 'self'; connect-src 'self'; script-src 'self' ") +
+                           WEB_SCRIPT_HASHES +
+                           "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'";
+  const char *CSP = csp.c_str();
   const fk::web::File *f = fk::web::find(WEB_FILES, WEB_FILE_COUNT, req->uri);
   if (f == nullptr) {
     httpd_resp_send_404(req);
     return ESP_OK;
   }
-  httpd_resp_set_hdr(req, "Content-Security-Policy", csp);
+  httpd_resp_set_hdr(req, "Content-Security-Policy", CSP);
   httpd_resp_set_hdr(req, "ETag", f->etag);
   httpd_resp_set_hdr(req, "Cache-Control", f->immutable ? "public, max-age=31536000, immutable" : "no-cache");
   char inm[160] = {};
@@ -144,6 +133,99 @@ esp_err_t FlamekeeperNet::page_handler_(httpd_req_t *req) {
   httpd_resp_set_type(req, f->type);
   httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
   return httpd_resp_send(req, reinterpret_cast<const char *>(f->gz), f->gz_size);
+}
+
+// ---------------------------------------------------------------- the HTTP API (server task side)
+
+// A page from another website may not call the API: no Origin (curl, Shortcuts, Node-RED), or the
+// board's own page (http://<its name or address>).
+bool FlamekeeperNet::api_origin_ok_(httpd_req_t *req) {
+  size_t len = httpd_req_get_hdr_value_len(req, "Origin");
+  if (len == 0)
+    return true;
+  char origin[104] = {};
+  if (len >= sizeof(origin) || httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK)
+    return false;
+  static const char HTTP[] = "http://";
+  if (strncasecmp(origin, HTTP, sizeof(HTTP) - 1) != 0)
+    return false;
+  char *host = origin + sizeof(HTTP) - 1;
+  if (strchr(host, '/') != nullptr)
+    return false;
+  return host_match_(host);
+}
+
+esp_err_t FlamekeeperNet::api_send_(httpd_req_t *req, int status, const std::string &body) {
+  char line[40];
+  const char *text = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 401 ? "Unauthorized"
+                   : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 409 ? "Conflict"
+                   : status == 421 ? "Misdirected Request" : status == 429 ? "Too Many Requests"
+                   : "Service Unavailable";
+  snprintf(line, sizeof(line), "%d %s", status, text);
+  httpd_resp_set_status(req, line);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+  return httpd_resp_send(req, body.data(), body.size());
+}
+
+esp_err_t FlamekeeperNet::api_handler_(httpd_req_t *req) {
+  if (!host_ok_(req))
+    return api_send_(req, 421, "{\"error\":\"wrong_host\",\"text\":\"Use the board's name or address.\"}");
+  if (!api_origin_ok_(req))
+    return api_send_(req, 403, "{\"error\":\"other_origin\",\"text\":\"Not from another website's page.\"}");
+  fk::HttpApi::Request r;
+  r.method = req->method == HTTP_POST ? fk::webapi::Method::POST : fk::webapi::Method::GET;
+  r.path = req->uri;
+  size_t alen = httpd_req_get_hdr_value_len(req, "Authorization");
+  if (alen > 0 && alen < 80) {
+    char auth[80] = {};
+    if (httpd_req_get_hdr_value_str(req, "Authorization", auth, sizeof(auth)) == ESP_OK)
+      r.authorization = auth;
+  }
+  if (req->content_len > API_BODY_MAX)
+    return api_send_(req, 400, "{\"error\":\"bad_parameter\",\"text\":\"The body is too long.\"}");
+  r.body.resize(req->content_len);
+  size_t got = 0;
+  while (got < r.body.size()) {
+    int n = httpd_req_recv(req, &r.body[got], r.body.size() - got);
+    if (n == HTTPD_SOCK_ERR_TIMEOUT)
+      continue;
+    if (n <= 0)
+      return ESP_FAIL;
+    got += size_t(n);
+  }
+  // To the main loop, one request at a time (this server task handles one at a time anyway).
+  uint32_t id = 0;
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    id = ++g_net->api_id_;
+    g_net->api_req_ = std::move(r);
+    g_net->api_pending_ = true;
+    xSemaphoreGive(g_net->lock_);
+  }
+  xSemaphoreTake(g_net->api_done_, 0);  // a stale signal from a request that timed out
+  App.wake_loop_threadsafe();
+  fk::HttpApi::Reply reply{503, "{\"error\":\"busy\",\"text\":\"The board did not answer in time; try again.\"}"};
+  uint32_t start = millis();
+  while (millis() - start < API_WAIT_MS) {
+    if (xSemaphoreTake(g_net->api_done_, pdMS_TO_TICKS(API_WAIT_MS)) != pdTRUE)
+      break;
+    bool mine = false;
+    if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+      mine = g_net->api_answered_ == id;
+      if (mine)
+        reply = std::move(g_net->api_reply_);
+      xSemaphoreGive(g_net->lock_);
+    }
+    if (mine)
+      break;
+  }
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    if (g_net->api_id_ == id)
+      g_net->api_pending_ = false;  // not taken in time: dropped
+    xSemaphoreGive(g_net->lock_);
+  }
+  return api_send_(req, reply.status, reply.body);
 }
 
 // ESP-IDF 5.x answers the handshake itself and no longer calls the handler for it (httpd_uri.c:
@@ -225,6 +307,7 @@ void send_job(void *arg) {
 void FlamekeeperNet::setup() {
   g_net = this;
   this->lock_ = xSemaphoreCreateMutex();
+  this->api_done_ = xSemaphoreCreateBinary();
   fk::Controller &c = this->hub_->controller();
   c.on_event([this](fk::Event e, fk::Result r, uint16_t id, const char *text) {
     uint8_t out[fk::ble::RESULT_MAX];
@@ -322,10 +405,9 @@ void FlamekeeperNet::dump_config() {
   size_t gz = 0;
   for (size_t i = 0; i < WEB_FILE_COUNT; i++)
     gz += WEB_FILES[i].gz_size;
-  if (WEB_FILE_COUNT == 0)
-    ESP_LOGCONFIG(TAG, "  Web page: placeholder (no web app built in)");
-  else
-    ESP_LOGCONFIG(TAG, "  Web page: the app, %u files, %u bytes gzipped", unsigned(WEB_FILE_COUNT), unsigned(gz));
+  fk::HttpApi *api = this->hub_->board().web_api();
+  ESP_LOGCONFIG(TAG, "  Web page and HTTP API (%s): %s; the page %u files, %u bytes gzipped", fk::webapi::PREFIX,
+                api != nullptr && api->on() ? "on" : "off", unsigned(WEB_FILE_COUNT), unsigned(gz));
 }
 
 bool FlamekeeperNet::start_server_() {
@@ -351,6 +433,14 @@ bool FlamekeeperNet::start_server_() {
   ws.ws_pre_handshake_cb = ws_pre_handshake_;
   ws.ws_post_handshake_cb = ws_post_handshake_;
   httpd_register_uri_handler(this->server_, &ws);
+  // The HTTP API before the page: the server takes the first handler that matches.
+  for (httpd_method_t m : {HTTP_GET, HTTP_POST}) {
+    httpd_uri_t api{};
+    api.uri = "/api/http/v1*";
+    api.method = m;
+    api.handler = api_handler_;
+    httpd_register_uri_handler(this->server_, &api);
+  }
   httpd_uri_t page{};
   page.uri = "/*";
   page.method = HTTP_GET;
@@ -360,9 +450,44 @@ bool FlamekeeperNet::start_server_() {
   return true;
 }
 
+// The HTTP API (main loop side): the waiting request, answered here like every other command.
+void FlamekeeperNet::api_loop_() {
+  fk::HttpApi *api = this->hub_->board().web_api();
+  bool on = api != nullptr && api->on();
+  fk::HttpApi::Request req;
+  uint32_t id = 0;
+  bool have = false;
+  if (xSemaphoreTake(this->lock_, 0) != pdTRUE)
+    return;
+  this->api_on_ = on;
+  if (this->api_pending_) {
+    this->api_pending_ = false;
+    req = std::move(this->api_req_);
+    id = this->api_id_;
+    have = true;
+  }
+  xSemaphoreGive(this->lock_);
+  if (!have)
+    return;
+  fk::HttpApi::Reply reply;
+  if (api == nullptr) {
+    reply = {503, "{\"error\":\"off\",\"text\":\"This board has no web page and API.\"}"};
+  } else {
+    req.now_ms = millis();
+    reply = api->handle(req);
+  }
+  if (xSemaphoreTake(this->lock_, portMAX_DELAY) == pdTRUE) {
+    this->api_reply_ = std::move(reply);
+    this->api_answered_ = id;
+    xSemaphoreGive(this->lock_);
+  }
+  xSemaphoreGive(this->api_done_);
+}
+
 void FlamekeeperNet::loop() {
   uint32_t now = millis();
   this->loop_ms_ = now;
+  this->api_loop_();
 #ifdef USE_WIFI
   bool online = wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected();
 #else
@@ -498,15 +623,8 @@ void FlamekeeperNet::drop_(int fd) {
   Client *c = this->client_(fd);
   if (c == nullptr)
     return;
-  // A browser key meant for this tab only goes with the connection: the one it was given, and the
-  // one it signed in with.
   if (c->fd < 0 && c->session->signed_in())
     this->hub_->automation().log_event(fk::LogKind::RELAY_SESSION, fk::Source::RELAY_APP, uint16_t(c->slot), 1);
-  fk::Access &access = this->hub_->board().access();
-  if (c->session->tab_key_id() != nullptr)
-    access.revoke(c->session->tab_key_id());
-  if (c->session->signed_in() && c->session->key_kind() == fk::KeyKind::BROWSER && !c->session->key_remembered())
-    access.revoke(c->session->key_id());
   this->clients_.erase(std::remove_if(this->clients_.begin(), this->clients_.end(),
                                       [fd](const Client &x) { return x.fd == fd; }),
                        this->clients_.end());
@@ -519,29 +637,20 @@ class WsLink : public fk::Link {
       : board_(board), key_id_(key_id), forget_(forget), relay_(relay) {}
   fk::Transport transport() const override { return this->relay_ ? fk::Transport::RELAY : fk::Transport::WIFI; }
   int phone_slot() const override { return this->board_.access().app_slot(this->key_id_); }
-  bool browser() const override {
-    const fk::WifiKey *key = this->board_.access().find_key(this->key_id_);
-    return key != nullptr && key->kind == fk::KeyKind::BROWSER;
-  }
   fk::Outcome forget_me() override {
     // A phone app's keys go (Wi-Fi, relay and push all hang on them); its Bluetooth bond stays, so
-    // the phone can come back with or without its own copy of the bond (PROTOCOL.md, FORGET_ME). A
-    // browser's key goes alone.
+    // the phone can come back with or without its own copy of the bond (PROTOCOL.md, FORGET_ME).
     fk::Access &access = this->board_.access();
     const fk::WifiKey *key = access.find_key(this->key_id_);
     uint8_t owner[6] = {};
-    bool app = key != nullptr && key->kind == fk::KeyKind::APP;
-    if (app)
+    if (key != nullptr) {
       memcpy(owner, key->owner, sizeof(owner));
-    size_t n = access.revoke(this->key_id_) ? 1 : 0;
-    if (app) {
+      size_t n = access.revoke(this->key_id_) ? 1 : 0;
       n += access.revoke_owner(owner);
       ESP_LOGI(TAG, "A phone (%02X:%02X:%02X:%02X:%02X:%02X) removed this board over %s: %u app key(s) revoked, "
                     "its Bluetooth bond kept",
                owner[0], owner[1], owner[2], owner[3], owner[4], owner[5], this->relay_ ? "the relay" : "Wi-Fi",
                unsigned(n));
-    } else {
-      ESP_LOGI(TAG, "A browser signed itself out for good: its key revoked");
     }
     *this->forget_ = true;  // closed after the result goes out
     return fk::Outcome::ok();
@@ -596,7 +705,7 @@ void FlamekeeperNet::handle_(Inbox &in, uint32_t now) {
       bool was_signed_in = c->session->signed_in();
       uint8_t cmd[fk::wire::FRAME_MAX];
       size_t cmd_len = 0;
-      auto step = c->session->receive(in.data.data(), in.data.size(), now,
+      auto step = c->session->receive(in.data.data(), in.data.size(),
                                       [this, fd](const uint8_t *p, size_t n) { this->send_(fd, p, n); }, cmd,
                                       &cmd_len, sizeof(cmd));
       if (step == fk::WifiSession::Step::CLOSE) {
@@ -609,7 +718,7 @@ void FlamekeeperNet::handle_(Inbox &in, uint32_t now) {
         if (c->fd < 0)
           ESP_LOGI(TAG, "Signed in over the internet relay (phone app, channel %d)", -c->fd);
         else
-          ESP_LOGI(TAG, "Signed in over Wi-Fi (%s)", c->session->key_kind() == fk::KeyKind::APP ? "phone app" : "web browser");
+          ESP_LOGI(TAG, "Signed in over Wi-Fi (phone app)");
         if (c->fd < 0) {
           // Over the relay Info comes now, sealed (PROTOCOL.md).
           this->hub_->automation().log_event(fk::LogKind::RELAY_SESSION, fk::Source::RELAY_APP, uint16_t(c->slot), 0);
@@ -653,8 +762,8 @@ void FlamekeeperNet::update_(Client &c, uint32_t now) {
       this->close_(c, "no sign-in within 30 s");
     return;
   }
-  // A key removed while signed in (web password changed, the phone forgotten, the oldest browser
-  // dropped, factory reset) signs that connection out at once.
+  // A key removed while signed in (the phone forgotten, its bond dropped, factory reset) signs that
+  // connection out at once.
   if (!this->hub_->board().access().has_key(c.session->key_id())) {
     this->close_(c, "its Wi-Fi key was removed", fk::relay::CLOSE_KEY_REMOVED);
     return;

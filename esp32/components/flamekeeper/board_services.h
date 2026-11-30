@@ -1,7 +1,6 @@
 // The board's own settings behind the protocol (PROTOCOL.md), on ESPHome: the PIN, the Wi-Fi
-// keys and the web password (flamekeeper/access.*), Wi-Fi set up from the app, Home Assistant on
-// demand, and the factory reset. Both transports (Bluetooth, the Wi-Fi WebSocket) use the one
-// instance the hub owns.
+// keys (flamekeeper/access.*), Wi-Fi set up from the app, Home Assistant on demand, and the factory
+// reset. Both transports (Bluetooth, the Wi-Fi WebSocket) use the one instance the hub owns.
 #pragma once
 
 #include "esphome/core/defines.h"
@@ -18,6 +17,7 @@
 #include "push.h"
 #include "relay_client.h"
 #include "controller.h"
+#include "http_api.h"
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 
@@ -93,8 +93,6 @@ class BoardServices : public BoardSettings {
 
   // --- BoardSettings ---
   Outcome set_pin(uint32_t pin) override;
-  Outcome set_web_password(const uint8_t *current, size_t current_len, const uint8_t *password,
-                           size_t len) override;
   void wifi_status(WifiStatus &out) const override;
   Outcome wifi_set(const uint8_t *ssid, size_t ssid_len, const uint8_t *password, size_t len) override;
   Outcome wifi_off() override;
@@ -107,6 +105,14 @@ class BoardServices : public BoardSettings {
   BoardUpdater *updater() override { return this->board_update(); }
   RelayControl *relay() override { return this->relay_.get(); }
   PushControl *push() override { return this->push_.get(); }
+  // The board's web page and HTTP API (flamekeeper_net serves them; http_api.h answers).
+  HttpApi *web_api() { return this->http_api_.get(); }
+  bool http_api_supported() const override { return this->http_api_ != nullptr; }
+  uint8_t http_api_flags() const override;
+  Outcome http_api_set(bool on) override;
+  Outcome http_api_token_new(char out[HTTP_API_TEXT + 1]) override;
+  Outcome http_api_token_revoke() override;
+  Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) override;
   // The push engine (an app signed in, a Bluetooth phone left), or nullptr.
   PushEngine *push_engine() { return this->push_.get(); }
   // The internet relay's connection logic, for the Wi-Fi transport that carries it.
@@ -155,7 +161,7 @@ class BoardServices : public BoardSettings {
   bool old_enabled_{false};
   std::string new_ssid_;
 
-  ESPPreferenceObject keys_pref_, web_pref_, pin_pref_, random_pin_pref_, wifi_pref_, ha_pref_, wifi_fallback_pref_,
+  ESPPreferenceObject keys_pref_, pin_pref_, random_pin_pref_, wifi_pref_, ha_pref_, wifi_fallback_pref_,
       params_retry_pref_;
   // The heater's parameter reset (factory reset): asked, answered, and still owed after a restart.
   bool params_asked_{false};
@@ -173,6 +179,8 @@ class BoardServices : public BoardSettings {
   ESPPreferenceObject relay_pref_;
   std::unique_ptr<PushEngine> push_;
   ESPPreferenceObject push_pref_;
+  std::unique_ptr<HttpApi> http_api_;
+  ESPPreferenceObject http_api_pref_;
 #ifdef USE_OTA_SIGNED_VERIFICATION
   EspUpdateFlash update_flash_;
   std::unique_ptr<BoardUpdate> update_;

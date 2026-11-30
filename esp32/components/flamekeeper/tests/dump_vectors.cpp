@@ -2,7 +2,6 @@
 // Wi-Fi key sign-in and encrypted frames), printed as JSON, for a client's decoders, sign-in and frame
 // cipher to be tested against. Built like the host tests (tests/run.sh), with mbedTLS:
 //   dump_vectors <output.json>
-#define MBEDTLS_ALLOW_PRIVATE_ACCESS  // the J-PAKE vectors read the app's scalars from mbedTLS's context
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -19,8 +18,6 @@
 #include "../relay.h"
 #include "../wifi_session.h"
 #include "fake_heater.h"
-#include "mbedtls/ecjpake.h"
-#include "mbedtls/sha256.h"
 
 namespace w = fk::wire;
 namespace cr = fk::crypto;
@@ -117,7 +114,6 @@ struct FakeBoard : fk::BoardSettings {
   fk::BoardUpdater *updater() override { return upd; }
   fk::PushControl *push() override { return psh; }
   fk::Outcome set_pin(uint32_t) override { return fk::Outcome::ok(); }
-  fk::Outcome set_web_password(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   void wifi_status(fk::WifiStatus &) const override {}
   fk::Outcome wifi_set(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   fk::Outcome wifi_off() override { return fk::Outcome::ok(); }
@@ -161,25 +157,28 @@ static void records() {
     struct V {
       const char *name;
       uint32_t mask;  // the capability bits as Info carries them (bits 6 and 8 are the board's; bit 4 is never set)
-      bool locked, pin, webpw;
+      bool locked, pin;
       uint16_t wait_s;
       fk::WifiState wifi;
       fk::HaState ha;
       uint8_t ver[3];
       uint32_t build;
     };
-    // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0-2 likewise.
+    // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0 and 1
+    // likewise (bit 2 is reserved, always 0).
     const V vs[] = {
-        {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, false, 300,
+        {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, 300,
          fk::WifiState::CONNECTED, fk::HaState::WAITING, {1, 2, 3}, 1795000000u},
-        {"info, capabilities 0x2a, flags bit 2", 0x2A, false, false, true, 0, fk::WifiState::FAILED,
+        {"info, capabilities 0x2a, no flags", 0x2A, false, false, 0, fk::WifiState::FAILED,
          fk::HaState::CONNECTED, {0, 10, 255}, 1},
-        {"info, capabilities 0x14c, flags bits 0, 1 and 2, pairing locked 65535 s", 0x14C, true, true, true,
+        {"info, capabilities 0x14c, flags bits 0 and 1, pairing locked 65535 s", 0x14C, true, true,
          65535, fk::WifiState::CONNECTING, fk::HaState::OFF, {255, 0, 7}, 0xFFFFFFFEu},
-        {"info, capabilities 0x60, no flags", 0x60, false, false, false, 0, fk::WifiState::OFF,
+        {"info, capabilities 0x60, no flags", 0x60, false, false, 0, fk::WifiState::OFF,
          fk::HaState::WAITING, {0, 0, 0}, 0},
-        {"info, capabilities 0x801, the heater's fault log, pairing locked 10 s", 0x801, true, false, false, 10,
+        {"info, capabilities 0x801, the heater's fault log, pairing locked 10 s", 0x801, true, false, 10,
          fk::WifiState::CONNECTED, fk::HaState::CONNECTED, {0, 2, 0}, 1795000000u},
+        {"info, capabilities 0x1001, the web page and HTTP API", 0x1001, false, false, 0, fk::WifiState::CONNECTED,
+         fk::HaState::OFF, {0, 3, 0}, 1795000000u},
     };
     for (const V &v : vs) {
       fk::BoardInfo p;
@@ -187,11 +186,11 @@ static void records() {
       p.pairing_wait_s = v.wait_s;
       p.wifi = v.wifi;
       p.pin_changed = v.pin;
-      p.web_password_set = v.webpw;
       p.ha = v.ha;
       p.ha_switchable = (v.mask & 0x40) != 0;
       uint8_t out[ble::INFO_SIZE];
       p.can_update = (v.mask & 0x100) != 0;
+      p.has_http_api = (v.mask & 0x1000) != 0;
       p.version[0] = v.ver[0], p.version[1] = v.ver[1], p.version[2] = v.ver[2];
       p.build_utc = v.build;
       // The heater also reports bit 4 (parameters): Info leaves it out.
@@ -203,13 +202,13 @@ static void records() {
       Obj cp;
       cp.add("fanOnly", bit(0)).add("temperature", bit(1)).add("prime", bit(2)).add("primeStop", bit(3))
           .add("roomSource", bit(5)).add("haSwitch", bit(6))
-          .add("bluetoothRoom", bit(7)).add("boardUpdate", bit(8)).add("heaterLog", bit(11));
+          .add("bluetoothRoom", bit(7)).add("boardUpdate", bit(8)).add("heaterLog", bit(11)).add("httpApi", bit(12));
       Obj e;
       e.add("major", num(ble::PROTOCOL_MAJOR))
           .add("board", num(ble::BOARD_FLAMEKEEPER_REV_A2))
           .add("pairingLocked", v.locked ? "true" : "false")
           .add("capabilities", cp.str()).add("wifi", num(int(v.wifi)))
-          .add("pinChanged", v.pin ? "true" : "false").add("webPasswordSet", v.webpw ? "true" : "false")
+          .add("pinChanged", v.pin ? "true" : "false")
           .add("homeAssistant", num(int(v.ha)))
           .add("firmwareVersion", q(num(v.ver[0]) + "." + num(v.ver[1]) + "." + num(v.ver[2])))
           .add("buildUtc", num(v.build)).add("pairingWaitS", num(v.wait_s));
@@ -1123,7 +1122,7 @@ static std::string sign_in() {
   uint8_t cmd[w::FRAME_MAX];
   size_t cmd_len = 0;
   auto feed = [&](const Bytes &f) {
-    return board.receive(f.data(), f.size(), 1000, send, cmd, &cmd_len, sizeof(cmd));
+    return board.receive(f.data(), f.size(), send, cmd, &cmd_len, sizeof(cmd));
   };
 
   const uint8_t owner[6] = {1, 2, 3, 4, 5, 6};
@@ -1214,197 +1213,6 @@ static std::string sign_in() {
   return o.str();
 }
 
-// ------------------------------------------------------------------ web password sign-in (EC J-PAKE)
-//
-// The app is mbedTLS's J-PAKE client here, with a recorded random source. mbedTLS draws its scalars
-// (x1, x2 and each proof's v) as 32 bytes read big-endian, between draws that only blind the point
-// maths, so each v is found as the draw whose multiple of the proof's base is the proof's V. With
-// those scalars an app reproduces its round one and round two byte for byte.
-
-struct Draws {
-  std::vector<Bytes> all;
-};
-// For maths whose blinding never shows in a message: its own stream, so the vectors above stay put.
-static int mbed_dummy_rng(void *, unsigned char *out, size_t len) {
-  static uint32_t x = 0x9E3779B9u;
-  for (size_t i = 0; i < len; i++) {
-    x = x * 1664525u + 1013904223u;
-    out[i] = uint8_t(x >> 24);
-  }
-  return 0;
-}
-static int recorded_rng(void *p, unsigned char *out, size_t len) {
-  test_rng(out, len);
-  static_cast<Draws *>(p)->all.emplace_back(out, out + len);
-  return 0;
-}
-
-static Bytes mpi32(const mbedtls_mpi &m) {
-  Bytes b(32);
-  CHECK(mbedtls_mpi_write_binary(&m, b.data(), 32) == 0);
-  return b;
-}
-static Bytes point(mbedtls_ecp_group &g, const mbedtls_ecp_point &pt) {
-  Bytes b(65);
-  size_t n = 0;
-  CHECK(mbedtls_ecp_point_write_binary(&g, &pt, MBEDTLS_ECP_PF_UNCOMPRESSED, &n, b.data(), b.size()) == 0 && n == 65);
-  return b;
-}
-
-// The draw d with d x base == V, as 32 bytes (empty if none).
-static Bytes find_scalar(mbedtls_ecp_group &g, const mbedtls_ecp_point &base, const Bytes &v_point, const Draws &d) {
-  for (const Bytes &draw : d.all) {
-    if (draw.size() != 32)
-      continue;
-    mbedtls_mpi k;
-    mbedtls_ecp_point r;
-    mbedtls_mpi_init(&k);
-    mbedtls_ecp_point_init(&r);
-    bool hit = mbedtls_mpi_read_binary(&k, draw.data(), 32) == 0 && mbedtls_mpi_cmp_int(&k, 0) > 0 &&
-               mbedtls_mpi_cmp_mpi(&k, &g.N) < 0 && mbedtls_ecp_mul(&g, &r, &k, &base, mbed_dummy_rng, nullptr) == 0 &&
-               point(g, r) == v_point;
-    mbedtls_mpi_free(&k);
-    mbedtls_ecp_point_free(&r);
-    if (hit)
-      return draw;
-  }
-  return {};
-}
-
-// mbedTLS's ECJPAKEKeyKP list: per key, ECPoint X (u8 length, point), ECPoint V, then r (u8 length, r).
-struct Kp {
-  Bytes x, v, r;
-};
-static size_t read_kp(const uint8_t *p, size_t n, Kp &out) {
-  size_t at = 0;
-  auto field = [&](Bytes &f) {
-    CHECK(at < n && at + 1 + p[at] <= n);
-    f.assign(p + at + 1, p + at + 1 + p[at]);
-    at += 1 + p[at];
-  };
-  field(out.x);
-  field(out.v);
-  field(out.r);
-  return at;
-}
-
-static std::string jpake_exchange(const char *board_password, const char *app_password, bool expect_ok) {
-  fk::Access access{test_rng};
-  CHECK(access.change_web_password(nullptr, 0, (const uint8_t *) board_password, strlen(board_password)).accepted());
-  fk::WifiSession board{access};
-  std::vector<Bytes> to_app;
-  fk::WifiSession::Send send = [&](const uint8_t *p, size_t n) { to_app.emplace_back(p, p + n); };
-  uint8_t cmd[w::FRAME_MAX];
-  size_t cmd_len = 0;
-  auto feed = [&](const Bytes &f) { return board.receive(f.data(), f.size(), 1000, send, cmd, &cmd_len, sizeof(cmd)); };
-
-  board.start(send);
-  CHECK(to_app.size() == 1 && to_app[0].size() == 17);
-  Bytes hello = to_app[0];
-  Bytes board_nonce(hello.begin() + 1, hello.end());
-
-  // Round one, in the sign-in frame.
-  mbedtls_ecjpake_context jp;
-  mbedtls_ecjpake_init(&jp);
-  CHECK(mbedtls_ecjpake_setup(&jp, MBEDTLS_ECJPAKE_CLIENT, MBEDTLS_MD_SHA256, MBEDTLS_ECP_DP_SECP256R1,
-                              (const unsigned char *) app_password, strlen(app_password)) == 0);
-  Draws d1;
-  uint8_t r1[512];
-  size_t r1n = 0;
-  CHECK(mbedtls_ecjpake_write_round_one(&jp, r1, sizeof(r1), &r1n, recorded_rng, &d1) == 0);
-  Bytes sign = {w::SIGN_IN, 1, 1};  // method 1 (the web password), remember
-  sign.insert(sign.end(), r1, r1 + r1n);
-  CHECK(feed(sign) == fk::WifiSession::Step::CONTINUE);
-  CHECK(to_app.size() == 2 && to_app[1][0] == w::JPAKE_BOARD);
-  Bytes board_rounds = to_app[1];
-
-  // The board's round one and round two, then the app's round two.
-  const size_t b1 = board_rounds[1] | (board_rounds[2] << 8);
-  CHECK(mbedtls_ecjpake_read_round_one(&jp, board_rounds.data() + 3, b1) == 0);
-  CHECK(mbedtls_ecjpake_read_round_two(&jp, board_rounds.data() + 3 + b1, board_rounds.size() - 3 - b1) == 0);
-  Draws d2;
-  uint8_t r2[512];
-  size_t r2n = 0;
-  CHECK(mbedtls_ecjpake_write_round_two(&jp, r2, sizeof(r2), &r2n, recorded_rng, &d2) == 0);
-  Bytes round_two = {w::JPAKE_APP};
-  round_two.insert(round_two.end(), r2, r2 + r2n);
-  CHECK(feed(round_two) == fk::WifiSession::Step::CONTINUE);
-  CHECK(to_app.size() == 2);  // nothing back until the confirmation
-
-  uint8_t pms[32];
-  size_t olen = 0;
-  CHECK(mbedtls_ecjpake_derive_secret(&jp, pms, sizeof(pms), &olen, mbed_dummy_rng, nullptr) == 0 && olen == 32);
-  uint8_t k[32];
-  CHECK(cr::hkdf_sha256(board_nonce.data(), 16, pms, 32, "fk1 password", k, 32));
-  uint8_t h[32];
-  CHECK(cr::sha256({{hello.data(), hello.size()}, {sign.data(), sign.size()}, {board_rounds.data(), board_rounds.size()},
-                    {round_two.data(), round_two.size()}},
-                   h));
-  const uint8_t app_label[] = {'f', 'k', '1', ' ', 'a', 'p', 'p', ' ', 'c', 'o', 'n', 'f', 'i', 'r', 'm'};
-  Bytes confirm = {w::CONFIRM};
-  confirm.resize(33);
-  CHECK(cr::hmac_sha256(k, 32, {{app_label, sizeof(app_label)}, {h, 32}}, confirm.data() + 1));
-  feed(confirm);
-  CHECK(to_app.size() == 3);
-  Bytes signed_in = to_app[2];
-
-  // The app's scalars: x1, x2 from the context; each v from the draws (round two's base is
-  // X1 + X3 + X4: the app's first key and both of the board's).
-  mbedtls_ecp_group &g = jp.grp;
-  Kp k1, k2, k3;
-  size_t at = read_kp(r1, r1n, k1);
-  read_kp(r1 + at, r1n - at, k2);
-  read_kp(r2, r2n, k3);
-  mbedtls_ecp_point base2;
-  mbedtls_ecp_point_init(&base2);
-  mbedtls_mpi one;
-  mbedtls_mpi_init(&one);
-  CHECK(mbedtls_mpi_lset(&one, 1) == 0);
-  CHECK(mbedtls_ecp_muladd(&g, &base2, &one, &jp.Xm1, &one, &jp.Xp1) == 0);
-  CHECK(mbedtls_ecp_muladd(&g, &base2, &one, &base2, &one, &jp.Xp2) == 0);
-  Bytes v1 = find_scalar(g, g.G, k1.v, d1), v2 = find_scalar(g, g.G, k2.v, d1), v3 = find_scalar(g, base2, k3.v, d2);
-  CHECK(v1.size() == 32 && v2.size() == 32 && v3.size() == 32);
-  Obj scalars;
-  scalars.add("x1", q(hex(mpi32(jp.xm1)))).add("x2", q(hex(mpi32(jp.xm2)))).add("v1", q(hex(v1)))
-      .add("v2", q(hex(v2))).add("v3", q(hex(v3)));
-  mbedtls_ecp_point_free(&base2);
-  mbedtls_mpi_free(&one);
-  mbedtls_ecjpake_free(&jp);
-
-  Obj o;
-  o.add("password", q(app_password)).add("boardPassword", q(board_password))
-      .add("remember", "true").add("boardNonce", q(hex(board_nonce))).add("appScalars", scalars.str())
-      .add("helloFrame", q(hex(hello))).add("signInFrame", q(hex(sign))).add("boardRoundsFrame", q(hex(board_rounds)))
-      .add("appRoundTwoFrame", q(hex(round_two))).add("premasterSecret", q(hex(pms, 32))).add("k", q(hex(k, 32)))
-      .add("transcriptHash", q(hex(h, 32))).add("confirmFrame", q(hex(confirm)))
-      .add("signedInFrame", q(hex(signed_in)));
-  if (expect_ok) {
-    CHECK(signed_in.size() == 2 + 32 + 48 + 16 && signed_in[0] == w::SIGNED_IN && signed_in[1] == 0);
-    const uint8_t board_label[] = {'f', 'k', '1', ' ', 'b', 'o', 'a', 'r', 'd', ' ', 'c', 'o', 'n', 'f', 'i', 'r', 'm'};
-    uint8_t mac[32];
-    CHECK(cr::hmac_sha256(k, 32, {{board_label, sizeof(board_label)}, {h, 32}}, mac));
-    CHECK(std::memcmp(mac, signed_in.data() + 2, 32) == 0);
-    static const uint8_t zero_nonce[12] = {};
-    uint8_t key[48];
-    CHECK(cr::gcm_open(k, zero_nonce, nullptr, 0, signed_in.data() + 34, 48 + 16, key));
-    const fk::WifiKey *issued = access.find_key(key);
-    CHECK(issued != nullptr && issued->kind == fk::KeyKind::BROWSER && std::memcmp(issued->secret, key + 16, 32) == 0);
-    o.add("boardConfirm", q(hex(mac, 32))).add("browserKeyId", q(hex(key, 16))).add("browserKeySecret", q(hex(key + 16, 32)));
-  } else {
-    CHECK(signed_in.size() == 2 && signed_in[0] == w::SIGNED_IN && signed_in[1] == uint8_t(fk::Result::WRONG_PASSWORD));
-    CHECK(access.lockout().fails() == 1);
-  }
-  return o.str();
-}
-
-static std::string jpake_vectors() {
-  Obj o;
-  o.add("curve", q("P-256")).add("hash", q("SHA-256")).add("appRole", q("client")).add("boardRole", q("server"));
-  o.add("ok", jpake_exchange("correct horse battery", "correct horse battery", true));
-  o.add("wrongPassword", jpake_exchange("correct horse battery", "correct horse batterz", false));
-  return o.str();
-}
-
 int main(int argc, char **argv) {
   if (argc != 2) {
     std::fprintf(stderr, "usage: dump_vectors <output.json>\n");
@@ -1416,7 +1224,7 @@ int main(int argc, char **argv) {
   std::string json = "{\n  \"records\": [\n";
   for (size_t i = 0; i < g_records.size(); i++)
     json += g_records[i] + (i + 1 < g_records.size() ? ",\n" : "\n");
-  json += "  ],\n  \"signIn\": " + signin + ",\n  \"relay\": " + relay_vectors() + ",\n  \"jpake\": " + jpake_vectors() + "\n}\n";
+  json += "  ],\n  \"signIn\": " + signin + ",\n  \"relay\": " + relay_vectors() + "\n}\n";
   FILE *f = std::fopen(argv[1], "w");
   if (!f) {
     std::perror(argv[1]);
