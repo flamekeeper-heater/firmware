@@ -125,7 +125,7 @@ Readable by anyone in range. 16 bytes.
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper rev A2; other codes other boards |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 a web password is set; bit 3 the bond table is full (no new phone can pair); bits 4-7 0. Bits 0 and 3 are Bluetooth's: always 0 in Info over Wi-Fi |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 a web password is set; bits 3-7 0. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -294,7 +294,7 @@ after the previous result:
 | `25` | PARAM_GROUP | u8 index | (none): one settings menu, see [Parameters](#parameters) |
 | `26` | PARAM_HELP | u16 id | (none): what a parameter does |
 | `27` | PARAM_DESCRIBE_ID | u16 id | (none): `PARAM_DESCRIBE` for one parameter by id |
-| `30` | FORGET_ME | | (deletes this app's Wi-Fi key and its Bluetooth bond, over either transport; the result goes out first, then the board disconnects) |
+| `30` | FORGET_ME | | (this phone removes the board: its app keys are deleted (Wi-Fi, relay and push all hang on them; a browser's own key alone), over any transport; its Bluetooth bond stays, see [Pairing again](#mechanism). Over Wi-Fi or the relay the result goes out first, then the board closes the connection; over Bluetooth the app closes the link) |
 | `32` | WIFI_KEY | | (Bluetooth only: issues this phone's Wi-Fi key, see [Wi-Fi keys](#wi-fi-keys)) |
 | `40` | PIN_SET | u32 new PIN, 0-999999 | (none) |
 | `41` | WEB_PASSWORD_SET | u8 length, current password (empty if none) ‖ u8 length, new password (8-64 bytes UTF-8; empty turns the web sign-in off) | (none) |
@@ -533,8 +533,8 @@ hardware RNG, kept in NVS. There are two tables of 8:
 | Obtained | over Bluetooth, from a bonded phone (`WIFI_KEY`) | over Wi-Fi, with the web password (EC J-PAKE, below) |
 | What the user enters | nothing more: the PIN was entered once, for Bluetooth pairing | the web password, once per browser |
 | Kept by the app in | the iOS Keychain or Android Keystore | the page's local storage ("remember this browser"), or only for the tab |
-| When the table is full | refused (`27`) | the least recently used browser key is dropped |
-| Revoked by | `FORGET_ME`, a factory reset | `FORGET_ME`, a new web password, a factory reset, dropped as least recently used |
+| When the table is full | keys of phones no longer bonded are dropped first; a bonded phone is not refused | the least recently used browser key is dropped |
+| Revoked by | `FORGET_ME`, its bond dropped to make room for a new phone, a factory reset | `FORGET_ME`, a new web password, a factory reset, dropped as least recently used |
 
 A connection signed in with a key that is then revoked is closed at once. A key becomes "most
 recently used" only after a sign-in with it succeeds; a failed one changes nothing on the board.
@@ -669,8 +669,8 @@ Home Assistant is off on a new board and is switched on from the app (capability
   a pairing without MITM protection (Just Works) is refused.
 - **Passkey entry, the board as "display only".** The phone shows a 6-digit entry box; the
   passkey is the board's [PIN](#the-pin).
-- **At any time.** A new phone may pair whenever the bond table has room; there is no pairing
-  window to open.
+- **At any time.** A new phone may pair whenever it likes, the bond table full or not; there is no
+  pairing window to open. Nothing the board remembers refuses a phone that proves the PIN.
 - **Rate limit.** Pairing attempts are counted for the whole board, never per address (an
   attacker changes address freely). After an accepted pairing request the next waits 2 s, so
   pairings started side by side are slowed too. The first three failed pairings (a wrong PIN, or
@@ -685,13 +685,22 @@ Home Assistant is off on a new board and is switched on from the app (capability
   A bonded phone reconnecting only encrypts with its stored key, so it is never delayed. The
   numbers are named constants (`PAIRING_LIMITS` in `esp32/components/flamekeeper/pairing.h`).
 - **Pairing again.** A phone that forgot the board in its own settings pairs again with the PIN
-  over its old bond (Legacy over Legacy). A bond made before this board used Legacy pairing (LE
+  over its old bond (Legacy over Legacy). `FORGET_ME` therefore keeps the bond: a phone whose
+  user removed the board in the app, but whose OS still holds the bond, reconnects without the PIN
+  and asks for a new key (`WIFI_KEY`) as after a pairing; one whose user also forgot the board in
+  the OS settings pairs again with the PIN. Dropping the board's bond instead would leave a phone
+  that still holds its own unable to connect until its user forgets the board in the OS settings. A bond made before this board used Legacy pairing (LE
   Secure Connections, recognised by its key's zero EDIV and Rand) cannot be paired over (the stack
   refuses the downgrade), so when its phone asks to pair, the board removes that bond and the
   phone's Wi-Fi key and refuses that one request; the phone's next try pairs afresh. That refusal
   does not count toward the rate limit.
-- **Bond table:** 8 phones. When full, new phones are refused (Info flags bit 3) until a factory
-  reset or a `FORGET_ME`.
+- **Bond table:** 8 phones. When a new phone completes a pairing with the table full (the stack
+  keeps one spare place for it), the board drops the phone that connected longest ago, with its app
+  keys; the phone just paired is never the one dropped. Nothing is dropped before a pairing has
+  succeeded, so nobody without the PIN can push a phone out. The board remembers which bonded
+  phones connected most recently in NVS, as a list of bond addresses that is written only when a
+  phone other than the most recent one connects (one phone in daily use writes nothing); a bond
+  missing from the list counts as the oldest.
 - Bonds, keys, the user's PIN, the passwords and the Home Assistant key live in NVS and survive
   firmware updates. A factory reset clears them.
 

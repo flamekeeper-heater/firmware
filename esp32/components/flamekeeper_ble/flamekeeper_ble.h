@@ -23,6 +23,7 @@
 #include "esphome/components/flamekeeper/flamekeeper.h"
 #include "esphome/components/flamekeeper/pairing.h"
 #include "esphome/core/component.h"
+#include "esphome/core/preferences.h"
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
 #endif
@@ -89,8 +90,6 @@ class FlamekeeperBLE : public Component {
     bool result_sub{false};
     uint16_t mtu{23};
     bool indicating{false};
-    bool forgetting{false};  // FORGET_ME: bond removed and link closed once its result has gone out
-    uint32_t forget_ms{0};
     std::vector<std::vector<uint8_t>> pending;  // results / events waiting for the indication slot
   };
 
@@ -112,8 +111,9 @@ class FlamekeeperBLE : public Component {
   void publish_entities_(uint32_t now);
   void set_passkey_(uint32_t pin);
   fk::Outcome forget_me_(Conn &c);
-  void finish_forget_(Conn &c);
-  void remove_bond_(const uint8_t addr[6]);
+  void bond_list_(std::vector<esp_ble_bond_dev_t> &list, std::vector<fk::BondAddrs> &addrs);
+  void trim_bonds_(const uint8_t *keep);
+  void save_recency_();
   bool drop_secure_connections_bond_(const uint8_t addr[6]);
   fk::Outcome issue_wifi_key_(Conn &c, uint8_t id[fk::KEY_ID_SIZE], uint8_t secret[fk::KEY_SECRET_SIZE]);
   friend class ConnLink;
@@ -122,6 +122,11 @@ class FlamekeeperBLE : public Component {
   uint8_t max_bonds_{8};
 
   fk::PairingLimiter limiter_;
+  fk::BondRecency recency_;
+  struct RecencyStore {
+    uint8_t data[fk::BondRecency::SERIALIZED_MAX];
+  };
+  ESPPreferenceObject recency_pref_;
   uint8_t bonds_{0};
   bool bonds_logged_{false};
 
