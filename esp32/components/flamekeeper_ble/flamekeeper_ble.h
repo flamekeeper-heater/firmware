@@ -114,6 +114,7 @@ class FlamekeeperBLE : public Component {
   fk::Outcome forget_me_(Conn &c);
   void finish_forget_(Conn &c);
   void remove_bond_(const uint8_t addr[6]);
+  size_t remove_bonds_of_(const uint8_t *a, const uint8_t *b = nullptr);
   bool drop_secure_connections_bond_(const uint8_t addr[6]);
   fk::Outcome issue_wifi_key_(Conn &c, uint8_t id[fk::KEY_ID_SIZE], uint8_t secret[fk::KEY_SECRET_SIZE]);
   friend class ConnLink;

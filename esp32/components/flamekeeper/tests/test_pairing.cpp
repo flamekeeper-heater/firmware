@@ -80,6 +80,30 @@ static void test_quiet_hour() {
   CHECK_EQ(l.wait_ms(t + 3600000), 2000);
 }
 
+// Which stored bonds a forget removes: by the bond's own address or its identity, each once.
+static void test_bonds_of() {
+  const std::vector<fk::BondAddrs> list = {
+      {{0x65, 0xB7, 0x71, 0x64, 0x7D, 0x0C}, {0x38, 0x9C, 0xB2, 0x3B, 0xB1, 0x51}},
+      {{0x67, 0x72, 0x3E, 0x5B, 0x37, 0x9F}, {0x00, 0xB8, 0xB6, 0x48, 0xD6, 0x27}},
+      {{0x4B, 0xC3, 0x6F, 0x6A, 0xE0, 0x46}, {0x38, 0x9C, 0xB2, 0x3B, 0xB1, 0x51}},  // same phone, paired again
+      {{0x11, 0x22, 0x33, 0x44, 0x55, 0x66}, {0, 0, 0, 0, 0, 0}},                    // no identity key
+  };
+  const uint8_t by_addr[6] = {0x67, 0x72, 0x3E, 0x5B, 0x37, 0x9F};
+  const uint8_t identity[6] = {0x38, 0x9C, 0xB2, 0x3B, 0xB1, 0x51};
+  const uint8_t unknown[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+  const uint8_t zero[6] = {};
+  auto got = fk::bonds_of(list, {by_addr});
+  CHECK(got.size() == 1 && got[0] == 1);
+  got = fk::bonds_of(list, {identity});  // every bond of that phone
+  CHECK(got.size() == 2 && got[0] == 0 && got[1] == 2);
+  got = fk::bonds_of(list, {list[0].addr, list[0].addr, identity});  // each once
+  CHECK(got.size() == 2);
+  CHECK(fk::bonds_of(list, {unknown}).empty());
+  CHECK(fk::bonds_of(list, {zero, nullptr}).empty());  // a zero address never matches a missing identity
+  got = fk::bonds_of(list, {list[3].addr});
+  CHECK(got.size() == 1 && got[0] == 3);
+}
+
 static void test_passkey() {
   char s[7];
   fk::format_passkey(42, s);
@@ -143,6 +167,7 @@ static void test_label_pin() {
 int main() {
   test_limiter();
   test_quiet_hour();
+  test_bonds_of();
   test_label_pin();
   test_passkey();
   return report("pairing");

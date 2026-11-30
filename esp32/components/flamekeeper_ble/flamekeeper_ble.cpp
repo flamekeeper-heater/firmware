@@ -483,23 +483,54 @@ fk::Outcome FlamekeeperBLE::forget_me_(Conn &c) {
 
 void FlamekeeperBLE::finish_forget_(Conn &c) {
   c.forgetting = false;
-  esp_ble_remove_bond_device(c.identity);
-  if (memcmp(c.identity, c.bda, sizeof(esp_bd_addr_t)) != 0)
-    esp_ble_remove_bond_device(c.bda);
+  size_t n = this->remove_bonds_of_(c.identity, c.bda);
   esp_ble_gatts_close(this->gatts_if_, c.id);
+  if (n == 0)
+    ESP_LOGW(TAG, "FORGET_ME over Bluetooth: no stored bond matches this phone; nothing removed");
   this->refresh_bonds_();
 }
 
-// FORGET_ME from the phone over Wi-Fi: its bond goes too.
+// FORGET_ME from the phone over Wi-Fi or the relay: the bond its Wi-Fi key was issued to goes too.
 void FlamekeeperBLE::remove_bond_(const uint8_t addr[6]) {
   esp_bd_addr_t bda;
   memcpy(bda, addr, sizeof(bda));
   for (Conn &c : this->conns_)
     if (memcmp(c.identity, bda, sizeof(bda)) == 0)
       esp_ble_gatts_close(this->gatts_if_, c.id);
-  esp_ble_remove_bond_device(bda);
-  ESP_LOGI(TAG, "A phone forgot this board over Wi-Fi: its Bluetooth pairing is removed");
+  if (this->remove_bonds_of_(bda) == 0)
+    ESP_LOGW(TAG, "A phone forgot this board over Wi-Fi, but no stored bond matches its key's owner "
+                  "%02X:%02X:%02X:%02X:%02X:%02X; nothing removed",
+             bda[0], bda[1], bda[2], bda[3], bda[4], bda[5]);
+  else
+    ESP_LOGI(TAG, "A phone forgot this board over Wi-Fi: its Bluetooth pairing is removed");
   this->refresh_bonds_();
+}
+
+// Removes every stored bond of the phone known by these addresses, matched against each bond's
+// own address and its identity address (a phone paired twice can hold two), and logs each one.
+// Returns how many it removed.
+size_t FlamekeeperBLE::remove_bonds_of_(const uint8_t *a, const uint8_t *b) {
+  int n = esp_ble_get_bond_device_num();
+  if (n <= 0)
+    return 0;
+  std::vector<esp_ble_bond_dev_t> list(n);
+  if (esp_ble_get_bond_device_list(&n, list.data()) != ESP_OK)
+    return 0;
+  std::vector<fk::BondAddrs> addrs(n);
+  for (int i = 0; i < n; i++) {
+    memcpy(addrs[i].addr, list[i].bd_addr, 6);
+    if (list[i].bond_key.key_mask & ESP_LE_KEY_PID)
+      memcpy(addrs[i].identity, list[i].bond_key.pid_key.static_addr, 6);
+    else
+      memset(addrs[i].identity, 0, 6);
+  }
+  std::vector<size_t> hits = fk::bonds_of(addrs, {a, b});
+  for (size_t i : hits) {
+    const uint8_t *x = list[i].bd_addr;
+    esp_ble_remove_bond_device(list[i].bd_addr);
+    ESP_LOGI(TAG, "Bond %02X:%02X:%02X:%02X:%02X:%02X removed", x[0], x[1], x[2], x[3], x[4], x[5]);
+  }
+  return hits.size();
 }
 
 // A phone that kept a bond from before Legacy pairing (made with LE Secure Connections) asks to pair

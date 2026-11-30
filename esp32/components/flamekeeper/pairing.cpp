@@ -1,6 +1,7 @@
 #include "pairing.h"
 
 #include <cstdio>
+#include <cstring>
 
 namespace esphome {
 namespace flamekeeper {
@@ -42,6 +43,24 @@ void PairingLimiter::failed(uint32_t now) {
   this->failed_ms_ = now;
   this->last_ms_ = now;
   this->delay_ms_ = this->delay_after(this->failures_);
+}
+
+std::vector<size_t> bonds_of(const std::vector<BondAddrs> &bonds, const std::vector<const uint8_t *> &addrs) {
+  static const uint8_t ZERO[6] = {};
+  std::vector<size_t> out;
+  for (size_t i = 0; i < bonds.size(); i++) {
+    const BondAddrs &b = bonds[i];
+    const bool has_identity = memcmp(b.identity, ZERO, 6) != 0;
+    for (const uint8_t *a : addrs) {
+      if (a == nullptr || memcmp(a, ZERO, 6) == 0)
+        continue;
+      if (memcmp(b.addr, a, 6) == 0 || (has_identity && memcmp(b.identity, a, 6) == 0)) {
+        out.push_back(i);
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 uint32_t passkey_from_random(const std::function<uint32_t()> &rng) {

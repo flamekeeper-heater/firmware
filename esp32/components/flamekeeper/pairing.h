@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 namespace esphome {
 namespace flamekeeper {
@@ -67,6 +68,17 @@ class PairingLimiter {
   uint32_t delay_ms_{0};   // the wait from last_ms_
   uint32_t failed_ms_{0};  // the last failure (for quiet_ms)
 };
+
+// A stored bond as the Bluetooth stack lists it: the address it is kept under (the one the stack
+// reports for the phone's connections) and the phone's identity address from its identity key
+// (zero if it sent none).
+struct BondAddrs {
+  uint8_t addr[6];
+  uint8_t identity[6];
+};
+// The bonds that belong to a phone known by any of these addresses, matched against both of each
+// bond's addresses (a zero identity never matches); each bond once, in list order.
+std::vector<size_t> bonds_of(const std::vector<BondAddrs> &bonds, const std::vector<const uint8_t *> &addrs);
 
 static const uint32_t PASSKEY_LIMIT = 1000000;  // six digits: 000000..999999
 
