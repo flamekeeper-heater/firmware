@@ -1,21 +1,19 @@
 <!doctype html>
 <!-- Flamekeeper: the board's own web page. It talks to the board's HTTP API (/api/http/v1/) with a
-     bearer token; it has no build step, no dependencies and no pictures. The page and the API are one
-     switch in the Flamekeeper app ("Web page and API"), off by default. -->
+     bearer token; it has no build step, no dependencies and no pictures, and one look: dark. The page
+     and the API are one switch in the Flamekeeper app ("Web page and API"), off by default. Handlers
+     are attached from the script, never inline (the board's policy allows only its hashed script). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
 <title>Flamekeeper</title>
 <style>
-:root{--bg:#f3f1ed;--card:#fff;--ink:#1b1a18;--ink2:#625e58;--ink3:#706c66;--line:rgba(45,35,25,.13);--fill:rgba(70,58,46,.08);--track:rgba(70,58,46,.12);--inv:#1b1a18;--oninv:#f6f3ee;--fault:#c0161f;--fwash:rgba(200,22,31,.07);--caut:#855400;--cwash:rgba(255,176,0,.16);--fuel:#ab830b;
---off:#625e58;--starting:#7d570c;--heating:#9c4105;--fan:#1e6584;--cooling:#584cbc;--priming:#6b5136;--error:#a9131b;
---a-off:#8e8881;--a-starting:#b47e12;--a-heating:#de650f;--a-fan:#2b92bf;--a-cooling:#7a6ee0;--a-priming:#8c6d4a;--a-error:#c0161f;
-font:17px/1.35 -apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,sans-serif;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#0d0c0b;--card:#1b1a18;--ink:#f4f1ec;--ink2:#aaa59d;--ink3:#8a8680;--line:rgba(255,244,230,.13);--fill:rgba(255,244,230,.1);--track:rgba(255,244,230,.12);--inv:#f4f1ec;--oninv:#1b1a18;--fault:#ff7067;--fwash:rgba(255,80,70,.14);--caut:#ffc857;--cwash:rgba(255,180,20,.13);--fuel:#d6a630;
+:root{--bg:#0d0c0b;--card:#1b1a18;--ink:#f4f1ec;--ink2:#aaa59d;--ink3:#8a8680;--line:rgba(255,244,230,.13);--fill:rgba(255,244,230,.1);--track:rgba(255,244,230,.12);--inv:#f4f1ec;--oninv:#1b1a18;--fault:#ff7067;--fwash:rgba(255,80,70,.14);--caut:#ffc857;--cwash:rgba(255,180,20,.13);--fuel:#d6a630;
 --off:#aaa59d;--starting:#f2b84a;--heating:#ffa348;--fan:#5cb6e0;--cooling:#9d95e8;--priming:#c9a27a;--error:#ff7067;
---a-off:#9a958e;--a-starting:#e8a317;--a-heating:#f0731a;--a-fan:#2f9fd0;--a-cooling:#7a6ee0;--a-priming:#b08a5e;--a-error:#ff7067;color-scheme:dark}}
+--a-off:#9a958e;--a-starting:#e8a317;--a-heating:#f0731a;--a-fan:#2f9fd0;--a-cooling:#7a6ee0;--a-priming:#b08a5e;--a-error:#ff7067;
+font:17px/1.35 -apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,sans-serif;color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}
 main{max-width:560px;margin:0 auto;padding:20px 16px 40px}
 h1{font-size:2rem;margin:8px 0 16px}h2{font-size:.78rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2);margin:22px 4px 8px}
@@ -103,7 +101,7 @@ const API = '/api/http/v1', KEY = 'fk-token', UNIT = 'fk-unit', SWITCH = 'Settin
 const GAL = 3.785411784;
 const $ = (id) => document.getElementById(id);
 const WORDS = { off: 'Off', starting: 'Starting', heating: 'Heating', cooling: 'Cooling down', fan_only: 'Fan only', priming: 'Priming', error: 'Fault' };
-const BY = { phone: 'a phone', wifi_app: 'a phone on Wi-Fi', relay_app: 'a phone via internet', home_assistant: 'Home Assistant', board: 'the board', frost: 'frost protection', timer: 'a timer', browser: 'a web browser', http_api: 'the HTTP API' };
+const BY = { phone: 'a phone', wifi_app: 'a phone on Wi-Fi', relay_app: 'a phone via internet', home_assistant: 'Home Assistant', board: 'the board', frost: 'frost protection', timer: 'a timer', browser: 'a web browser', http_api: 'the web page or API' };
 let token = null, last = null, timer = null, unit = 'C';
 try { token = localStorage.getItem(KEY); unit = localStorage.getItem(UNIT) || (/-US$/i.test(navigator.language) ? 'F' : 'C'); } catch {}
 const keep = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
