@@ -921,7 +921,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 |---|---|---|
 | 0 | fuel low (at or below "Low fuel alert") | `TANK_SET` above it |
 | 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop at fuel left" |
-| 2 | burn problem: a heater fault, the heater stopped by itself, or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run) | `ALERTS_CLEAR` |
+| 2 | burn problem: a heater fault, the heater stopped by itself, or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
 | 3 | automatic starts disarmed after a problem | `AUTO_REARM` |
 | 4 | the Bluetooth thermometer has sent no reading for 10 minutes | when it sends one |
 | 5 | timers enabled, but the board does not know the time | when the time is set |
@@ -932,13 +932,14 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 10 | CO alarm: the heater was stopped | the heater's fault reset, once the air is clean |
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started although the plug may not be the type set (a 12 V supply; on 24 V it would not start) | `GLOW_NEW_PLUG` |
+| 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only stopped by itself: reason" or "priming stopped by itself: fault", or a heater fault's text | `ALERTS_CLEAR` |
 
-`ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2 and 8); the others follow their
+`ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their
 cause. Home Assistant has an "Alerts" text sensor with the active alerts, for its own
 notifications.
 
 **Burn problem** detection: any fault the heater reports; the heater going to off by itself
-during a run (not asked by anyone); while heating for 5 minutes or more, the heat exchanger 30 °C
+during a run (not asked by anyone; in fan only or priming this is bit 13 instead, faults included); while heating for 5 minutes or more, the heat exchanger 30 °C
 below its highest reading of the last 2 minutes on two readings in a row, 10 s apart (a flame gone
 out; after a pump cut or a fan rise, which cool it too, those 2 minutes start only 2 minutes after
 the change); and a fading flame (a blocked
@@ -1114,7 +1115,7 @@ restarts, written to flash only on those events; a factory reset clears them.
 | 6 | fuel low (bit 0) | 15 | CO alarm (bit 10) |
 | 7 | fuel too low to run (bit 1) | 16 | CO sensor fault (bit 11) |
 | 8 | automatic starts disarmed (bit 3) | 17 | glow plug type (bit 12) |
-| 9 | the Bluetooth thermometer not heard (bit 4) | | |
+| 9 | the Bluetooth thermometer not heard (bit 4) | 18 | a fan-only or priming run stopped by itself (bit 13) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
 readings were kept for this entry"). Part 0, the readings, 89 bytes:
@@ -1125,6 +1126,9 @@ readings were kept for this entry"). Part 0, the readings, 89 bytes:
 | 4 | u8 | reason, above (the first entry's) |
 | 5 | 39 bytes | [State](#state-1002), as it was then |
 | 44 | 45 bytes | [Telemetry](#telemetry-1003), as it was then |
+
+For reasons 2 and 18 (and an alert logged with them) the State and Telemetry are the run's last
+ones before it stopped, not the stopped heater's.
 
 Part 1, the heat exchanger window the burn check judged, only for reasons 3, 4 and 5 (otherwise
 `12`), 40 bytes:
@@ -1329,7 +1333,7 @@ as stored) act on the phone's own key: the key it signed in with over Wi-Fi or t
 Bluetooth the key issued to that bonded phone (`24` if it has none: ask `WIFI_KEY` first). They are
 kept on the board with the key and deleted with it; a new key starts with the defaults.
 
-- Alert mask: the [alert bits](#alerts). Default every alert but bit 4 (`0x1FEF`). The CO alarm
+- Alert mask: the [alert bits](#alerts). Default every alert but bit 4 (`0x3FEF`). The CO alarm
   (bit 10) is not a preference: the board sends it to every phone whatever its bit says.
 - Event mask: bit 0 frost protection started the heater, 1 frost protection's run ended, 2 a timer
   started the heater, 3 a timer's run ended, 4 someone else started the heater (another phone, Home
@@ -1355,7 +1359,7 @@ kept on the board with the key and deleted with it; a new key starts with the de
   phones that have no push registration.
 
 Class (the urgency the relay sees and maps to the phone's interruption levels): 3 alarm (bit 10),
-2 urgent (bits 11, 7, 1, 2, 3, 6), 1 notice (bits 0, 5), 0 quiet (bits 8, 9, 12, 4 and every
+2 urgent (bits 11, 7, 1, 2, 3, 6, 13), 1 notice (bits 0, 5), 0 quiet (bits 8, 9, 12, 4 and every
 event). A push's class is its most urgent item's.
 
 ### The blob
@@ -1379,7 +1383,7 @@ the tag. Payload, 27 bytes before the text:
 | 18 | i16 | room temperature, 0.1 °C (`0x8000` unknown) |
 | 20 | i16 | target temperature, 0.1 °C (`0x8000` unknown) |
 | 22 | u32 | the run's end, UTC: its timer's, or `RUN_UNTIL`'s (0 none) |
-| 26 | u8 | n, then n bytes of UTF-8 text (at most 48): the alert's reason, as event `08` |
+| 26 | u8 | n, then n bytes of UTF-8 text (at most 48): the alert's reason, as event `08`; for bit 13 only what follows its first ": " (the reason or the fault). A longer text is cut after its last whole word that fits, with no ellipsis |
 
 The longest blob is 12 + 27 + 48 + 16 = 103 bytes; with 8 phones a PUSH stays under 1 KB.
 
@@ -1398,7 +1402,7 @@ priming or a firmware update) and ends when it is off again or another run begin
   or the room by 0.5 °C; otherwise every 120 s. Important on a state change, a new alert bit or a
   new fault.
 - `end` (2) at off, important, with the final content; flags bit 1 when the run ended after a
-  fault or with alert bit 1, 2, 7 or 10 on (the relay then keeps the ended card longer).
+  fault or with alert bit 1, 2, 7, 10 or 13 on (the relay then keeps the ended card longer).
 - At most one LIVE every 20 s, or 5 s for a start, an important change, or a change of target,
   power, run kind or run end: a change inside the window waits and goes with the latest content at
   its end. An end never waits.

@@ -592,7 +592,7 @@ static void test_fault_table() {
   s.panel_fault = uint8_t(Reason::DEADMAN);
   s.state = HeaterState::OFF;
   fk::fault_reason_text(s, text, sizeof(text));
-  CHECK(std::strcmp(text, "The link from the board went silent during a burn") == 0);
+  CHECK(std::strcmp(text, "The link from the board went silent") == 0);
   CHECK(!fk::fault_retrying(s));
 
   // The CO sensor's state.

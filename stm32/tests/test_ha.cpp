@@ -97,8 +97,9 @@ static void test_fan_stall_retry_and_lockout() {
   CHECK_EQ(b.alerts.size(), none);
   CHECK(b.reason() == "None");
 
-  // Jammed for good: the retries run out (two since the first), the core locks the fan out and the
-  // heater is off. One alert, which says so; the run is over.
+  // The fan stays jammed: the retries run out (two after the first). The core locks the fan out and
+  // the heater is off. One alert says so, and the run is over. A fan-only run burns nothing, so the
+  // alert is "Heater stopped" (bit 13), not a burn problem.
   b.m.fan_stalled = 1;
   CHECK(b.until([&] { return b.client.raw_status().flags & LINK_STATUS_FAULT_LATCHED; }, 60 * SEC));
   b.run(2 * SEC);
@@ -107,18 +108,19 @@ static void test_fan_stall_retry_and_lockout() {
   CHECK(!fk::fault_retrying(b.st()));
   CHECK(b.st().mode == Mode::OFF);
   CHECK(b.st().run_source == Source::NONE);
-  CHECK_EQ(b.count(2), 1);
+  CHECK_EQ(b.count(13), 1);
   CHECK_EQ(b.alerts.size(), none + 1);
   CHECK(!b.alerts.empty() && b.alerts.back().second.find("locked out") != std::string::npos);
-  CHECK(b.st().alerts & fk::alert::BURN);
-  // Freed, and the fault reset: it can start again, and the alert stays until cleared.
+  CHECK(b.st().alerts & fk::alert::HEATER_STOPPED);
+  CHECK(!(b.st().alerts & fk::alert::BURN));
+  // The fan frees, then a fault reset: the heater can start again. The alert stays until a clear.
   b.m.fan_stalled = 0;
   b.run(2 * SEC);
   CHECK(b.c.reset_fault(Source::HOME_ASSISTANT).accepted());
   CHECK(b.until([&] { return b.st().fault == Fault::NONE; }, 5 * SEC));
   CHECK(b.c.set_mode(Mode::FAN, Source::PHONE).accepted());
   CHECK(b.until([&] { return b.st().state == HeaterState::FAN_ONLY; }, 5 * SEC));
-  CHECK_EQ(b.count(2), 1);
+  CHECK_EQ(b.count(13), 1);
 }
 
 static void test_fan_stall_after_fuel() {

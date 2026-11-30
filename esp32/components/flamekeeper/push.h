@@ -44,7 +44,7 @@ static const size_t TAG_SIZE = 16;
 static const size_t LIVE_RECORD_SIZE = 28;
 static const uint8_t LIVE_START = 0, LIVE_UPDATE = 1, LIVE_END = 2;
 static const uint8_t LIVE_IMPORTANT = 0x01, LIVE_FAULT_END = 0x02;  // LIVE flags
-static const uint16_t LIVE_FAULT_ALERTS = (1u << 1) | (1u << 2) | (1u << 7) | (1u << 10);
+static const uint16_t LIVE_FAULT_ALERTS = (1u << 1) | (1u << 2) | (1u << 7) | (1u << 10) | (1u << 13);
 
 // The urgency class of an alert bit (3 alarm, 2 urgent, 1 notice, 0 quiet). Events are 0.
 uint8_t alert_class(uint8_t bit);

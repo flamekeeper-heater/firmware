@@ -588,7 +588,7 @@ struct ReasonRow {
 const ReasonRow REASONS[] = {
     {Reason::NONE, "", FaultAlert::NONE, false},
     {Reason::ASKED, "stopped as asked", FaultAlert::NONE, false},
-    {Reason::DEADMAN, "the link from the board went silent during a burn", FaultAlert::BURN, false},
+    {Reason::DEADMAN, "the link from the board went silent", FaultAlert::BURN, false},
     {Reason::NO_FLAME, "no flame after every ignition attempt", FaultAlert::BURN, false},
     {Reason::FLAME_LOST, "the flame went out", FaultAlert::BURN, false},
     {Reason::OVERHEAT_LIMIT, "the heat exchanger passed its temperature limit", FaultAlert::BURN, false},
