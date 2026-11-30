@@ -325,7 +325,8 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]) {
 size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out) {
   out[0] = PROTOCOL_MAJOR;
   out[1] = board;
-  out[2] = (info.window_open ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0) | (info.web_password_set ? 0x04 : 0);
+  out[2] = (info.pairing_locked ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0) | (info.web_password_set ? 0x04 : 0) |
+           (info.bonds_full ? 0x08 : 0);
   // Bits 0-3 and 5 come from the heater; the rest from the board.
   put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | (info.ha_switchable ? CAP_HA_SWITCH : 0) |
                             ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
@@ -338,6 +339,7 @@ size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo 
   out[8] = info.version[1];
   out[9] = info.version[2];
   put_u32(out + 10, info.build_utc);
+  put_u16(out + 14, info.pairing_locked ? info.pairing_wait_s : 0);
   return INFO_SIZE;
 }
 

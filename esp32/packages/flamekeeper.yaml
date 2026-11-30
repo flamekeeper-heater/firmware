@@ -411,9 +411,6 @@ button:
   - platform: flamekeeper
     type: clear_heater_fault_log
     name: Clear heater fault log
-  - platform: flamekeeper_ble
-    type: allow_pairing
-    name: Allow Bluetooth pairing
 
 # ------------------------------------------------------------------ status
 
@@ -468,8 +465,6 @@ sensor:
   - platform: flamekeeper_ble
     paired_phones:
       name: Bluetooth devices
-    pairing_time_left:
-      name: Bluetooth pairing time left
   # The "Interior" sensor on the Climate Control dashboard: a room temperature source.
   - platform: homeassistant
     id: room_ha
@@ -511,12 +506,6 @@ text_sensor:
   - platform: debug
     reset_reason:
       name: Last reset reason
-
-binary_sensor:
-  - platform: flamekeeper_ble
-    pairing_open:
-      id: ble_pairing_open
-      name: Bluetooth pairing open
 
 debug:
   update_interval: 60s

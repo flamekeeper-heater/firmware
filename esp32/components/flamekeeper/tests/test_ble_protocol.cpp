@@ -157,16 +157,16 @@ static void test_uuid() {
 static void test_info() {
   uint8_t out[ble::INFO_SIZE];
   fk::BoardInfo p;
-  p.window_open = true;
+  p.pin_changed = true;
   p.wifi = fk::WifiState::CONNECTED;
   p.web_password_set = true;
   p.ha = fk::HaState::WAITING;
   p.version[0] = 1, p.version[1] = 2, p.version[2] = 3;
   p.build_utc = 1795000000u;
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 14);
+  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 16);
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
-  CHECK_EQ(out[2], 0x05);  // the window open, a web password set
+  CHECK_EQ(out[2], 0x06);  // the PIN changed, a web password set
   // The heater's bits 0-3 and 5, bit 7 (Bluetooth thermometers), bit 10 (a Home Assistant room
   // sensor), bit 11 (the heater's fault log); bit 6 is the board's.
   CHECK_EQ(u16(out + 3), 0x0CAF);
@@ -182,7 +182,21 @@ static void test_info() {
   p.pin_changed = true;
   ble::encode_info(ble::Board(1), fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
-  CHECK_EQ(out[2], 0x07);
+  CHECK_EQ(out[2], 0x06);
+  CHECK_EQ(u16(out + 14), 0);
+  // Pairing locked by failed PINs, with the seconds left; the bond table full.
+  p.pin_changed = false;
+  p.web_password_set = false;
+  p.pairing_locked = true;
+  p.pairing_wait_s = 300;
+  ble::encode_info(ble::Board(1), 0, p, out);
+  CHECK_EQ(out[2], 0x01);
+  CHECK_EQ(u16(out + 14), 300);
+  p.pairing_locked = false;  // the seconds count only while locked
+  p.bonds_full = true;
+  ble::encode_info(ble::Board(1), 0, p, out);
+  CHECK_EQ(out[2], 0x08);
+  CHECK_EQ(u16(out + 14), 0);
 }
 
 static void test_state_and_telemetry() {

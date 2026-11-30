@@ -161,28 +161,31 @@ static void records() {
     struct V {
       const char *name;
       uint32_t mask;  // the capability bits as Info carries them (bits 6 and 8 are the board's; bit 4 is never set)
-      bool window, pin, webpw;
+      bool locked, pin, webpw, full;
+      uint16_t wait_s;
       fk::WifiState wifi;
       fk::HaState ha;
       uint8_t ver[3];
       uint32_t build;
     };
-    // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0-2 likewise.
+    // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0-3 likewise.
     const V vs[] = {
-        {"info, capabilities 0x16f, flags bits 0 and 1", 0x16F, true, true, false, fk::WifiState::CONNECTED,
-         fk::HaState::WAITING, {1, 2, 3}, 1795000000u},
-        {"info, capabilities 0x2a, flags bit 2", 0x2A, false, false, true, fk::WifiState::FAILED, fk::HaState::CONNECTED,
-         {0, 10, 255}, 1},
-        {"info, capabilities 0x14c, flags bits 0, 1 and 2", 0x14C, true, true, true, fk::WifiState::CONNECTING,
-         fk::HaState::OFF, {255, 0, 7}, 0xFFFFFFFEu},
-        {"info, capabilities 0x60, no flags", 0x60, false, false, false, fk::WifiState::OFF, fk::HaState::WAITING,
-         {0, 0, 0}, 0},
-        {"info, capabilities 0x801, the heater's fault log", 0x801, false, false, false, fk::WifiState::CONNECTED,
-         fk::HaState::CONNECTED, {0, 2, 0}, 1795000000u},
+        {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, false, false, 300,
+         fk::WifiState::CONNECTED, fk::HaState::WAITING, {1, 2, 3}, 1795000000u},
+        {"info, capabilities 0x2a, flags bits 2 and 3", 0x2A, false, false, true, true, 0, fk::WifiState::FAILED,
+         fk::HaState::CONNECTED, {0, 10, 255}, 1},
+        {"info, capabilities 0x14c, flags bits 0, 1, 2 and 3, pairing locked 65535 s", 0x14C, true, true, true, true,
+         65535, fk::WifiState::CONNECTING, fk::HaState::OFF, {255, 0, 7}, 0xFFFFFFFEu},
+        {"info, capabilities 0x60, no flags", 0x60, false, false, false, false, 0, fk::WifiState::OFF,
+         fk::HaState::WAITING, {0, 0, 0}, 0},
+        {"info, capabilities 0x801, the heater's fault log, pairing locked 10 s", 0x801, true, false, false, false, 10,
+         fk::WifiState::CONNECTED, fk::HaState::CONNECTED, {0, 2, 0}, 1795000000u},
     };
     for (const V &v : vs) {
       fk::BoardInfo p;
-      p.window_open = v.window;
+      p.pairing_locked = v.locked;
+      p.pairing_wait_s = v.wait_s;
+      p.bonds_full = v.full;
       p.wifi = v.wifi;
       p.pin_changed = v.pin;
       p.web_password_set = v.webpw;
@@ -195,7 +198,7 @@ static void records() {
       // The heater also reports bit 4 (parameters): Info leaves it out.
       size_t n = ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2,
                                   (v.mask & 0xBF) | 0x10 | ((v.mask & 0x800) ? fk::cap::FAULT_LOG : 0), p, out);
-      CHECK_EQ(n, 14);
+      CHECK_EQ(n, 16);
       uint32_t caps = v.mask;
       auto bit = [&](int i) { return std::string((caps >> i) & 1 ? "true" : "false"); };
       Obj cp;
@@ -204,12 +207,13 @@ static void records() {
           .add("bluetoothRoom", bit(7)).add("boardUpdate", bit(8)).add("heaterLog", bit(11));
       Obj e;
       e.add("major", num(ble::PROTOCOL_MAJOR))
-          .add("board", num(ble::BOARD_FLAMEKEEPER_REV_A2)).add("pairingOpen", v.window ? "true" : "false")
+          .add("board", num(ble::BOARD_FLAMEKEEPER_REV_A2))
+          .add("pairingLocked", v.locked ? "true" : "false").add("bondsFull", v.full ? "true" : "false")
           .add("capabilities", cp.str()).add("wifi", num(int(v.wifi)))
           .add("pinChanged", v.pin ? "true" : "false").add("webPasswordSet", v.webpw ? "true" : "false")
           .add("homeAssistant", num(int(v.ha)))
           .add("firmwareVersion", q(num(v.ver[0]) + "." + num(v.ver[1]) + "." + num(v.ver[2])))
-          .add("buildUtc", num(v.build));
+          .add("buildUtc", num(v.build)).add("pairingWaitS", num(v.wait_s));
       record(v.name, "info", out, n, e);
     }
 

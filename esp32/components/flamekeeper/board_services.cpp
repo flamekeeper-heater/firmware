@@ -420,8 +420,6 @@ void BoardServices::save_access_() {
 }
 
 void BoardServices::info(BoardInfo &out) const {
-  if (this->pairing_info_)
-    this->pairing_info_(out);
   WifiStatus w;
   this->wifi_status(w);
   out.wifi = w.state;

@@ -39,9 +39,9 @@ records) for a client's decoders to be tested against.
    resulting state at once. Neither transport talks to a heater backend.
 2. **Nobody in radio range or on the network may run a fuel-burning heater without having been let
    in.** Everything except the Info read needs a bonded phone over an encrypted, authenticated BLE
-   link (LE Secure Connections with MITM protection), or an app or browser signed in over Wi-Fi
-   with a key it got from the board. A new phone needs the board's PIN and an open pairing window;
-   a new browser needs the web password.
+   link (LE Legacy passkey pairing with the board's PIN, MITM protection), or an app or browser
+   signed in over Wi-Fi with a key it got from the board. A new phone needs the board's PIN, and
+   pairing attempts are rate-limited; a new browser needs the web password.
 3. **No transport weakens a safety behaviour.** Stop-on-restart, starts only from off and the
    priming limits all stay in the controller and the safety MCU and apply whatever the source. The
    board is always in control of its heater: there is no other controller on the line. A dropped
@@ -76,10 +76,10 @@ this heater" is `0x8000` for `i16`, `0xFFFF` for `u16`, `0xFF` for `u8`, `0x8000
 | Connections | Up to 3 at once; advertising continues while a slot is free |
 
 Advertising is ESPHome's shared one, so other services may add their own UUIDs to it. Apps find
-boards by the Flamekeeper UUID; whether pairing is open is in Info, readable without pairing.
+boards by the Flamekeeper UUID. A new phone may pair at any time.
 
-A connection that is not encrypted with a bond after 30 s is dropped (unless it is pairing inside
-the window), so strangers cannot hold the slots.
+A connection that is not encrypted with a bond 30 s after it connected, or after its last
+accepted pairing request, is dropped, so strangers cannot hold the slots.
 
 ### GATT layout
 
@@ -101,7 +101,7 @@ Changed), Device Information (0x180A, unencrypted: Manufacturer "Flamekeeper", M
 
 Access without the required security fails with the standard ATT error (Insufficient
 Authentication `0x05` or Insufficient Encryption `0x0F`); a phone's OS then starts pairing by
-itself, which succeeds only inside the pairing window.
+itself (refused while the [rate limit](#mechanism) makes it wait).
 
 **MTU.** Records are up to 132 bytes (a result or event; State and Telemetry are shorter) and
 notifications are not split; a command is up to 132 bytes (`WEB_PASSWORD_SET` with two 64-byte
@@ -119,13 +119,13 @@ against one notification at the offered MTU (244 bytes).
 
 ### Info (`1001`)
 
-Readable by anyone in range. 14 bytes.
+Readable by anyone in range. 16 bytes.
 
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper rev A2; other codes other boards |
-| 2 | u8 | flags: bit 0 pairing window open; bit 1 the PIN was changed by the user; bit 2 a web password is set; bits 3-7 0 |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 a web password is set; bit 3 the bond table is full (no new phone can pair); bits 4-7 0. Bits 0 and 3 are Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -133,6 +133,7 @@ Readable by anyone in range. 14 bytes.
 | 8 | u8 | firmware version: minor |
 | 9 | u8 | firmware version: patch |
 | 10 | u32 | firmware build time, UTC Unix seconds (tells builds of one version apart) |
+| 14 | u16 | while flags bit 0 is set, the seconds until a new pairing is accepted again; otherwise 0 |
 
 Capability bits (what the heater behind this board can do; a missing bit means the app hides the
 control and the matching command is refused with `13`):
@@ -586,8 +587,7 @@ the previous table).
   seconds to wait, before any J-PAKE work, and does not count as a wrong password. The count is for
   the whole board, so a stranger on the network can delay browser sign-ins but not guess fast;
   phones over Bluetooth and keys already issued are not affected.
-- No pairing window is needed: the web password is the user's own and is meant for use from a
-  computer far from the heater.
+- The web password is the user's own and is meant for use from a computer far from the heater.
 
 ### What this protects
 
@@ -664,29 +664,38 @@ Home Assistant is off on a new board and is switched on from the app (capability
 
 ### Mechanism
 
-- **LE Secure Connections only** (P-256 ECDH, AES-CCM link encryption), MITM protection
-  required, bonding. Legacy pairing is refused.
+- **LE Legacy pairing, passkey entry**, MITM protection required, bonding; the link is encrypted
+  with AES-CCM. The board does not offer LE Secure Connections, so a phone falls back to Legacy;
+  a pairing without MITM protection (Just Works) is refused.
 - **Passkey entry, the board as "display only".** The phone shows a 6-digit entry box; the
   passkey is the board's [PIN](#the-pin).
-- **Pairing window.** Pairing requests outside an open window are refused at the security request
-  (`esp_ble_gap_security_rsp(..., false)`), so a bonded phone keeps working all the time but a new
-  phone can only pair while someone opened the window. The window lasts 2 minutes and closes early
-  after one new phone, or after three failed pairings (a wrong PIN). It opens on power-up (reset
-  reason "power on" only, not an update or watchdog restart), a short press of BOOT, or the Home
-  Assistant button "Allow Bluetooth pairing".
-- **Failed pairings add up.** A phone that fails pairing on purpose learns the PIN about a bit at
-  a time, so the board keeps a count of failed pairings since the last good one, over restarts.
-  From 5 on, a power-up no longer opens the window; BOOT and the Home Assistant button still do. A
-  good pairing clears the count.
-- **Bond table:** 8 phones. When full, new phones are refused until a factory reset or a
-  `FORGET_ME`.
+- **At any time.** A new phone may pair whenever the bond table has room; there is no pairing
+  window to open.
+- **Rate limit.** Pairing attempts are counted for the whole board, never per address (an
+  attacker changes address freely). After an accepted pairing request the next waits 2 s, so
+  pairings started side by side are slowed too. The first three failed pairings (a wrong PIN, or
+  any other failure of a pairing the board accepted) since the last good one cost 2 s each, so a
+  typing mistake costs nothing; each further one makes the next pairing wait 10 s from that
+  failure, doubling each time up to 5 minutes. A good pairing, or an hour without a failure,
+  clears the count. The count is kept in memory only: a restart or power cycle clears it. A request
+  that comes too soon is refused at the security request (`esp_ble_gap_security_rsp(..., false)`);
+  the phone sees a failed pairing and can try again once the wait is over. While a wait from
+  failures runs, Info flags bit 0 is set and Info offset 14 counts down its seconds, so an app can
+  tell "too many wrong PINs, wait N" from a wrong PIN (the phone's own error is the same for both).
+  A bonded phone reconnecting only encrypts with its stored key, so it is never delayed. The
+  numbers are named constants (`PAIRING_LIMITS` in `esp32/components/flamekeeper/pairing.h`).
+- **Bond table:** 8 phones. When full, new phones are refused (Info flags bit 3) until a factory
+  reset or a `FORGET_ME`.
 - Bonds, keys, the user's PIN, the passwords and the Home Assistant key live in NVS and survive
   firmware updates. A factory reset clears them.
 
-Why both a window and a PIN: the window alone lets anyone nearby in while the user switches the
-heater on; a fixed PIN alone could be learned by someone who watches one Bluetooth pairing over the
-air (a known weakness of reused passkeys) and then used at any time. Together an attacker needs
-the PIN, radio range and the moment the window is open.
+Why Legacy and a rate limit: with a fixed passkey, LE Secure Connections gives away one bit of it
+per failed attempt (the passkey is confirmed bit by bit), so about 20 tries reveal it and no rate
+limit helps. In Legacy passkey entry the phone must commit to a whole PIN before the board reveals
+anything, so each attempt is one guess in a million and failures do not add up to anything; the
+rate limit then keeps guessing slow. Legacy's own weakness is accepted for now: someone who records
+a pairing over the air, or tricks a user into pairing with a fake board, can work out the PIN from
+it.
 
 ### The PIN
 
@@ -1442,8 +1451,8 @@ frames for slot 2 (`liveStart`, `liveUpdate`, `liveEnd`).
   `esp32_ble` event queue (Bluedroid), so the stack enforces the permissions above. GATT and GAP
   callbacks only queue events; the main loop handles them, as every other entity change runs.
   ESPHome's `esp32_ble_server` runs next to it for Device Information.
-- `esp32/components/flamekeeper/ble_protocol.*` (records, command handler) and `pairing.*` (window,
-  PIN) are plain C++ with no ESPHome or ESP-IDF headers, host-tested in
+- `esp32/components/flamekeeper/ble_protocol.*` (records, command handler) and `pairing.*` (rate
+  limit, PIN) are plain C++ with no ESPHome or ESP-IDF headers, host-tested in
   `esp32/components/flamekeeper/tests/`. A command becomes a `Controller` request with its source,
   exactly as an entity change becomes one with source "Home Assistant".
 - **Wi-Fi transport:** `esp32/components/flamekeeper_net/`, on ESP-IDF's `esp_http_server` (with

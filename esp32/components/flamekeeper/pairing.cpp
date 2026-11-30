@@ -5,27 +5,43 @@
 namespace esphome {
 namespace flamekeeper {
 
-void PairingWindow::open(uint32_t now, uint32_t duration_ms) {
-  this->open_ = duration_ms != 0;
-  this->failures_ = 0;
-  this->opened_ms_ = now;
-  this->duration_ms_ = duration_ms;
+uint32_t PairingLimiter::delay_after(uint8_t failures) const {
+  const PairingLimits &l = this->limits_;
+  if (failures <= l.free_failures)
+    return l.attempt_gap_ms;
+  uint32_t d = l.first_delay_ms;
+  for (uint8_t i = l.free_failures + 1; i < failures && d < l.max_delay_ms; i++)
+    d *= 2;
+  return d < l.max_delay_ms ? d : l.max_delay_ms;
 }
 
-bool PairingWindow::is_open(uint32_t now) const {
-  return this->open_ && uint32_t(now - this->opened_ms_) < this->duration_ms_;
+uint8_t PairingLimiter::failures(uint32_t now) const {
+  return uint32_t(now - this->failed_ms_) >= this->limits_.quiet_ms ? 0 : this->failures_;
 }
 
-uint16_t PairingWindow::seconds_left(uint32_t now) const {
-  if (!this->is_open(now))
-    return 0;
-  uint32_t left = this->duration_ms_ - uint32_t(now - this->opened_ms_);
-  uint32_t s = (left + 999) / 1000;
-  return s > 0xFFFF ? 0xFFFF : uint16_t(s);
+uint32_t PairingLimiter::wait_ms(uint32_t now) const {
+  uint32_t since = now - this->last_ms_;
+  return since >= this->delay_ms_ ? 0 : this->delay_ms_ - since;
 }
 
-bool PairingWindow::accept(uint32_t now, uint8_t bonds, uint8_t max_bonds) const {
-  return this->is_open(now) && bonds < max_bonds;
+uint32_t PairingLimiter::locked_ms(uint32_t now) const {
+  return this->failures(now) > this->limits_.free_failures ? this->wait_ms(now) : 0;
+}
+
+bool PairingLimiter::accept(uint32_t now, uint8_t bonds, uint8_t max_bonds) {
+  if (bonds >= max_bonds || this->wait_ms(now) != 0)
+    return false;
+  this->last_ms_ = now;
+  this->delay_ms_ = this->limits_.attempt_gap_ms;
+  return true;
+}
+
+void PairingLimiter::failed(uint32_t now) {
+  uint8_t n = this->failures(now);
+  this->failures_ = n < 255 ? n + 1 : n;
+  this->failed_ms_ = now;
+  this->last_ms_ = now;
+  this->delay_ms_ = this->delay_after(this->failures_);
 }
 
 uint32_t passkey_from_random(const std::function<uint32_t()> &rng) {
