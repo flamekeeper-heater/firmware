@@ -701,7 +701,7 @@ static void test_fault_log_text() {
   e.hx_c10 = INT16_MIN;
   e.board_c = -128;
   fk::heater_log_text(&e, t, sizeof(t));
-  CHECK(std::strcmp(t, "#12 Stopped: the link from the board went silent during a burn, while warming up, 59 s after "
+  CHECK(std::strcmp(t, "#12 Stopped: the link from the board went silent, while warming up, 59 s after "
                        "a reset (supply 23.80 V)") == 0);
   e.kind = fk::HEATER_LOG_RESET;
   e.code = 2;

@@ -17,7 +17,8 @@ namespace push {
 uint8_t alert_class(uint8_t bit) {
   switch (bit) {
     case 10: return 3;                                           // CO alarm
-    case 11: case 7: case 1: case 2: case 3: case 6: return 2;   // stopped, cannot start, frost blind
+    case 11: case 7: case 1: case 2: case 3: case 6: case 13:     // stopped, cannot start, frost blind
+      return 2;
     case 0: case 5: return 1;                                    // fuel low, no clock
     default: return 0;                                           // reminders (8, 9, 12) and bit 4
   }
@@ -36,8 +37,23 @@ PushEngine::PushEngine(Controller &c, Automation &a, Access &access, RelayClient
   this->c_.on_event([this](Event e, Result, uint16_t id, const char *text) {
     if (e != Event::ALERT || id >= 16 || text == nullptr)
       return;
-    std::strncpy(this->texts_[id], text, push::TEXT_MAX);
-    this->texts_[id][push::TEXT_MAX] = '\0';
+    // Heater stopped (13): the notification's title says that already, so only what follows the
+    // first ": " (the reason, or the fault). A text too long is cut at its last space that fits.
+    if (id == 13) {
+      const char *after = std::strstr(text, ": ");
+      if (after != nullptr)
+        text = after + 2;
+    }
+    size_t n = std::strlen(text);
+    if (n > push::TEXT_MAX) {
+      n = push::TEXT_MAX;
+      while (n > 0 && text[n] != ' ')
+        n--;
+      if (n == 0)
+        n = push::TEXT_MAX;
+    }
+    std::memcpy(this->texts_[id], text, n);
+    this->texts_[id][n] = '\0';
   });
 }
 

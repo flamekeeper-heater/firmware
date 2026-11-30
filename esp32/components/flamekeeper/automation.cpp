@@ -64,7 +64,8 @@ const char *alert_name(uint8_t bit) {
                                       "Carbon burn-off due",
                                       "CO alarm",
                                       "CO sensor fault",
-                                      "Glow plug may not be the type set"};
+                                      "Glow plug may not be the type set",
+                                      "Heater stopped"};
   return bit < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[bit] : nullptr;
 }
 
@@ -132,7 +133,7 @@ void Automation::log_(LogKind kind, Source source, uint16_t a, uint32_t b) {
   else if (kind == LogKind::FAULT)
     this->snapshot_(this->log_book_.newest(), snap::HEATER_FAULT);
   else if (kind == LogKind::STOPPED_BY_ITSELF)
-    this->snapshot_(this->log_book_.newest(), snap::STOPPED_BY_ITSELF);
+    this->snapshot_(this->log_book_.newest(), this->stop_snap_);
 }
 
 // ---------------------------------------------------------------- snapshots
@@ -172,6 +173,7 @@ void Automation::snapshot_(uint32_t seq, uint8_t reason) {
                     this->snap_load_ && this->snap_load_(size_t(slot), s) && s.seq == this->snap_seq_[slot];
   if (more) {
     s.n++;
+    put_u16(s.state + 18, this->alerts_);  // State's alerts: with the one this entry raised
   } else {
     slot = 0;  // an empty slot, else the oldest
     for (size_t i = 1; i < SNAPSHOTS && this->snap_seq_[slot] != 0; i++)
@@ -182,7 +184,8 @@ void Automation::snapshot_(uint32_t seq, uint8_t reason) {
     s.seq = seq;
     s.n = 1;
     s.reason = reason;
-    Status st = this->c_.status();
+    // A stop shows the run's last readings, not the stopped heater's.
+    Status st = this->snap_last_run_ ? this->last_run_ : this->c_.status();
     st.alerts = this->alerts_;  // the bit just raised, before the next refresh
     ble::encode_state(st, s.state);
     ble::encode_telemetry(st, s.telemetry);
@@ -374,7 +377,8 @@ void Automation::raise_(uint16_t bit, const char *text, uint8_t reason) {
 }
 
 Outcome Automation::clear_alerts(uint16_t mask) {
-  this->alerts_ &= uint16_t(~(mask & (alert::BURN | alert::GLOW_DRIFT)));  // the others follow their cause
+  // The others follow their cause.
+  this->alerts_ &= uint16_t(~(mask & (alert::BURN | alert::GLOW_DRIFT | alert::HEATER_STOPPED)));
   this->c_.refresh();
   return Outcome::ok();
 }
@@ -477,22 +481,29 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     this->hx_count_ = 0;
     this->fading_from_c_ = NAN;
     this->priming_run_ = s.mode == Mode::PRIME;
+    this->run_mode_ = s.mode;
   } else if (this->prev_run_ != Source::NONE && run == Source::NONE) {
     this->save_meter_();
     // Priming ends on its own when its time is up: only a fault makes that a problem.
     if (!this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
+      // Nothing burns in fan only or priming: such a stop is "Heater stopped", not a burn problem.
+      const bool no_burn = this->no_burn_run_(s);
+      const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming" : "fan-only";
       char text[ALERT_TEXT_MAX + 1];
       const char *why = reason_text(s.panel_fault);
       if (s.fault != Fault::NONE)
-        std::snprintf(text, sizeof(text), "the heater stopped by itself: %s", fault_name(s.fault));
+        std::snprintf(text, sizeof(text), "%s stopped by itself: %s", what, fault_name(s.fault));
       else if (why != nullptr && why[0] != '\0')
-        std::snprintf(text, sizeof(text), "the heater stopped by itself: %s", why);
+        std::snprintf(text, sizeof(text), "%s stopped by itself: %s", what, why);
       else
-        std::snprintf(text, sizeof(text), "the heater stopped by itself");
+        std::snprintf(text, sizeof(text), "%s stopped by itself", what);
+      this->stop_snap_ = no_burn ? snap::HEATER_STOPPED : snap::STOPPED_BY_ITSELF;
+      this->snap_last_run_ = true;
       this->log_(LogKind::STOPPED_BY_ITSELF, Source::NONE, uint16_t(s.fault), 0);
       // A fault that already raised its own alert (step_fault_) does not raise a second one.
       if (s.fault == Fault::NONE || !this->fault_alerted_)
-        this->raise_(alert::BURN, text, snap::STOPPED_BY_ITSELF);
+        this->raise_(no_burn ? alert::HEATER_STOPPED : alert::BURN, text, this->stop_snap_);
+      this->snap_last_run_ = false;
       if (this->auto_run_ != Source::NONE)
         this->disarm_("the heater stopped by itself during an automatic run");
     } else if (this->auto_run_ == Source::FROST && this->person_off_ &&
@@ -521,13 +532,26 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     this->timer_slot_ = -1;
     this->run_end_utc_ = 0;
   }
+  if (run != Source::NONE) {
+    if (s.mode != Mode::OFF)
+      this->run_mode_ = s.mode;  // a heat <-> fan switch changes it
+    this->last_run_ = s;
+  }
   this->prev_run_ = run;
 }
 
-// A heater fault: logged whenever its code or reason changes, alerted once (fault_alert decides
-// which alert). A fault the heater still retries (a fan stall while it starts or runs fan only) is
-// not alerted: it clears if the retry works; if not, the run ends and the alert comes then (a
-// lockout, or a cooldown). A person's stop during the retry ends it quietly.
+bool Automation::no_burn_run_(const Status &s) const {
+  // The run on now, or (in the step that sees it end) the one before.
+  const bool in_run = s.run_source != Source::NONE || this->prev_run_ != Source::NONE;
+  const Mode m = s.run_source != Source::NONE && s.mode != Mode::OFF ? s.mode : this->run_mode_;
+  return in_run && (m == Mode::FAN || m == Mode::PRIME);
+}
+
+// A heater fault goes in the log each time its code or reason changes, and raises one alert
+// (fault_alert selects the alert). A fault that the heater still retries (a fan stall while it
+// starts or runs fan only) raises no alert. It clears if the retry works. If not, the run ends and
+// the alert comes then (a lockout, or a cooldown). A stop by a person during the retry ends it with
+// no alert.
 void Automation::step_fault_(const Status &s) {
   if (!s.answering)
     return;  // a link that drops and comes back is not a new fault
@@ -559,7 +583,11 @@ void Automation::step_fault_(const Status &s) {
                       fault_name(s.fault), why);
       else
         std::snprintf(text, sizeof(text), "heater fault: %s (%s)", fault_name(s.fault), why);
-      this->raise_(alert::BURN, text, snap::HEATER_FAULT);
+      // Nothing burns in fan only or priming: the run stopped, it is no burn problem.
+      if (this->no_burn_run_(s))
+        this->raise_(alert::HEATER_STOPPED, text, snap::HEATER_STOPPED);
+      else
+        this->raise_(alert::BURN, text, snap::HEATER_FAULT);
     }
     // CO_ALARM and CO_SENSOR: step_co_ raises them. NONE: shown only.
     this->fault_alerted_ = route != FaultAlert::NONE;

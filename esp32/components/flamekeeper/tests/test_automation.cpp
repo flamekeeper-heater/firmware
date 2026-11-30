@@ -214,7 +214,7 @@ static void test_priming_no_burn_alert() {
     CHECK(!(r.c.status().alerts & al::BURN));
   }
   {
-    Rig r;  // ...but a fault while priming still is one
+    Rig r;  // ...but a fault during priming raises "heater stopped", because nothing burns
     r.h.st.answering = true;
     CHECK(r.c.set_mode(Mode::PRIME, Source::PHONE).accepted());
     r.step(5 * SEC);
@@ -222,7 +222,8 @@ static void test_priming_no_burn_alert() {
     r.h.st.mode = Mode::OFF;
     r.h.st.state = HeaterState::OFF;
     r.step(3 * SEC);
-    CHECK(r.c.status().alerts & al::BURN);
+    CHECK(r.c.status().alerts & al::HEATER_STOPPED);
+    CHECK(!(r.c.status().alerts & al::BURN));
   }
 }
 
@@ -1626,8 +1627,9 @@ static void test_fan_stall_retry() {
     r.h.st.state = HeaterState::OFF;
     r.h.st.mode = Mode::OFF;  // the backend's own: the run is over
     r.step(3 * SEC);
-    CHECK(r.c.status().alerts & al::BURN);
-    CHECK_EQ(r.count(2, mark), 1);  // not again as "stopped by itself"
+    CHECK(r.c.status().alerts & al::HEATER_STOPPED);  // fan only: no burn problem
+    CHECK(!(r.c.status().alerts & al::BURN));
+    CHECK_EQ(r.count(13, mark), 1);  // not again as "stopped by itself"
     CHECK(r.alerts.back().second.find("locked out") != std::string::npos);
     CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, log_mark), 1);
     CHECK(r.c.status().run_source == Source::NONE);
@@ -1692,7 +1694,7 @@ static void test_fan_stall_retry() {
     r.h.st.mode = Mode::OFF;
     r.step(3 * SEC);
     CHECK_EQ(r.count(2, mark), 1);
-    CHECK(r.alerts.back().second == "the heater stopped by itself: the link from the board went silent during a burn");
+    CHECK(r.alerts.back().second == "the heater stopped by itself: the link from the board went silent");
   }
   {
     // A latched fault raises one alert, also when the link drops and comes back.
@@ -1707,6 +1709,70 @@ static void test_fan_stall_retry() {
     r.h.st.answering = true;
     r.step(2 * SEC);
     CHECK_EQ(r.count(2, mark), 1);
+  }
+}
+
+// A fan-only run that stops by itself raises "heater stopped" (bit 13), never "burn problem". The
+// text gives the reason. The snapshot (reason 18) holds the last readings of the run, not those of
+// the stopped heater.
+static void test_fan_only_stopped() {
+  using fk::Fault;
+  using fk::Reason;
+  {
+    Rig r;
+    SnapStore store;
+    store.use(r.a);
+    CHECK(r.c.set_mode(Mode::FAN, Source::WIFI_APP).accepted());
+    r.heater_follows();
+    r.h.st.fan_rpm = 2148.0f;
+    r.step(MIN);
+    const size_t mark = r.alerts.size();
+    const uint32_t log_mark = r.a.log().newest();
+    r.fault(Fault::NONE, Reason::DEADMAN);  // the backend's reason; no fault code
+    r.h.st.state = HeaterState::OFF;
+    r.h.st.mode = Mode::OFF;
+    r.h.st.fan_rpm = 0.0f;
+    r.step(3 * SEC);
+    CHECK(r.c.status().run_source == Source::NONE);
+    CHECK(r.c.status().alerts & al::HEATER_STOPPED);
+    CHECK(!(r.c.status().alerts & al::BURN));
+    CHECK_EQ(r.count(13, mark), 1);
+    CHECK_EQ(r.count(2, mark), 0);
+    CHECK(r.alerts.back().second == "fan-only stopped by itself: the link from the board went silent");
+    CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, log_mark), 1);
+    const uint32_t seq = r.a.log().newest();
+    fk::LogRecord rec;
+    CHECK(r.a.log().read(seq, &rec, 1) == 1 && rec.kind == uint8_t(fk::LogKind::ALERT) && rec.a == 13 &&
+          rec.b == fk::snap::HEATER_STOPPED);
+    fk::Automation::Snapshot s{};
+    CHECK(r.a.snapshot(seq, s) && s.n == 2 && s.reason == fk::snap::HEATER_STOPPED);
+    CHECK(s.state[9] == uint8_t(HeaterState::FAN_ONLY));                  // as it ran
+    CHECK((s.telemetry[6] | (s.telemetry[7] << 8)) == 2148);              // the fan's last speed
+    CHECK(((s.state[18] | (s.state[19] << 8)) & al::HEATER_STOPPED) != 0);  // the alert it raised
+    // The alert clears as a burn problem does.
+    CHECK(r.a.clear_alerts(al::HEATER_STOPPED).accepted());
+    CHECK(!(r.c.status().alerts & al::HEATER_STOPPED));
+  }
+  {
+    // No reason known: the bare text. A heating run keeps "burn problem".
+    Rig r;
+    CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+    r.heater_follows();
+    r.step(MIN);
+    r.h.st.state = HeaterState::OFF;
+    r.h.st.mode = Mode::OFF;
+    r.step(3 * SEC);
+    CHECK(r.alerts.back().second == "fan-only stopped by itself");
+    Rig h;
+    CHECK(h.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    h.heater_follows();
+    h.step(MIN);
+    h.h.st.state = HeaterState::OFF;
+    h.h.st.mode = Mode::OFF;
+    h.step(3 * SEC);
+    CHECK(h.c.status().alerts & al::BURN);
+    CHECK(!(h.c.status().alerts & al::HEATER_STOPPED));
+    CHECK(h.alerts.back().second == "the heater stopped by itself");
   }
 }
 
@@ -1752,11 +1818,12 @@ static void test_co_fault_alerts() {
     CHECK_EQ(r.count(11, mark), 0);
     CHECK_EQ(r.count(2, mark), 0);
   }
-  // Home Assistant's "Alerts" names every bit, the glow plug type (12) included.
+  // Home Assistant's "Alerts" names every bit, the glow plug type (12) and heater stopped (13) included.
   CHECK(std::string(fk::alert_name(10)) == "CO alarm");
   CHECK(std::string(fk::alert_name(11)) == "CO sensor fault");
   CHECK(fk::alert_name(12) != nullptr);
-  CHECK(fk::alert_name(13) == nullptr);
+  CHECK(std::string(fk::alert_name(13)) == "Heater stopped");
+  CHECK(fk::alert_name(14) == nullptr);
 }
 
 int main() {
@@ -1786,6 +1853,7 @@ int main() {
   test_burnoff();
   test_co();
   test_fan_stall_retry();
+  test_fan_only_stopped();
   test_co_fault_alerts();
   test_event_log();
   test_automation_commands();
