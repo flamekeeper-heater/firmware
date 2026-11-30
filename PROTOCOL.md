@@ -684,6 +684,12 @@ Home Assistant is off on a new board and is switched on from the app (capability
   tell "too many wrong PINs, wait N" from a wrong PIN (the phone's own error is the same for both).
   A bonded phone reconnecting only encrypts with its stored key, so it is never delayed. The
   numbers are named constants (`PAIRING_LIMITS` in `esp32/components/flamekeeper/pairing.h`).
+- **Pairing again.** A phone that forgot the board in its own settings pairs again with the PIN
+  over its old bond (Legacy over Legacy). A bond made before this board used Legacy pairing (LE
+  Secure Connections, recognised by its key's zero EDIV and Rand) cannot be paired over (the stack
+  refuses the downgrade), so when its phone asks to pair, the board removes that bond and the
+  phone's Wi-Fi key and refuses that one request; the phone's next try pairs afresh. That refusal
+  does not count toward the rate limit.
 - **Bond table:** 8 phones. When full, new phones are refused (Info flags bit 3) until a factory
   reset or a `FORGET_ME`.
 - Bonds, keys, the user's PIN, the passwords and the Home Assistant key live in NVS and survive
