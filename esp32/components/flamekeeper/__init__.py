@@ -3,7 +3,7 @@ entities (climate, switch, select, number, button, sensor and text_sensor platfo
 component). Every board profile configures it the same way; only `heater_id` names the backend
 (safety_link on the Flamekeeper board).
 
-The controller, the BLE codec and the pairing window are plain C++ host-tested in tests/run.sh.
+The controller, the BLE codec and the pairing rate limit are plain C++ host-tested in tests/run.sh.
 """
 
 import esphome.codegen as cg

@@ -77,8 +77,6 @@ class BoardServices : public BoardSettings {
   Access &access() { return this->access_; }
   uint32_t pin() const { return this->user_pin_valid_ ? this->user_pin_ : this->label_pin_; }
   void on_pin_change(std::function<void(uint32_t)> &&cb) { this->pin_cbs_.push_back(std::move(cb)); }
-  // Bluetooth fills in the pairing fields of Info.
-  void set_pairing_info(std::function<void(BoardInfo &)> &&fill) { this->pairing_info_ = std::move(fill); }
   // Bluetooth's own service has started, or will not: at boot the relay's first connection waits
   // for it (its TLS handshake takes most of the free heap for a moment).
   void set_bluetooth_settled() { this->bluetooth_settled_ = true; }
@@ -174,7 +172,6 @@ class BoardServices : public BoardSettings {
   uint32_t params_next_ms_{0};
   std::vector<std::function<void(uint32_t)>> pin_cbs_;
   std::vector<std::function<void(const uint8_t *, size_t)>> record_cbs_;
-  std::function<void(BoardInfo &)> pairing_info_;
   std::function<void()> forget_bonds_;
   std::function<void(const uint8_t addr[6])> forget_bond_;
   bool resetting_{false};

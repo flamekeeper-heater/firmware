@@ -95,10 +95,9 @@ flamekeeper:
   # Off until the app switches it on.
   home_assistant: from_app
 
-# BOOT (IO9, 10 k pull-up, pressed = low). A short press opens the Bluetooth pairing window; held
-# 10 s it is the factory reset: every setting and every paired app is forgotten, the PIN is the
-# label's again, Wi-Fi and Home Assistant are off (PROTOCOL.md). (Held at reset it
-# is the ROM's download mode, as always.)
+# BOOT (IO9, 10 k pull-up, pressed = low). Held 10 s it is the factory reset: every setting and
+# every paired app is forgotten, the PIN is the label's again, Wi-Fi and Home Assistant are off
+# (PROTOCOL.md). (Held at reset it is the ROM's download mode, as always.)
 binary_sensor:
   - platform: gpio
     id: boot_button
@@ -108,10 +107,6 @@ binary_sensor:
       inverted: true
       ignore_strapping_warning: true
     on_click:
-      - min_length: 50ms
-        max_length: 2s
-        then:
-          - lambda: id(ble).open_pairing_window();
       - min_length: 10s
         max_length: 30s
         then:

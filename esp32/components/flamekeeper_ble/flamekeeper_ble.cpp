@@ -5,7 +5,6 @@
 #include <esp_heap_caps.h>
 #include <esp_bt_defs.h>
 #include <esp_gatt_common_api.h>
-#include <esp_system.h>
 
 #include <algorithm>
 #include <cstring>
@@ -189,29 +188,11 @@ void FlamekeeperBLE::setup() {
   board.on_pin_change([this](uint32_t pin) { this->set_passkey_(pin); });
   board.on_forget_bonds([this]() { this->forget_all_bonds(); });
   board.on_forget_bond([this](const uint8_t addr[6]) { this->remove_bond_(addr); });
-  board.set_pairing_info([this](fk::BoardInfo &p) {
-    p.window_open = this->window_.is_open(millis());
-  });
   board.on_record([this](const uint8_t *data, size_t len) {
     for (Conn &c : this->conns_)
       if (c.result_sub)
         this->queue_result_(c, data, len);
   });
-  this->failures_pref_ = global_preferences->make_preference<uint8_t>(fnv1_hash("flamekeeper_pair_fails"), true);
-  uint8_t fails = 0;
-  if (this->failures_pref_.load(&fails))
-    this->window_.load_failures(fails);
-  // Power-up (not an OTA or watchdog restart) opens the pairing window: someone switched the heater
-  // on. Not after repeated failed pairings (PIN guessing): then only BOOT or Home Assistant open it.
-  if (this->open_on_power_up_ && esp_reset_reason() == ESP_RST_POWERON) {
-    if (this->window_.power_up_allowed()) {
-      this->window_.open(millis(), this->window_ms_);
-      ESP_LOGI(TAG, "Power-up: Bluetooth pairing open for %u s", (unsigned) (this->window_ms_ / 1000));
-    } else {
-      ESP_LOGW(TAG, "Power-up: pairing stays closed after %u failed pairings; use BOOT or Home Assistant",
-               this->window_.failures_since_paired());
-    }
-  }
   this->hub_->controller().on_event(
       [this](fk::Event e, fk::Result r, uint16_t id, const char *text) { this->broadcast_event_(e, r, id, text); });
   this->build_table_();
@@ -225,13 +206,21 @@ void FlamekeeperBLE::dump_config() {
   ESP_LOGCONFIG(TAG, "  Phones paired: %u of %u", this->bonds_, this->max_bonds_);
   if (this->stack_started_)
     this->log_bonds_();
-  ESP_LOGCONFIG(TAG, "  Pairing window: %u s, opens on power-up: %s", (unsigned) (this->window_ms_ / 1000),
-                YESNO(this->open_on_power_up_));
+  const fk::PairingLimits &l = fk::PAIRING_LIMITS;
+  ESP_LOGCONFIG(TAG, "  Pairing: LE Legacy passkey, at any time; %u s between attempts, %u free failures, then %u s "
+                     "doubling to %u s",
+                (unsigned) (l.attempt_gap_ms / 1000), unsigned(l.free_failures), (unsigned) (l.first_delay_ms / 1000),
+                (unsigned) (l.max_delay_ms / 1000));
 }
 
-// Security for every pairing on this board: LE Secure Connections only, MITM (passkey), bonding.
+// Security for every pairing on this board: LE Legacy passkey entry (MITM) and bonding. Without the
+// Secure Connections bit a phone falls back to Legacy pairing, where it must commit to a whole PIN
+// before the board reveals anything: one guess per attempt, which the rate limit then slows. (LE
+// Secure Connections with a fixed passkey gives away one bit of it per failed attempt.) Only that is
+// accepted: a phone that offers no MITM (Just Works) is refused. Phones bonded earlier under
+// Secure Connections keep their bonds: reconnecting only encrypts with the stored key.
 void FlamekeeperBLE::start_stack_() {
-  esp_ble_auth_req_t auth = ESP_LE_AUTH_REQ_SC_MITM_BOND;
+  esp_ble_auth_req_t auth = ESP_LE_AUTH_REQ_MITM | ESP_LE_AUTH_BOND;
   esp_ble_io_cap_t iocap = ESP_IO_CAP_OUT;  // "display only": the phone types the board's passkey
   uint8_t key_size = 16;
   uint8_t keys = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
@@ -348,12 +337,6 @@ void FlamekeeperBLE::settle_() {
 // ---------------------------------------------------------------- loop
 
 void FlamekeeperBLE::loop() {
-  if (this->window_.failures_dirty()) {
-    // Counted in the Bluetooth task; stored from here.
-    uint8_t fails = this->window_.failures_since_paired();
-    this->failures_pref_.save(&fails);
-    this->window_.failures_saved();
-  }
   uint32_t now = millis();
   if (!this->stack_started_) {
     if (esp32_ble::global_ble != nullptr && esp32_ble::global_ble->is_active())
@@ -366,16 +349,14 @@ void FlamekeeperBLE::loop() {
   for (Conn &c : this->conns_)
     if (c.forgetting && now - c.forget_ms > 2000)
       this->finish_forget_(c);  // the result was never confirmed
-  // Strangers may not hold the connection slots: drop links that never authenticated (unless they
-  // are pairing inside the window).
-  if (!this->window_.is_open(now)) {
-    for (Conn &c : this->conns_)
-      if (!c.authenticated && now - c.since_ms > UNBONDED_DROP_MS) {
-        ESP_LOGI(TAG, "Dropping a connection that did not authenticate");
-        c.since_ms = now;  // once
-        esp_ble_gatts_close(this->gatts_if_, c.id);
-      }
-  }
+  // Strangers may not hold the connection slots: drop links that have not authenticated 30 s after
+  // they connected or last asked to pair.
+  for (Conn &c : this->conns_)
+    if (!c.authenticated && now - c.since_ms > UNBONDED_DROP_MS) {
+      ESP_LOGI(TAG, "Dropping a connection that did not authenticate");
+      c.since_ms = now;  // once
+      esp_ble_gatts_close(this->gatts_if_, c.id);
+    }
   if (this->table_ready_)
     this->update_values_(now);
   this->publish_entities_(now);
@@ -385,6 +366,10 @@ void FlamekeeperBLE::update_values_(uint32_t now) {
   const fk::Status &s = this->hub_->status();
   fk::BoardInfo p;
   this->hub_->board().info(p);
+  const uint32_t locked = this->limiter_.locked_ms(now);
+  p.pairing_locked = locked != 0;
+  p.pairing_wait_s = uint16_t((locked + 999) / 1000);
+  p.bonds_full = this->bonds_ >= this->max_bonds_;
   fk::ble::encode_info(this->hub_->board().board(), s.capabilities, p, this->info_);
   if (memcmp(this->info_, this->last_info_, sizeof(this->info_)) != 0 && now - this->last_info_ms_ >= 1000) {
     memcpy(this->last_info_, this->info_, sizeof(this->info_));
@@ -424,23 +409,10 @@ void FlamekeeperBLE::publish_entities_(uint32_t now) {
 #ifdef USE_SENSOR
   if (this->bonds_sensor_ != nullptr && (!this->bonds_sensor_->has_state() || this->bonds_sensor_->state != this->bonds_))
     this->bonds_sensor_->publish_state(this->bonds_);
-  float left = this->window_.seconds_left(now);
-  if (this->window_sensor_ != nullptr && (!this->window_sensor_->has_state() || this->window_sensor_->state != left))
-    this->window_sensor_->publish_state(left);
-#endif
-#ifdef USE_BINARY_SENSOR
-  if (this->pairing_sensor_ != nullptr)
-    this->pairing_sensor_->publish_state(this->window_.is_open(now));
 #endif
 }
 
 // ---------------------------------------------------------------- pairing and bonds
-
-void FlamekeeperBLE::open_pairing_window() {
-  this->refresh_bonds_();
-  this->window_.open(millis(), this->window_ms_);
-  ESP_LOGI(TAG, "Bluetooth pairing open for %u s", (unsigned) (this->window_ms_ / 1000));
-}
 
 void FlamekeeperBLE::refresh_bonds_() {
   this->last_bonds_ms_ = millis();
@@ -547,16 +519,30 @@ void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap
   uint32_t now = millis();
   switch (event) {
     case ESP_GAP_BLE_SEC_REQ_EVT: {
-      // A phone asks to pair. Only inside the window and with room in the bond table.
+      // A phone asks to pair (a bonded phone reconnecting only encrypts and never comes here). At
+      // the pace the rate limit allows, and with room in the bond table.
       this->refresh_bonds_();
-      bool accept = this->window_.accept(now, this->bonds_, this->max_bonds_);
-      this->bonds_before_pairing_ = this->bonds_;
+      const uint8_t *addr = param->ble_security.ble_req.bd_addr;
+      const uint32_t wait = this->limiter_.wait_ms(now);
+      bool accept = this->limiter_.accept(now, this->bonds_, this->max_bonds_);
       esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, accept);
-      if (accept)
-        ESP_LOGI(TAG, "Pairing request accepted (window open)");
-      else
-        ESP_LOGW(TAG, "Pairing request refused: %s",
-                 this->window_.is_open(now) ? "bond table full" : "pairing window closed");
+      Conn *c = this->conn_by_addr_(addr);
+      if (c == nullptr)  // an address the stack resolved: the newest link not yet in
+        for (Conn &k : this->conns_)
+          if (!k.authenticated)
+            c = &k;
+      if (accept) {
+        if (c != nullptr) {
+          c->pairing = true;
+          c->since_ms = now;  // 30 s more to finish it
+        }
+        ESP_LOGI(TAG, "Pairing request accepted");
+      } else if (this->bonds_ >= this->max_bonds_) {
+        ESP_LOGW(TAG, "Pairing request refused: bond table full (%u)", this->bonds_);
+      } else {
+        ESP_LOGW(TAG, "Pairing request refused: too soon after the last attempt (%u ms to wait, %u failed)",
+                 (unsigned) wait, this->limiter_.failures(now));
+      }
       break;
     }
     case ESP_GAP_BLE_PASSKEY_NOTIF_EVT:
@@ -567,12 +553,24 @@ void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap
       ESP_LOGI(TAG, "Authentication with %02X:%02X:%02X:%02X:%02X:%02X type %u: %s (reason 0x%02X, mode 0x%02X)",
                a.bd_addr[0], a.bd_addr[1], a.bd_addr[2], a.bd_addr[3], a.bd_addr[4], a.bd_addr[5],
                unsigned(a.addr_type), a.success ? "ok" : "failed", unsigned(a.fail_reason), unsigned(a.auth_mode));
+      // The link that was pairing: by address, or else, when no link has that address (a resolved
+      // private address can differ from the one the connection reported), the one still pairing.
+      Conn *pairing = this->conn_by_addr_(a.bd_addr);
+      if (pairing == nullptr)
+        for (Conn &c : this->conns_)
+          if (c.pairing)
+            pairing = &c;
+      if (pairing != nullptr && !pairing->pairing)
+        pairing = nullptr;  // a reconnection, or a request this board refused
+      if (pairing != nullptr)
+        pairing->pairing = false;
       if (!a.success) {
         ESP_LOGW(TAG, "Bluetooth authentication failed (reason 0x%02X)", a.fail_reason);
-        if (this->window_.is_open(now)) {
-          this->window_.failed();  // a wrong PIN; the third closes the window
-          if (!this->window_.is_open(now))
-            ESP_LOGW(TAG, "Three failed pairings: pairing window closed");
+        // Only a pairing this board accepted counts; a refused request or a reconnection does not.
+        if (pairing != nullptr) {
+          this->limiter_.failed(now);
+          ESP_LOGW(TAG, "Failed pairing %u since the last good one; the next waits %u ms",
+                   this->limiter_.failures(now), (unsigned) this->limiter_.wait_ms(now));
         }
         break;
       }
@@ -591,9 +589,9 @@ void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap
         memcpy(match->identity, a.bd_addr, sizeof(esp_bd_addr_t));
       }
       this->refresh_bonds_();
-      if (this->bonds_ > this->bonds_before_pairing_ && this->window_.is_open(now)) {
-        this->window_.paired();  // one new phone per window
-        ESP_LOGI(TAG, "New phone paired (%u of %u); pairing window closed", this->bonds_, this->max_bonds_);
+      if (pairing != nullptr) {
+        this->limiter_.paired();
+        ESP_LOGI(TAG, "Phone paired (%u of %u)", this->bonds_, this->max_bonds_);
       }
       break;
     }
@@ -607,6 +605,13 @@ void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap
 FlamekeeperBLE::Conn *FlamekeeperBLE::conn_(uint16_t id) {
   for (Conn &c : this->conns_)
     if (c.id == id)
+      return &c;
+  return nullptr;
+}
+
+FlamekeeperBLE::Conn *FlamekeeperBLE::conn_by_addr_(const uint8_t addr[6]) {
+  for (Conn &c : this->conns_)
+    if (memcmp(c.bda, addr, sizeof(esp_bd_addr_t)) == 0)
       return &c;
   return nullptr;
 }

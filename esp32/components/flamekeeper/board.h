@@ -36,7 +36,10 @@ struct WifiStatus {
 
 // Everything Info (1001) reports beyond the heater's capabilities.
 struct BoardInfo {
-  bool window_open{false};
+  // Bluetooth's own (0 in Info over Wi-Fi): new pairings wait after failed ones, and how long.
+  bool pairing_locked{false};
+  uint16_t pairing_wait_s{0};
+  bool bonds_full{false};  // the bond table is full: no new phone can pair
   WifiState wifi{WifiState::OFF};
   bool pin_changed{false};
   bool web_password_set{false};
