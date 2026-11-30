@@ -19,7 +19,7 @@ enum class HeatMode : uint8_t { POWER = 0, TEMPERATURE = 1 };  // a fixed power,
 enum class RoomSource : uint8_t { PROBE = 0, HOME_ASSISTANT = 1, BLUETOOTH = 2 };
 
 // Who asked. A run's source decides whether the Home Assistant failsafe covers it.
-// PHONE: an app over Bluetooth; WIFI_APP: a phone app signed in over Wi-Fi; BROWSER: the web page (PROTOCOL.md).
+// PHONE: an app over Bluetooth; WIFI_APP: a phone app signed in over Wi-Fi (PROTOCOL.md).
 // FROST and TIMER: the board's own automatic starts; never a person.
 enum class Source : uint8_t {
   NONE = 0,
@@ -30,7 +30,8 @@ enum class Source : uint8_t {
   FROST = 5,
   TIMER = 6,
   RELAY_APP = 7,  // a phone through the internet relay
-  BROWSER = 8,    // the board's web page, signed in with the web password
+  // 8 is reserved (a browser sign-in with a web password): do not use it.
+  HTTP_API = 9,   // the HTTP API, the board's own web page included
 };
 inline bool is_automatic(Source s) { return s == Source::FROST || s == Source::TIMER; }
 
@@ -129,11 +130,10 @@ enum class Result : uint8_t {
   BUSY = 0x22,
   NOT_CONFIRMED = 0x23,
   KEY_UNKNOWN = 0x24,      // Wi-Fi sign-in with a key the board does not have
-  WRONG_PASSWORD = 0x25,   // the web password (sign-in, or the current one when changing it)
-  LOCKED_OUT = 0x26,       // too many wrong web passwords; try again later
+  // 0x25 and 0x26 are reserved (a web password sign-in): do not use them.
   TABLE_FULL = 0x27,       // no room for another key
   BLUETOOTH_ONLY = 0x28,   // a command only a bonded phone may send
-  NO_WEB_PASSWORD = 0x29,  // web sign-in with no web password set
+  // 0x29 is reserved (a web password sign-in): do not use it.
   TOO_BIG = 0x2A,          // a board firmware image larger than the update slot
   HASH_MISMATCH = 0x2B,    // a board firmware image not as announced (SHA-256), or incomplete
   BAD_IMAGE = 0x2C,        // a board firmware image not signed by a trusted key, or not valid

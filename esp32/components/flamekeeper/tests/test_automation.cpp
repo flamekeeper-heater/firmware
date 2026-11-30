@@ -952,7 +952,6 @@ struct NoLink : fk::Link {
 };
 struct NoBoard : fk::BoardSettings {
   fk::Outcome set_pin(uint32_t) override { return fk::Outcome::ok(); }
-  fk::Outcome set_web_password(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   void wifi_status(fk::WifiStatus &) const override {}
   fk::Outcome wifi_set(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   fk::Outcome wifi_off() override { return fk::Outcome::ok(); }

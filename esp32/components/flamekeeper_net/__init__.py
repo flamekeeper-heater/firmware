@@ -24,11 +24,10 @@ DEPENDENCIES = ["esp32", "flamekeeper", "wifi"]
 flamekeeper_net_ns = cg.esphome_ns.namespace("flamekeeper_net")
 FlamekeeperNet = flamekeeper_net_ns.class_("FlamekeeperNet", cg.Component)
 
-CONF_WEB_APP = "web_app"
-# The local WebSockets at once (the apps on Wi-Fi), and the HTTP server's connections: those
-# WebSockets and the page's files (a browser loads up to 6 at once; the least recently used
-# connection is closed when all are taken). Each connection can hold socket buffers, so a board
-# short of heap sets them lower.
+# The number of local WebSockets at once (the apps on Wi-Fi), and the HTTP server's connections:
+# those WebSockets and the page's files. A browser loads up to 6 files at once. When all connections
+# are in use, the server closes the least recently used one. Each connection can hold socket
+# buffers, so a board with little heap sets lower values.
 CONF_MAX_SESSIONS = "max_sessions"
 CONF_HTTP_SOCKETS = "http_sockets"
 # The relay's TLS handshake starts only with this much free 8-bit heap and a block this large: the
@@ -43,9 +42,6 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(FlamekeeperNet),
             cv.GenerateID(CONF_FLAMEKEEPER_ID): cv.use_id(FlamekeeperHub),
             cv.Optional(CONF_PORT, default=80): cv.port,
-            # A browser app's build folder (index.html and its assets), relative to this YAML file.
-            # Left out: the board serves a placeholder page. Set but missing: the build stops.
-            cv.Optional(CONF_WEB_APP): cv.string_strict,
             cv.Optional(CONF_MAX_SESSIONS, default=4): cv.int_range(min=1, max=8),
             cv.Optional(CONF_HTTP_SOCKETS, default=8): cv.int_range(min=3, max=16),
             cv.Optional(CONF_RELAY_MIN_FREE, default=32768): cv.int_range(min=8192, max=131072),
@@ -64,24 +60,20 @@ def _limits(config):
     return socket.consume_sockets(config[CONF_HTTP_SOCKETS] + 1, "flamekeeper_net")(config)  # + the relay
 
 
-def _web_page(config) -> str:
-    """The generated header's text: the app's files, or an empty table."""
-    if CONF_WEB_APP not in config:
-        return header([], "none (web_app not set)")
-    dist = Path(CORE.relative_config_path(config[CONF_WEB_APP])).resolve()
-    if not dist.is_dir():
-        # Set but not built: fail, so an image never ships without the page it was meant to carry.
-        raise EsphomeError(
-            f"flamekeeper_net web_app: no web app at {dist}; build it first, or leave web_app out "
-            "for a placeholder page"
-        )
+# The board's own page, in the firmware. The board serves it while "Web page and API" is on in the
+# app.
+WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+
+
+def _web_page() -> str:
+    """The generated header's text: the page's files and its inline scripts' hashes."""
     try:
-        files = collect(dist)
+        files = collect(WEB_DIR)
     except WebPageError as e:
-        raise EsphomeError(f"flamekeeper_net web_app: {e}") from e
+        raise EsphomeError(f"flamekeeper_net web page: {e}") from e
     gz = sum(len(f["gz"]) for f in files)
-    _LOGGER.info("flamekeeper_net: web app from %s, %d files, %.1f KB gzipped", dist, len(files), gz / 1024)
-    return header(files, str(dist))
+    _LOGGER.info("flamekeeper_net: web page from %s, %d files, %.1f KB gzipped", WEB_DIR, len(files), gz / 1024)
+    return header(files, "esp32/web")
 
 
 async def to_code(config):
@@ -92,7 +84,7 @@ async def to_code(config):
     cg.add(var.set_limits(config[CONF_MAX_SESSIONS], config[CONF_HTTP_SOCKETS]))
     cg.add(var.set_relay_gate(config[CONF_RELAY_MIN_FREE], config[CONF_RELAY_MIN_BLOCK]))
     # In src/, beside main.cpp: ESPHome prunes files it did not copy from src/esphome/.
-    write_file_if_changed(CORE.relative_src_path(WEB_HEADER), _web_page(config))
+    write_file_if_changed(CORE.relative_src_path(WEB_HEADER), _web_page())
     from esphome.components.esp32 import add_idf_sdkconfig_option, include_builtin_idf_component
 
     include_builtin_idf_component("esp_http_server")

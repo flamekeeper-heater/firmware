@@ -1,0 +1,207 @@
+// The single definition of the HTTP API (PROTOCOL.md, "HTTP API and the board's page"): all
+// endpoints, their parameters with types, units and ranges, the status fields and the errors.
+// The board routes and checks requests from these tables (http_api.cpp). tests/dump_api.cpp writes
+// the OpenAPI description (esp32/api/openapi.json) from the same tables: there is no second list.
+//
+// The texts (summaries, descriptions, examples) are only in the host build that writes the
+// description: FK_API_DOCS. On the board they compile to nullptr and use no flash.
+//
+// Plain C++, no ESPHome or ESP-IDF headers.
+#pragma once
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+#ifdef FK_API_DOCS
+#define FK_DOC(text) text
+#else
+#define FK_DOC(text) nullptr
+#endif
+
+namespace esphome {
+namespace flamekeeper {
+namespace webapi {
+
+static const char *const PREFIX = "/api/http/v1";
+static const uint16_t MINUTES_MAX = 1440;  // a run's end set with POST /mode, at most a day
+static const uint8_t POWER_MIN = 0;
+static const uint8_t POWER_MAX = 100;
+static const float TARGET_STEP_C = 0.1f;   // the board's step (SET_TARGET is in 0.1 degC)
+
+enum class Method : uint8_t { GET, POST };
+enum class Type : uint8_t { INTEGER, NUMBER, STRING, BOOLEAN, OBJECT, ARRAY };
+
+// What an endpoint does once its parameters are checked.
+enum class Action : uint8_t { STATUS, MODE, HEAT_MODE, POWER, TARGET, ALERTS_CLEAR, LINK };
+
+static const char *const MODES[] = {"off", "heat", "fan"};
+static const char *const HEAT_MODES[] = {"power", "temperature"};
+
+struct Param {
+  const char *name;
+  Type type;
+  const char *unit;            // "" none
+  float min, max;              // checked for numbers (NAN: no limit of its own)
+  const char *const *values;   // the permitted values of a string, nullptr for all values
+  uint8_t value_count;
+  bool required;
+  const char *doc;
+};
+
+struct Endpoint {
+  Method method;
+  const char *path;  // after PREFIX
+  Action action;
+  bool needs_token;  // only POST /link does without one (it brings a one-time code)
+  const Param *params;
+  uint8_t param_count;
+  const char *summary;
+  const char *doc;
+  const char *example_body;    // "" none
+  const char *example_answer;
+};
+
+static const Param MODE_PARAMS[] = {
+    {"mode", Type::STRING, "", 0, 0, MODES, 3, true,
+     FK_DOC("off stops the heater (it cools down first if it was burning); heat starts a heat run; fan runs "
+            "the fan only, at the power level as its speed.")},
+    {"minutes", Type::INTEGER, "min", 1, MINUTES_MAX, nullptr, 0, false,
+     FK_DOC("Optional, with heat or fan: the run stops by itself after this many minutes. Needs the board "
+            "to know the time.")},
+};
+static const Param HEAT_MODE_PARAMS[] = {
+    {"heat_mode", Type::STRING, "", 0, 0, HEAT_MODES, 2, true,
+     FK_DOC("power runs at a fixed power level; temperature lets the thermostat hold the target.")},
+};
+static const Param POWER_PARAMS[] = {
+    {"percent", Type::INTEGER, "%", POWER_MIN, POWER_MAX, nullptr, 0, true,
+     FK_DOC("The power level: 0 is the low end of the heater's range, 100 its maximum. Also the fan speed "
+            "in fan-only mode.")},
+};
+static const Param TARGET_PARAMS[] = {
+    {"celsius", Type::NUMBER, "degC", NAN, NAN, nullptr, 0, true,
+     FK_DOC("The target room temperature in temperature mode, within status.limits.target_min_c to "
+            "target_max_c (the heater's own range), in steps of 0.1.")},
+};
+static const Param LINK_PARAMS[] = {
+    {"code", Type::STRING, "", 0, 0, nullptr, 0, true,
+     FK_DOC("The one-time code from the page's link (the app's \"Open on a computer\"): valid 10 minutes, "
+            "for one use.")},
+};
+
+#define FK_PARAMS(p) p, uint8_t(sizeof(p) / sizeof(p[0]))
+
+static const Endpoint ENDPOINTS[] = {
+    {Method::GET, "/status", Action::STATUS, true, nullptr, 0, FK_DOC("The heater's state and live readings"),
+     FK_DOC("Everything in one answer: what is asked of the heater, what it is doing, its readings, the "
+            "current run, faults, alerts, fuel and the limits the board enforces. A reading the heater or "
+            "the board does not have is null."),
+     "", FK_DOC("{\"state\": \"heating\", \"mode\": \"heat\", \"heat_exchanger_c\": 142.5, \"fan_rpm\": 3150, ...}")},
+    {Method::POST, "/mode", Action::MODE, true, FK_PARAMS(MODE_PARAMS), FK_DOC("Start or stop the heater"),
+     FK_DOC("Starts a heat or fan-only run, or stops the heater. A start is accepted only from off, as "
+            "from any app; a run started here has no failsafe and runs until stopped or until its "
+            "minutes are up."),
+     "{\"mode\": \"heat\", \"minutes\": 60}", "{\"ok\": true}"},
+    {Method::POST, "/heat-mode", Action::HEAT_MODE, true, FK_PARAMS(HEAT_MODE_PARAMS),
+     FK_DOC("Choose power level or temperature mode"), FK_DOC("How a heat run is controlled."),
+     "{\"heat_mode\": \"temperature\"}", "{\"ok\": true}"},
+    {Method::POST, "/power", Action::POWER, true, FK_PARAMS(POWER_PARAMS), FK_DOC("Set the power level"),
+     FK_DOC("The power used in power-level mode, and the fan speed in fan-only mode."), "{\"percent\": 60}",
+     "{\"ok\": true}"},
+    {Method::POST, "/target", Action::TARGET, true, FK_PARAMS(TARGET_PARAMS),
+     FK_DOC("Set the target temperature"), FK_DOC("The room temperature temperature mode holds."),
+     "{\"celsius\": 21.5}", "{\"ok\": true}"},
+    {Method::POST, "/alerts/clear", Action::ALERTS_CLEAR, true, nullptr, 0, FK_DOC("Clear the alerts"),
+     FK_DOC("Clears the alerts that can be cleared; an alert whose cause is still there comes back."), "",
+     "{\"ok\": true}"},
+    {Method::POST, "/link", Action::LINK, false, FK_PARAMS(LINK_PARAMS),
+     FK_DOC("Exchange a one-time link code for the token"),
+     FK_DOC("Used by the board's own page: the app's \"Open on a computer\" link carries a one-time code in "
+            "its fragment, and the page exchanges it here for the token, once. No token needed."),
+     "{\"code\": \"q2V0...\"}", "{\"token\": \"Zm9v...\"}"},
+};
+static const size_t ENDPOINT_COUNT = sizeof(ENDPOINTS) / sizeof(ENDPOINTS[0]);
+
+// The fields of GET /status, in order. The board writes each field (http_api.cpp). A host test
+// checks that the board writes all fields here and no other field.
+struct Field {
+  const char *name;
+  Type type;
+  const char *unit;
+  bool nullable;
+  const char *doc;
+};
+
+static const Field STATUS_FIELDS[] = {
+    {"state", Type::STRING, "", false,
+     FK_DOC("unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating")},
+    {"controller", Type::STRING, "", false, FK_DOC("idle, starting, running, priming, stopping, no_reply")},
+    {"heater_answering", Type::BOOLEAN, "", false, FK_DOC("Whether the heater answers the board")},
+    {"mode", Type::STRING, "", false, FK_DOC("The requested mode: off, heat, fan, priming")},
+    {"heat_mode", Type::STRING, "", false, FK_DOC("power or temperature")},
+    {"power_percent", Type::INTEGER, "%", false, FK_DOC("The power level set (also the fan speed in fan-only mode)")},
+    {"running_power_percent", Type::INTEGER, "%", true, FK_DOC("The power the heater is running at")},
+    {"target_c", Type::NUMBER, "degC", false, FK_DOC("The target temperature")},
+    {"room_c", Type::NUMBER, "degC", true, FK_DOC("The room temperature in use")},
+    {"room_source", Type::STRING, "", false, FK_DOC("board, home_assistant or bluetooth: where room_c comes from")},
+    {"room_fallback", Type::BOOLEAN, "", false, FK_DOC("True when another source stands in for the chosen one")},
+    {"heat_exchanger_c", Type::NUMBER, "degC", true, FK_DOC("Heat exchanger temperature")},
+    {"intake_c", Type::NUMBER, "degC", true, FK_DOC("Intake air temperature")},
+    {"supply_v", Type::NUMBER, "V", true, FK_DOC("Supply voltage")},
+    {"fan_rpm", Type::INTEGER, "rpm", true, FK_DOC("Fan speed")},
+    {"fan_v", Type::NUMBER, "V", true, FK_DOC("The fan's drive voltage")},
+    {"pump_hz", Type::NUMBER, "Hz", true, FK_DOC("Fuel pump rate")},
+    {"glow_w", Type::NUMBER, "W", true, FK_DOC("Glow plug power")},
+    {"glow_v", Type::NUMBER, "V", true, FK_DOC("Glow plug voltage")},
+    {"glow_a", Type::NUMBER, "A", true, FK_DOC("Glow plug current")},
+    {"co_ppm", Type::INTEGER, "ppm", true, FK_DOC("Carbon monoxide")},
+    {"co_sensor", Type::STRING, "", false,
+     FK_DOC("not_fitted, warming_up, learning, ok, alarm, fault, too_cold")},
+    {"altitude_m", Type::INTEGER, "m", true, FK_DOC("Altitude")},
+    {"run_started_by", Type::STRING, "", true,
+     FK_DOC("Who started the current run: home_assistant, phone, board, wifi_app, frost, timer, relay_app, "
+            "http_api; null with no run")},
+    {"run_s", Type::INTEGER, "s", false, FK_DOC("How long the current run has run (0 with no run)")},
+    {"run_ends_at", Type::STRING, "", true,
+     FK_DOC("When the current run stops by itself, UTC (ISO 8601): a timer's end or the end its minutes set")},
+    {"fault", Type::OBJECT, "", true,
+     FK_DOC("The heater's fault: {\"code\", \"text\", \"retrying\"}; retrying is true while the heater is "
+            "still trying again by itself. null with none. A fault is reset in the app, not here.")},
+    {"panel_code", Type::INTEGER, "", true, FK_DOC("The fault code as the heater's own panel shows it")},
+    {"alerts", Type::ARRAY, "", false, FK_DOC("The active alerts, by name")},
+    {"fuel_left_percent", Type::INTEGER, "%", true, FK_DOC("Fuel left; null with no tank size set in the app")},
+    {"fuel_left_l", Type::NUMBER, "L", true, FK_DOC("Fuel left; null with no tank size set in the app")},
+    {"tank_l", Type::NUMBER, "L", true, FK_DOC("The tank size set in the app; null with none")},
+    {"failsafe_left_s", Type::INTEGER, "s", true,
+     FK_DOC("Seconds before the Home Assistant failsafe stops a run Home Assistant started; null when not counting")},
+    {"limits", Type::OBJECT, "", false,
+     FK_DOC("What the board enforces: target_min_c, target_max_c, target_step_c, power_min_percent, "
+            "power_max_percent, power_step_percent, minutes_max")},
+};
+static const size_t STATUS_FIELD_COUNT = sizeof(STATUS_FIELDS) / sizeof(STATUS_FIELDS[0]);
+
+// All error answers: {"error": name, "text": ...}.
+struct Error {
+  int status;
+  const char *name;
+  const char *doc;
+};
+static const Error ERRORS[] = {
+    {400, "bad_parameter", FK_DOC("A parameter is missing, of the wrong type or out of range; text names it")},
+    {401, "bad_token", FK_DOC("No token, or a wrong one (Authorization: Bearer <token>)")},
+    {401, "bad_code", FK_DOC("POST /link: the code is wrong, used or expired")},
+    {403, "other_origin", FK_DOC("Sent by a page from another website; only the board's own page may call the API")},
+    {404, "no_such_endpoint", FK_DOC("No such path or method under /api/http/v1/")},
+    {409, "refused", FK_DOC("The board refused the command (for example a start while the heater is not off); "
+                            "result is the protocol's result code, text says why")},
+    {421, "wrong_host", FK_DOC("The Host header is not the board's name or address (another website's trick)")},
+    {429, "too_many_wrong_tokens", FK_DOC("Wrong tokens or codes are paced, at most 5 a second for the board")},
+    {503, "off", FK_DOC("The web page and API are switched off in the app")},
+    {503, "busy", FK_DOC("The board did not answer in time; try again")},
+};
+static const size_t ERROR_COUNT = sizeof(ERRORS) / sizeof(ERRORS[0]);
+
+}  // namespace webapi
+}  // namespace flamekeeper
+}  // namespace esphome
