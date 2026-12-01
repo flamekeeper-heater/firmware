@@ -2,6 +2,7 @@
 
 #include "automation.h"
 #include "bytes.h"
+#include "history.h"
 
 #include <cstring>
 
@@ -577,6 +578,17 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       memcpy(out + k, ids.wifi_mac, 6);
       memcpy(out + k + 6, ids.bluetooth_mac, 6);
       return k + 12;
+    }
+    case op::HISTORY_READ: {
+      if (!need(5))
+        break;
+      const history::Store *store = board.history();
+      if (store == nullptr)
+        return result(req, opcode, Result::NOT_SUPPORTED, "this board keeps no history", out, cap);
+      if (arg[4] == 0)
+        return result(req, opcode, Result::OUT_OF_RANGE, "ask for 1 to 11 records", out, cap);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      return k + history::encode_read(*store, get_u32(arg), arg[4], out + k, cap - k);
     }
     case op::SET_NAME:
       if (n > HEATER_NAME_MAX)

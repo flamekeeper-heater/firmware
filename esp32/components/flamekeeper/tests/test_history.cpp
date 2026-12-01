@@ -1,0 +1,198 @@
+// Host test for the history of readings: the record, the ring a restart keeps, the flash ring
+// across a power cut, the recorder's 15 s cadence and markers, and the HISTORY_READ answer.
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+#include "../bytes.h"
+#include "../history.h"
+#include "check.h"
+
+namespace fk = esphome::flamekeeper;
+namespace h = fk::history;
+
+struct FakeFlash : h::Flash {
+  std::vector<uint8_t> mem;
+  int erases = 0;
+  explicit FakeFlash(size_t n) : mem(n, 0xFF) {}
+  size_t size() const override { return mem.size(); }
+  bool read(size_t o, uint8_t *out, size_t n) const override {
+    std::memcpy(out, mem.data() + o, n);
+    return true;
+  }
+  bool write(size_t o, const uint8_t *d, size_t n) override {
+    for (size_t i = 0; i < n; i++)
+      mem[o + i] &= d[i];  // flash only clears bits
+    return true;
+  }
+  bool erase_sector(size_t s) override {
+    std::memset(mem.data() + s * 4096, 0xFF, 4096);
+    erases++;
+    return true;
+  }
+};
+
+static void rec_of(uint32_t v, uint8_t out[h::RECORD]) {
+  std::memset(out, 0, h::RECORD);
+  fk::put_u32(out + 2, v);
+}
+static uint32_t val(const uint8_t r[h::RECORD]) { return fk::get_u32(r + 2); }
+
+static fk::Status heating() {
+  fk::Status s;
+  s.answering = true;
+  s.state = fk::HeaterState::HEATING;
+  s.heat_exchanger_c = 142.5f;
+  s.fan_rpm = 3150;
+  s.pump_hz = 2.5f;
+  s.glow_w = 0;
+  s.glow_a = 0;
+  s.room_c = 19.5f;
+  s.supply_v = 12.625f;
+  s.power_pct = 60;
+  return s;
+}
+
+static void test_record() {
+  uint8_t r[h::RECORD];
+  fk::Status s = heating();
+  h::encode_sample(s, r);
+  CHECK_EQ(fk::get_u16(r) & 0x0FFF, 1425 + 400);  // 0.1 C from -40.0 C
+  CHECK_EQ(fk::get_u16(r) >> 12, int(fk::HeaterState::HEATING));
+  CHECK(r[2] == 126 && r[3] == 50 && r[4] == 0 && r[5] == 0);  // 3150 rpm / 25, 2.5 Hz / 0.05
+  CHECK_EQ(r[6], 0x80);                                         // no intake sensor: unknown
+  CHECK(int8_t(r[7]) == 39 && r[8] == 101 && r[9] == 60);       // 19.5 C x2, 12.625 V x8, 60 %
+  s.heat_exchanger_c = NAN;
+  s.state = fk::HeaterState::COOLING;
+  h::encode_sample(s, r);
+  CHECK_EQ(fk::get_u16(r), (int(fk::HeaterState::COOLING) << 12) | 0x0FFF);
+  h::encode_marker(1768194000u, h::Mark::CLOCK_SET, r);
+  CHECK(fk::get_u16(r) == 0xF000 && fk::get_u32(r + 2) == 1768194000u && r[6] == 1);
+}
+
+static void test_ram_ring() {
+  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 25, 0xDEADBEEF);  // 100 bytes: 10 records
+  h::RamRing ring(words.data(), words.size(), 500);
+  CHECK(!ring.kept() && ring.capacity() == 10 && ring.next_seq() == 500 && ring.oldest_seq() == 500);
+  uint8_t r[h::RECORD];
+  for (uint32_t i = 0; i < 14; i++) {
+    rec_of(1000 + i, r);
+    ring.append(r);
+  }
+  CHECK(ring.next_seq() == 514 && ring.oldest_seq() == 504);
+  CHECK(!ring.read(503, r) && ring.read(504, r) && val(r) == 1004 && ring.read(513, r) && val(r) == 1013);
+  // A restart keeps the ring: it finds the same words again.
+  h::RamRing again(words.data(), words.size(), 0);
+  CHECK(again.kept() && again.next_seq() == 514 && again.read(510, r) && val(r) == 1010);
+  // The ring does not take what a power cut leaves (any content) for a ring.
+  words[2] ^= 0x40;
+  h::RamRing cut(words.data(), words.size(), 77);
+  CHECK(!cut.kept() && cut.next_seq() == 77 && cut.oldest_seq() == 77);
+}
+
+static void test_recorder() {
+  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 250, 0);
+  h::RamRing ring(words.data(), words.size(), 0);
+  h::Recorder rec(ring);
+  fk::Status off;
+  off.answering = true;
+  off.state = fk::HeaterState::OFF;
+  rec.tick(0, 1768194000u, off);
+  rec.tick(30000, 1768194030u, off);
+  CHECK_EQ(ring.next_seq(), 0);  // nothing while off
+  fk::Status s = heating();
+  rec.tick(60000, 1768194060u, s);  // a run starts: marker, then the first sample
+  CHECK_EQ(ring.next_seq(), 2);
+  uint8_t r[h::RECORD];
+  ring.read(0, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && fk::get_u32(r + 2) == 1768194060u && r[6] == uint8_t(h::Mark::RUN));
+  for (uint32_t t = 61000; t <= 120000; t += 1000)
+    rec.tick(t, 0, s);
+  CHECK_EQ(ring.next_seq(), 2 + 4);  // one every 15 s: 75, 90, 105, 120 s
+  rec.tick(121000, 0, off);
+  rec.tick(400000, 0, off);
+  CHECK_EQ(ring.next_seq(), 6);
+  rec.tick(401000, 1768194401u, s);  // the next run: a new segment
+  CHECK_EQ(ring.next_seq(), 8);
+
+  // Heating already when the board starts, the clock still unknown, then set.
+  std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 250, 0);
+  h::RamRing ring2(w2.data(), w2.size(), 0);
+  h::Recorder rec2(ring2);
+  rec2.tick(5000, 0, s);
+  ring2.read(0, r);
+  CHECK(fk::get_u32(r + 2) == 0 && r[6] == uint8_t(h::Mark::BOARD_RESTART));
+  rec2.tick(9000, 1768194000u, s);
+  ring2.read(2, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && fk::get_u32(r + 2) == 1768194000u && r[6] == uint8_t(h::Mark::CLOCK_SET));
+}
+
+static void test_flash_ring() {
+  FakeFlash flash(4 * 4096);  // 4 sectors: 3 x 400 records kept at most
+  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 400, 0);  // 160 records in RAM
+  h::RamRing ram(words.data(), words.size(), 0);
+  h::FlashRing fr(flash);
+  CHECK(fr.begin() && fr.empty());
+  h::Combined store(ram, &fr);
+  uint8_t r[h::RECORD];
+  for (uint32_t i = 0; i < 2000; i++) {
+    rec_of(i, r);
+    store.append(r);
+    store.flush();
+  }
+  CHECK_EQ(store.next_seq(), 2000);
+  CHECK_EQ(fr.next_seq(), 2000);  // 80 whole pages written
+  // Flash holds from the start of its oldest kept sector; RAM the last 160.
+  CHECK(store.oldest_seq() >= 2000 - 1600 && store.oldest_seq() <= 2000 - 1200);
+  CHECK(store.read(store.oldest_seq(), r) && val(r) == store.oldest_seq());
+  CHECK(store.read(1700, r) && val(r) == 1700 && store.read(1999, r) && val(r) == 1999);
+
+  // A power cut: the RAM ring is garbage, the flash is read again; numbering goes on from the
+  // flash, and the records not in a whole page yet are lost.
+  for (uint32_t i = 2000; i < 2010; i++) {
+    rec_of(i, r);
+    store.append(r);
+    store.flush();
+  }
+  std::fill(words.begin(), words.end(), 0x12345678u);
+  h::RamRing ram2(words.data(), words.size(), 0);
+  h::FlashRing fr2(flash);
+  CHECK(fr2.begin() && !fr2.empty() && fr2.next_seq() == 2000);
+  h::Combined store2(ram2, &fr2);
+  CHECK(store2.next_seq() == 2000 && store2.read(1999, r) && val(r) == 1999 && store2.read(1600, r));
+  // An update restart keeps both: nothing lost.
+  rec_of(2000, r);
+  store2.append(r);
+  h::RamRing ram3(words.data(), words.size(), 0);
+  h::FlashRing fr3(flash);
+  CHECK(fr3.begin());
+  h::Combined store3(ram3, &fr3);
+  CHECK(ram3.kept() && store3.next_seq() == 2001 && store3.read(2000, r) && val(r) == 2000);
+}
+
+static void test_read_answer() {
+  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 250, 0);  // 100 records
+  h::RamRing ring(words.data(), words.size(), 0);
+  uint8_t r[h::RECORD];
+  for (uint32_t i = 0; i < 130; i++) {
+    rec_of(i, r);
+    ring.append(r);
+  }
+  uint8_t out[132];
+  size_t n = h::encode_read(ring, 0, 255, out, 129);  // too old: from the oldest; at most 11
+  CHECK(n == 10 + 11 * h::RECORD && fk::get_u32(out) == 30 && fk::get_u32(out + 4) == 130);
+  CHECK(out[8] == 15 && out[9] == 11 && val(out + 10) == 30 && val(out + 10 + 10 * h::RECORD) == 40);
+  n = h::encode_read(ring, 125, 11, out, 129);  // the last five
+  CHECK(n == 10 + 5 * h::RECORD && out[9] == 5 && val(out + 10) == 125);
+  n = h::encode_read(ring, 500, 11, out, 129);  // nothing newer
+  CHECK(n == 10 && fk::get_u32(out) == 130 && out[9] == 0);
+}
+
+int main() {
+  test_record();
+  test_ram_ring();
+  test_recorder();
+  test_flash_ring();
+  test_read_answer();
+  return report("history");
+}

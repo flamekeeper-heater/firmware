@@ -1,0 +1,151 @@
+// History of readings (PROTOCOL.md, HISTORY_READ): one 10-byte record every 15 s while the heater
+// is not off, kept in a ring the board's restarts do not clear (RTC or LP memory), and on boards with a
+// history partition also in a flash ring. Phones fetch the records they do not have yet and keep the
+// long copy themselves. Plain C++ (host-tested through tests/test_history.cpp).
+//
+// A record is a sample or, with state nibble 0xF, a marker: a new segment starts there, and the
+// samples after it are 15 s apart from its UTC time on.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "controller.h"
+
+namespace esphome {
+namespace flamekeeper {
+namespace history {
+
+static const size_t RECORD = 10;
+static const uint32_t INTERVAL_S = 15;
+static const uint8_t MARKER = 0xF;  // the state nibble of a marker record
+// Why a segment starts (marker byte 6).
+enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2 };
+// The most records one HISTORY_READ answer carries (a result record holds 132 bytes).
+static const uint8_t READ_MAX = 11;
+
+// A packed sample of the status (PROTOCOL.md). An unknown reading gets the top value of its field.
+void encode_sample(const Status &s, uint8_t out[RECORD]);
+void encode_marker(uint32_t utc, Mark why, uint8_t out[RECORD]);
+// Whether the heater is in a state worth recording: anything but off, unknown or updating.
+bool recording_state(HeaterState state);
+
+// The storage of the records, read back by sequence number. Each record written gets the next
+// number. The oldest records drop out of the ring.
+class Store {
+ public:
+  virtual ~Store() = default;
+  virtual void append(const uint8_t rec[RECORD]) = 0;
+  virtual bool read(uint32_t seq, uint8_t out[RECORD]) const = 0;
+  virtual uint32_t next_seq() const = 0;    // the number the next record gets
+  virtual uint32_t oldest_seq() const = 0;  // the oldest one in the store (== next_seq when empty)
+};
+
+// The ring in memory that a restart keeps (RTC slow memory, LP SRAM). It uses only words, because
+// some chips need 32-bit access to that memory. A header tells a kept ring from random data that
+// a power cut leaves.
+class RamRing : public Store {
+ public:
+  static const size_t HEADER_WORDS = 5;
+  // words: the full area. Its size sets the capacity. The ring is kept if the area holds a valid
+  // ring of the same capacity, else it is cleared. A cleared ring starts its numbers at start_seq.
+  RamRing(uint32_t *words, size_t word_count, uint32_t start_seq = 0);
+  bool kept() const { return this->kept_; }  // the ring is from before this start
+  size_t capacity() const { return this->cap_; }
+  void clear(uint32_t start_seq);
+
+  void append(const uint8_t rec[RECORD]) override;
+  bool read(uint32_t seq, uint8_t out[RECORD]) const override;
+  uint32_t next_seq() const override { return this->w_[2]; }
+  uint32_t oldest_seq() const override;
+
+ protected:
+  uint8_t get_(size_t byte) const;
+  void put_(size_t byte, uint8_t v);
+  uint32_t *w_;
+  size_t cap_;
+  bool kept_{false};
+};
+
+// Flash as the flash ring sees it: a partition of whole 4 KB sectors.
+class Flash {
+ public:
+  virtual ~Flash() = default;
+  virtual size_t size() const = 0;
+  virtual bool read(size_t offset, uint8_t *out, size_t len) const = 0;
+  virtual bool write(size_t offset, const uint8_t *data, size_t len) = 0;
+  virtual bool erase_sector(size_t sector) = 0;
+};
+
+// The long ring in flash: pages of 256 bytes, each a u32 sequence number and 25 records in order,
+// filled from the RAM ring 25 at a time (a power cut loses at most the 24 not yet written). A sector
+// is erased just before its first page is written, which drops the oldest 400 records.
+class FlashRing {
+ public:
+  static const size_t SECTOR = 4096;
+  static const size_t PAGE = 256;
+  static const size_t PER_PAGE = 25;
+  static const size_t PAGES_PER_SECTOR = SECTOR / PAGE;
+  explicit FlashRing(Flash &flash);
+  // Finds the written pages (after a restart). False if the partition is too small.
+  bool begin();
+  uint32_t next_seq() const { return this->next_; }  // the first record that is not in flash
+  uint32_t oldest_seq() const { return this->oldest_; }
+  bool empty() const { return this->next_ == this->oldest_ && !this->any_; }
+  // Writes whole pages from the RAM ring while it holds 25 records not in flash yet.
+  void flush_from(const Store &ram);
+  bool read(uint32_t seq, uint8_t out[RECORD]) const;
+  // The maximum number of records in flash.
+  size_t capacity() const { return (this->sectors_ - 1) * PAGES_PER_SECTOR * PER_PAGE; }
+  void reset(uint32_t start_seq);  // empty, numbers from start_seq (erases the flash)
+
+ protected:
+  bool page_seq_(size_t page, uint32_t *seq) const;
+  Flash &f_;
+  size_t sectors_{0};
+  size_t pages_{0};
+  size_t write_page_{0};  // the page the next write goes to
+  uint32_t next_{0}, oldest_{0};
+  size_t oldest_page_{0};
+  bool any_{false};
+};
+
+// RAM ring plus flash ring as one store. A read uses RAM if RAM holds the record, else flash.
+// Appends go to RAM. flush() moves full pages to flash.
+class Combined : public Store {
+ public:
+  Combined(RamRing &ram, FlashRing *flash);  // flash may be nullptr
+  void append(const uint8_t rec[RECORD]) override { this->ram_.append(rec); }
+  bool read(uint32_t seq, uint8_t out[RECORD]) const override;
+  uint32_t next_seq() const override { return this->ram_.next_seq(); }
+  uint32_t oldest_seq() const override;
+  void flush();
+
+ protected:
+  RamRing &ram_;
+  FlashRing *flash_;
+};
+
+// Takes a sample every 15 s while the heater is in a recording state, with a marker at each start.
+class Recorder {
+ public:
+  explicit Recorder(Store &store) : store_(store) {}
+  // About once a second (any rate works); utc 0 while the board does not know the time.
+  void tick(uint32_t now_ms, uint32_t utc, const Status &s);
+
+ protected:
+  void mark_(uint32_t now_ms, uint32_t utc, Mark why, const Status &s);
+  Store &store_;
+  bool in_segment_{false};
+  bool utc_known_{false};
+  bool first_tick_{true};
+  uint32_t last_ms_{0};
+};
+
+// The HISTORY_READ answer after the result header: u32 first, u32 next, u8 interval s, u8 n, n
+// records. Returns its length.
+size_t encode_read(const Store &store, uint32_t from, uint8_t max, uint8_t *out, size_t cap);
+
+}  // namespace history
+}  // namespace flamekeeper
+}  // namespace esphome

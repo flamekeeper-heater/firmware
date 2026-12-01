@@ -298,6 +298,7 @@ after the previous result:
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone. `2F` at once when the heater has no latched fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
 | `0A` | HEATER_LOG | u8 first entry wanted, counted back from the newest (0 = the newest) | (none), [The heater's fault log](#the-heaters-fault-log) |
 | `0B` | HEATER_LOG_CLEAR | | (none) |
+| `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
 | `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
 | `20` | PARAM_DESCRIBE | u8 index | |
@@ -1188,6 +1189,46 @@ Part 1, the heat exchanger window the burn check judged, only for reasons 3, 4 a
 | 35 | u16 | the air reference, rpm (`0xFFFF` none) |
 | 37 | u16 | seconds the fuel and air had been steady |
 | 39 | u8 | 0 |
+
+### History of readings
+
+The board samples the heater every 15 s while it is not off (starting, heating, fan only,
+stopping, cooling down, priming) and keeps the records in a ring a restart does not clear: an
+update or a crash keeps it, a power cut empties it. Boards with a `history` flash partition (rev
+A2) also keep it in flash, which a power cut does not clear (it loses at most the last 24
+records). Every record ever written has the next number; the oldest drop out as the ring fills.
+Apps fetch what they do not have yet and keep the long copy themselves.
+
+| Board | In memory | In flash |
+|---|---|---|
+| ESP32 (8,000 bytes of RTC slow memory) | 798 records, 3.3 running hours | none |
+| Rev A2 (16,000 bytes of LP SRAM; 192 KB partition) | 1,598 records, 6.6 h | 18,800 records, 78 h |
+
+`HISTORY_READ` (`0E`): u32 first record wanted, u8 most records (1-11). Signed in only, on any
+link. Answers u32 first (the first record in this answer: the one asked for, or the oldest kept
+if that is gone) ‖ u32 next (the number the next record will get) ‖ u8 interval, s (15) ‖ u8 n ‖
+n records of 10 bytes, in order. n = 0 when nothing is newer. Ask again from first + n until first
+reaches next; one request at a time.
+
+A record, little-endian:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u16 | bits 0-11: heat exchanger, 0.1 °C from -40.0 °C (value / 10 - 40; 4095 unknown); bits 12-15: the heater's state (as State's), or 15: a marker |
+| 2 | u8 | fan, 25 rpm steps |
+| 3 | u8 | fuel pump, 0.05 Hz steps |
+| 4 | u8 | glow plug, W |
+| 5 | u8 | glow plug, 0.1 A steps |
+| 6 | i8 | intake air, °C |
+| 7 | i8 | room, 0.5 °C steps |
+| 8 | u8 | supply, 0.125 V steps |
+| 9 | u8 | power the heater runs at, % (Telemetry byte 18's scale) |
+
+Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) starts a
+segment: bytes 2-5 are its UTC time (u32, 0 while the board does not know the time), byte 6 why (0
+a run began, 1 the clock was set during a run, 2 the board started with the heater already
+running), bytes 7-9 zero. The first sample follows the marker at the marker's time, then one every
+15 s; a segment ends where the next marker starts. Off time takes no records.
 
 ## Board firmware updates
 

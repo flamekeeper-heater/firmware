@@ -28,9 +28,16 @@ esp32:
   variant: esp32c6
   board: esp32-c6-devkitc-1
   # The module's 8 MB, in ESPHome's own table for it: otadata (8 KB) and phy_init (4 KB), two OTA
-  # app slots of 3.75 MB at 0x10000 and 0x3D0000, nvs (448 KB) at 0x790000. A board installed with
-  # another table needs a USB install (README.md).
+  # app slots (3.62 MB each), nvs (448 KB), then the history partition below (192 KB). A board
+  # installed with another table needs a USB install (README.md).
   flash_size: 8MB
+  # The history of readings' flash ring (HISTORY_READ): 48 sectors, about 78 running hours at 15 s.
+  # ESPHome adds it after its own partitions and takes the room from the two app slots.
+  partitions:
+    - name: history
+      type: data
+      subtype: 0x40
+      size: 0x30000
   framework:
     type: esp-idf
     advanced:
