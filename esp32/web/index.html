@@ -55,7 +55,7 @@ input.min{width:84px;text-align:center}
   <h1>Flamekeeper</h1>
   <form class="card" id="tokenForm">
     <p class="state" style="font-size:1.3rem">Paste the token</p>
-    <p class="sub">Create it in the Flamekeeper app: Settings › Web page and API. Or use “Open on a computer” there.</p>
+    <p class="sub">Create it in the Flamekeeper app: Settings › Web page and API.</p>
     <div class="row"><input id="token" autocomplete="off" spellcheck="false" placeholder="Token" aria-label="Token"></div>
     <p class="sub" id="tokenErr" style="color:var(--fault)" hidden></p>
     <div class="row"><button class="btn p">Connect</button></div>
@@ -246,27 +246,7 @@ $('tokenForm').onsubmit = (e) => {
   $('token').value = ''; signedIn(t);
 };
 
-/**
- * The app's "Open on a computer": #code=… is a one-time code (10 minutes, one use), never the token.
- * It leaves the address at once, then is traded for the token (POST /link, no token needed).
- */
-async function openWithCode() {
-  const m = location.hash.match(/^#code=([^&]+)$/);
-  if (!m) return false;
-  history.replaceState(null, '', location.pathname + location.search);
-  try { signedIn((await call('POST', '/link', { code: decodeURIComponent(m[1]) }, false)).token); }
-  catch (e) {
-    if (e.error === 'bad_code') askToken('This link has expired or was already used. Make a new one in the app (' + SWITCH + ', Open on a computer), or paste the token.');
-    else if (e.error === 'off') askToken('The board’s web page and API are switched off. Switch them on in the app: ' + SWITCH + '.');
-    else if (e.error === 'wrong_host' || e.error === 'other_origin') askToken('The board did not accept the link from here. Open the link exactly as the app gives it.');
-    else askToken('The board is not answering. Try the link again.');
-  }
-  return true;
-}
-addEventListener('hashchange', () => openWithCode());
-
-
-openWithCode().then((linked) => { if (linked) return; if (token) { show('main'); poll(); } else askToken(); });
+if (token) { show('main'); poll(); } else askToken();
 </script>
 </body>
 </html>
