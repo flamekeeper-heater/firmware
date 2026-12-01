@@ -38,7 +38,14 @@ struct Rig {
   fk::PushEngine::Saved last_saved{};
   const fk::WifiKey *k0 = nullptr, *k1 = nullptr;
 
-  Rig() {
+  // keep: the live card's restart words (nullptr: none); running: the heater's state at the start.
+  explicit Rig(uint32_t *keep = nullptr, HeaterState running = HeaterState::OFF) {
+    if (keep != nullptr)
+      push.keep_live(keep);
+    if (running != HeaterState::OFF) {
+      h.st.state = running;
+      h.st.mode = running == HeaterState::FAN_ONLY ? Mode::FAN : Mode::HEAT;
+    }
     relay.set_io({[](const char *, const char *) {}, []() {},
                   [this](const uint8_t *d, size_t n) {
                     if (!link_ok)
@@ -573,6 +580,65 @@ static void test_live_card_relay_down() {
   CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_END);
 }
 
+// A restart mid-run (an update): the card stays in memory that a restart does not clear. If the heater
+// is off after the restart, the run's end goes out at the first sign-in. If the heater still runs, the
+// same card continues.
+static void test_live_card_restart() {
+  std::vector<uint32_t> keep(fk::PushEngine::LIVE_KEEP_WORDS, 0xA5A5A5A5u);  // what a power cut leaves
+  uint32_t card = 0;
+  {
+    Rig r(keep.data());
+    CHECK(r.lives().empty());
+    r.relay_up();
+    r.step(6 * SEC);
+    r.phone_start(0, Mode::FAN);
+    r.step(30 * SEC);
+    auto ls = r.lives();
+    CHECK(!ls.empty() && ls[0][2] == fk::push::LIVE_START);
+    if (!ls.empty())
+      card = u32(ls[0].data() + 4);
+  }
+  // Back with the heater off (on some boards the heater stops when the board restarts).
+  std::vector<uint32_t> keep2 = keep;
+  {
+    Rig r(keep.data());
+    r.relay_up();
+    r.step(SEC);
+    auto ls = r.lives();
+    CHECK_EQ(ls.size(), 1);
+    if (ls.size() == 1) {
+      CHECK(ls[0][2] == fk::push::LIVE_END && u32(ls[0].data() + 4) == card);
+      CHECK(Rig::live_slots(ls[0]) == std::vector<int>({0}));  // the phone that started it
+      auto rec = Rig::live_record(ls[0], 0);
+      CHECK(rec.size() == 28 && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 2 && rec[6] == uint8_t(Source::PHONE));
+    }
+    r.step(300 * SEC);
+    CHECK_EQ(r.lives().size(), 1);  // once
+  }
+  {
+    Rig r(keep.data());  // and not again after another restart
+    r.relay_up();
+    r.step(60 * SEC);
+    CHECK(r.lives().empty());
+  }
+  // Back with the heater still running (a board whose heater runs on): the same card, updated at once.
+  {
+    Rig r(keep2.data(), HeaterState::FAN_ONLY);
+    r.relay_up();
+    r.step(SEC);
+    auto ls = r.lives();
+    CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == fk::push::LIVE_IMPORTANT &&
+          u32(ls[0].data() + 4) == card && Rig::live_slots(ls[0]) == std::vector<int>({0}));
+    r.step(130 * SEC);
+    CHECK(r.lives().size() == 2 && r.lives().back()[2] == fk::push::LIVE_UPDATE);  // its heartbeat
+    size_t mark = r.sent.size();
+    r.heater_off();
+    r.step(SEC);
+    ls = r.lives(mark);
+    CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_END && u32(ls[0].data() + 4) == card);
+  }
+}
+
 int main() {
   test_payload_layout();
   test_alert_reaches_each_phone();
@@ -585,5 +651,6 @@ int main() {
   test_live_card();
   test_live_card_rules();
   test_live_card_relay_down();
+  test_live_card_restart();
   return report("push");
 }
