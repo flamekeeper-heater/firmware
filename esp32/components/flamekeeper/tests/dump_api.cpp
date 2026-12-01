@@ -83,8 +83,8 @@ int main(int argc, char **argv) {
   o += "  \"info\": {\n    \"title\": \"Flamekeeper board HTTP API\",\n    \"version\": \"1\",\n";
   o += "    \"description\": " +
        q("Read and control a Flamekeeper heater board over the local network, for curl, Shortcuts, "
-         "Node-RED and your own clients. Switched on, with its token, in the Flamekeeper app (Settings, Web "
-         "page and API); off by default. Plain HTTP on the local network: anyone who sees the traffic can copy "
+         "Node-RED and your own clients. Switched on, with its token, in the Flamekeeper app (Settings, API); "
+         "off by default. Plain HTTP on the local network: anyone who sees the traffic can copy "
          "the token, so make a new one in the app if you think it was seen. Every write meets the same checks "
          "as the app (a start only from off, the battery, lockouts). Temperatures are in degrees Celsius.") +
        "\n  },\n";
@@ -196,7 +196,7 @@ int main(int argc, char **argv) {
   // components
   o += "  \"components\": {\n";
   o += "    \"securitySchemes\": {\"token\": {\"type\": \"http\", \"scheme\": \"bearer\", \"description\": " +
-       q("The token from the app (Settings, Web page and API): Authorization: Bearer <token>. Never in the URL.") +
+       q("The token from the app (Settings, API): Authorization: Bearer <token>. Never in the URL.") +
        "}},\n";
   o += "    \"schemas\": {\n";
   o += "      \"Ok\": {\"type\": \"object\", \"properties\": {\"ok\": {\"type\": \"boolean\", \"const\": true}}},\n";

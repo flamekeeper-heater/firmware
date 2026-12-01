@@ -40,7 +40,7 @@ static FlamekeeperNet *g_net = nullptr;  // the HTTP server's handlers reach the
 // While "Web page and API" is switched off: one line instead of the page, so someone who types the
 // board's address knows where to switch it on. Nothing else (PROTOCOL.md).
 static const char POINTER[] =
-    "This board's web page is off. Switch it on in the Flamekeeper app: Settings \xe2\x80\xba Web page and API.\n";
+    "This board's web page is off. Switch it on in the Flamekeeper app: Settings \xe2\x80\xba API.\n";
 static const uint32_t API_WAIT_MS = 2000;  // the main loop answers an API request within this, or 503 busy
 static const size_t API_BODY_MAX = 512;
 
