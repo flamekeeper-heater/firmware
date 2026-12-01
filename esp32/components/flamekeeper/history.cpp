@@ -60,11 +60,12 @@ void encode_sample(const Status &s, uint8_t out[RECORD]) {
   out[9] = u8_of(s.power_pct, 1.0f);
 }
 
-void encode_marker(uint32_t utc, Mark why, uint8_t out[RECORD]) {
+void encode_marker(uint32_t utc, Mark why, bool estimated, uint8_t out[RECORD]) {
   memset(out, 0, RECORD);
   put_u16(out, uint16_t(MARKER) << 12);
   put_u32(out + 2, utc);
   out[6] = uint8_t(why);
+  out[7] = estimated && utc != 0 ? 0x01 : 0x00;
 }
 
 // ---------------------------------------------------------------- RamRing
@@ -254,18 +255,18 @@ void Combined::flush() {
 
 // ---------------------------------------------------------------- Recorder
 
-void Recorder::mark_(uint32_t now_ms, uint32_t utc, Mark why, const Status &s) {
+void Recorder::mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, const Status &s) {
   uint8_t rec[RECORD];
-  encode_marker(utc, why, rec);
+  encode_marker(utc, why, !trusted, rec);
   this->store_.append(rec);
   encode_sample(s, rec);
   this->store_.append(rec);
   this->in_segment_ = true;
-  this->utc_known_ = utc != 0;
+  this->utc_known_ = utc != 0 && trusted;
   this->last_ms_ = now_ms;
 }
 
-void Recorder::tick(uint32_t now_ms, uint32_t utc, const Status &s) {
+void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s) {
   const bool first = this->first_tick_;
   this->first_tick_ = false;
   if (!s.answering || !recording_state(s.state)) {
@@ -273,11 +274,11 @@ void Recorder::tick(uint32_t now_ms, uint32_t utc, const Status &s) {
     return;
   }
   if (!this->in_segment_) {
-    this->mark_(now_ms, utc, first ? Mark::BOARD_RESTART : Mark::RUN, s);
+    this->mark_(now_ms, utc, trusted, first ? Mark::BOARD_RESTART : Mark::RUN, s);
     return;
   }
-  if (!this->utc_known_ && utc != 0) {  // the clock is set now: place what follows
-    this->mark_(now_ms, utc, Mark::CLOCK_SET, s);
+  if (!this->utc_known_ && utc != 0 && trusted) {  // the clock is set now: place what follows
+    this->mark_(now_ms, utc, trusted, Mark::CLOCK_SET, s);
     return;
   }
   if (now_ms - this->last_ms_ < INTERVAL_S * 1000)
