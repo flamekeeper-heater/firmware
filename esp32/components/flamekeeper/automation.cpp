@@ -90,8 +90,8 @@ Automation::Automation(Controller &controller) : c_(controller) {
       a |= automatic::FROST_ON;
     if (this->disarmed_)
       a |= automatic::DISARMED;
-    if (this->utc_base_ != 0)
-      a |= automatic::CLOCK_KNOWN;
+    if (this->trusted_)
+      a |= automatic::CLOCK_KNOWN;  // trusted: timers can run
     for (const TimerSpec &t : this->timers_)
       if (t.enabled())
         a |= automatic::TIMER_ENABLED;
@@ -220,37 +220,134 @@ void Automation::snapshot_(uint32_t seq, uint8_t reason) {
 
 // ---------------------------------------------------------------- clock
 
-Outcome Automation::set_clock(uint32_t utc, const char *tz, ClockSource source, uint32_t now) {
+namespace {
+int rank(ClockSource s) {
+  switch (s) {
+    case ClockSource::NTP: return 3;
+    case ClockSource::HOME_ASSISTANT: return 2;
+    case ClockSource::APP: return 1;
+    default: return 0;
+  }
+}
+}  // namespace
+
+Outcome Automation::set_clock(uint32_t utc, ClockSource source, uint32_t now) {
   if (utc < EARLIEST_UTC)
     return Outcome::refuse(Result::OUT_OF_RANGE, "the time is before 2025");
-  bool tz_changed = false;
-  if (tz != nullptr && tz[0] != '\0') {
-    if (!tz_ok(tz))
-      return Outcome::refuse(Result::OUT_OF_RANGE, "the time zone is not a POSIX TZ string");
-    tz_changed = this->tz_ != tz;
-    this->tz_ = tz;
-  }
-  // Apps set the clock on every connection and Home Assistant every 10 minutes: only a clock that
-  // was unknown or wrong, or a new time zone, is an event worth the log and a save.
+  if (rank(source) == 0)
+    return Outcome::refuse(Result::OUT_OF_RANGE, "not a source of the time");
+  // A higher-ranked source that set it lately wins: a phone or Home Assistant cannot pull a good
+  // NTP time around (two phones in two zones agree on UTC anyway).
+  if (this->trusted_ && rank(source) < rank(this->best_source_) && uint32_t(now - this->best_ms_) / 1000 < RANK_HOLD_S)
+    return Outcome::ok();
   const uint32_t was = this->utc(now);
-  const uint32_t off = was > utc ? was - utc : utc - was;
+  const bool was_trusted = this->trusted_;
+  const int32_t delta = was != 0 ? int32_t(int64_t(utc) - int64_t(was)) : 0;
+  const uint32_t off = uint32_t(delta < 0 ? -int64_t(delta) : delta);
   const bool source_changed = source != this->clock_source_;
   this->clock_source_ = source;  // CLOCK_GET names whoever set it last
-  this->restore_clock(utc, now);
+  this->best_source_ = source;
+  this->best_ms_ = now;
+  this->utc_base_ = utc;
+  this->utc_base_ms_ = now;
+  this->trusted_ = true;
+  if (!was_trusted) {
+    // The clock is trusted from now on. Timer starts that fell in the untrusted spell (since the
+    // board started) were skipped; they are logged, and none of them is started late.
+    const uint32_t up_s = now / 1000;
+    this->log_skipped_(utc > up_s ? utc - up_s : 0, utc);
+    this->sched_from_utc_ = utc;
+  } else if (this->run_end_utc_ != 0 && off > CLOCK_LOG_S) {
+    // A correction keeps the minutes left of the current run as they were set.
+    this->run_end_utc_ = uint32_t(int64_t(this->run_end_utc_) + delta);
+  }
+  this->apply_tz_();
   if (this->clock_cb_)
-    this->clock_cb_(utc);
-  if (tz_changed || source_changed)
+    this->clock_cb_(utc, true, source);
+  if (source_changed)
     this->save_();
-  if (was == 0 || off > CLOCK_LOG_S || tz_changed)
-    this->log_(LogKind::CLOCK_SET, Source::NONE, uint16_t(source), 0);
+  if (was == 0 || !was_trusted || off > CLOCK_LOG_S)
+    this->log_(LogKind::CLOCK_SET, Source::NONE, uint16_t(source), uint32_t(delta));
+  if (!was_trusted || !this->time_saved_) {
+    this->time_saved_ = true;
+    this->time_saved_ms_ = now;
+    if (this->time_save_cb_)
+      this->time_save_cb_(utc);
+  }
   return Outcome::ok();
 }
 
-void Automation::restore_clock(uint32_t utc, uint32_t now) {
+void Automation::log_skipped_(uint32_t from, uint32_t to) {
+  for (size_t i = 0; i < TIMERS; i++) {
+    TimerSpec &t = this->timers_[i];
+    if (!t.enabled())
+      continue;
+    uint32_t start = 0;
+    if (t.one_off()) {
+      if (t.once_utc >= from && t.once_utc < to)
+        start = t.once_utc;
+    } else {
+      for (int days_ago = 0; days_ago <= 7 && start == 0; days_ago++) {
+        const uint32_t st = this->weekly_start_(t, to, days_ago);
+        if (st != 0 && st >= from && st < to)
+          start = st;
+      }
+    }
+    if (start == 0)
+      continue;
+    this->fired_[i] = start;  // not started late
+    this->log_(LogKind::TIMER_SKIPPED, Source::NONE, uint16_t(i), start);
+  }
+}
+
+Outcome Automation::set_time_zone(const char *posix, const char *name) {
+  if (posix == nullptr || posix[0] == '\0' || std::strlen(posix) > TZ_MAX || !tz_ok(posix))
+    return Outcome::refuse(Result::OUT_OF_RANGE, "the time zone is not a POSIX TZ string");
+  if (name == nullptr || std::strlen(name) > ZONE_NAME_MAX)
+    return Outcome::refuse(Result::OUT_OF_RANGE, "the zone name has at most 40 characters");
+  for (const char *c = name; *c != '\0'; c++)
+    if (*c < 0x21 || *c > 0x7E)
+      return Outcome::refuse(Result::OUT_OF_RANGE, "the zone name is an IANA name");
+  if (this->tz_ == posix && this->zone_name_ == name)
+    return Outcome::ok();
+  this->tz_ = posix;
+  this->apply_tz_();
+  this->save_();
+  if (this->zone_name_ != name) {
+    this->zone_name_ = name;
+    if (this->zone_name_cb_)
+      this->zone_name_cb_(this->zone_name_);
+  }
+  this->c_.refresh();
+  return Outcome::ok();
+}
+
+void Automation::load_zone_name(const char *name) {
+  if (name != nullptr && std::strlen(name) <= ZONE_NAME_MAX)
+    this->zone_name_ = name;
+}
+
+void Automation::restore_clock(uint32_t utc, uint32_t now, bool trusted, ClockSource source) {
   this->utc_base_ = utc;
   this->utc_base_ms_ = now;
-  if (this->boot_utc_ == 0)
-    this->boot_utc_ = utc - now / 1000;
+  this->trusted_ = trusted;
+  this->clock_source_ = trusted ? source : ClockSource::SAVED;
+  if (trusted) {
+    this->best_source_ = source;
+    this->best_ms_ = now;
+    // Under way before the restart: not resumed.
+    this->sched_from_utc_ = utc - now / 1000;
+  }
+  this->apply_tz_();
+}
+
+void Automation::restore_estimated(uint32_t utc, uint32_t now) {
+  this->utc_base_ = utc;
+  this->utc_base_ms_ = now;
+  this->trusted_ = false;
+  this->clock_source_ = ClockSource::SAVED;
+  if (this->clock_cb_)
+    this->clock_cb_(utc, false, ClockSource::SAVED);
   this->apply_tz_();
 }
 
@@ -261,13 +358,52 @@ uint32_t Automation::utc(uint32_t now) const {
 }
 
 void Automation::apply_tz_() const {
-  if (this->tz_.empty())
-    return;  // the C library's own (Home Assistant's time sets one)
+  // The board's own zone, over whatever a time platform set (Home Assistant's pushes its zone); UTC
+  // until one is set.
+  const char *want = this->tz_.empty() ? "UTC0" : this->tz_.c_str();
   const char *cur = std::getenv("TZ");
-  if (cur != nullptr && this->tz_ == cur)
+  if (cur != nullptr && std::strcmp(cur, want) == 0)
     return;
-  setenv("TZ", this->tz_.c_str(), 1);
+  setenv("TZ", want, 1);
   tzset();
+}
+
+namespace {
+// The local offset from UTC at t, s (the C library's zone).
+int32_t offset_at(uint32_t t) {
+  time_t tt = time_t(t);
+  struct tm tm {};
+  localtime_r(&tt, &tm);
+  const int64_t local = int64_t(days_from_civil(tm.tm_year + 1900, unsigned(tm.tm_mon + 1), unsigned(tm.tm_mday))) * 86400 +
+                        tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
+  return int32_t(local - int64_t(t));
+}
+}  // namespace
+
+void Automation::zone_info(uint32_t utc, int32_t *offset_now, uint32_t *next, int32_t *offset_after) const {
+  this->apply_tz_();
+  *next = 0;
+  *offset_now = utc != 0 ? offset_at(utc) : 0;
+  *offset_after = *offset_now;
+  if (utc == 0)
+    return;
+  // The next change of offset within a year: by days, then to the second.
+  uint32_t lo = utc;
+  for (int d = 1; d <= 370; d++) {
+    const uint32_t hi = utc + uint32_t(d) * 86400;
+    if (offset_at(hi) == *offset_now) {
+      lo = hi;
+      continue;
+    }
+    uint32_t a = lo, b = hi;  // offset(a) == now, offset(b) != now
+    while (b - a > 1) {
+      const uint32_t m = a + (b - a) / 2;
+      (offset_at(m) == *offset_now ? a : b) = m;
+    }
+    *next = b;
+    *offset_after = offset_at(b);
+    return;
+  }
 }
 
 int32_t Automation::local_day_(uint32_t utc) const {
@@ -756,6 +892,8 @@ void Automation::step_frost_(uint32_t now, const Status &s) {
 
 void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
   (void) now;
+  if (!this->trusted_)
+    utc = 0;  // an estimated time never starts or stops anything
   bool any = false;
   for (const TimerSpec &t : this->timers_)
     any = any || t.enabled();
@@ -810,9 +948,9 @@ void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
     }
     if (occ == 0 || this->fired_[i] == occ)
       continue;
-    if (occ < this->boot_utc_ || s.run_source != Source::NONE || this->disarmed_) {
-      // Under way before a restart (not resumed), someone else's run, or disarmed: this occurrence
-      // does nothing.
+    if (occ < this->sched_from_utc_ || s.run_source != Source::NONE || this->disarmed_) {
+      // Begun before the clock was trusted or under way before a restart (not started late),
+      // someone else's run, or disarmed: this occurrence does nothing.
       this->fired_[i] = occ;
       continue;
     }
@@ -882,7 +1020,9 @@ void Automation::load(const Saved &in) {
   if (this->disarmed_)
     this->alerts_ |= alert::AUTO_OFF;  // still disarmed after the restart (no event: nothing new)
   this->sensors_.use(in.sensor_address, ThermoKind(in.sensor_kind));
-  this->clock_source_ = ClockSource(in.clock_source <= 2 ? in.clock_source : 0);
+  // The source alone; the time and its trust come from restore_clock / restore_estimated.
+  if (in.clock_source <= 4 && this->utc_base_ == 0)
+    this->clock_source_ = ClockSource(in.clock_source);
   char tz[TZ_MAX + 1];
   std::memcpy(tz, in.tz, sizeof(tz));
   tz[TZ_MAX] = '\0';
@@ -962,6 +1102,13 @@ void Automation::step_(uint32_t now) {
   this->step_maintenance_(now, s, dt);
   this->step_frost_(now, this->c_.status());
   this->step_timers_(now, this->c_.status(), utc);
+  // The time kept over a power cut, every 10 minutes while the clock is trusted.
+  if (this->trusted_ && utc != 0 && (!this->time_saved_ || uint32_t(now - this->time_saved_ms_) >= TIME_SAVE_MS)) {
+    this->time_saved_ = true;
+    this->time_saved_ms_ = now;
+    if (this->time_save_cb_)
+      this->time_save_cb_(utc);
+  }
   this->last_ms_ = now;
   // The log every minute when something was added (and at every stop, in step_runs_).
   if (this->log_book_.dirty() && this->log_cb_ && uint32_t(now - this->log_saved_ms_) >= 60 * 1000) {
@@ -1126,7 +1273,7 @@ Outcome Automation::run_until(uint32_t end_utc, Source source) {
   if (s.run_source == Source::NONE || s.mode == Mode::OFF)
     return Outcome::refuse(Result::REFUSED, "the heater is not running");
   if (end_utc != 0) {
-    const uint32_t utc = this->utc(this->c_.now());
+    const uint32_t utc = this->trusted_ ? this->utc(this->c_.now()) : 0;
     if (utc == 0)
       return Outcome::refuse(Result::REFUSED, "the board does not know the time: open the app");
     if (end_utc <= utc || end_utc - utc > 24 * 3600)
@@ -1141,7 +1288,7 @@ Outcome Automation::start_at(uint32_t start_utc, uint16_t minutes) {
   if (start_utc != 0) {
     if (this->c_.status().mode != Mode::OFF)
       return Outcome::refuse(Result::NOT_OFF, "the heater is not off");
-    const uint32_t utc = this->utc(this->c_.now());
+    const uint32_t utc = this->trusted_ ? this->utc(this->c_.now()) : 0;
     if (utc == 0)
       return Outcome::refuse(Result::REFUSED, "the board does not know the time: open the app");
     if (start_utc <= utc || start_utc - utc > 24 * 3600)

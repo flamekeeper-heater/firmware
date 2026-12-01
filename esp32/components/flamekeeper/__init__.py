@@ -23,6 +23,7 @@ CONF_ROOM_HA = "room_home_assistant"
 CONF_ALTITUDE = "altitude"
 CONF_PRESSURE = "pressure"
 CONF_TIME_ID = "time_id"
+CONF_NTP_TIME_ID = "ntp_time_id"
 CONF_INTAKE_TEMPERATURE = "intake_temperature"
 CONF_FAILSAFE_TIMEOUT = "failsafe_timeout"
 CONF_BOARD = "board"
@@ -60,7 +61,8 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_PRESSURE): cv.use_id(sensor.Sensor),  # hPa, shown in the apps
         cv.Optional(CONF_INTAKE_TEMPERATURE): cv.use_id(sensor.Sensor),
         # A time source (Home Assistant's) for the board's clock, next to the apps' (timers, meters).
-        cv.Optional(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),
+        cv.Optional(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),  # Home Assistant's time
+        cv.Optional(CONF_NTP_TIME_ID): cv.use_id(time_.RealTimeClock),  # an sntp time
         # A run started from Home Assistant stops when Home Assistant has been unreachable this
         # long. 0s turns the failsafe off.
         cv.Optional(CONF_FAILSAFE_TIMEOUT, default="15min"): cv.positive_time_period_milliseconds,
@@ -100,5 +102,7 @@ async def to_code(config):
         cg.add(var.set_pressure_sensor(await cg.get_variable(config[CONF_PRESSURE])))
     if CONF_TIME_ID in config:
         cg.add(var.set_time(await cg.get_variable(config[CONF_TIME_ID])))
+    if CONF_NTP_TIME_ID in config:
+        cg.add(var.set_ntp_time(await cg.get_variable(config[CONF_NTP_TIME_ID])))
     if CONF_INTAKE_TEMPERATURE in config:
         cg.add(var.set_intake_sensor(await cg.get_variable(config[CONF_INTAKE_TEMPERATURE])))

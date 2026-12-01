@@ -118,24 +118,46 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
   auto bad = [&]() { return result(req, opcode, Result::BAD_LENGTH, "wrong argument length", out, cap); };
   const uint32_t now = c.now();
   switch (opcode) {
-    case op::CLOCK_SET: {
-      if (n < 5 || n != size_t(5 + arg[4]) || arg[4] > Automation::TZ_MAX)
+    case op::CLOCK_SET:
+      if (n != 4)
         return bad();
-      char tz[Automation::TZ_MAX + 1];
-      memcpy(tz, arg + 5, arg[4]);
-      tz[arg[4]] = '\0';
-      return outcome(req, opcode, a.set_clock(uint32_t(get_i32(arg)), tz, ClockSource::APP, now), out, cap);
+      return outcome(req, opcode, a.set_clock(get_u32(arg), ClockSource::APP, now), out, cap);
+    case op::TIME_ZONE_SET: {
+      // u8 n, POSIX TZ, u8 m, IANA name
+      if (n < 2 || n < size_t(2 + arg[0]) || n != size_t(2 + arg[0] + arg[1 + arg[0]]))
+        return bad();
+      const size_t pn = arg[0], nn = arg[1 + pn];
+      if (pn == 0 || pn > Automation::TZ_MAX || nn > Automation::ZONE_NAME_MAX)
+        return result(req, opcode, Result::OUT_OF_RANGE, "a POSIX zone of 1 to 63 bytes, a name of at most 40", out, cap);
+      char tz[Automation::TZ_MAX + 1], name[Automation::ZONE_NAME_MAX + 1];
+      memcpy(tz, arg + 1, pn);
+      tz[pn] = '\0';
+      memcpy(name, arg + 2 + pn, nn);
+      name[nn] = '\0';
+      return outcome(req, opcode, a.set_time_zone(tz, name), out, cap);
     }
     case op::CLOCK_GET: {
       if (n != 0)
         return bad();
+      const uint32_t utc = a.utc(now);
+      int32_t off_now = 0, off_after = 0;
+      uint32_t next = 0;
+      a.zone_info(utc, &off_now, &next, &off_after);
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
-      put_u32(out + k, a.utc(now));
-      out[k + 4] = uint8_t(a.utc(now) == 0 ? ClockSource::NONE : a.clock_source());
-      k += 5;
-      size_t len = a.time_zone().size();
-      memcpy(out + k, a.time_zone().data(), len);
-      return k + len;
+      put_u32(out + k, utc);
+      out[k + 4] = uint8_t(utc == 0 ? ClockSource::NONE : a.clock_source());
+      out[k + 5] = uint8_t((a.clock_trusted() ? 0x01 : 0) | (a.time_zone().empty() ? 0 : 0x02));
+      put_u32(out + k + 6, uint32_t(off_now));
+      put_u32(out + k + 10, next);
+      put_u32(out + k + 14, uint32_t(off_after));
+      k += 18;
+      const size_t pn = a.time_zone().size(), nn = a.zone_name().size();
+      out[k++] = uint8_t(pn);
+      memcpy(out + k, a.time_zone().data(), pn);
+      k += pn;
+      out[k++] = uint8_t(nn);
+      memcpy(out + k, a.zone_name().data(), nn);
+      return k + nn;
     }
     case op::METERS: {
       if (n != 0)
@@ -924,6 +946,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
     // ---------------------------------------------------------------- automation
     case op::CLOCK_SET:
     case op::CLOCK_GET:
+    case op::TIME_ZONE_SET:
     case op::METERS:
     case op::TANK_SET:
     case op::ALERTS_CLEAR:

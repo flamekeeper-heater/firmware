@@ -14,6 +14,16 @@ using fk::HeaterState;
 namespace al = fk::alert;
 namespace ble = fk::ble;
 
+// The old CLOCK_SET's zone and time in one call: the zone as the board's setting, then the time.
+static fk::Outcome set_clock_tz(fk::Automation &a, uint32_t utc, const char *tz, fk::ClockSource src, uint32_t now) {
+  if (tz != nullptr && tz[0] != 0) {
+    fk::Outcome o = a.set_time_zone(tz, "");
+    if (!o.accepted())
+      return o;
+  }
+  return a.set_clock(utc, src, now);
+}
+
 static const uint32_t SEC = 1000;
 static const uint32_t MIN = 60 * SEC;
 // 2026-01-12 (a Monday) 05:00:00 UTC = 06:00 in Berlin (CET, UTC+1).
@@ -363,10 +373,10 @@ static void test_restored_after_restart() {
 static void test_clock() {
   Rig r;
   CHECK_EQ(r.a.utc(r.now), 0);
-  CHECK(r.a.set_clock(1700000000u, BERLIN, fk::ClockSource::APP, r.now).result == Result::OUT_OF_RANGE);
-  CHECK(r.a.set_clock(MON_0600_CET, "1nvalid", fk::ClockSource::APP, r.now).result == Result::OUT_OF_RANGE);
-  CHECK(r.a.set_clock(MON_0600_CET, "CET-1;rm", fk::ClockSource::APP, r.now).result == Result::OUT_OF_RANGE);
-  CHECK(r.a.set_clock(MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, 1700000000u, BERLIN, fk::ClockSource::APP, r.now).result == Result::OUT_OF_RANGE);
+  CHECK(set_clock_tz(r.a, MON_0600_CET, "1nvalid", fk::ClockSource::APP, r.now).result == Result::OUT_OF_RANGE);
+  CHECK(set_clock_tz(r.a, MON_0600_CET, "CET-1;rm", fk::ClockSource::APP, r.now).result == Result::OUT_OF_RANGE);
+  CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
   r.step(10 * SEC);
   CHECK_EQ(r.a.utc(r.now), MON_0600_CET + 10);
   CHECK(r.a.time_zone() == BERLIN);
@@ -386,41 +396,49 @@ static void test_clock_log_quiet() {
       k += recs[i].kind == uint8_t(fk::LogKind::CLOCK_SET);
     return k;
   };
-  CHECK(r.a.set_clock(MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
   CHECK_EQ(clock_logs(), 1);  // unknown before
   int saves = r.saves;
   r.step(10 * SEC);
   // Reconnects: the same time give or take a minute, the same zone.
-  CHECK(r.a.set_clock(MON_0600_CET + 10, BERLIN, fk::ClockSource::APP, r.now).accepted());
-  CHECK(r.a.set_clock(MON_0600_CET + 10 + 60, BERLIN, fk::ClockSource::APP, r.now).accepted());
-  CHECK(r.a.set_clock(MON_0600_CET + 10, "", fk::ClockSource::APP, r.now).accepted());  // 60 s back
+  CHECK(set_clock_tz(r.a, MON_0600_CET + 10, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET + 10 + 60, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET + 10, "", fk::ClockSource::APP, r.now).accepted());  // 60 s back
   CHECK_EQ(clock_logs(), 1);
   CHECK_EQ(r.saves, saves);
-  CHECK(r.a.set_clock(MON_0600_CET + 40, "", fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET + 40, "", fk::ClockSource::APP, r.now).accepted());
   CHECK_EQ(r.a.utc(r.now), MON_0600_CET + 40);  // still taken
   // Home Assistant sets it: CLOCK_GET says so, saved, but nothing logged.
-  CHECK(r.a.set_clock(MON_0600_CET + 5, "", fk::ClockSource::HOME_ASSISTANT, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET + 5, "", fk::ClockSource::HOME_ASSISTANT, r.now).accepted());
   CHECK(r.a.clock_source() == fk::ClockSource::HOME_ASSISTANT);
   CHECK_EQ(r.saves, saves + 1);
   CHECK_EQ(clock_logs(), 1);
   // Off by more than a minute: logged.
-  CHECK(r.a.set_clock(MON_0600_CET + 5 + 61, "", fk::ClockSource::HOME_ASSISTANT, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET + 5 + 61, "", fk::ClockSource::HOME_ASSISTANT, r.now).accepted());
   CHECK_EQ(clock_logs(), 2);
-  // A new zone: logged and saved.
+  // A phone within 24 h of Home Assistant does not move it (ranked lower); NTP does.
+  CHECK(r.a.set_clock(MON_0600_CET + 3600, fk::ClockSource::APP, r.now).accepted());
+  CHECK_EQ(r.a.utc(r.now), MON_0600_CET + 66);
+  CHECK(r.a.set_clock(MON_0600_CET + 70, fk::ClockSource::NTP, r.now).accepted());
+  CHECK(r.a.utc(r.now) == MON_0600_CET + 70 && r.a.clock_source() == fk::ClockSource::NTP);
+  // A new zone is the board's setting: saved, not logged, and never a phone merely connecting.
   saves = r.saves;
-  CHECK(r.a.set_clock(MON_0600_CET + 66, "CST6CDT,M3.2.0,M11.1.0", fk::ClockSource::HOME_ASSISTANT, r.now).accepted());
-  CHECK_EQ(clock_logs(), 3);
+  CHECK(r.a.set_time_zone("CST6CDT,M3.2.0,M11.1.0", "America/Chicago").accepted());
+  CHECK_EQ(clock_logs(), 2);
   CHECK_EQ(r.saves, saves + 1);
-  CHECK(std::string(r.last_saved.tz) == "CST6CDT,M3.2.0,M11.1.0");
+  CHECK(std::string(r.last_saved.tz) == "CST6CDT,M3.2.0,M11.1.0" && r.a.zone_name() == "America/Chicago");
+  CHECK(r.a.set_time_zone("CST6CDT,M3.2.0,M11.1.0", "America/Chicago").accepted());
+  CHECK_EQ(r.saves, saves + 1);  // the same again: nothing written
+  CHECK(r.a.set_time_zone("1nvalid", "").result == Result::OUT_OF_RANGE);
 
   // After a restart the system clock is put back quietly; the next app sets nothing new.
   Rig q;
-  q.a.restore_clock(MON_0600_CET, q.now);
+  q.a.restore_clock(MON_0600_CET, q.now, true, fk::ClockSource::APP);
   CHECK_EQ(q.a.utc(q.now), MON_0600_CET);
   CHECK_EQ(q.saves, 0);
   fk::LogRecord recs[4];
   CHECK_EQ(q.a.log().read(0, recs, 4), 0);
-  CHECK(q.a.set_clock(MON_0600_CET + 30, "", fk::ClockSource::APP, q.now).accepted());
+  CHECK(set_clock_tz(q.a, MON_0600_CET + 30, "", fk::ClockSource::APP, q.now).accepted());
   CHECK_EQ(q.a.log().read(0, recs, 4), 0);
 }
 
@@ -445,7 +463,7 @@ static void test_quoted_time_zones() {
   for (const Z &z : zones) {
     Rig r;
     CHECK(r.a.timer_set(0, t).accepted());
-    CHECK(r.a.set_clock(z.start_utc - 60, z.tz, fk::ClockSource::APP, r.now).accepted());
+    CHECK(set_clock_tz(r.a, z.start_utc - 60, z.tz, fk::ClockSource::APP, r.now).accepted());
     CHECK(r.a.time_zone() == z.tz);
     r.step(30 * SEC);
     CHECK(r.c.status().mode == Mode::OFF);
@@ -481,7 +499,7 @@ static void test_timers() {
   CHECK(r.c.status().alerts & al::NO_CLOCK);
   CHECK(r.c.status().automatic & fk::automatic::TIMER_ENABLED);
   // 06:00 Berlin: the clock is set; at 06:30 the timer starts, at 07:30 it stops.
-  CHECK(r.a.set_clock(MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
   r.step(2 * SEC);
   CHECK(!(r.c.status().alerts & al::NO_CLOCK));
   r.step(29 * MIN);
@@ -505,24 +523,34 @@ static void test_timers() {
   r.step(30 * MIN);
   CHECK(r.c.status().mode == Mode::OFF);
 
-  // A restart in the middle of the window: not resumed.
+  // The board up 50 minutes without a trusted time when the app sets it at 06:45: the 06:30 start
+  // fell while the clock was not trusted, so it was skipped (logged), and not started late.
   Rig q;
   CHECK(q.a.timer_set(0, t).accepted());
-  q.now = 50 * MIN;  // the board has been up 50 minutes when the app sets the clock at 06:45
-  CHECK(q.a.set_clock(MON_0600_CET + 45 * 60, BERLIN, fk::ClockSource::APP, q.now).accepted());
+  q.now = 50 * MIN;
+  CHECK(set_clock_tz(q.a, MON_0600_CET + 45 * 60, BERLIN, fk::ClockSource::APP, q.now).accepted());
   q.step(5 * SEC);
-  CHECK(q.c.status().mode == Mode::HEAT);  // the board was up at 06:30: it just did not know the time
+  CHECK(q.c.status().mode == Mode::OFF);
+  {
+    fk::LogRecord recs[fk::EventLog::SIZE];
+    size_t n = q.a.log().read(0, recs, fk::EventLog::SIZE);
+    bool skipped = false;
+    for (size_t i = 0; i < n; i++)
+      skipped = skipped || (recs[i].kind == uint8_t(fk::LogKind::TIMER_SKIPPED) && recs[i].a == 0 &&
+                            recs[i].b == MON_0600_CET + 30 * 60);
+    CHECK(skipped);
+  }
   Rig w;
   CHECK(w.a.timer_set(0, t).accepted());
   w.now = 5 * MIN;  // up only 5 minutes at 06:45: it restarted inside the window
-  CHECK(w.a.set_clock(MON_0600_CET + 45 * 60, BERLIN, fk::ClockSource::APP, w.now).accepted());
+  CHECK(set_clock_tz(w.a, MON_0600_CET + 45 * 60, BERLIN, fk::ClockSource::APP, w.now).accepted());
   w.step(5 * SEC);
   CHECK(w.c.status().mode == Mode::OFF);
 
   // Someone already running: the timer does nothing and stops nothing.
   Rig p;
   CHECK(p.a.timer_set(0, t).accepted());
-  CHECK(p.a.set_clock(MON_0600_CET + 29 * 60, BERLIN, fk::ClockSource::APP, p.now).accepted());
+  CHECK(set_clock_tz(p.a, MON_0600_CET + 29 * 60, BERLIN, fk::ClockSource::APP, p.now).accepted());
   CHECK(p.c.set_mode(Mode::FAN, Source::PHONE).accepted());
   p.heater_follows();
   p.step(2 * MIN);
@@ -533,7 +561,7 @@ static void test_timers() {
   // A person's off ends the occurrence, not the timer.
   Rig o;
   CHECK(o.a.timer_set(0, t).accepted());
-  CHECK(o.a.set_clock(MON_0600_CET + 29 * 60, BERLIN, fk::ClockSource::APP, o.now).accepted());
+  CHECK(set_clock_tz(o.a, MON_0600_CET + 29 * 60, BERLIN, fk::ClockSource::APP, o.now).accepted());
   o.step(2 * MIN);
   CHECK(o.c.status().run_source == Source::TIMER);
   o.heater_follows();
@@ -554,7 +582,7 @@ static void test_timers() {
   once.mode = 2;
   once.power = 40;
   CHECK(n.a.timer_set(3, once).accepted());
-  CHECK(n.a.set_clock(MON_0600_CET, BERLIN, fk::ClockSource::APP, n.now).accepted());
+  CHECK(set_clock_tz(n.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, n.now).accepted());
   n.step(11 * MIN);
   CHECK(n.c.status().mode == Mode::FAN);
   CHECK_EQ(n.h.st.power, 40);
@@ -848,6 +876,54 @@ static void test_fade_dips() {
   }
 }
 
+// After a power cut the saved time comes back as an estimate: the log and the history stay in
+// order, but nothing starts the heater from it until a real source sets the clock.
+static void test_estimated_clock() {
+  Rig r;
+  fk::TimerSpec t;
+  t.flags = fk::TimerSpec::ENABLED;
+  t.days = 0x01;              // Mondays
+  t.start_min = 6 * 60 + 30;  // 06:30 local
+  t.duration_min = 60;
+  t.mode = 1;
+  t.heat_mode = 1;
+  t.target_x10 = 215;
+  CHECK(r.a.set_time_zone(BERLIN, "Europe/Berlin").accepted());
+  CHECK(r.a.timer_set(0, t).accepted());
+  r.a.restore_estimated(MON_0600_CET, r.now);
+  CHECK(!r.a.clock_trusted() && r.a.utc(r.now) == MON_0600_CET && r.a.clock_source() == fk::ClockSource::SAVED);
+  r.step(2 * SEC);
+  CHECK(r.c.status().alerts & al::NO_CLOCK);
+  CHECK(!(r.c.status().automatic & fk::automatic::CLOCK_KNOWN));
+  r.step(40 * MIN);  // 06:40 by the estimate: the 06:30 start does not run
+  CHECK(r.c.status().mode == Mode::OFF);
+  CHECK(r.a.start_at(MON_0600_CET + 3 * 3600, 60).result == Result::REFUSED);
+  // The real time arrives: trusted, the alert goes, the start it missed is logged, not run late.
+  CHECK(r.a.set_clock(MON_0600_CET + 41 * 60, fk::ClockSource::NTP, r.now).accepted());
+  r.step(2 * SEC);
+  CHECK(r.a.clock_trusted() && !(r.c.status().alerts & al::NO_CLOCK) && r.c.status().mode == Mode::OFF);
+  fk::LogRecord recs[fk::EventLog::SIZE];
+  size_t n = r.a.log().read(0, recs, fk::EventLog::SIZE);
+  int skipped = 0;
+  for (size_t i = 0; i < n; i++)
+    skipped += recs[i].kind == uint8_t(fk::LogKind::TIMER_SKIPPED) && recs[i].b == MON_0600_CET + 30 * 60;
+  CHECK_EQ(skipped, 1);
+
+  // A correction during a run keeps its minutes left.
+  CHECK(r.c.set_mode(Mode::HEAT, Source::HOME_ASSISTANT).accepted());
+  r.heater_follows();
+  r.step(2 * SEC);
+  const uint32_t utc = r.a.utc(r.c.now());
+  CHECK(r.a.run_until(utc + 600, Source::PHONE).accepted());
+  CHECK(r.a.set_clock(utc + 3600, fk::ClockSource::NTP, r.now).accepted());  // an hour ahead
+  r.step(1 * SEC);
+  CHECK(r.c.status().run_end_utc + 1 >= utc + 600 + 3600 && r.c.status().run_end_utc <= utc + 600 + 3600 + 1);
+  r.step(9 * MIN);
+  CHECK(r.c.status().mode == Mode::HEAT);
+  r.step(1 * MIN + 2 * SEC);
+  CHECK(r.c.status().mode == Mode::OFF);
+}
+
 static void test_run_until() {
   Rig r;
   // Not running: refused.
@@ -858,7 +934,7 @@ static void test_run_until() {
   // No clock: an end is refused; clearing is fine.
   CHECK(r.a.run_until(MON_0600_CET + 600, Source::PHONE).result == Result::REFUSED);
   CHECK(r.a.run_until(0, Source::PHONE).accepted());
-  CHECK(r.a.set_clock(MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
   r.step(2 * SEC);
   const uint32_t utc = r.a.utc(r.c.now());
   CHECK(r.a.run_until(utc, Source::PHONE).result == Result::OUT_OF_RANGE);              // passed
@@ -974,21 +1050,32 @@ static void test_protocol() {
   auto cmd = [&](std::vector<uint8_t> in) { return ble::handle_command(in.data(), in.size(), r.c, link, board, out, sizeof(out)); };
 
   // CLOCK_SET / CLOCK_GET
+  // CLOCK_SET is the time alone; the zone is TIME_ZONE_SET's (the board's setting).
   std::vector<uint8_t> set = {1, ble::op::CLOCK_SET};
   for (int i = 0; i < 4; i++)
     set.push_back(uint8_t(MON_0600_CET >> (8 * i)));
-  set.push_back(uint8_t(std::strlen(BERLIN)));
-  for (const char *p = BERLIN; *p; p++)
-    set.push_back(uint8_t(*p));
   CHECK_EQ(cmd(set), 3);
   CHECK_EQ(out[2], 0);
-  set[6]++;  // length one too many
+  set.push_back(0);  // a zone after it: the old form
   CHECK(cmd(set) && out[2] == uint8_t(Result::BAD_LENGTH));
+  std::vector<uint8_t> zone = {1, ble::op::TIME_ZONE_SET, uint8_t(std::strlen(BERLIN))};
+  for (const char *p = BERLIN; *p; p++)
+    zone.push_back(uint8_t(*p));
+  zone.push_back(13);
+  for (const char *p = "Europe/Berlin"; *p; p++)
+    zone.push_back(uint8_t(*p));
+  CHECK(cmd(zone) == 3 && out[2] == 0);
+  zone.back() = '\n';  // not a name
+  CHECK(cmd(zone) && out[2] == uint8_t(Result::OUT_OF_RANGE));
+  // CLOCK_GET: UTC, source, flags, offset now, next transition, offset after, POSIX, name.
   size_t n = cmd({2, ble::op::CLOCK_GET});
-  CHECK_EQ(n, 3 + 5 + std::strlen(BERLIN));
+  CHECK_EQ(n, 3 + 18 + 1 + std::strlen(BERLIN) + 1 + 13);
   CHECK(u32(out + 3) >= MON_0600_CET);
-  CHECK_EQ(out[7], 1);
-  CHECK(std::string((const char *) out + 8, n - 8) == BERLIN);
+  CHECK(out[7] == 1 && out[8] == 0x03);  // a phone; trusted, zone set
+  CHECK(int32_t(u32(out + 9)) == 3600 && int32_t(u32(out + 17)) == 7200);  // CET now, CEST after
+  CHECK_EQ(u32(out + 13), 1774746000u);  // 2026-03-29 01:00 UTC, the next change
+  CHECK(out[21] == std::strlen(BERLIN) && std::string((const char *) out + 22, out[21]) == BERLIN);
+  CHECK(std::string((const char *) out + 23 + out[21], 13) == "Europe/Berlin");
 
   // METERS: 13 u32
   n = cmd({3, ble::op::METERS});
@@ -1330,7 +1417,7 @@ static void test_event_log() {
   // What a run leaves in the board's log.
   Rig r;
   r.a.log_board_started(3);
-  CHECK(r.a.set_clock(MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   r.heater_follows();
   r.step(3 * SEC);
@@ -1358,7 +1445,7 @@ static void test_start_at() {
   // No clock: refused; cancelling is fine.
   CHECK(r.a.start_at(MON_0600_CET + 600, 30).result == Result::REFUSED);
   CHECK(r.a.start_at(0, 0).accepted());
-  CHECK(r.a.set_clock(MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
   r.step(2 * SEC);
   uint32_t utc = r.a.utc(r.c.now());
   CHECK(r.a.start_at(utc, 30).result == Result::OUT_OF_RANGE);                   // passed
@@ -1382,12 +1469,12 @@ static void test_start_at() {
   {
     Rig q;
     q.a.load_start_at(saved);
-    CHECK(q.a.set_clock(utc + 60, BERLIN, fk::ClockSource::APP, q.now).accepted());
+    CHECK(set_clock_tz(q.a, utc + 60, BERLIN, fk::ClockSource::APP, q.now).accepted());
     q.step(2 * SEC);
     CHECK_EQ(q.c.status().start_at_utc, at);
     Rig late;
     late.a.load_start_at(saved);
-    CHECK(late.a.set_clock(at + 5, BERLIN, fk::ClockSource::APP, late.now).accepted());
+    CHECK(set_clock_tz(late.a, at + 5, BERLIN, fk::ClockSource::APP, late.now).accepted());
     late.step(5 * SEC);
     CHECK(late.c.status().mode == Mode::OFF && late.c.status().start_at_utc == 0);
   }
@@ -1824,6 +1911,7 @@ static void test_co_fault_alerts() {
 }
 
 int main() {
+  test_estimated_clock();
   test_fuel_meter();
   test_tank_and_low_fuel();
   test_priming_no_burn_alert();

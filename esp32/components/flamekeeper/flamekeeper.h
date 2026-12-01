@@ -114,7 +114,8 @@ class FlamekeeperHub : public Component {
   Automation &automation() { return *this->automation_; }
 #ifdef USE_TIME
   // Home Assistant's (or any) time: sets the board's clock while it has a valid time.
-  void set_time(time::RealTimeClock *rtc) { this->rtc_ = rtc; }
+  void set_time(time::RealTimeClock *rtc) { this->rtc_ = rtc; }        // Home Assistant's time
+  void set_ntp_time(time::RealTimeClock *rtc) { this->ntp_ = rtc; }    // NTP
 #endif
   Controller &controller() { return *this->controller_; }
   // The board's own settings (PIN, Wi-Fi, Home Assistant, Wi-Fi keys) for both transports.
@@ -156,13 +157,19 @@ class FlamekeeperHub : public Component {
   ESPPreferenceObject meter_pref_;
   ESPPreferenceObject start_at_pref_;
   ESPPreferenceObject snapshot_pref_[Automation::SNAPSHOTS];
-  uint32_t last_rtc_ms_{0};
+  ESPPreferenceObject time_pref_;       // the last trusted time, every 10 minutes (over a power cut)
+  ESPPreferenceObject zone_name_pref_;  // the zone's IANA name (TIME_ZONE_SET)
+  struct ZoneName {
+    char name[Automation::ZONE_NAME_MAX + 1];
+  };
   uint32_t app_clock_ms_{0};
   std::string alerts_text_;
   char reason_text_[128]{};
   char heater_log_text_[200]{};  // TextKey::LAST_HEATER_FAULT
 #ifdef USE_TIME
   time::RealTimeClock *rtc_{nullptr};
+  time::RealTimeClock *ntp_{nullptr};
+  void time_synced_(time::RealTimeClock *rtc, ClockSource source);
 #endif
   uint32_t failsafe_ms_{Controller::DEFAULT_FAILSAFE_MS};
   uint32_t last_publish_ms_{0};

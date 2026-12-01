@@ -78,12 +78,15 @@ static const uint8_t CLOCK_KNOWN = 1u << 2;
 static const uint8_t TIMER_ENABLED = 1u << 3;
 }  // namespace automatic
 
-enum class ClockSource : uint8_t { NONE = 0, APP = 1, HOME_ASSISTANT = 2 };
+// Who set the clock. NTP, Home Assistant and a phone are real sources (ranked in that order); SAVED is
+// the time kept before a power cut, restored as an estimate.
+enum class ClockSource : uint8_t { NONE = 0, APP = 1, HOME_ASSISTANT = 2, NTP = 3, SAVED = 4 };
 
 class Automation {
  public:
   static const size_t TIMERS = 8;
   static const size_t TZ_MAX = 63;
+  static const size_t ZONE_NAME_MAX = 40;  // the zone's IANA name, a label
   static const uint32_t SAVED_CHECK = 0x41544F31UL;  // "ATO1"
   static const uint32_t METER_SAVE_MS = 5 * 60 * 1000;
   static const uint32_t EARLIEST_UTC = 1735689600u;  // 2025-01-01
@@ -116,18 +119,37 @@ class Automation {
   // Call often (every loop is fine); the work happens about once a second.
   void tick(uint32_t now);
 
-  // --- clock ---
-  // From an app or Home Assistant. tz: a POSIX TZ string ("" keeps the one the board has).
-  Outcome set_clock(uint32_t utc, const char *tz, ClockSource source, uint32_t now);
-  // The system clock after a restart (kept over it, not over a power cut): no log, no save.
-  void restore_clock(uint32_t utc, uint32_t now);
-  // A clock set is logged when the clock was unknown, off by more than this, or the zone changed.
+  // --- clock (PROTOCOL.md, Clock) ---
+  // A real source (a phone, Home Assistant, NTP) sets the time, UTC. Taken unless the clock is trusted
+  // and a higher-ranked source (NTP > Home Assistant > phone) set it within the last 24 hours; the
+  // clock is then trusted. Timers and scheduled starts run only on a trusted clock.
+  Outcome set_clock(uint32_t utc, ClockSource source, uint32_t now);
+  static const uint32_t RANK_HOLD_S = 24 * 3600;
+  // The board's own time zone (TIME_ZONE_SET): a POSIX TZ string, and its IANA name as a label.
+  Outcome set_time_zone(const char *posix, const char *name);
+  void load_zone_name(const char *name);  // kept apart from Saved
+  void on_zone_name_save(std::function<void(const std::string &)> &&cb) { this->zone_name_cb_ = std::move(cb); }
+  // After a restart: the system clock (it kept counting), trusted as it was before; no log.
+  void restore_clock(uint32_t utc, uint32_t now, bool trusted, ClockSource source);
+  // After a power cut: the last saved time, an estimate (never trusted for starting the heater).
+  void restore_estimated(uint32_t utc, uint32_t now);
+  // A clock set is logged when the clock was unknown or estimated, or moved by more than this.
   static const uint32_t CLOCK_LOG_S = 60;
-  uint32_t utc(uint32_t now) const;  // 0 = not known
+  uint32_t utc(uint32_t now) const;  // 0 = not known (an estimate counts as known)
+  bool clock_trusted() const { return this->trusted_; }
   ClockSource clock_source() const { return this->clock_source_; }
   const std::string &time_zone() const { return this->tz_; }
-  // The system clock was set (the board keeps it over a restart): the ESPHome side sets it there.
-  void on_clock_set(std::function<void(uint32_t utc)> &&cb) { this->clock_cb_ = std::move(cb); }
+  const std::string &zone_name() const { return this->zone_name_; }
+  // The zone's offset from UTC at utc, its next transition after utc (0: none within a year) and the
+  // offset after it, in seconds (CLOCK_GET). UTC when no zone is set.
+  void zone_info(uint32_t utc, int32_t *offset_now, uint32_t *next, int32_t *offset_after) const;
+  // The clock was set or restored: the ESPHome side sets the system clock and keeps the trust over a
+  // restart. The time to keep over a power cut comes every 10 minutes while trusted.
+  void on_clock_set(std::function<void(uint32_t utc, bool trusted, ClockSource source)> &&cb) {
+    this->clock_cb_ = std::move(cb);
+  }
+  static const uint32_t TIME_SAVE_MS = 10 * 60 * 1000;
+  void on_time_save(std::function<void(uint32_t utc)> &&cb) { this->time_save_cb_ = std::move(cb); }
 
   // --- fuel ---
   FuelMeter::Totals meters(uint32_t now) const;
@@ -274,9 +296,18 @@ class Automation {
   // clock
   uint32_t utc_base_{0};
   uint32_t utc_base_ms_{0};
-  uint32_t boot_utc_{0};  // the time the board started, once known: occurrences before it are not resumed
+  bool trusted_{false};    // set by a real source (not an estimate)
+  // Occurrences of timers that began before this are not started (the time the clock became trusted,
+  // or the board's start after a restart with a trusted clock).
+  uint32_t sched_from_utc_{0};
   ClockSource clock_source_{ClockSource::NONE};
+  ClockSource best_source_{ClockSource::NONE};  // the highest-ranked source lately, for the 24 h rule
+  uint32_t best_ms_{0};
+  uint32_t time_saved_ms_{0};
+  bool time_saved_{false};
   std::string tz_;
+  std::string zone_name_;
+  void log_skipped_(uint32_t from, uint32_t to);
 
   // runs
   uint32_t last_ms_{0};
@@ -346,7 +377,9 @@ class Automation {
   uint32_t meter_saved_ms_{0};
   std::function<void(const Maintenance &)> maint_cb_;
   std::function<void(const EventLog::Saved &)> log_cb_;
-  std::function<void(uint32_t)> clock_cb_;
+  std::function<void(uint32_t, bool, ClockSource)> clock_cb_;
+  std::function<void(uint32_t)> time_save_cb_;
+  std::function<void(const std::string &)> zone_name_cb_;
   std::function<void(const Saved &)> save_cb_;
   std::function<void(const StartAt &)> start_at_cb_;
   std::function<void(const FuelMeter::Saved &)> meter_cb_;

@@ -414,7 +414,8 @@ void BoardServices::loop(uint32_t now) {
   if (this->history_rec_ && now - this->history_ms_ >= 1000) {
     this->history_ms_ = now;
     Automation *a = this->controller_->automation();
-    this->history_rec_->tick(now, a != nullptr ? a->utc(now) : 0, this->controller_->status());
+    this->history_rec_->tick(now, a != nullptr ? a->utc(now) : 0, a != nullptr && a->clock_trusted(),
+                             this->controller_->status());
     this->history_->flush();
   }
   if (this->push_)

@@ -26,7 +26,8 @@ static const uint8_t READ_MAX = 11;
 
 // A sample of the status, packed (PROTOCOL.md); unknown readings take each field's top value.
 void encode_sample(const Status &s, uint8_t out[RECORD]);
-void encode_marker(uint32_t utc, Mark why, uint8_t out[RECORD]);
+// estimated: the board's clock was not trusted (restored after a power cut): byte 7 bit 0.
+void encode_marker(uint32_t utc, Mark why, bool estimated, uint8_t out[RECORD]);
 // Whether the heater is in a state worth recording: anything but off, unknown or updating.
 bool recording_state(HeaterState state);
 
@@ -129,14 +130,15 @@ class Combined : public Store {
 class Recorder {
  public:
   explicit Recorder(Store &store) : store_(store) {}
-  // About once a second (any rate works); utc 0 while the board does not know the time.
-  void tick(uint32_t now_ms, uint32_t utc, const Status &s);
+  // About once a second (any rate works); utc 0 while the board does not know the time, and trusted
+  // false while it is an estimate.
+  void tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s);
 
  protected:
-  void mark_(uint32_t now_ms, uint32_t utc, Mark why, const Status &s);
+  void mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, const Status &s);
   Store &store_;
   bool in_segment_{false};
-  bool utc_known_{false};
+  bool utc_known_{false};  // the segment's marker has a trusted time
   bool first_tick_{true};
   uint32_t last_ms_{0};
 };

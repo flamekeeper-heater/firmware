@@ -41,12 +41,24 @@ flamekeeper:
   heater_id: heater_bus
   room_home_assistant: room_ha
   failsafe_timeout: 15min   # only runs started from Home Assistant
-  time_id: flamekeeper_time  # the board's clock (timers, fuel meters), next to the apps'
+  time_id: flamekeeper_time  # Home Assistant's time (UTC only), next to NTP and the apps
+  ntp_time_id: flamekeeper_ntp
 
-# Home Assistant's time while it is connected; the apps set the clock too (CLOCK_SET).
+# The board's clock (PROTOCOL.md, Clock): NTP while Wi-Fi is up, Home Assistant's time while it is
+# connected, and the apps (CLOCK_SET), in that order. The zone is the board's own setting
+# (TIME_ZONE_SET); these platforms only give UTC.
+# OPEN before boards ship: a vendor zone at the NTP Pool (flamekeeper.pool.ntp.org) in place of the
+# public pool names below.
 time:
   - platform: homeassistant
     id: flamekeeper_time
+  - platform: sntp
+    id: flamekeeper_ntp
+    update_interval: 1h
+    servers:
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
+      - time.cloudflare.com
 
 esp32_ble:
   max_connections: 3

@@ -76,6 +76,7 @@ static const uint8_t HA_KEY = 0x62;
 static const uint8_t HA_KEY_NEW = 0x63;
 static const uint8_t CLOCK_SET = 0x70;
 static const uint8_t CLOCK_GET = 0x71;
+static const uint8_t TIME_ZONE_SET = 0x84;  // u8 n, POSIX TZ, u8 m, IANA name
 static const uint8_t METERS = 0x72;
 static const uint8_t TANK_SET = 0x73;
 static const uint8_t ALERTS_CLEAR = 0x74;
