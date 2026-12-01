@@ -13,6 +13,9 @@
 
 namespace esphome {
 namespace flamekeeper {
+namespace history {
+class Store;
+}
 
 enum class Transport : uint8_t { BLUETOOTH = 0, WIFI = 1, RELAY = 2, HTTP_API = 3 };
 enum class WifiState : uint8_t { OFF = 0, CONNECTING = 1, CONNECTED = 2, FAILED = 3 };
@@ -203,6 +206,8 @@ class BoardSettings {
     (void) out;
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
   }
+  // The history of readings (HISTORY_READ); nullptr when this board keeps none.
+  virtual const history::Store *history() const { return nullptr; }
   // The board's serial and addresses (BOARD_IDS); false when this board cannot say.
   virtual bool board_ids(BoardIds &out) const {
     (void) out;

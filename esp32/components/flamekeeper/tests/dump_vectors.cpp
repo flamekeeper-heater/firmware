@@ -18,6 +18,7 @@
 #include "../relay.h"
 #include "../wifi_session.h"
 #include "fake_heater.h"
+#include "../history.h"
 
 namespace w = fk::wire;
 namespace cr = fk::crypto;
@@ -114,6 +115,8 @@ struct FakeBoard : fk::BoardSettings {
   fk::BoardUpdater *updater() override { return upd; }
   fk::PushControl *push() override { return psh; }
   fk::Outcome set_pin(uint32_t) override { return fk::Outcome::ok(); }
+  const fk::history::Store *hist = nullptr;
+  const fk::history::Store *history() const override { return hist; }
   bool has_serial = true;
   bool board_ids(fk::BoardIds &out) const override {
     out = fk::BoardIds{};
@@ -858,6 +861,48 @@ static void records() {
     ids("result, BOARD_IDS with serial FK2-000123", "FK2-000123");
     r.board.has_serial = false;
     ids("result, BOARD_IDS, no serial", nullptr);
+  }
+
+  // --- HISTORY_READ: a marker (a run started at 1768194000), then three samples 15 s apart ---
+  {
+    Rig r;
+    static uint32_t words[fk::history::RamRing::HEADER_WORDS + 25] = {};
+    fk::history::RamRing ring(words, sizeof(words) / 4, 1000);
+    r.board.hist = &ring;
+    fk::history::Recorder rec(ring);
+    fk::Status st;
+    st.answering = true;
+    st.state = fk::HeaterState::OFF;
+    rec.tick(0, 1768193999u, st);  // off: nothing
+    st.state = fk::HeaterState::STARTING;
+    st.heat_exchanger_c = 21.4f, st.fan_rpm = 1450, st.pump_hz = 1.2f, st.glow_w = 92, st.glow_a = 7.8f;
+    st.room_c = 18.5f, st.supply_v = 12.25f, st.power_pct = 1;
+    rec.tick(1000, 1768194000u, st);  // records 1000 (marker) and 1001
+    st.state = fk::HeaterState::HEATING;
+    st.heat_exchanger_c = 96.3f, st.fan_rpm = 2650, st.pump_hz = 2.35f, st.glow_w = 0, st.glow_a = 0, st.power_pct = 45;
+    rec.tick(16000, 1768194015u, st);  // 1002
+    st.heat_exchanger_c = NAN, st.intake_c = -3.0f;
+    rec.tick(31000, 1768194030u, st);  // 1003
+    Bytes cmd = {0x57, ble::op::HISTORY_READ, 0xE8, 0x03, 0, 0, 11};  // from 1000, at most 11
+    Obj c;
+    c.add("requestId", num(cmd[0])).add("opcode", num(cmd[1])).add("args", q(hex(cmd.data() + 2, cmd.size() - 2)));
+    record("command HISTORY_READ from 1000, at most 11", "command", cmd.data(), cmd.size(), c);
+    Bytes out = r.run(cmd);
+    CHECK(out[2] == 0 && out.size() == 3 + 10 + 4 * 10);
+    Obj e = result_expect(out);
+    e.add("history",
+          "{\"first\": 1000, \"next\": 1004, \"intervalS\": 15, \"records\": ["
+          "{\"marker\": true, \"utc\": 1768194000, \"why\": 0}, "
+          "{\"state\": 2, \"heatExchangerC\": 21.4, \"fanRpm\": 1450, \"pumpHz\": 1.2, \"glowW\": 92, "
+          "\"glowA\": 7.8, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 1}, "
+          "{\"state\": 3, \"heatExchangerC\": 96.3, \"fanRpm\": 2650, \"pumpHz\": 2.35, \"glowW\": 0, "
+          "\"glowA\": 0, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45}, "
+          "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2650, \"pumpHz\": 2.35, \"glowW\": 0, "
+          "\"glowA\": 0, \"intakeC\": -3, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45}]}");
+    record("result, HISTORY_READ a marker and three samples", "result", out.data(), out.size(), e);
+    Bytes none = r.run({0x58, ble::op::HISTORY_READ, 0xEC, 0x03, 0, 0, 11});  // from 1004: nothing newer
+    CHECK(none[2] == 0 && none.size() == 13 && none[12] == 0);
+    record("result, HISTORY_READ nothing newer than 1004", "result", none.data(), none.size(), result_expect(none));
   }
 
   // --- RUN_UNTIL: the current run, whoever started it, stops at a UTC time (0 = no end) ---

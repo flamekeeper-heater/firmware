@@ -16,7 +16,9 @@
 #include "esphome/core/log.h"
 #include "pairing.h"
 
+#include <esp_attr.h>
 #include <esp_efuse.h>
+#include <esp_partition.h>
 #include <esp_mac.h>
 #if SOC_HMAC_SUPPORTED
 #include <esp_hmac.h>
@@ -78,7 +80,35 @@ struct OldKeysPref {
 struct HttpApiPref {
   uint8_t data[HttpApi::SERIALIZED_SIZE];
 };
-// The heater's name (SET_NAME); len 0 is the board's default.
+// The history of readings' ring, in memory a restart keeps (RTC slow memory on the ESP32, LP SRAM on
+// the C6): most of what each chip has free there (8,136 and 16,360 bytes in the builds' maps).
+#if CONFIG_IDF_TARGET_ESP32C6
+static const size_t HISTORY_WORDS = 16000 / 4;
+#else
+static const size_t HISTORY_WORDS = 8000 / 4;
+#endif
+RTC_NOINIT_ATTR static uint32_t history_words[HISTORY_WORDS];
+
+// The partition of the flash ring ("history", only on boards with one in the partition table).
+class PartitionFlash : public history::Flash {
+ public:
+  explicit PartitionFlash(const esp_partition_t *p) : p_(p) {}
+  size_t size() const override { return this->p_->size; }
+  bool read(size_t offset, uint8_t *out, size_t len) const override {
+    return esp_partition_read(this->p_, offset, out, len) == ESP_OK;
+  }
+  bool write(size_t offset, const uint8_t *data, size_t len) override {
+    return esp_partition_write(this->p_, offset, data, len) == ESP_OK;
+  }
+  bool erase_sector(size_t sector) override {
+    return esp_partition_erase_range(this->p_, sector * history::FlashRing::SECTOR, history::FlashRing::SECTOR) == ESP_OK;
+  }
+
+ protected:
+  const esp_partition_t *p_;
+};
+
+// The heater's name (SET_NAME). len 0 selects the board's default.
 struct NamePref {
   uint8_t len;
   char data[HEATER_NAME_MAX];
@@ -209,6 +239,23 @@ void BoardServices::setup() {
         Automation *a = this->controller_->automation();
         return a != nullptr ? a->utc(millis()) : uint32_t(0);
       });
+  // The history of readings: the ring a restart keeps, and the flash ring where there is a partition.
+  this->history_ram_ = std::make_unique<history::RamRing>(history_words, HISTORY_WORDS);
+  const esp_partition_t *hp_part =
+      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "history");
+  if (hp_part != nullptr) {
+    this->history_flash_dev_ = std::make_unique<PartitionFlash>(hp_part);
+    this->history_flash_ = std::make_unique<history::FlashRing>(*this->history_flash_dev_);
+    if (!this->history_flash_->begin())
+      this->history_flash_.reset();
+  }
+  this->history_ = std::make_unique<history::Combined>(*this->history_ram_, this->history_flash_.get());
+  this->history_rec_ = std::make_unique<history::Recorder>(*this->history_);
+  ESP_LOGI(TAG, "History: %u records in memory (%s)%s, records %u to %u", unsigned(this->history_ram_->capacity()),
+           this->history_ram_->kept() ? "kept" : "new",
+           this->history_flash_ ? ", and a flash ring" : "", unsigned(this->history_->oldest_seq()),
+           unsigned(this->history_->next_seq()));
+
   this->name_pref_ = global_preferences->make_preference<NamePref>(fnv1_hash("flamekeeper_name"), true);
   {
     NamePref np{};
@@ -364,6 +411,12 @@ void BoardServices::dump_config() {
 }
 
 void BoardServices::loop(uint32_t now) {
+  if (this->history_rec_ && now - this->history_ms_ >= 1000) {
+    this->history_ms_ = now;
+    Automation *a = this->controller_->automation();
+    this->history_rec_->tick(now, a != nullptr ? a->utc(now) : 0, this->controller_->status());
+    this->history_->flush();
+  }
   if (this->push_)
     this->push_->loop(now);
 #ifdef USE_OTA_SIGNED_VERIFICATION
@@ -435,8 +488,12 @@ void BoardServices::loop(uint32_t now) {
     if (this->forget_bonds_)
       this->forget_bonds_();
     this->access_.clear();
-    // Every ESPHome preference: Wi-Fi, the API key, entity settings, ours.
+    // All ESPHome preferences (Wi-Fi, the API key, entity settings, ours) and the history of readings.
     global_preferences->reset();
+    if (this->history_ram_)
+      this->history_ram_->clear(0);
+    if (this->history_flash_)
+      this->history_flash_->reset(0);
     if (owed) {
       uint32_t magic = PARAMS_RETRY_MAGIC;
       this->params_retry_pref_.save(&magic);  // the only thing kept: the heater's reset is still to do
