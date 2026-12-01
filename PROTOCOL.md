@@ -77,7 +77,8 @@ this heater" is `0x8000` for `i16`, `0xFFFF` for `u16`, `0xFF` for `u8`, `0x8000
 | Connections | Up to 3 at once; advertising continues while a slot is free |
 
 Advertising is ESPHome's shared one, so other services may add their own UUIDs to it. Apps find
-boards by the Flamekeeper UUID, never by name. A new phone may pair at any time.
+boards by the Flamekeeper UUID, never by name, and take the board's host name from
+`WIFI_STATUS`, never from the advertised name. A new phone may pair at any time.
 
 The heater's name is the one `SET_NAME` stored on the board, else the board's default (its build
 name, such as `flamekeeper-a1b2c3`). It is both the scan response and the GAP Device Name, and a
@@ -575,7 +576,7 @@ use its Wi-Fi radio at all.
 
 | Op | Over | Arguments | Result data |
 |---|---|---|---|
-| `50` WIFI_STATUS | both | | u8 state (as Info byte 5) ‖ i8 signal, dBm ‖ u8[4] IPv4 address ‖ SSID |
+| `50` WIFI_STATUS | both | | u8 state (as Info byte 5) ‖ i8 signal, dBm ‖ u8[4] IPv4 address ‖ u8 n ‖ the host name, n bytes (ASCII, at most 31; always given, whatever the state: the board answers at `<host>.local` and serves `ws://<host>.local/api/v1`) ‖ SSID (the rest) |
 | `51` WIFI_SET | both | u8 SSID length (1-32) ‖ SSID ‖ u8 password length (0 open network, 8-63) ‖ password | |
 | `52` WIFI_OFF | both | | |
 

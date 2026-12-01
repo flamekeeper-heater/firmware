@@ -696,6 +696,10 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       out[k + 1] = uint8_t(w.rssi);
       memcpy(out + k + 2, w.ip, 4);
       k += 6;
+      size_t hl = strnlen(w.host, HOST_NAME_MAX);
+      out[k++] = uint8_t(hl);
+      memcpy(out + k, w.host, hl);
+      k += hl;
       size_t sl = strnlen(w.ssid, SSID_MAX);
       memcpy(out + k, w.ssid, sl);
       return k + sl;

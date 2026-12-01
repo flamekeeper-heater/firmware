@@ -19,6 +19,8 @@ enum class WifiState : uint8_t { OFF = 0, CONNECTING = 1, CONNECTED = 2, FAILED 
 enum class HaState : uint8_t { OFF = 0, WAITING = 1, CONNECTED = 2 };
 
 static const size_t SSID_MAX = 32;
+// The board's host name on the network (its mDNS name without ".local"; the ESPHome name).
+static const size_t HOST_NAME_MAX = 31;
 static const size_t WIFI_PASSWORD_MIN = 8;  // 0 = an open network
 static const size_t WIFI_PASSWORD_MAX = 63;
 static const size_t HA_KEY_SIZE = 32;
@@ -33,6 +35,7 @@ struct WifiStatus {
   int8_t rssi{0};      // dBm, 0 when not connected
   uint8_t ip[4]{};     // IPv4, zero when not connected
   char ssid[SSID_MAX + 1]{};
+  char host[HOST_NAME_MAX + 1]{};  // the host name, whatever the Wi-Fi state: <host>.local
 };
 
 // Everything Info (1001) reports beyond the heater's capabilities.

@@ -119,7 +119,13 @@ struct FakeBoard : fk::BoardSettings {
     name.assign(reinterpret_cast<const char *>(n), len);
     return fk::Outcome::ok();
   }
-  void wifi_status(fk::WifiStatus &) const override {}
+  void wifi_status(fk::WifiStatus &w) const override {
+    w.state = fk::WifiState::CONNECTED;
+    w.rssi = -58;
+    w.ip[0] = 192, w.ip[1] = 168, w.ip[2] = 1, w.ip[3] = 20;
+    std::strcpy(w.ssid, "Home");
+    std::strcpy(w.host, "flamekeeper-a1b2c3");
+  }
   fk::Outcome wifi_set(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   fk::Outcome wifi_off() override { return fk::Outcome::ok(); }
   bool ha_switchable() const override { return true; }
@@ -807,6 +813,19 @@ static void records() {
     Bytes thirty = {0x54, ble::op::SET_NAME};
     thirty.insert(thirty.end(), 30, uint8_t('x'));
     named("SET_NAME refused 12, 30 bytes", thirty, 0x12);
+  }
+
+  // --- WIFI_STATUS: state, signal, IPv4, the host name (for <host>.local), the SSID ---
+  {
+    Rig r;
+    Bytes out = r.run({0x55, ble::op::WIFI_STATUS});
+    CHECK(out[2] == 0 && out.size() == 3 + 6 + 1 + 18 + 4);
+    Obj w;
+    w.add("state", "2").add("rssi", "-58").add("ip", q("192.168.1.20")).add("host", q("flamekeeper-a1b2c3"))
+        .add("ssid", q("Home"));
+    Obj e = result_expect(out);
+    e.add("wifiStatus", w.str());
+    record("result, WIFI_STATUS connected, host flamekeeper-a1b2c3", "result", out.data(), out.size(), e);
   }
 
   // --- RUN_UNTIL: the current run, whoever started it, stops at a UTC time (0 = no end) ---

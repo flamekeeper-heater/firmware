@@ -96,6 +96,7 @@ struct FakeBoard : fk::BoardSettings {
     w.rssi = -61;
     w.ip[0] = 192, w.ip[1] = 168, w.ip[2] = 1, w.ip[3] = 20;
     std::strcpy(w.ssid, "Home");
+    std::strcpy(w.host, "flamekeeper-a1b2c3");
   }
   fk::Outcome wifi_set(const uint8_t *s, size_t sl, const uint8_t *pw, size_t len) override {
     ssid.assign((const char *) s, sl);
@@ -496,11 +497,13 @@ static void test_board_commands() {
   CHECK(r.res() == Result::UNKNOWN_OPCODE);
 
   // Wi-Fi
-  CHECK_EQ(r.cmd({7, ble::op::WIFI_STATUS}), 3 + 6 + 4);
+  CHECK_EQ(r.cmd({7, ble::op::WIFI_STATUS}), 3 + 6 + 1 + 18 + 4);
   CHECK_EQ(r.out[3], 2);
   CHECK_EQ(int8_t(r.out[4]), -61);
   CHECK_EQ(r.out[5], 192);
-  CHECK(std::string((const char *) r.out + 9, 4) == "Home");
+  CHECK_EQ(r.out[9], 18);  // the host name, then the SSID
+  CHECK(std::string((const char *) r.out + 10, 18) == "flamekeeper-a1b2c3");
+  CHECK(std::string((const char *) r.out + 28, 4) == "Home");
   r.cmdv(with_fields(8, ble::op::WIFI_SET, "Mobius", "password1"));
   CHECK(r.res() == Result::OK);
   CHECK(r.board.ssid == "Mobius" && r.board.wifi_pw == "password1");

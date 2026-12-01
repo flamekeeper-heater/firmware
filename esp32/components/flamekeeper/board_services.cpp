@@ -675,6 +675,8 @@ Outcome BoardServices::set_pin(uint32_t pin) {
 
 void BoardServices::wifi_status(WifiStatus &out) const {
   out = WifiStatus{};
+  // The mDNS host name is the ESPHome name (never the heater's name, which may be anything).
+  strncpy(out.host, App.get_name().c_str(), HOST_NAME_MAX);
 #ifdef USE_WIFI
   wifi::WiFiComponent *w = wifi::global_wifi_component;
   if (w == nullptr || w->is_disabled())
