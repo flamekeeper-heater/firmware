@@ -1,5 +1,6 @@
 // The ESP32 side of the link against a simulated safety MCU built on the shared C codec: start-up,
 // the start-number rule from both ends, released, lost replies, the dead-man, parameters.
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -362,7 +363,19 @@ static void test_start_rule() {
   CHECK(r.mcu.state == 3);
   CHECK(r.st().state == HeaterState::HEATING);
   CHECK(r.st().control == fk::ControlStatus::RUNNING);
-  CHECK_EQ(r.mcu.last.power, 40);
+  CHECK_EQ(r.mcu.last.power, 39);  // 40 % is level 39 of the heater's range
+  CHECK(std::fabs(r.st().power_pct - 40.0f) < 0.5f);
+  // 1 % is the low end of the heater's range (level 0), 100 % its top.
+  CHECK(r.client.set_power_demand(1).accepted());
+  r.run(300);
+  CHECK_EQ(r.mcu.last.power, 0);
+  CHECK(std::fabs(r.st().power_pct - 1.0f) < 1e-3f);
+  CHECK(r.client.set_power_demand(100).accepted());
+  r.run(300);
+  CHECK_EQ(r.mcu.last.power, 100);
+  CHECK(std::fabs(r.st().power_pct - 100.0f) < 1e-3f);
+  for (int p = 1; p <= 100; p++)  // every step of the scale reads back as itself
+    CHECK_EQ(int(std::lround(fk::level_to_power(fk::power_to_level(uint8_t(p))))), p);
   // Heat -> fan: no new start.
   uint8_t start = r.mcu.last.start;
   CHECK(r.client.set_mode(Mode::FAN).accepted());
@@ -749,7 +762,7 @@ static void test_controller_on_top() {
   }
   CHECK(c.status().state == HeaterState::HEATING);
   CHECK_EQ(int(c.status().run_source), int(fk::Source::PHONE));
-  CHECK_EQ(r.mcu.last.power, 55);
+  CHECK_EQ(r.mcu.last.power, 55);  // 55 % is level 55 of the heater's range
 }
 
 int main() {

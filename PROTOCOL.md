@@ -169,7 +169,7 @@ What is asked of the heater and what the controller is doing. 39 bytes. Notified
 | 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 room temperature from a fallback source; bit 3 unused (0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise |
 | 1 | u8 | requested mode: 0 off, 1 heat, 2 fan only, 3 priming |
 | 2 | u8 | heat mode: 0 power level, 1 temperature |
-| 3 | u8 | power, 0-100 %: the fixed power demand (0 % the low end of the heater's range, 100 % its maximum), and the fan speed in fan-only mode |
+| 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
 | 8 | u8 | room temperature source: 0 board probe (the default), 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7). With no reading from it, the first of these that has one is used (flag bit 2) |
@@ -230,7 +230,7 @@ every 10 s otherwise.
 | 12 | u16 | glow plug power, W |
 | 14 | u16 | glow plug voltage, 0.01 V |
 | 16 | u16 | glow plug current, 0.01 A |
-| 18 | u8 | power the heater is running at, % of its range |
+| 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale; 0 while it is not starting, heating or running the fan only |
 | 19 | u8 | fault code as the heater's panel shows it (E-number), 0 none |
 | 20 | u16 | CO, ppm |
 | 22 | i16 | altitude, m: the heater's own, else the board's pressure sensor plus the Altitude offset setting (0x121) |
@@ -280,7 +280,7 @@ after the previous result:
 |---|---|---|---|
 | `01` | SET_MODE | u8 0 off, 1 heat, 2 fan only | Heater climate mode |
 | `02` | SET_HEAT_MODE | u8 0 power level, 1 temperature | Heat mode select |
-| `03` | SET_POWER | u8 0-100 % | Power number |
+| `03` | SET_POWER | u8 1-100 % (0: out of range) | Power number |
 | `04` | SET_TARGET | i16 0.1 °C | Heater climate target temperature |
 | `06` | SET_ROOM_SOURCE | u8 0 board probe, 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7) | Room temperature source select |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
@@ -888,7 +888,7 @@ bytes:
 | 8 | u16 | how long, minutes (1-1440) |
 | 10 | u8 | mode: 1 heat, 2 fan only |
 | 11 | u8 | heat mode: 0 power, 1 temperature |
-| 12 | u8 | power, 0-100 % (power mode, and the fan speed in fan-only mode) |
+| 12 | u8 | power, 1-100 % (power mode, and the fan speed in fan-only mode); a heat-by-temperature timer does not use it and takes any value 0-100 |
 | 13 | i16 | target, 0.1 °C (temperature mode) |
 
 `TIMER_GET(slot)` returns u8 slot, u8 slots (8), the record (all zero: empty). `TIMER_SET(slot,

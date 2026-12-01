@@ -1,6 +1,6 @@
-// Room thermostat (any heater; the controller runs it): turns room temperature and target into a
-// power demand (0..100 %) and, optionally, into stop/restart decisions. Plain C++ with no ESPHome dependencies so
-// it builds and is unit-tested on the host (tests/).
+// Room thermostat (any heater; the controller runs it): makes a power demand (1..100 %) from the room
+// temperature and the target, and as an option, stop/restart decisions. Plain C++ with no ESPHome
+// dependency, so the host unit tests (tests/) build and use it.
 //
 // Time is the uint32_t millis() value and wraps: elapsed time is always uint32_t(now - then).
 #pragma once
@@ -13,16 +13,16 @@ namespace flamekeeper {
 struct ThermostatSettings {
   float band{2.0f};           // degrees C of error that moves the proportional term from 0 to 100 %
   float integral_min{0.0f};   // integral (reset) time in minutes; 0 = proportional only
-  float min_power{0.0f};      // demand limits, percent
+  float min_power{1.0f};      // demand limits, percent (1..100, 1 the low end)
   float max_power{100.0f};
   float ramp_up{20.0f};       // slew limits, percent per minute (0 = unlimited)
   float ramp_down{20.0f};
   bool cycle{false};          // may the thermostat stop and restart the heater?
   float stop_above{1.5f};     // cycle: stop when room >= target + stop_above
   float start_below{1.0f};    // cycle: start again when room <= target - start_below
-  uint32_t min_run_s{600};    // cycle: never stop sooner than this after asking for heat
-  uint32_t min_off_s{300};    // cycle: never restart sooner than this after asking for stop
-  float fallback_power{0.0f}; // demand used while the room temperature is unknown (NaN)
+  uint32_t min_run_s{600};    // cycle: never stop sooner than this after a request for heat
+  uint32_t min_off_s{300};    // cycle: never restart sooner than this after a request for stop
+  float fallback_power{1.0f}; // demand used while the room temperature is unknown (NaN)
 };
 
 struct ThermostatOutput {
@@ -32,7 +32,7 @@ struct ThermostatOutput {
 
 class Thermostat {
  public:
-  // Sanitises: band >= 0.1, powers 0..100 with max >= min, negative numbers -> 0.
+  // Sanitises: band >= 0.1, powers 1..100 with max >= min, negative numbers -> 0.
   void set(const ThermostatSettings &s);
   const ThermostatSettings &settings() const { return s_; }
 

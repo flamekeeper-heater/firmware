@@ -422,10 +422,10 @@ void FlamekeeperSelect::show(const Status &s) {
 #ifdef USE_NUMBER
 void PowerNumber::setup() {
   this->hub_->add_view(this);
-  // Stored as a float (0-100).
+  // Stored as a float (1-100).
   this->pref_ = this->make_entity_preference<float>();
   float power;
-  if (this->pref_.load(&power) && power >= 0.0f && power <= 100.0f)
+  if (this->pref_.load(&power) && power >= 1.0f && power <= 100.0f)
     this->hub_->controller().set_power(int(std::lround(power)), Source::BOARD);
   this->show(this->hub_->status());
 }

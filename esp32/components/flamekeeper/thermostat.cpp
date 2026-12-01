@@ -17,15 +17,15 @@ void Thermostat::set(const ThermostatSettings &in) {
   ThermostatSettings s = in;
   s.band = s.band >= 0.1f ? s.band : 0.1f;
   s.integral_min = non_negative(s.integral_min);
-  s.min_power = hold(non_negative(s.min_power), 0.0f, 100.0f);
-  s.max_power = hold(non_negative(s.max_power), 0.0f, 100.0f);
+  s.min_power = hold(s.min_power, 1.0f, 100.0f);
+  s.max_power = hold(s.max_power, 1.0f, 100.0f);
   if (s.max_power < s.min_power)
     s.max_power = s.min_power;
   s.ramp_up = non_negative(s.ramp_up);
   s.ramp_down = non_negative(s.ramp_down);
   s.stop_above = non_negative(s.stop_above);
   s.start_below = non_negative(s.start_below);
-  s.fallback_power = hold(non_negative(s.fallback_power), 0.0f, 100.0f);
+  s.fallback_power = hold(s.fallback_power, 1.0f, 100.0f);
   s_ = s;
   demand_ = clamp_power(demand_);
 }

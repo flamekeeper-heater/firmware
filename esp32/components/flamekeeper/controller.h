@@ -114,7 +114,7 @@ class Controller : public HeaterListener {
   // after). The controller keeps it as the run's starter when that call starts a run.
   void set_start_slot(int slot) { this->start_slot_ = slot; }
   Outcome set_heat_mode(HeatMode mode, Source source);
-  Outcome set_power(int percent, Source source);  // 0..100 %
+  Outcome set_power(int percent, Source source);  // 1..100 %
   Outcome set_target(float celsius, Source source);
   Outcome set_room_source(RoomSource room, Source source);
   Outcome start_prime(Source source) { return this->set_mode(Mode::PRIME, source); }
@@ -226,7 +226,7 @@ class Controller : public HeaterListener {
 
   HeatMode heat_mode_{HeatMode::POWER};
   float target_c_{20.0f};
-  uint8_t power_{0};          // the user's power setting
+  uint8_t power_{1};          // the user's power setting, 1..100 %
   Thermostat thermostat_;
   bool thermo_stopped_{false};  // the thermostat has the heater off between cycles: still a heat run
   uint32_t last_thermo_ms_{0};

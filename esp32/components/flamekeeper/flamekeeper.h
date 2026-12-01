@@ -243,7 +243,7 @@ class FlamekeeperSelect : public select::Select, public Component, public Status
 #endif
 
 #ifdef USE_NUMBER
-// "Power" 0-100 %: the fixed power demand, and the fan speed in fan-only mode.
+// "Power" 1-100 % (1 the low end of the heater's range): the fixed power demand, and the fan speed in fan-only mode.
 class PowerNumber : public number::Number, public Component, public StatusView {
  public:
   void set_hub(FlamekeeperHub *hub) { this->hub_ = hub; }
