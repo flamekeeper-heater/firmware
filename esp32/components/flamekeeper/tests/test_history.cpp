@@ -66,7 +66,7 @@ static void test_record() {
   s.state = fk::HeaterState::COOLING;
   h::encode_sample(s, r);
   CHECK_EQ(fk::get_u16(r), (int(fk::HeaterState::COOLING) << 12) | 0x0FFF);
-  h::encode_marker(1768194000u, h::Mark::CLOCK_SET, r);
+  h::encode_marker(1768194000u, h::Mark::CLOCK_SET, false, r);
   CHECK(fk::get_u16(r) == 0xF000 && fk::get_u32(r + 2) == 1768194000u && r[6] == 1);
 }
 
@@ -97,34 +97,45 @@ static void test_recorder() {
   fk::Status off;
   off.answering = true;
   off.state = fk::HeaterState::OFF;
-  rec.tick(0, 1768194000u, off);
-  rec.tick(30000, 1768194030u, off);
+  rec.tick(0, 1768194000u, true, off);
+  rec.tick(30000, 1768194030u, true, off);
   CHECK_EQ(ring.next_seq(), 0);  // nothing while off
   fk::Status s = heating();
-  rec.tick(60000, 1768194060u, s);  // a run starts: marker, then the first sample
+  rec.tick(60000, 1768194060u, true, s);  // a run starts: marker, then the first sample
   CHECK_EQ(ring.next_seq(), 2);
   uint8_t r[h::RECORD];
   ring.read(0, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && fk::get_u32(r + 2) == 1768194060u && r[6] == uint8_t(h::Mark::RUN));
   for (uint32_t t = 61000; t <= 120000; t += 1000)
-    rec.tick(t, 0, s);
+    rec.tick(t, 0, true, s);
   CHECK_EQ(ring.next_seq(), 2 + 4);  // one every 15 s: 75, 90, 105, 120 s
-  rec.tick(121000, 0, off);
-  rec.tick(400000, 0, off);
+  rec.tick(121000, 0, true, off);
+  rec.tick(400000, 0, true, off);
   CHECK_EQ(ring.next_seq(), 6);
-  rec.tick(401000, 1768194401u, s);  // the next run: a new segment
+  rec.tick(401000, 1768194401u, true, s);  // the next run: a new segment
   CHECK_EQ(ring.next_seq(), 8);
 
   // Heating already when the board starts, the clock still unknown, then set.
   std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 250, 0);
   h::RamRing ring2(w2.data(), w2.size(), 0);
   h::Recorder rec2(ring2);
-  rec2.tick(5000, 0, s);
+  rec2.tick(5000, 0, true, s);
   ring2.read(0, r);
   CHECK(fk::get_u32(r + 2) == 0 && r[6] == uint8_t(h::Mark::BOARD_RESTART));
-  rec2.tick(9000, 1768194000u, s);
+  rec2.tick(9000, 1768194000u, true, s);
   ring2.read(2, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && fk::get_u32(r + 2) == 1768194000u && r[6] == uint8_t(h::Mark::CLOCK_SET));
+
+  // On an estimated clock (after a power cut) the marker says so; the real time starts a new one.
+  std::vector<uint32_t> w3(h::RamRing::HEADER_WORDS + 250, 0);
+  h::RamRing ring3(w3.data(), w3.size(), 0);
+  h::Recorder rec3(ring3);
+  rec3.tick(1000, 1700000000u, false, s);
+  ring3.read(0, r);
+  CHECK(r[7] == 0x01 && fk::get_u32(r + 2) == 1700000000u);
+  rec3.tick(2000, 1768194000u, true, s);
+  ring3.read(2, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[7] == 0x00 && r[6] == uint8_t(h::Mark::CLOCK_SET));
 }
 
 static void test_flash_ring() {

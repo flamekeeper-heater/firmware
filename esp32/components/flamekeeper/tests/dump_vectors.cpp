@@ -25,6 +25,16 @@ namespace cr = fk::crypto;
 namespace ble = fk::ble;
 using Bytes = std::vector<uint8_t>;
 
+// Sets the zone and the time in one call: first the zone as the board's setting, then the time.
+static fk::Outcome set_clock_tz(fk::Automation &a, uint32_t utc, const char *tz, fk::ClockSource src, uint32_t now) {
+  if (tz != nullptr && tz[0] != 0) {
+    fk::Outcome o = a.set_time_zone(tz, "");
+    if (!o.accepted())
+      return o;
+  }
+  return a.set_clock(utc, src, now);
+}
+
 static uint32_t g_x = 0x12345678;
 static void test_rng(uint8_t *out, size_t len) {
   for (size_t i = 0; i < len; i++) {
@@ -543,14 +553,44 @@ static void records() {
     Rig r;
     const uint32_t utc = 1768194000u;  // 2026-01-12 05:00 UTC, a Monday
     const char *tz = "CET-1CEST,M3.5.0,M10.5.0/3";
-    CHECK(r.a.set_clock(utc, tz, fk::ClockSource::APP, 0).accepted());
+    // TIME_ZONE_SET sets the board's zone: the POSIX string and its IANA name. CLOCK_SET sets only the time.
+    Bytes zs = {38, ble::op::TIME_ZONE_SET, uint8_t(std::strlen(tz))};
+    zs.insert(zs.end(), tz, tz + std::strlen(tz));
+    const char *iana = "Europe/Berlin";
+    zs.push_back(uint8_t(std::strlen(iana)));
+    zs.insert(zs.end(), iana, iana + std::strlen(iana));
+    Obj zc;
+    zc.add("requestId", num(zs[0])).add("opcode", num(zs[1])).add("args", q(hex(zs.data() + 2, zs.size() - 2)));
+    record("command TIME_ZONE_SET Europe/Berlin", "command", zs.data(), zs.size(), zc);
+    CHECK(r.run(zs)[2] == 0);
+    Bytes cs = {39, ble::op::CLOCK_SET, uint8_t(utc), uint8_t(utc >> 8), uint8_t(utc >> 16), uint8_t(utc >> 24)};
+    Obj cc;
+    cc.add("requestId", num(cs[0])).add("opcode", num(cs[1])).add("args", q(hex(cs.data() + 2, cs.size() - 2)));
+    record("command CLOCK_SET 1768194000", "command", cs.data(), cs.size(), cc);
+    CHECK(r.run(cs)[2] == 0);
     Bytes g = r.run({40, ble::op::CLOCK_GET});
     CHECK(g[2] == 0);
     Obj ck;
-    ck.add("utc", num(utc)).add("source", "1").add("timeZone", q(tz));
+    ck.add("utc", num(utc)).add("source", "1").add("trusted", "true").add("zoneSet", "true")
+        .add("offsetNowS", "3600").add("nextTransitionUtc", "1774746000").add("offsetAfterS", "7200")
+        .add("timeZone", q(tz)).add("zoneName", q(iana));
     Obj e = result_expect(g);
     e.add("clock", ck.str());
     record("result, CLOCK_GET", "result", g.data(), g.size(), e);
+    {
+      // After a power cut, no Wi-Fi and no phone yet: the saved time, an estimate; no zone set.
+      Rig cut;
+      cut.a.restore_estimated(1768190000u, 0);
+      Bytes ge = cut.run({41, ble::op::CLOCK_GET});
+      CHECK(ge[2] == 0 && ge[8] == 0x00);
+      Obj ce;
+      ce.add("utc", "1768190000").add("source", "4").add("trusted", "false").add("zoneSet", "false")
+          .add("offsetNowS", "0").add("nextTransitionUtc", "0").add("offsetAfterS", "0").add("timeZone", q(""))
+          .add("zoneName", q(""));
+      Obj ee = result_expect(ge);
+      ee.add("clock", ce.str());
+      record("result, CLOCK_GET estimated after a power cut, no zone", "result", ge.data(), ge.size(), ee);
+    }
 
     fk::FuelMeter m;  // an hour at 2 Hz, 22 mL / 1000 strokes, glow plug on for 90 s
     for (int i = 0; i < 3600; i++)
@@ -873,16 +913,16 @@ static void records() {
     fk::Status st;
     st.answering = true;
     st.state = fk::HeaterState::OFF;
-    rec.tick(0, 1768193999u, st);  // off: nothing
+    rec.tick(0, 1768193999u, true, st);  // off: nothing
     st.state = fk::HeaterState::STARTING;
     st.heat_exchanger_c = 21.4f, st.fan_rpm = 1450, st.pump_hz = 1.2f, st.glow_w = 92, st.glow_a = 7.8f;
     st.room_c = 18.5f, st.supply_v = 12.25f, st.power_pct = 1;
-    rec.tick(1000, 1768194000u, st);  // records 1000 (marker) and 1001
+    rec.tick(1000, 1768194000u, true, st);  // records 1000 (marker) and 1001
     st.state = fk::HeaterState::HEATING;
     st.heat_exchanger_c = 96.3f, st.fan_rpm = 2650, st.pump_hz = 2.35f, st.glow_w = 0, st.glow_a = 0, st.power_pct = 45;
-    rec.tick(16000, 1768194015u, st);  // 1002
+    rec.tick(16000, 1768194015u, true, st);  // 1002
     st.heat_exchanger_c = NAN, st.intake_c = -3.0f;
-    rec.tick(31000, 1768194030u, st);  // 1003
+    rec.tick(31000, 1768194030u, true, st);  // 1003
     Bytes cmd = {0x57, ble::op::HISTORY_READ, 0xE8, 0x03, 0, 0, 11};  // from 1000, at most 11
     Obj c;
     c.add("requestId", num(cmd[0])).add("opcode", num(cmd[1])).add("args", q(hex(cmd.data() + 2, cmd.size() - 2)));
@@ -926,7 +966,7 @@ static void records() {
     cmd_vec("command RUN_UNTIL, 45 minutes from 1768194000", until);
     cmd_vec("command RUN_UNTIL 0, no end", clear);
     CHECK(res("result RUN_UNTIL refused 2f, the heater is not running", until)[2] == 0x2F);
-    CHECK(r.a.set_clock(now_utc, "UTC0", fk::ClockSource::APP, 0).accepted());
+    CHECK(set_clock_tz(r.a, now_utc, "UTC0", fk::ClockSource::APP, 0).accepted());
     CHECK(r.run({0x42, ble::op::SET_MODE, 1})[2] == 0);
     r.h.st.state = fk::HeaterState::HEATING;
     r.h.st.answering = true;

@@ -7,6 +7,8 @@
 #include <sys/time.h>
 #include <ctime>
 
+#include <esp_attr.h>
+
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #ifdef USE_API
@@ -15,6 +17,28 @@
 
 namespace esphome {
 namespace flamekeeper {
+
+// Whether the system clock is trusted. Kept through a restart (RTC memory), not through a power cut.
+namespace {
+struct ClockKeep {
+  uint32_t magic, trusted, source, check;
+};
+const uint32_t CLOCK_KEEP_MAGIC = 0x434B3031;  // "CK01"
+RTC_NOINIT_ATTR ClockKeep clock_keep;
+void clock_keep_set(bool trusted, ClockSource source) {
+  clock_keep.magic = CLOCK_KEEP_MAGIC;
+  clock_keep.trusted = trusted ? 1 : 0;
+  clock_keep.source = uint32_t(source);
+  clock_keep.check = CLOCK_KEEP_MAGIC ^ clock_keep.trusted ^ clock_keep.source ^ 0x5A5A5A5A;
+}
+void clock_keep_get(bool *trusted, ClockSource *source) {
+  if (clock_keep.magic != CLOCK_KEEP_MAGIC || clock_keep.trusted > 1 || clock_keep.source > 4 ||
+      clock_keep.check != (CLOCK_KEEP_MAGIC ^ clock_keep.trusted ^ clock_keep.source ^ 0x5A5A5A5A))
+    return;
+  *trusted = clock_keep.trusted != 0;
+  *source = ClockSource(clock_keep.source);
+}
+}  // namespace
 
 static const char *const TAG = "flamekeeper";
 static const uint32_t PUBLISH_MS = 500;
@@ -39,6 +63,25 @@ void FlamekeeperHub::set_pressure_sensor(sensor::Sensor *s) {
 }
 void FlamekeeperHub::set_intake_sensor(sensor::Sensor *s) {
   s->add_on_state_callback([this](float v) { this->controller_->set_intake_temperature(v); });
+}
+#endif
+
+#ifdef USE_TIME
+void FlamekeeperHub::time_synced_(time::RealTimeClock *rtc, ClockSource source) {
+  ESPTime t = rtc->now();
+  if (!t.is_valid())
+    return;
+  Automation &a = *this->automation_;
+  const uint32_t now = millis();
+  a.set_clock(uint32_t(t.timestamp), source, now);
+  // The platform sets the system clock itself. A source with a lower rank than the last source does
+  // not change the board's clock. Thus the system clock is set to the board's clock again.
+  const uint32_t utc = a.utc(now);
+  if (utc != 0 && utc != uint32_t(t.timestamp)) {
+    struct timeval tv {};
+    tv.tv_sec = time_t(utc);
+    settimeofday(&tv, nullptr);
+  }
 }
 #endif
 
@@ -104,15 +147,48 @@ void FlamekeeperHub::setup() {
                     this->snapshot_pref_[i].save(&copy);
                     global_preferences->sync();
                   });
-  a.on_clock_set([](uint32_t utc) {
+  // The clock (PROTOCOL.md, Clock). The system clock continues to count through a restart, but not
+  // through a power cut. Its trust flag is in memory that a restart keeps. After a power cut, the
+  // board uses the time saved every 10 minutes as an estimate.
+  this->time_pref_ = global_preferences->make_preference<uint32_t>(fnv1_hash("flamekeeper_last_time"), true);
+  this->zone_name_pref_ = global_preferences->make_preference<ZoneName>(fnv1_hash("flamekeeper_zone_name"), true);
+  {
+    ZoneName zn{};
+    if (this->zone_name_pref_.load(&zn)) {
+      zn.name[Automation::ZONE_NAME_MAX] = '\0';
+      a.load_zone_name(zn.name);
+    }
+  }
+  a.on_zone_name_save([this](const std::string &name) {
+    ZoneName zn{};
+    std::strncpy(zn.name, name.c_str(), Automation::ZONE_NAME_MAX);
+    this->zone_name_pref_.save(&zn);
+  });
+  a.on_time_save([this](uint32_t utc) { this->time_pref_.save(&utc); });
+  a.on_clock_set([](uint32_t utc, bool trusted, ClockSource source) {
     struct timeval tv {};
     tv.tv_sec = time_t(utc);
     settimeofday(&tv, nullptr);
+    clock_keep_set(trusted, source);
   });
-  // The system clock survives a restart (not a power cut): keep using it.
-  const time_t sys = ::time(nullptr);
-  if (sys > time_t(Automation::EARLIEST_UTC))
-    a.restore_clock(uint32_t(sys), millis());
+  {
+    const time_t sys = ::time(nullptr);
+    bool trusted = true;  // no flag: then only a real source set the clock
+    ClockSource source = a.clock_source() == ClockSource::NONE ? ClockSource::APP : a.clock_source();
+    clock_keep_get(&trusted, &source);
+    uint32_t saved = 0;
+    if (sys > time_t(Automation::EARLIEST_UTC))
+      a.restore_clock(uint32_t(sys), millis(), trusted, source);
+    else if (this->time_pref_.load(&saved) && saved > Automation::EARLIEST_UTC)
+      a.restore_estimated(saved, millis());
+  }
+#ifdef USE_TIME
+  // The time from Home Assistant and from NTP at each sync (ranked in Automation::set_clock).
+  if (this->rtc_ != nullptr)
+    this->rtc_->add_on_time_sync_callback([this]() { this->time_synced_(this->rtc_, ClockSource::HOME_ASSISTANT); });
+  if (this->ntp_ != nullptr)
+    this->ntp_->add_on_time_sync_callback([this]() { this->time_synced_(this->ntp_, ClockSource::NTP); });
+#endif
   a.log_board_started(uint16_t(esp_reset_reason()));
   c.set_failsafe_timeout(this->failsafe_ms_);
   c.set_boot_id(uint16_t(esp_random()));
@@ -160,20 +236,6 @@ void FlamekeeperHub::loop() {
   this->controller_->tick(now, this->ha_connected_());
   this->automation_->tick(now);
   this->board_->loop(now);
-#ifdef USE_TIME
-  // Home Assistant's time every 10 minutes, unless an app set the clock in the last hour.
-  if (this->rtc_ != nullptr && (this->last_rtc_ms_ == 0 || now - this->last_rtc_ms_ >= 10 * 60 * 1000)) {
-    ESPTime t = this->rtc_->now();
-    if (t.is_valid()) {
-      this->last_rtc_ms_ = now == 0 ? 1 : now;
-      Automation &a = *this->automation_;
-      bool app_recent = a.clock_source() == ClockSource::APP && a.utc(now) != 0 &&
-                        uint32_t(t.timestamp) - a.utc(now) < 3600 && a.utc(now) - uint32_t(t.timestamp) < 3600;
-      if (!app_recent || a.utc(now) == 0)
-        a.set_clock(uint32_t(t.timestamp), "", ClockSource::HOME_ASSISTANT, now);
-    }
-  }
-#endif
   if (now - this->last_publish_ms_ < PUBLISH_MS)
     return;
   this->last_publish_ms_ = now;

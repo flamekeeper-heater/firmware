@@ -191,7 +191,7 @@ What is asked of the heater and what the controller is doing. 39 bytes. Notified
 | 14 | u16 | priming seconds left (0 when not priming) |
 | 16 | u16 | failsafe seconds left before it stops the heater; `0xFFFF` while Home Assistant is connected, the heater is off, or the run was not started from Home Assistant |
 | 18 | u16 | alerts active, [below](#alerts) |
-| 20 | u8 | automatic starts: bit 0 frost protection on; bit 1 disarmed after a problem (`AUTO_REARM` arms them again); bit 2 the board knows the time; bit 3 at least one timer enabled |
+| 20 | u8 | automatic starts: bit 0 frost protection on; bit 1 disarmed after a problem (`AUTO_REARM` arms them again); bit 2 the board knows the time from a real source (not an estimate after a power cut: timers can run); bit 3 at least one timer enabled |
 | 21 | u8 | fuel left, % of the tank; `0xFF` with no tank size set |
 | 22 | u8 | carbon burn-off run: minutes left, 0 when none is running |
 | 23 | u8 | the timer slot whose run this is, `0xFF` when the run is not a timer's |
@@ -319,7 +319,7 @@ after the previous result:
 | `61` | HA_SET | u8 0 off, 1 on | (none) |
 | `62` | HA_KEY | | (none) |
 | `63` | HA_KEY_NEW | | (none) |
-| `70` | CLOCK_SET | u32 UTC Unix seconds, u8 length, POSIX time zone (at most 63 bytes) | (none), [Clock](#clock) |
+| `70` | CLOCK_SET | u32 UTC Unix seconds (the time alone) | (none), [Clock](#clock) |
 | `71` | CLOCK_GET | | (none) |
 | `72` | METERS | | (Fuel used / Burner hours / Glow plug hours sensors), [Fuel](#fuel-meters-and-tank) |
 | `73` | TANK_SET | u8 fuel in the tank, 0-100 % (100: filled up) | Fuel tank filled button (100) |
@@ -335,6 +335,7 @@ after the previous result:
 | `7D` | RUN_UNTIL | u32 end, UTC Unix seconds (0: no end) | (none), [Run end](#run-end) |
 | `7E` | START_AT | u32 start, UTC Unix seconds (0: cancel), u16 run minutes 1-1440 | (none), [Start at](#start-at) |
 | `7F` | LOG_DETAIL | u32 event log sequence number, u8 part (0 the readings, 1 the burn window) | (none), [Snapshots](#snapshots) |
+| `84` | TIME_ZONE_SET | u8 n, POSIX time zone (1-63 bytes), u8 m, its IANA name (0-40 bytes) | (none), [Clock](#clock) |
 | `80` | SENSOR_SCAN | u8 seconds, 5-60 | (none), [Bluetooth thermometers](#bluetooth-thermometers) |
 | `81` | SENSOR_FOUND | u8 index | (none) |
 | `82` | SENSOR_USE | u8[6] address, u8 kind | (none) |
@@ -815,24 +816,43 @@ power the thermostat asks for, lower for a quieter heater.
 
 ### Clock
 
-Timers and the 24 h / 7 day / 30 day meters need the local time. Sources: the app sends
-`CLOCK_SET` on every connection; Home Assistant's time when it is connected. The time survives a
-board restart but not a power cut, until a source sets it again.
+Timers, scheduled starts and the 24 h / 7 day / 30 day meters need the local time. The board keeps
+UTC from three sources and its own time zone as a setting.
 
-Every `CLOCK_SET` is taken, but the event log gets "clock set" (and the board saves the source and
-zone) only when it changes something: the clock was not known, it was off by more than 60 s, or the
-time zone changed. A new source alone is saved, not logged; `CLOCK_GET` always names the source
-that set it last. After a restart the board takes the time back from its own clock without a log
-entry.
+**The time zone** is the board's setting: a POSIX `TZ` string the board runs on (so daylight saving
+changes happen without a phone), with the zone's IANA name beside it as a label. `TIME_ZONE_SET`
+sets both; the app sends it when it sets up a board that has no zone, from its time-zone setting,
+and from the schedule page's Sync, never because a phone merely connects. Timers and `START_AT`
+are in the heater's local time in that zone, whatever zone a phone is in; changing the zone keeps
+each timer's wall-clock time. With no zone set the board runs on UTC. A factory reset clears it.
+Home Assistant never sets it.
 
-- `CLOCK_SET`: u32 UTC Unix seconds, u8 length, a POSIX time zone (`TZ`) string such as
-  `CET-1CEST,M3.5.0,M10.5.0/3` or `CST6CDT,M3.2.0,M11.1.0`, which the board keeps (so daylight
-  saving changes happen without the app). The app builds it from the phone's time zone (its
-  current and next daylight-saving transitions). Zones whose abbreviations are not letters use
-  quoted names (`<+0530>-5:30`, `<-04>4<-03>,M9.1.6/24,M4.1.6/24`), which the board's C library
-  reads. Refused with `12` for a time before 2025 or a string the board cannot read.
-- `CLOCK_GET` returns u32 UTC Unix seconds (0: not known), u8 source (0 none, 1 an app, 2 Home
-  Assistant), then the time zone string.
+**The time** comes from NTP while Wi-Fi is up (asked at start and every hour), Home Assistant while
+it is connected, and every app connection (`CLOCK_SET`), ranked in that order: a source sets the
+clock unless the clock is trusted and a higher-ranked one set it within the last 24 hours. All three
+give UTC. The clock survives a board restart (an update, a crash). Over a power cut, the board keeps
+the last trusted time (saved every 10 minutes) and restores it as an **estimate**: it keeps the event
+log and the history in order, but timers, `START_AT` and `RUN_UNTIL` do not run on it (alert bit 5
+while timers are on) until a real source sets the clock. Timer starts missed meanwhile are logged
+(kind 15) when it does, and are not started late. A correction during a run keeps the minutes left of
+its end (`RUN_UNTIL`, a timer's run).
+
+The event log gets "clock set" (kind 13) when the clock was unknown or estimated, or moved by more
+than 60 s; routine syncs are not logged.
+
+- `CLOCK_SET`: u32 UTC Unix seconds. Refused with `12` for a time before 2025.
+- `TIME_ZONE_SET`: u8 n, a POSIX `TZ` string such as `CET-1CEST,M3.5.0,M10.5.0/3` (quoted names for
+  zones whose abbreviations are not letters: `<+0530>-5:30`) ‖ u8 m, the IANA name (`Europe/Berlin`;
+  printable ASCII, a label the board does not read). Refused with `12` for a string the board cannot
+  read or a length out of range.
+- `CLOCK_GET` answers: u32 UTC (0: not known) ‖ u8 source (0 none, 1 an app, 2 Home Assistant, 3 NTP,
+  4 the time saved before a power cut) ‖ u8 flags (bit 0 the clock is trusted, bit 1 a zone is set)
+  ‖ i32 the zone's offset from UTC now, s (daylight saving included) ‖ u32 its next transition, UTC
+  (0: none within a year) ‖ i32 the offset after it, s ‖ u8 n, the POSIX string ‖ u8 m, the IANA name.
+
+**Same zone as the phone** (the schedule page's warning and Sync): the IANA names are equal, or the
+offset now, the next transition and the offset after it all equal the phone's own. Never the POSIX
+text: two spellings of one rule differ.
 
 ### Fuel meters and tank
 
@@ -1129,8 +1149,9 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 10 | carbon burn-off run | 0 started, 1 finished | minutes |
 | 11 | glow plug reading | | mΩ |
 | 12 | tank set | % | |
-| 13 | clock set | clock source | |
+| 13 | clock set | clock source | the correction, s (i32: new minus old; 0 when it was not known) |
 | 14 | relay session | phone key slot | 0 opened, 1 closed |
+| 15 | timer skipped: the clock was not trusted | timer slot | the start it missed, UTC |
 
 An app shows unknown kinds as "event n".
 
@@ -1220,7 +1241,8 @@ A record, little-endian:
 Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) starts a
 segment: bytes 2-5 are its UTC time (u32, 0 while the board does not know the time), byte 6 why (0
 a run began, 1 the clock was set during a run, 2 the board started with the heater already
-running), bytes 7-9 zero. The first sample follows the marker at the marker's time, then one every
+running), byte 7 bit 0 the time is an estimate (the board's clock was not trusted: restored after a
+power cut), bytes 8-9 zero. The first sample follows the marker at the marker's time, then one every
 15 s; a segment ends where the next marker starts. Off time takes no records.
 
 ## Board firmware updates
