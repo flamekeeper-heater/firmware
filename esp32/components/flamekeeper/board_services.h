@@ -192,6 +192,9 @@ class BoardServices : public BoardSettings {
   std::unique_ptr<history::Combined> history_;
   std::unique_ptr<history::Recorder> history_rec_;
   uint32_t history_ms_{0};
+  ESPPreferenceObject history_seq_pref_;  // the next record number, saved each 10 min
+  uint32_t history_seq_ms_{0};
+  uint32_t history_seq_saved_{0};
   ESPPreferenceObject name_pref_;
 #ifdef USE_OTA_SIGNED_VERIFICATION
   EspUpdateFlash update_flash_;
