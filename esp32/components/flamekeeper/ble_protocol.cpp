@@ -751,8 +751,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
     case op::HTTP_API_STATUS:
     case op::HTTP_API_SET:
     case op::HTTP_API_TOKEN_NEW:
-    case op::HTTP_API_TOKEN_REVOKE:
-    case op::HTTP_API_LINK_CODE: {
+    case op::HTTP_API_TOKEN_REVOKE: {
       if (!need(opcode == op::HTTP_API_SET ? 1 : 0))
         break;
       if (link.transport() == Transport::HTTP_API)  // never through the API itself
@@ -772,7 +771,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (opcode == op::HTTP_API_TOKEN_REVOKE)
         return outcome(req, opcode, board.http_api_token_revoke(), out, cap);
       char text[HTTP_API_TEXT + 1];
-      Outcome o = opcode == op::HTTP_API_TOKEN_NEW ? board.http_api_token_new(text) : board.http_api_link_code(text);
+      Outcome o = board.http_api_token_new(text);
       if (o.result != Result::OK)
         return outcome(req, opcode, o, out, cap);
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);

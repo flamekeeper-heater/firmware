@@ -77,14 +77,13 @@ void HttpApi::set_on(bool on) {
     return;
   this->on_ = on;
   if (!on)
-    this->revoke_token();  // off deletes the token (and a waiting link code): a new one is made after
+    this->revoke_token();  // off deletes the token; after on, the API needs a new token
   this->dirty_ = true;
 }
 
 void HttpApi::new_token(char out[TEXT_SIZE + 1]) {
   this->random_(this->token_, SECRET_SIZE);
   this->has_token_ = true;
-  this->link_set_ = false;  // a waiting link would hand out the old one
   this->dirty_ = true;
   base64url_encode16(this->token_, out);
 }
@@ -92,27 +91,10 @@ void HttpApi::new_token(char out[TEXT_SIZE + 1]) {
 void HttpApi::revoke_token() {
   memset(this->token_, 0, sizeof(this->token_));
   this->has_token_ = false;
-  this->link_set_ = false;
   this->dirty_ = true;
 }
 
-bool HttpApi::new_link_code(uint32_t now_ms, char out[TEXT_SIZE + 1]) {
-  if (!this->on_ || !this->has_token_)
-    return false;
-  this->random_(this->link_, SECRET_SIZE);
-  this->link_set_ = true;
-  this->link_ms_ = now_ms;
-  base64url_encode16(this->link_, out);
-  return true;
-}
-
-bool HttpApi::link_waiting(uint32_t now_ms) const {
-  return this->link_set_ && uint32_t(now_ms - this->link_ms_) < LINK_CODE_MS;
-}
-
-uint8_t HttpApi::status_flags(uint32_t now_ms) const {
-  return (this->on_ ? 0x01 : 0) | (this->has_token_ ? 0x02 : 0) | (this->link_waiting(now_ms) ? 0x04 : 0);
-}
+uint8_t HttpApi::status_flags() const { return (this->on_ ? 0x01 : 0) | (this->has_token_ ? 0x02 : 0); }
 
 void HttpApi::serialize(uint8_t out[SERIALIZED_SIZE]) const {
   out[0] = (this->on_ ? 0x01 : 0) | (this->has_token_ ? 0x02 : 0);
@@ -544,29 +526,6 @@ HttpApi::Reply HttpApi::handle(const Request &r) {
       return this->error_(429, "too_many_wrong_tokens", "Too many wrong tokens; wait a second.");
     return this->error_(401, "bad_token", "No token, or a wrong one: send Authorization: Bearer <token>.");
   }
-  if (e->action == webapi::Action::LINK) {
-    std::vector<Pair> pairs;
-    std::string code;
-    if (parse_object(r.body, pairs))
-      for (const Pair &p : pairs)
-        if (p.key == "code" && p.value.kind == Value::STRING)
-          code = p.value.text;
-    uint8_t given[SECRET_SIZE];
-    bool ok = this->link_waiting(r.now_ms) && this->has_token_ &&
-              base64url_decode16(code.c_str(), code.size(), given) &&
-              equal_ct(given, SECRET_SIZE, this->link_, SECRET_SIZE);
-    if (!ok) {
-      if (!this->pace_wrong_(r.now_ms))
-        return this->error_(429, "too_many_wrong_tokens", "Too many wrong codes; wait a second.");
-      return this->error_(401, "bad_code", "This link's code is wrong, used or expired: make a new link in the app.");
-    }
-    this->link_set_ = false;  // one use
-    char text[TEXT_SIZE + 1];
-    base64url_encode16(this->token_, text);
-    Json j;
-    j.str("token", text);
-    return Reply{200, j.done()};
-  }
   return this->run_(*e, r.body);
 }
 
@@ -689,8 +648,6 @@ HttpApi::Reply HttpApi::run_(const webapi::Endpoint &e, const std::string &body)
       cmd[2] = 0xFF;
       cmd[3] = 0xFF;
       return this->command_reply_(cmd, 4);
-    case webapi::Action::LINK:
-      break;
   }
   return this->error_(404, "no_such_endpoint", "No such endpoint");
 }

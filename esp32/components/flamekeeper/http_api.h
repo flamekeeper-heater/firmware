@@ -1,7 +1,7 @@
-// The HTTP API and the board's page switch (PROTOCOL.md, "HTTP API and the board's page"): one
-// token, a one-time link code for the page, and the requests themselves, checked and routed from
-// the one table (http_api_table.h). Every write becomes the same command an app sends, through
-// the command handler, so it meets the same checks.
+// The HTTP API and the switch of the board's page (PROTOCOL.md, "HTTP API and the board's page"):
+// one token, and the requests. The single table (http_api_table.h) sets the checks and the routes.
+// Each write becomes the same command that an app sends, through the command handler. Thus it gets
+// the same checks.
 //
 // Plain C++, no ESPHome or ESP-IDF headers. The host tests are in tests/test_http_api.cpp. The
 // board glue (flamekeeper_net) receives the HTTP request and checks Host and Origin. When dirty()
@@ -23,8 +23,7 @@ class HttpApi {
  public:
   static const size_t SECRET_SIZE = 16;
   static const size_t TEXT_SIZE = 22;               // base64url of 16 bytes, no padding
-  static const uint32_t LINK_CODE_MS = 10 * 60 * 1000;  // a link code lasts 10 minutes, one use
-  static const uint8_t WRONG_PER_SECOND = 5;         // wrong tokens or codes, board-wide
+  static const uint8_t WRONG_PER_SECOND = 5;         // wrong tokens, board-wide
   static const size_t SERIALIZED_SIZE = 1 + SECRET_SIZE;
 
   using Random = std::function<void(uint8_t *, size_t)>;
@@ -39,19 +38,16 @@ class HttpApi {
 
   // --- the switch and the token (from the apps: HTTP_API_* opcodes) ---
   bool on() const { return this->on_; }
-  // Switching off deletes the token and any waiting link code.
+  // Off deletes the token.
   void set_on(bool on);
   bool has_token() const { return this->has_token_; }
   // A new token that replaces the current token, as text: TEXT_SIZE characters and a terminating 0.
   void new_token(char out[TEXT_SIZE + 1]);
   void revoke_token();
-  // A new one-time link code (replacing any waiting one); false while off or without a token.
-  bool new_link_code(uint32_t now_ms, char out[TEXT_SIZE + 1]);
-  bool link_waiting(uint32_t now_ms) const;
-  // The flags HTTP_API_STATUS answers: bit 0 on, bit 1 a token exists, bit 2 a link code waits.
-  uint8_t status_flags(uint32_t now_ms) const;
+  // The flags in the HTTP_API_STATUS answer: bit 0 on, bit 1 a token exists.
+  uint8_t status_flags() const;
 
-  // --- persistence: the switch and the token (the link code is never stored) ---
+  // --- storage: the switch and the token ---
   void serialize(uint8_t out[SERIALIZED_SIZE]) const;
   bool deserialize(const uint8_t *in, size_t len);
   bool dirty() const { return this->dirty_; }
@@ -94,9 +90,6 @@ class HttpApi {
   bool on_{false};
   bool has_token_{false};
   uint8_t token_[SECRET_SIZE]{};
-  bool link_set_{false};
-  uint8_t link_[SECRET_SIZE]{};
-  uint32_t link_ms_{0};
   uint32_t wrong_second_{0};
   uint8_t wrong_count_{0};
   bool dirty_{false};

@@ -202,10 +202,6 @@ class BoardSettings {
   virtual Outcome http_api_token_revoke() {
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
   }
-  virtual Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) {
-    (void) out;
-    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
-  }
   // The history of readings (HISTORY_READ); nullptr when this board keeps none.
   virtual const history::Store *history() const { return nullptr; }
   // The board's serial and addresses (BOARD_IDS); false when this board cannot say.

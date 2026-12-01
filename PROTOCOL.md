@@ -347,11 +347,10 @@ after the previous result:
 | `A1` | RELAY_SET | u8 0 off, 1 on, u8 n, host (n bytes, at most 63; n = 0 the default) | (none) |
 | `A2` | PUSH_PREFS | u16 alert mask, u8 event mask, u8 flags | (none), [Push notifications](#push-notifications) |
 | `A3` | PUSH_PREFS_GET | | (none) |
-| `B0` | HTTP_API_STATUS | | (none); answers u8 flags: bit 0 on, bit 1 a token exists, bit 2 a link code waits |
-| `B1` | HTTP_API_SET | u8 0 off, 1 on (off deletes the token and any link code) | (none) |
+| `B0` | HTTP_API_STATUS | | (none); answers u8 flags: bit 0 on, bit 1 a token exists; bits 2-7 0 |
+| `B1` | HTTP_API_SET | u8 0 off, 1 on (off deletes the token) | (none) |
 | `B2` | HTTP_API_TOKEN_NEW | | (none); answers the token, 22 ASCII characters; refused with `2F` while off |
 | `B3` | HTTP_API_TOKEN_REVOKE | | (none) |
-| `B4` | HTTP_API_LINK_CODE | | (none); answers a one-time code, 22 ASCII characters; refused with `2F` while off or without a token |
 
 `PRIME_START` without the `A5` byte is refused: priming runs fuel into a cold heater and the app
 must ask the user first. The controller's own checks are the same as for the Home Assistant button.
@@ -610,8 +609,7 @@ the endpoints; this section gives the rules around them.
 
 **Endpoints** (under `/api/http/v1`): `GET /status` (state, live readings, the current run, fault,
 alerts, fuel and the limits the board enforces), `POST /mode` (off, heat or fan, with optional
-`minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target`, `POST /alerts/clear`,
-and `POST /link` (below). Bodies and answers are JSON; temperatures are °C. Never through it:
+`minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target` and `POST /alerts/clear`. Bodies and answers are JSON; temperatures are °C. Never through it:
 priming, fault reset, burn-off, a new glow plug, firmware updates, heater parameters, and every
 access or security setting (Wi-Fi, Home Assistant, the relay, push, the PIN, the API's own switch
 and token).
@@ -619,15 +617,10 @@ and token).
 **The token.** One token, 16 bytes from the board's RNG, shown as 22 characters (base64url, no
 padding), sent as `Authorization: Bearer <token>`, never in the URL. `HTTP_API_TOKEN_NEW` makes one
 and replaces the old one at once; `HTTP_API_TOKEN_REVOKE` and switching off delete it, as does a
-factory reset. The board keeps the token in NVS (so it can hand it to the page, below). Anyone who
+factory reset. The board keeps the token in NVS. The board's page asks for it once (pasted from the
+app) and keeps it in the browser. Anyone who
 sees the traffic on the local network can copy it: plain HTTP is accepted for this API, and the
 app says so next to the switch.
-
-**The page's link.** `HTTP_API_LINK_CODE` makes a one-time code (16 bytes, the same text form, valid
-10 minutes, one use, one at a time). The app shows `http://<board>/#code=<code>` as a QR code and a
-link; the page reads the fragment (which no request carries), clears it from the address, and
-sends `POST /api/http/v1/link` with `{"code": ...}`, which answers `{"token": ...}` once. A code in a
-browser history, a synced device or a chat is then already used or expired.
 
 **Every write is an app's command.** Each endpoint becomes the opcode an app sends (`SET_MODE`,
 `RUN_UNTIL`, `SET_HEAT_MODE`, `SET_POWER`, `SET_TARGET`, `ALERTS_CLEAR`) through the same command
@@ -636,7 +629,7 @@ handler, with source 9 ("Web page or API"). So it meets the same checks and refu
 app's.
 
 **Errors** are JSON, `{"error": <name>, "text": ...}`, with a name a client can test:
-`bad_parameter` 400, `bad_token` and `bad_code` 401, `other_origin` 403, `no_such_endpoint` 404,
+`bad_parameter` 400, `bad_token` 401, `other_origin` 403, `no_such_endpoint` 404,
 `refused` 409, `wrong_host` 421, `too_many_wrong_tokens` 429, `off` and `busy` 503. While switched off
 every API path answers `503 off`, before any token check. Wrong tokens and codes are paced for the
 whole board: at most 5 a second, then `429` (a 128-bit token cannot be guessed, so there is no

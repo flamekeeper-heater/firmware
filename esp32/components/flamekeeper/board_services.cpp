@@ -702,7 +702,7 @@ void BoardServices::factory_reset() {
 // ---------------------------------------------------------------- the web page and HTTP API
 
 uint8_t BoardServices::http_api_flags() const {
-  return this->http_api_ ? this->http_api_->status_flags(millis()) : 0;
+  return this->http_api_ ? this->http_api_->status_flags() : 0;
 }
 
 Outcome BoardServices::http_api_set(bool on) {
@@ -728,15 +728,6 @@ Outcome BoardServices::http_api_token_revoke() {
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
   this->http_api_->revoke_token();
   ESP_LOGI(TAG, "The HTTP API token was revoked");
-  return Outcome::ok();
-}
-
-Outcome BoardServices::http_api_link_code(char out[HTTP_API_TEXT + 1]) {
-  if (!this->http_api_)
-    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
-  if (!this->http_api_->new_link_code(millis(), out))
-    return Outcome::refuse(Result::REFUSED,
-                           this->http_api_->on() ? "make a token first" : "switch the web page and API on first");
   return Outcome::ok();
 }
 

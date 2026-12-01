@@ -112,7 +112,6 @@ class BoardServices : public BoardSettings {
   Outcome http_api_set(bool on) override;
   Outcome http_api_token_new(char out[HTTP_API_TEXT + 1]) override;
   Outcome http_api_token_revoke() override;
-  Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) override;
   Outcome name_set(const uint8_t *name, size_t len) override;
   bool board_ids(BoardIds &out) const override;
   const history::Store *history() const override { return this->history_.get(); }
