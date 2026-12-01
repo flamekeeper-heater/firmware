@@ -114,6 +114,11 @@ struct FakeBoard : fk::BoardSettings {
   fk::BoardUpdater *updater() override { return upd; }
   fk::PushControl *push() override { return psh; }
   fk::Outcome set_pin(uint32_t) override { return fk::Outcome::ok(); }
+  std::string name;
+  fk::Outcome name_set(const uint8_t *n, size_t len) override {
+    name.assign(reinterpret_cast<const char *>(n), len);
+    return fk::Outcome::ok();
+  }
   void wifi_status(fk::WifiStatus &) const override {}
   fk::Outcome wifi_set(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   fk::Outcome wifi_off() override { return fk::Outcome::ok(); }
@@ -163,22 +168,23 @@ static void records() {
       fk::HaState ha;
       uint8_t ver[3];
       uint32_t build;
+      const char *heater_name;
     };
     // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0 and 1
     // likewise (bit 2 is reserved, always 0).
     const V vs[] = {
         {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, 300,
-         fk::WifiState::CONNECTED, fk::HaState::WAITING, {1, 2, 3}, 1795000000u},
+         fk::WifiState::CONNECTED, fk::HaState::WAITING, {1, 2, 3}, 1795000000u, "Garage heater"},
         {"info, capabilities 0x2a, no flags", 0x2A, false, false, 0, fk::WifiState::FAILED,
-         fk::HaState::CONNECTED, {0, 10, 255}, 1},
+         fk::HaState::CONNECTED, {0, 10, 255}, 1, ""},
         {"info, capabilities 0x14c, flags bits 0 and 1, pairing locked 65535 s", 0x14C, true, true,
-         65535, fk::WifiState::CONNECTING, fk::HaState::OFF, {255, 0, 7}, 0xFFFFFFFEu},
+         65535, fk::WifiState::CONNECTING, fk::HaState::OFF, {255, 0, 7}, 0xFFFFFFFEu, "Chalet \u2013 S\u00fcd \u2744"},
         {"info, capabilities 0x60, no flags", 0x60, false, false, 0, fk::WifiState::OFF,
-         fk::HaState::WAITING, {0, 0, 0}, 0},
+         fk::HaState::WAITING, {0, 0, 0}, 0, "abcdefghijklmnopqrstuvwxyz012"},
         {"info, capabilities 0x801, the heater's fault log, pairing locked 10 s", 0x801, true, false, 10,
-         fk::WifiState::CONNECTED, fk::HaState::CONNECTED, {0, 2, 0}, 1795000000u},
+         fk::WifiState::CONNECTED, fk::HaState::CONNECTED, {0, 2, 0}, 1795000000u, "flamekeeper-a1b2c3"},
         {"info, capabilities 0x1001, the web page and HTTP API", 0x1001, false, false, 0, fk::WifiState::CONNECTED,
-         fk::HaState::OFF, {0, 3, 0}, 1795000000u},
+         fk::HaState::OFF, {0, 3, 0}, 1795000000u, "Cabin heater"},
     };
     for (const V &v : vs) {
       fk::BoardInfo p;
@@ -188,7 +194,8 @@ static void records() {
       p.pin_changed = v.pin;
       p.ha = v.ha;
       p.ha_switchable = (v.mask & 0x40) != 0;
-      uint8_t out[ble::INFO_SIZE];
+      uint8_t out[ble::INFO_MAX];
+      std::strncpy(p.name, v.heater_name, fk::HEATER_NAME_MAX);
       p.can_update = (v.mask & 0x100) != 0;
       p.has_http_api = (v.mask & 0x1000) != 0;
       p.version[0] = v.ver[0], p.version[1] = v.ver[1], p.version[2] = v.ver[2];
@@ -196,7 +203,7 @@ static void records() {
       // The heater also reports bit 4 (parameters): Info leaves it out.
       size_t n = ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2,
                                   (v.mask & 0xBF) | 0x10 | ((v.mask & 0x800) ? fk::cap::FAULT_LOG : 0), p, out);
-      CHECK_EQ(n, 16);
+      CHECK_EQ(n, 17 + std::strlen(v.heater_name));
       uint32_t caps = v.mask;
       auto bit = [&](int i) { return std::string((caps >> i) & 1 ? "true" : "false"); };
       Obj cp;
@@ -211,7 +218,7 @@ static void records() {
           .add("pinChanged", v.pin ? "true" : "false")
           .add("homeAssistant", num(int(v.ha)))
           .add("firmwareVersion", q(num(v.ver[0]) + "." + num(v.ver[1]) + "." + num(v.ver[2])))
-          .add("buildUtc", num(v.build)).add("pairingWaitS", num(v.wait_s));
+          .add("buildUtc", num(v.build)).add("pairingWaitS", num(v.wait_s)).add("name", q(v.heater_name));
       record(v.name, "info", out, n, e);
     }
 
@@ -776,6 +783,30 @@ static void records() {
     Bytes hc = r.run({62, ble::op::HEATER_LOG_CLEAR});
     CHECK(hc[2] == 0 && hc.size() == 3 && r.h.log.empty());
     record("result, HEATER_LOG_CLEAR", "result", hc.data(), hc.size(), result_expect(hc));
+  }
+
+  // --- SET_NAME: the heater's name, 0-29 bytes of UTF-8 (0 bytes: the board's default) ---
+  {
+    Rig r;
+    auto named = [&](const char *name, const Bytes &cmd, uint8_t want) {
+      Obj e;
+      e.add("requestId", num(cmd[0])).add("opcode", num(cmd[1])).add("args", q(hex(cmd.data() + 2, cmd.size() - 2)));
+      record((std::string("command ") + name).c_str(), "command", cmd.data(), cmd.size(), e);
+      Bytes out = r.run(cmd);
+      CHECK_EQ(out[2], want);
+      record((std::string("result ") + name).c_str(), "result", out.data(), out.size(), result_expect(out));
+    };
+    Bytes garage = {0x50, ble::op::SET_NAME};
+    for (char ch : std::string("Garage heater"))
+      garage.push_back(uint8_t(ch));
+    named("SET_NAME Garage heater", garage, 0x00);
+    CHECK(r.board.name == "Garage heater");
+    named("SET_NAME empty, the board's default", {0x51, ble::op::SET_NAME}, 0x00);
+    named("SET_NAME refused 12, not UTF-8", {0x52, ble::op::SET_NAME, 'A', 0xC3}, 0x12);
+    named("SET_NAME refused 12, a control character", {0x53, ble::op::SET_NAME, 'A', 0x0A, 'B'}, 0x12);
+    Bytes thirty = {0x54, ble::op::SET_NAME};
+    thirty.insert(thirty.end(), 30, uint8_t('x'));
+    named("SET_NAME refused 12, 30 bytes", thirty, 0x12);
   }
 
   // --- RUN_UNTIL: the current run, whoever started it, stops at a UTC time (0 = no end) ---

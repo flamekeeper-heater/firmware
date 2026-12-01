@@ -683,12 +683,13 @@ void FlamekeeperNet::handle_(Inbox &in, uint32_t now) {
       // Info in the clear, then Hello.
       fk::BoardInfo info;
       this->hub_->board().info(info);
-      uint8_t frame[1 + fk::ble::INFO_SIZE];
+      uint8_t frame[1 + fk::ble::INFO_MAX];
       frame[0] = fk::wire::INFO;
-      fk::ble::encode_info(this->hub_->board().board(), this->hub_->status().capabilities, info, frame + 1);
-      memcpy(added.last_info, frame + 1, fk::ble::INFO_SIZE);
+      size_t n = fk::ble::encode_info(this->hub_->board().board(), this->hub_->status().capabilities, info, frame + 1);
+      memcpy(added.last_info, frame + 1, n);
+      added.last_info_len = n;
       added.info_ms = now;
-      this->send_(added.fd, frame, sizeof(frame));
+      this->send_(added.fd, frame, 1 + n);
       int fd = added.fd;
       added.session->start([this, fd](const uint8_t *p, size_t n) { this->send_(fd, p, n); });
       ESP_LOGI(TAG, "Wi-Fi connection opened (%u)", (unsigned) this->clients_.size());
@@ -774,12 +775,13 @@ void FlamekeeperNet::update_(Client &c, uint32_t now) {
   }
   fk::BoardInfo info;
   this->hub_->board().info(info);
-  uint8_t rec[fk::ble::INFO_SIZE];
-  fk::ble::encode_info(this->hub_->board().board(), this->hub_->status().capabilities, info, rec);
-  if (memcmp(rec, c.last_info, sizeof(rec)) != 0 && now - c.info_ms >= 1000) {
-    memcpy(c.last_info, rec, sizeof(rec));
+  uint8_t rec[fk::ble::INFO_MAX];
+  size_t rec_len = fk::ble::encode_info(this->hub_->board().board(), this->hub_->status().capabilities, info, rec);
+  if ((rec_len != c.last_info_len || memcmp(rec, c.last_info, rec_len) != 0) && now - c.info_ms >= 1000) {
+    memcpy(c.last_info, rec, rec_len);
+    c.last_info_len = rec_len;
     c.info_ms = now;
-    this->send_info_(c, rec);
+    this->send_info_(c, rec, rec_len);
   }
   const fk::Status &s = this->hub_->status();
   uint8_t state[fk::ble::STATE_SIZE];
@@ -799,15 +801,15 @@ void FlamekeeperNet::update_(Client &c, uint32_t now) {
   }
 }
 
-void FlamekeeperNet::send_info_(Client &c, const uint8_t *rec) {
+void FlamekeeperNet::send_info_(Client &c, const uint8_t *rec, size_t len) {
   if (c.fd < 0) {  // over the relay: sealed, and only after the sign-in
-    this->send_sealed_(c, fk::wire::INFO, rec, fk::ble::INFO_SIZE);
+    this->send_sealed_(c, fk::wire::INFO, rec, len);
     return;
   }
-  uint8_t frame[1 + fk::ble::INFO_SIZE];
+  uint8_t frame[1 + fk::ble::INFO_MAX];
   frame[0] = fk::wire::INFO;
-  memcpy(frame + 1, rec, fk::ble::INFO_SIZE);
-  this->send_(c.fd, frame, sizeof(frame));  // Info stays in the clear, as on Bluetooth
+  memcpy(frame + 1, rec, len);
+  this->send_(c.fd, frame, 1 + len);  // Info stays in the clear, as on Bluetooth
 }
 
 void FlamekeeperNet::broadcast_(const uint8_t *record, size_t len) {

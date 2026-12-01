@@ -86,6 +86,11 @@ struct FakeBoard : fk::BoardSettings {
     pin = p;
     return fk::Outcome::ok();
   }
+  std::string name = "unset";
+  fk::Outcome name_set(const uint8_t *n, size_t len) override {
+    name.assign(reinterpret_cast<const char *>(n), len);
+    return fk::Outcome::ok();
+  }
   void wifi_status(fk::WifiStatus &w) const override {
     w.state = fk::WifiState::CONNECTED;
     w.rssi = -61;
@@ -148,14 +153,20 @@ static void test_uuid() {
 }
 
 static void test_info() {
-  uint8_t out[ble::INFO_SIZE];
+  uint8_t out[ble::INFO_MAX];
   fk::BoardInfo p;
   p.pin_changed = true;
   p.wifi = fk::WifiState::CONNECTED;
   p.ha = fk::HaState::WAITING;
   p.version[0] = 1, p.version[1] = 2, p.version[2] = 3;
   p.build_utc = 1795000000u;
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 16);
+  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 17);
+  CHECK_EQ(out[16], 0);  // no name
+  // The heater's name after the fixed part: u8 length, the UTF-8 bytes.
+  std::strcpy(p.name, "Garage heater");
+  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 17 + 13);
+  CHECK(out[16] == 13 && std::memcmp(out + 17, "Garage heater", 13) == 0);
+  p.name[0] = 0;
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
   CHECK_EQ(out[2], 0x02);  // the PIN changed; bit 2 is reserved (0)
@@ -431,6 +442,37 @@ static void test_board_commands() {
   // Source 8 is retired: it has no name.
   CHECK(std::strcmp(fk::source_name(Source(8)), "None") == 0);
 
+  // SET_NAME: 0-29 bytes of UTF-8 text; anything else is refused and leaves the name alone.
+  r.cmd({5, ble::op::SET_NAME, 'G', 0xC3, 0xBC, 'n', 't', 'e', 'r'});  // "Günter"
+  CHECK(r.res() == Result::OK && r.board.name == "G\xC3\xBCnter");
+  std::vector<uint8_t> longest = {5, ble::op::SET_NAME};
+  for (int i = 0; i < 9; i++)
+    longest.insert(longest.end(), {0xE2, 0x9D, 0x84});  // 27 bytes of snowflakes
+  longest.insert(longest.end(), {'o', 'k'});
+  r.cmdv(longest);
+  CHECK(r.res() == Result::OK && r.board.name.size() == 29);
+  longest.push_back('!');
+  r.cmdv(longest);
+  CHECK(r.res() == Result::OUT_OF_RANGE && r.board.name.size() == 29);
+  const std::vector<std::vector<uint8_t>> bad_names = {
+      {'A', 0xC3},              // cut short
+      {0xC0, 0xAF},             // overlong '/'
+      {0xED, 0xA0, 0x80},       // a surrogate
+      {0xF4, 0x90, 0x80, 0x80}, // above U+10FFFF
+      {'A', 0x0A, 'B'},         // a control character
+      {'A', 0x7F},              // DEL
+      {0xC2, 0x85},             // a C1 control (NEL)
+      {0x80},                   // a stray continuation byte
+  };
+  for (const auto &b : bad_names) {
+    std::vector<uint8_t> c = {5, ble::op::SET_NAME};
+    c.insert(c.end(), b.begin(), b.end());
+    r.cmdv(c);
+    CHECK(r.res() == Result::OUT_OF_RANGE && r.board.name.size() == 29);
+  }
+  r.cmd({5, ble::op::SET_NAME});  // empty: the board's default
+  CHECK(r.res() == Result::OK && r.board.name.empty());
+
   // WIFI_KEY: Bluetooth only.
   r.cmd({4, ble::op::WIFI_KEY});
   CHECK(r.res() == Result::BLUETOOTH_ONLY);
@@ -590,7 +632,7 @@ static void test_relay_commands() {
   // Capability bit 9 and State flag bit 5.
   fk::BoardInfo p;
   p.has_relay = true;
-  uint8_t info[ble::INFO_SIZE];
+  uint8_t info[ble::INFO_MAX];
   ble::encode_info(ble::Board(1), 0, p, info);
   CHECK(u16(info + 3) == 0x0200);
   fk::Status s;
@@ -910,7 +952,7 @@ static void test_http_api_commands() {
   // Info capability bit 12.
   fk::BoardInfo p;
   p.has_http_api = true;
-  uint8_t info[ble::INFO_SIZE];
+  uint8_t info[ble::INFO_MAX];
   ble::encode_info(ble::Board(1), 0, p, info);
   CHECK_EQ(u16(info + 3), 0x1000);
 }

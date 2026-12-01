@@ -117,7 +117,7 @@ void FlamekeeperBLE::build_table_() {
   // whose value is longer than its maximum (gatt_db.c, gatts_add_char_desc_value_check), and then the
   // whole table fails to build and no phone sees the service (a 32-byte maximum did that once State
   // and Telemetry outgrew it). What can still refuse a record that grows is checked here.
-  static_assert(INFO_SIZE <= ESP_GATT_MAX_ATTR_LEN && STATE_SIZE <= ESP_GATT_MAX_ATTR_LEN &&
+  static_assert(INFO_MAX <= ESP_GATT_MAX_ATTR_LEN && STATE_SIZE <= ESP_GATT_MAX_ATTR_LEN &&
                     TELEMETRY_SIZE <= ESP_GATT_MAX_ATTR_LEN && RESULT_MAX <= ESP_GATT_MAX_ATTR_LEN &&
                     fk::ble::COMMAND_MAX <= ESP_GATT_MAX_ATTR_LEN && UPDATE_WRITE_MAX <= ESP_GATT_MAX_ATTR_LEN,
                 "an attribute longer than the stack's maximum");
@@ -127,7 +127,7 @@ void FlamekeeperBLE::build_table_() {
   esp_gatts_attr_db_t *t = this->table_;
   t[A_SERVICE] = attr(AUTO, ESP_UUID_LEN_16, u16(UUID_PRIMARY), ESP_GATT_PERM_READ, 16, 16, this->uuid_service_);
   t[A_INFO_DECL] = attr(AUTO, ESP_UUID_LEN_16, u16(UUID_CHAR_DECL), ESP_GATT_PERM_READ, 1, 1, prop(PROP_READ));
-  t[A_INFO] = attr(AUTO, ESP_UUID_LEN_128, this->uuid_info_, ESP_GATT_PERM_READ, INFO_SIZE, INFO_SIZE, this->info_);
+  t[A_INFO] = attr(AUTO, ESP_UUID_LEN_128, this->uuid_info_, ESP_GATT_PERM_READ, INFO_MAX, INFO_FIXED + 1, this->info_);
   t[A_STATE_DECL] = attr(AUTO, ESP_UUID_LEN_16, u16(UUID_CHAR_DECL), ESP_GATT_PERM_READ, 1, 1, prop(PROP_READ_NOTIFY));
   t[A_STATE] = attr(AUTO, ESP_UUID_LEN_128, this->uuid_state_, PERM_SECURE_READ, STATE_SIZE, STATE_SIZE, this->state_);
   t[A_STATE_CCCD] = attr(AUTO, ESP_UUID_LEN_16, u16(UUID_CCCD), PERM_SECURE_RW, 2, 2, cccd_init);
@@ -372,12 +372,15 @@ void FlamekeeperBLE::update_values_(uint32_t now) {
   const uint32_t locked = this->limiter_.locked_ms(now);
   p.pairing_locked = locked != 0;
   p.pairing_wait_s = uint16_t((locked + 999) / 1000);
-  fk::ble::encode_info(this->hub_->board().board(), s.capabilities, p, this->info_);
-  if (memcmp(this->info_, this->last_info_, sizeof(this->info_)) != 0 && now - this->last_info_ms_ >= 1000) {
-    memcpy(this->last_info_, this->info_, sizeof(this->info_));
+  this->info_len_ = fk::ble::encode_info(this->hub_->board().board(), s.capabilities, p, this->info_);
+  if ((this->info_len_ != this->last_info_len_ || memcmp(this->info_, this->last_info_, this->info_len_) != 0) &&
+      now - this->last_info_ms_ >= 1000) {
+    memcpy(this->last_info_, this->info_, this->info_len_);
+    this->last_info_len_ = this->info_len_;
     this->last_info_ms_ = now;
-    esp_ble_gatts_set_attr_value(this->handles_[A_INFO], sizeof(this->info_), this->info_);
+    esp_ble_gatts_set_attr_value(this->handles_[A_INFO], this->info_len_, this->info_);
   }
+  this->apply_name_(p.name);
 
   fk::ble::encode_state(s, this->state_);
   if (memcmp(this->state_, this->last_state_, sizeof(this->state_)) != 0 && now - this->last_state_ms_ >= STATE_MIN_MS) {
@@ -620,11 +623,49 @@ fk::Outcome FlamekeeperBLE::issue_wifi_key_(Conn &c, uint8_t id[fk::KEY_ID_SIZE]
   return fk::Outcome::ok();
 }
 
+// The heater's name on the air: the GAP Device Name (what a connected phone reads) and the scan
+// response, which carries the name alone as the Complete Local Name. ESPHome builds its scan
+// response from the Device Name only when it starts advertising; setting ours directly renames the
+// board at once without restarting advertising, and it is set again each time ESPHome sets its own
+// (gap_event_handler). Links and bonds do not depend on the name.
+void FlamekeeperBLE::apply_name_(const char *name) {
+  if (name[0] == 0 || strncmp(name, this->name_, sizeof(this->name_)) == 0)
+    return;
+  strncpy(this->name_, name, fk::HEATER_NAME_MAX);
+  this->name_[fk::HEATER_NAME_MAX] = 0;
+  esp_err_t err = esp_ble_gap_set_device_name(this->name_);
+  if (err != ESP_OK)
+    ESP_LOGW(TAG, "Device name not set: %s", esp_err_to_name(err));
+  this->send_scan_response_(true);
+}
+
+void FlamekeeperBLE::send_scan_response_(bool announce) {
+  size_t n = strlen(this->name_);
+  if (n == 0)
+    return;
+  uint8_t rsp[2 + fk::HEATER_NAME_MAX];
+  rsp[0] = uint8_t(n + 1);
+  rsp[1] = 0x09;  // Complete Local Name
+  memcpy(rsp + 2, this->name_, n);
+  esp_err_t err = esp_ble_gap_config_scan_rsp_data_raw(rsp, uint32_t(2 + n));
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Scan response not set: %s", esp_err_to_name(err));
+  } else if (announce) {
+    char hex[format_hex_pretty_size(2 + fk::HEATER_NAME_MAX)];
+    ESP_LOGI(TAG, "Name on the air: \"%s\" (scan response %s)", this->name_,
+             format_hex_pretty_to(hex, rsp, 2 + n, ' '));
+  }
+}
+
 void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
   if (param == nullptr)
     return;
   uint32_t now = millis();
   switch (event) {
+    case ESP_GAP_BLE_SCAN_RSP_DATA_SET_COMPLETE_EVT:
+      // ESPHome set its scan response (each time it starts advertising): ours goes over it.
+      this->send_scan_response_(false);
+      break;
     case ESP_GAP_BLE_SEC_REQ_EVT: {
       // A phone asks to pair (a bonded phone reconnecting only encrypts and never comes here). At
       // the pace the rate limit allows; a full bond table makes room once the pairing succeeds.

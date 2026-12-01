@@ -1,4 +1,5 @@
 #include "flamekeeper.h"
+#include "ble_protocol.h"
 #include "heater_log.h"
 
 #include <esp_random.h>
@@ -418,6 +419,28 @@ void FlamekeeperSelect::show(const Status &s) {
 #endif
 
 // ---------------------------------------------------------------- number
+
+#ifdef USE_TEXT
+void NameText::setup() {
+  this->hub_->add_view(this);
+  this->show(this->hub_->status());
+}
+
+void NameText::control(const std::string &value) {
+  const uint8_t *p = reinterpret_cast<const uint8_t *>(value.data());
+  if (!ble::valid_name(p, value.size()))
+    ESP_LOGW(TAG, "Heater name refused: at most 29 bytes of text, no control characters");
+  else
+    this->hub_->board().name_set(p, value.size());
+  this->publish_state(this->hub_->board().name());
+}
+
+void NameText::show(const Status &) {
+  const char *name = this->hub_->board().name();
+  if (!this->has_state() || this->state != name)
+    this->publish_state(name);
+}
+#endif
 
 #ifdef USE_NUMBER
 void PowerNumber::setup() {

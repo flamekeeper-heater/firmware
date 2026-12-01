@@ -24,6 +24,9 @@ static const size_t WIFI_PASSWORD_MAX = 63;
 static const size_t HA_KEY_SIZE = 32;
 static const size_t KEY_ID_SIZE = 16;
 static const size_t KEY_SECRET_SIZE = 32;
+// The heater's name (SET_NAME): UTF-8, at most this many bytes, the most a scan response carries
+// whole beside its type and length.
+static const size_t HEATER_NAME_MAX = 29;
 
 struct WifiStatus {
   WifiState state{WifiState::OFF};
@@ -48,6 +51,7 @@ struct BoardInfo {
   bool has_http_api{false};   // capability bit 12: the board's web page and HTTP API
   uint8_t version[3]{};       // this build: major, minor, patch
   uint32_t build_utc{0};      // ...and when it was built
+  char name[HEATER_NAME_MAX + 1]{};  // the heater's name in effect: the user's, else the board's default
 };
 
 // A board firmware update from the app (PROTOCOL.md).
@@ -187,6 +191,13 @@ class BoardSettings {
   virtual Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) {
     (void) out;
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
+  // The heater's name: 0 to HEATER_NAME_MAX bytes of checked UTF-8 (ble::valid_name); empty puts the
+  // board's default back.
+  virtual Outcome name_set(const uint8_t *name, size_t len) {
+    (void) name;
+    (void) len;
+    return Outcome::refuse(Result::NOT_SUPPORTED, "the name cannot be set on this board");
   }
 };
 

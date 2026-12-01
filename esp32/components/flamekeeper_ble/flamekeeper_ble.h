@@ -147,17 +147,23 @@ class FlamekeeperBLE : public Component {
   esp_gatts_attr_db_t table_[A_COUNT]{};
   uint8_t uuid_service_[16]{}, uuid_info_[16]{}, uuid_state_[16]{}, uuid_telemetry_[16]{}, uuid_command_[16]{},
       uuid_result_[16]{}, uuid_update_[16]{};
-  uint8_t info_[fk::ble::INFO_SIZE]{};
+  uint8_t info_[fk::ble::INFO_MAX]{};
+  size_t info_len_{fk::ble::INFO_FIXED + 1};
   uint8_t state_[fk::ble::STATE_SIZE]{};
   uint8_t telemetry_[fk::ble::TELEMETRY_SIZE]{};
   uint8_t last_state_[fk::ble::STATE_SIZE]{};
   uint8_t last_telemetry_[fk::ble::TELEMETRY_SIZE]{};
-  uint8_t last_info_[fk::ble::INFO_SIZE]{};
+  uint8_t last_info_[fk::ble::INFO_MAX]{};
+  size_t last_info_len_{0};
   uint32_t last_state_ms_{0};
   uint32_t last_telemetry_ms_{0};
   uint32_t last_info_ms_{0};
   uint32_t last_bonds_ms_{0};
   uint32_t last_entities_ms_{0};
+  // The heater's name on the air (GAP Device Name and our scan response), as last applied.
+  char name_[fk::HEATER_NAME_MAX + 1]{};
+  void apply_name_(const char *name);
+  void send_scan_response_(bool announce);
 
 #ifdef USE_SENSOR
   sensor::Sensor *bonds_sensor_{nullptr};

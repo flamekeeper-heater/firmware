@@ -274,6 +274,7 @@ std::string HttpApi::status_json() const {
   const Status &s = this->controller_.status();
   Json j;
   // In the order of webapi::STATUS_FIELDS (a host test checks the names and the order).
+  j.str("name", this->name_.c_str());
   j.str("state", state_word(s.state));
   j.str("controller", control_word(s.control));
   j.boolean("heater_answering", s.answering);
