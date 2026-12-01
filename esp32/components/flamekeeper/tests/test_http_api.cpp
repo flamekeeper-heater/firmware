@@ -1,4 +1,4 @@
-// The HTTP API: the switch, the token and the link code, the checks from the one table, the status
+// The HTTP API: the switch and the token, the checks from the one table, the status
 // answer against the table's field list, and the commands each write becomes.
 #include <cmath>
 #include <cstring>
@@ -125,11 +125,11 @@ static void test_base64() {
 
 static void test_switch_and_token() {
   Rig r;
-  CHECK_EQ(r.a.status_flags(r.now), 0x03);
+  CHECK_EQ(r.a.status_flags(), 0x03);
   CHECK(r.a.dirty());
   // Off: every API path answers 503 off, before any token check or path lookup.
   r.a.set_on(false);
-  for (const char *p : {"/status", "/nothing", "/link"}) {
+  for (const char *p : {"/status", "/nothing"}) {
     HttpApi::Reply x = r.get(p, "");
     CHECK_EQ(x.status, 503);
     CHECK(has(x.body, "\"error\":\"off\""));
@@ -148,7 +148,7 @@ static void test_switch_and_token() {
   CHECK_EQ(r.get("/status", r.bearer()).status, 200);
   r.a.revoke_token();
   CHECK_EQ(r.get("/status", r.bearer()).status, 401);
-  CHECK_EQ(r.a.status_flags(r.now), 0x01);
+  CHECK_EQ(r.a.status_flags(), 0x01);
   // Kept over restarts: the switch and the token.
   r.a.new_token(r.token);
   uint8_t saved[HttpApi::SERIALIZED_SIZE];
@@ -228,30 +228,6 @@ static void test_commands() {
   CHECK_EQ(r.post("/power", "{\"percent\": 5}").status, 400);
 }
 
-static void test_link_code() {
-  Rig r;
-  char code[HttpApi::TEXT_SIZE + 1];
-  CHECK(r.post("/link", "{\"code\": \"AAAAAAAAAAAAAAAAAAAAAA\"}", false).status == 401);  // none waiting
-  CHECK(r.a.new_link_code(r.now, code));
-  CHECK_EQ(r.a.status_flags(r.now), 0x07);
-  HttpApi::Reply x = r.post("/link", std::string("{\"code\": \"") + code + "\"}", false);
-  CHECK_EQ(x.status, 200);
-  CHECK(x.body == std::string("{\"token\":\"") + r.token + "\"}");
-  CHECK_EQ(r.post("/link", std::string("{\"code\": \"") + code + "\"}", false).status, 401);  // one use
-  // Ten minutes, then it is gone; a new token drops a waiting one; off or no token: none made.
-  CHECK(r.a.new_link_code(r.now, code));
-  r.now += HttpApi::LINK_CODE_MS;
-  CHECK(has(r.post("/link", std::string("{\"code\": \"") + code + "\"}", false).body, "bad_code"));
-  CHECK(r.a.new_link_code(r.now, code));
-  r.a.new_token(r.token);
-  CHECK(!r.a.link_waiting(r.now));
-  r.a.revoke_token();
-  CHECK(!r.a.new_link_code(r.now, code));
-  r.a.new_token(r.token);
-  r.a.set_on(false);
-  CHECK(!r.a.new_link_code(r.now, code));
-}
-
 static void test_status() {
   Rig r;
   r.h.st.heat_exchanger_c = 142.46f;
@@ -288,7 +264,6 @@ int main() {
   test_wrong_token_pace();
   test_routing_and_checks();
   test_commands();
-  test_link_code();
   test_status();
   return report("http_api");
 }

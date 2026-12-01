@@ -106,7 +106,6 @@ static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1
 static const uint8_t HTTP_API_SET = 0xB1;           // u8 0 off, 1 on (off deletes the token)
 static const uint8_t HTTP_API_TOKEN_NEW = 0xB2;     // answers the token, 22 characters
 static const uint8_t HTTP_API_TOKEN_REVOKE = 0xB3;
-static const uint8_t HTTP_API_LINK_CODE = 0xB4;     // answers a one-time code, 22 characters
 }  // namespace op
 
 // Capability bit 6 (Info): Home Assistant can be switched from the app.

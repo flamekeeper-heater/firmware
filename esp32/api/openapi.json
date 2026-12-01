@@ -110,31 +110,13 @@
           "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
         }
       }
-    },
-    "/link": {
-      "post": {
-        "summary": "Exchange a one-time link code for the token",
-        "description": "Used by the board's own page: the app's \"Open on a computer\" link carries a one-time code in its fragment, and the page exchanges it here for the token, once. No token needed.",
-        "security": [],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"code": {"type": "string", "description": "The one-time code from the page's link (the app's \"Open on a computer\"): valid 10 minutes, for one use."}}, "required": ["code"]}, "example": {"code": "q2V0..."}}}},
-        "responses": {
-          "200": {"description": "The token", "content": {"application/json": {"schema": {"type": "object", "properties": {"token": {"type": "string"}}}, "example": {"token": "Zm9v..."}}}},
-          "400": {"description": "bad_parameter: A parameter is missing, of the wrong type or out of range; text names it.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_parameter", "text": "A parameter is missing, of the wrong type or out of range; text names it"}}}},
-          "401": {"description": "bad_code: POST /link: the code is wrong, used or expired.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_code", "text": "POST /link: the code is wrong, used or expired"}}}},
-          "403": {"description": "other_origin: Sent by a page from another website; only the board's own page may call the API.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "other_origin", "text": "Sent by a page from another website; only the board's own page may call the API"}}}},
-          "404": {"description": "no_such_endpoint: No such path or method under /api/http/v1/.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "no_such_endpoint", "text": "No such path or method under /api/http/v1/"}}}},
-          "421": {"description": "wrong_host: The Host header is not the board's name or address (another website's trick).", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "wrong_host", "text": "The Host header is not the board's name or address (another website's trick)"}}}},
-          "429": {"description": "too_many_wrong_tokens: Wrong tokens or codes are paced, at most 5 a second for the board.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "too_many_wrong_tokens", "text": "Wrong tokens or codes are paced, at most 5 a second for the board"}}}},
-          "503": {"description": "off: The web page and API are switched off in the app. busy: The board did not answer in time; try again.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "off", "text": "The web page and API are switched off in the app"}}}}
-        }
-      }
     }
   },
   "components": {
     "securitySchemes": {"token": {"type": "http", "scheme": "bearer", "description": "The token from the app (Settings, Web page and API): Authorization: Bearer <token>. Never in the URL."}},
     "schemas": {
       "Ok": {"type": "object", "properties": {"ok": {"type": "boolean", "const": true}}},
-      "Error": {"type": "object", "required": ["error", "text"], "properties": {"error": {"type": "string", "enum": ["bad_parameter", "bad_token", "bad_code", "other_origin", "no_such_endpoint", "refused", "wrong_host", "too_many_wrong_tokens", "off", "busy"]}, "text": {"type": "string"}, "result": {"type": "integer", "description": "With refused: the protocol's result code"}}},
+      "Error": {"type": "object", "required": ["error", "text"], "properties": {"error": {"type": "string", "enum": ["bad_parameter", "bad_token", "other_origin", "no_such_endpoint", "refused", "wrong_host", "too_many_wrong_tokens", "off", "busy"]}, "text": {"type": "string"}, "result": {"type": "integer", "description": "With refused: the protocol's result code"}}},
       "Status": {"type": "object", "properties": {
         "name": {"type": "string", "description": "The heater's name, as set in the app (UTF-8, at most 29 bytes)"},
         "state": {"type": "string", "description": "unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating"},

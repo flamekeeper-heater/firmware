@@ -925,12 +925,6 @@ struct ApiBoard : FakeBoard {
     token = false;
     return fk::Outcome::ok();
   }
-  fk::Outcome http_api_link_code(char out[fk::HTTP_API_TEXT + 1]) override {
-    if (!on || !token)
-      return fk::Outcome::refuse(fk::Result::REFUSED, "no token");
-    memcpy(out, "0123456789-_0123456789", 23);
-    return fk::Outcome::ok();
-  }
 };
 
 static void test_http_api_commands() {
@@ -956,14 +950,12 @@ static void test_http_api_commands() {
   CHECK(Result(out[2]) == Result::OK && b.on);
   CHECK_EQ(run({6, ble::op::HTTP_API_TOKEN_NEW}), 3 + 22);
   CHECK(Result(out[2]) == Result::OK && memcmp(out + 3, "abcdefghijklmnopqrstuv", 22) == 0);
-  CHECK_EQ(run({7, ble::op::HTTP_API_LINK_CODE}), 3 + 22);
-  CHECK(memcmp(out + 3, "0123456789-_0123456789", 22) == 0);
   run({8, ble::op::HTTP_API_STATUS});
   CHECK_EQ(out[3], 3);
   run({9, ble::op::HTTP_API_TOKEN_REVOKE});
   CHECK(Result(out[2]) == Result::OK && !b.token);
-  run({10, ble::op::HTTP_API_LINK_CODE});
-  CHECK(Result(out[2]) == Result::REFUSED);
+  run({10, 0xB4});  // the one-time link code is gone
+  CHECK(Result(out[2]) == Result::UNKNOWN_OPCODE);
   run({11, ble::op::HTTP_API_STATUS, 0});  // no arguments
   CHECK(Result(out[2]) == Result::BAD_LENGTH);
   // Over Wi-Fi and the relay too; never from the API itself.

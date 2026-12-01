@@ -152,24 +152,18 @@ int main(int argc, char **argv) {
         o += "          \"200\": {\"description\": \"The status\", \"content\": {\"application/json\": {\"schema\": "
              "{\"$ref\": \"#/components/schemas/Status\"}, \"example\": " +
              status_example() + "}}}";
-      else if (m.action == api::Action::LINK)
-        o += "          \"200\": {\"description\": \"The token\", \"content\": {\"application/json\": {\"schema\": "
-             "{\"type\": \"object\", \"properties\": {\"token\": {\"type\": \"string\"}}}, \"example\": " +
-             std::string(m.example_answer) + "}}}";
       else
         o += "          \"200\": {\"description\": \"Done\", \"content\": {\"application/json\": {\"schema\": "
              "{\"$ref\": \"#/components/schemas/Ok\"}, \"example\": {\"ok\": true}}}}";
       // the errors this endpoint can answer
       // The errors this endpoint can answer.
       auto mine = [&m](const api::Error &err) {
-        if (strcmp(err.name, "bad_code") == 0)
-          return m.action == api::Action::LINK;
         if (strcmp(err.name, "bad_token") == 0)
           return m.needs_token;
         if (strcmp(err.name, "bad_parameter") == 0)
           return m.param_count > 0;
         if (strcmp(err.name, "refused") == 0)
-          return m.action != api::Action::STATUS && m.action != api::Action::LINK;
+          return m.action != api::Action::STATUS;
         return true;
       };
       for (size_t x = 0; x < api::ERROR_COUNT; x++) {

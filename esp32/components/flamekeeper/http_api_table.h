@@ -33,7 +33,7 @@ enum class Method : uint8_t { GET, POST };
 enum class Type : uint8_t { INTEGER, NUMBER, STRING, BOOLEAN, OBJECT, ARRAY };
 
 // What an endpoint does once its parameters are checked.
-enum class Action : uint8_t { STATUS, MODE, HEAT_MODE, POWER, TARGET, ALERTS_CLEAR, LINK };
+enum class Action : uint8_t { STATUS, MODE, HEAT_MODE, POWER, TARGET, ALERTS_CLEAR };
 
 static const char *const MODES[] = {"off", "heat", "fan"};
 static const char *const HEAT_MODES[] = {"power", "temperature"};
@@ -53,7 +53,7 @@ struct Endpoint {
   Method method;
   const char *path;  // after PREFIX
   Action action;
-  bool needs_token;  // only POST /link does without one (it brings a one-time code)
+  bool needs_token;  // every endpoint today
   const Param *params;
   uint8_t param_count;
   const char *summary;
@@ -84,11 +84,6 @@ static const Param TARGET_PARAMS[] = {
      FK_DOC("The target room temperature in temperature mode, within status.limits.target_min_c to "
             "target_max_c (the heater's own range), in steps of 0.1.")},
 };
-static const Param LINK_PARAMS[] = {
-    {"code", Type::STRING, "", 0, 0, nullptr, 0, true,
-     FK_DOC("The one-time code from the page's link (the app's \"Open on a computer\"): valid 10 minutes, "
-            "for one use.")},
-};
 
 #define FK_PARAMS(p) p, uint8_t(sizeof(p) / sizeof(p[0]))
 
@@ -115,11 +110,6 @@ static const Endpoint ENDPOINTS[] = {
     {Method::POST, "/alerts/clear", Action::ALERTS_CLEAR, true, nullptr, 0, FK_DOC("Clear the alerts"),
      FK_DOC("Clears the alerts that can be cleared; an alert whose cause is still there comes back."), "",
      "{\"ok\": true}"},
-    {Method::POST, "/link", Action::LINK, false, FK_PARAMS(LINK_PARAMS),
-     FK_DOC("Exchange a one-time link code for the token"),
-     FK_DOC("Used by the board's own page: the app's \"Open on a computer\" link carries a one-time code in "
-            "its fragment, and the page exchanges it here for the token, once. No token needed."),
-     "{\"code\": \"q2V0...\"}", "{\"token\": \"Zm9v...\"}"},
 };
 static const size_t ENDPOINT_COUNT = sizeof(ENDPOINTS) / sizeof(ENDPOINTS[0]);
 
@@ -191,7 +181,6 @@ struct Error {
 static const Error ERRORS[] = {
     {400, "bad_parameter", FK_DOC("A parameter is missing, of the wrong type or out of range; text names it")},
     {401, "bad_token", FK_DOC("No token, or a wrong one (Authorization: Bearer <token>)")},
-    {401, "bad_code", FK_DOC("POST /link: the code is wrong, used or expired")},
     {403, "other_origin", FK_DOC("Sent by a page from another website; only the board's own page may call the API")},
     {404, "no_such_endpoint", FK_DOC("No such path or method under /api/http/v1/")},
     {409, "refused", FK_DOC("The board refused the command (for example a start while the heater is not off); "
