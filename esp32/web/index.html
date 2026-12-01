@@ -55,7 +55,7 @@ input.min{width:84px;text-align:center}
   <h1>Flamekeeper</h1>
   <form class="card" id="tokenForm">
     <p class="state" style="font-size:1.3rem">Paste the token</p>
-    <p class="sub">Create it in the Flamekeeper app: Settings › Web page and API.</p>
+    <p class="sub">Create it in the Flamekeeper app: Settings › API.</p>
     <div class="row"><input id="token" autocomplete="off" spellcheck="false" placeholder="Token" aria-label="Token"></div>
     <p class="sub" id="tokenErr" style="color:var(--fault)" hidden></p>
     <div class="row"><button class="btn p">Connect</button></div>
@@ -98,7 +98,7 @@ input.min{width:84px;text-align:center}
 </section>
 </main>
 <script>
-const API = '/api/http/v1', KEY = 'fk-token', UNIT = 'fk-unit', SWITCH = 'Settings › Web page and API';
+const API = '/api/http/v1', KEY = 'fk-token', UNIT = 'fk-unit', SWITCH = 'Settings › API';
 const GAL = 3.785411784;
 const $ = (id) => document.getElementById(id);
 const WORDS = { off: 'Off', starting: 'Starting', heating: 'Heating', cooling: 'Cooling down', fan_only: 'Fan only', priming: 'Priming', error: 'Fault' };

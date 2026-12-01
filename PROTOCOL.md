@@ -646,7 +646,7 @@ compile time by `flamekeeper_net/web_page.py`, about 7 KB gzipped). Its content 
 allows only the board's own origin and the page's inline script by its sha256, computed when it is
 embedded; inline event handlers are refused at build time. While the switch is off, `GET /`
 answers `404` with one line: "This board's web page is off. Switch it on in the Flamekeeper app:
-Settings › Web page and API." Every other path answers a bare `404`.
+Settings › API." Every other path answers a bare `404`.
 
 **Requests and the main loop.** The HTTP server's task hands one request at a time to the main loop
 and waits up to 2 s for the answer (`503 busy` otherwise). Requests use the server's sockets
