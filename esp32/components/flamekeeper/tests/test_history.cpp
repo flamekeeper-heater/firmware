@@ -126,6 +126,17 @@ static void test_recorder() {
   ring2.read(2, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && fk::get_u32(r + 2) == 1768194000u && r[6] == uint8_t(h::Mark::CLOCK_SET));
 
+  // The loop stalled past a sample: a new segment (RESUMED), so times stay 15 s apart.
+  std::vector<uint32_t> w4(h::RamRing::HEADER_WORDS + 250, 0);
+  h::RamRing ring4(w4.data(), w4.size(), 0);
+  h::Recorder rec4(ring4);
+  rec4.tick(1000, 1768194000u, true, s);   // marker, sample
+  rec4.tick(16000, 1768194015u, true, s);  // sample
+  rec4.tick(60000, 1768194059u, true, s);  // 44 s later: marker, sample
+  CHECK_EQ(ring4.next_seq(), 5);
+  ring4.read(3, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::RESUMED) && fk::get_u32(r + 2) == 1768194059u);
+
   // On an estimated clock (after a power cut) the marker says so; the real time starts a new one.
   std::vector<uint32_t> w3(h::RamRing::HEADER_WORDS + 250, 0);
   h::RamRing ring3(w3.data(), w3.size(), 0);
@@ -158,8 +169,9 @@ static void test_flash_ring() {
   CHECK(store.read(store.oldest_seq(), r) && val(r) == store.oldest_seq());
   CHECK(store.read(1700, r) && val(r) == 1700 && store.read(1999, r) && val(r) == 1999);
 
-  // A power cut: the RAM ring is garbage, the flash is read again; numbering goes on from the
-  // flash, and the records not in a whole page yet are lost.
+  // A power cut: the RAM ring holds garbage, and the board reads the flash again. The store writes
+  // each record when it comes, so no record is lost. The numbers continue exactly: one number never
+  // means two records.
   for (uint32_t i = 2000; i < 2010; i++) {
     rec_of(i, r);
     store.append(r);
@@ -168,17 +180,23 @@ static void test_flash_ring() {
   std::fill(words.begin(), words.end(), 0x12345678u);
   h::RamRing ram2(words.data(), words.size(), 0);
   h::FlashRing fr2(flash);
-  CHECK(fr2.begin() && !fr2.empty() && fr2.next_seq() == 2000);
+  CHECK(fr2.begin() && !fr2.empty() && fr2.next_seq() == 2010);
   h::Combined store2(ram2, &fr2);
-  CHECK(store2.next_seq() == 2000 && store2.read(1999, r) && val(r) == 1999 && store2.read(1600, r));
+  CHECK(store2.next_seq() == 2010 && store2.read(2009, r) && val(r) == 2009 && store2.read(1600, r));
+  // On from there, into the half-written page.
+  rec_of(2010, r);
+  store2.append(r);
+  store2.flush();
+  CHECK(store2.read(2010, r) && val(r) == 2010 && fr2.next_seq() == 2011);
   // An update restart keeps both: nothing lost.
-  rec_of(2000, r);
+  rec_of(2011, r);
   store2.append(r);
   h::RamRing ram3(words.data(), words.size(), 0);
   h::FlashRing fr3(flash);
-  CHECK(fr3.begin());
+  CHECK(fr3.begin() && fr3.next_seq() == 2011);
   h::Combined store3(ram3, &fr3);
-  CHECK(ram3.kept() && store3.next_seq() == 2001 && store3.read(2000, r) && val(r) == 2000);
+  store3.flush();
+  CHECK(ram3.kept() && store3.next_seq() == 2012 && store3.read(2011, r) && val(r) == 2011 && fr3.next_seq() == 2012);
 }
 
 static void test_read_answer() {
