@@ -1,0 +1,325 @@
+#include "history.h"
+
+#include <cmath>
+#include <cstring>
+
+#include "bytes.h"
+
+namespace esphome {
+namespace flamekeeper {
+namespace history {
+
+namespace {
+// v in steps of `step`, held to 0..254; 255 when unknown.
+uint8_t u8_of(float v, float step) {
+  if (std::isnan(v))
+    return 0xFF;
+  float x = std::round(v / step);
+  return uint8_t(x < 0 ? 0 : (x > 254 ? 254 : x));
+}
+// The same, signed: -127..127, -128 when unknown.
+uint8_t i8_of(float v, float step) {
+  if (std::isnan(v))
+    return 0x80;
+  float x = std::round(v / step);
+  return uint8_t(int8_t(x < -127 ? -127 : (x > 127 ? 127 : x)));
+}
+const uint32_t MAGIC = 0x31484B46;  // "FKH1"
+const uint32_t SALT = 0xA5C3E1F7;
+}  // namespace
+
+bool recording_state(HeaterState state) {
+  switch (state) {
+    case HeaterState::STARTING:
+    case HeaterState::HEATING:
+    case HeaterState::FAN_ONLY:
+    case HeaterState::STOPPING:
+    case HeaterState::COOLING:
+    case HeaterState::PRIMING:
+      return true;
+    default:
+      return false;
+  }
+}
+
+void encode_sample(const Status &s, uint8_t out[RECORD]) {
+  // The heat exchanger in 12 bits (0.1 C from -40.0 C; 4095 unknown), the run state in the top 4.
+  uint16_t hx = 4095;
+  if (!std::isnan(s.heat_exchanger_c)) {
+    float x = std::round(s.heat_exchanger_c * 10.0f) + 400.0f;
+    hx = uint16_t(x < 0 ? 0 : (x > 4094 ? 4094 : x));
+  }
+  put_u16(out, uint16_t((uint16_t(s.state) & 0x0F) << 12 | hx));
+  out[2] = u8_of(s.fan_rpm, 25.0f);
+  out[3] = u8_of(s.pump_hz, 0.05f);
+  out[4] = u8_of(s.glow_w, 1.0f);
+  out[5] = u8_of(s.glow_a, 0.1f);
+  out[6] = i8_of(s.intake_c, 1.0f);
+  out[7] = i8_of(s.room_c, 0.5f);
+  out[8] = u8_of(s.supply_v, 0.125f);
+  out[9] = u8_of(s.power_pct, 1.0f);
+}
+
+void encode_marker(uint32_t utc, Mark why, uint8_t out[RECORD]) {
+  memset(out, 0, RECORD);
+  put_u16(out, uint16_t(MARKER) << 12);
+  put_u32(out + 2, utc);
+  out[6] = uint8_t(why);
+}
+
+// ---------------------------------------------------------------- RamRing
+
+// Header words: magic, capacity, next sequence number, first sequence number, check.
+RamRing::RamRing(uint32_t *words, size_t word_count, uint32_t start_seq) : w_(words) {
+  this->cap_ = word_count > HEADER_WORDS ? (word_count - HEADER_WORDS) * 4 / RECORD : 0;
+  this->kept_ = this->w_[0] == MAGIC && this->w_[1] == this->cap_ && this->w_[3] <= this->w_[2] &&
+                this->w_[4] == (MAGIC ^ this->w_[1] ^ this->w_[2] ^ this->w_[3] ^ SALT);
+  if (!this->kept_)
+    this->clear(start_seq);
+}
+
+void RamRing::clear(uint32_t start_seq) {
+  this->w_[0] = MAGIC;
+  this->w_[1] = this->cap_;
+  this->w_[2] = start_seq;
+  this->w_[3] = start_seq;
+  this->w_[4] = MAGIC ^ this->w_[1] ^ start_seq ^ start_seq ^ SALT;
+}
+
+uint8_t RamRing::get_(size_t byte) const {
+  return uint8_t(this->w_[HEADER_WORDS + byte / 4] >> ((byte % 4) * 8));
+}
+
+void RamRing::put_(size_t byte, uint8_t v) {
+  uint32_t &w = this->w_[HEADER_WORDS + byte / 4];
+  const unsigned shift = (byte % 4) * 8;
+  w = (w & ~(uint32_t(0xFF) << shift)) | (uint32_t(v) << shift);
+}
+
+uint32_t RamRing::oldest_seq() const {
+  const uint32_t next = this->w_[2], first = this->w_[3];
+  return next - first > this->cap_ ? next - uint32_t(this->cap_) : first;
+}
+
+void RamRing::append(const uint8_t rec[RECORD]) {
+  if (this->cap_ == 0)
+    return;
+  const uint32_t seq = this->w_[2];
+  const size_t at = (seq % this->cap_) * RECORD;
+  for (size_t i = 0; i < RECORD; i++)
+    this->put_(at + i, rec[i]);
+  this->w_[2] = seq + 1;
+  this->w_[4] = MAGIC ^ this->w_[1] ^ this->w_[2] ^ this->w_[3] ^ SALT;
+}
+
+bool RamRing::read(uint32_t seq, uint8_t out[RECORD]) const {
+  if (seq < this->oldest_seq() || seq >= this->next_seq())
+    return false;
+  const size_t at = (seq % this->cap_) * RECORD;
+  for (size_t i = 0; i < RECORD; i++)
+    out[i] = this->get_(at + i);
+  return true;
+}
+
+// ---------------------------------------------------------------- FlashRing
+
+FlashRing::FlashRing(Flash &flash) : f_(flash) {}
+
+bool FlashRing::page_seq_(size_t page, uint32_t *seq) const {
+  uint8_t b[4];
+  if (!this->f_.read(page * PAGE, b, 4))
+    return false;
+  *seq = get_u32(b);
+  return *seq != 0xFFFFFFFFu;
+}
+
+bool FlashRing::begin() {
+  this->sectors_ = this->f_.size() / SECTOR;
+  if (this->sectors_ < 2)
+    return false;
+  this->pages_ = this->sectors_ * PAGES_PER_SECTOR;
+  this->any_ = false;
+  size_t newest = 0, oldest = 0;
+  uint32_t hi = 0, lo = 0;
+  for (size_t p = 0; p < this->pages_; p++) {
+    uint32_t s;
+    if (!this->page_seq_(p, &s))
+      continue;
+    if (!this->any_ || s > hi)
+      hi = s, newest = p;
+    if (!this->any_ || s < lo)
+      lo = s, oldest = p;
+    this->any_ = true;
+  }
+  if (!this->any_) {
+    this->write_page_ = 0;
+    this->next_ = this->oldest_ = 0;
+    this->oldest_page_ = 0;
+    return true;
+  }
+  this->next_ = hi + PER_PAGE;
+  this->write_page_ = (newest + 1) % this->pages_;
+  this->oldest_ = lo;
+  this->oldest_page_ = oldest;
+  // The pages must run in order from the oldest to the newest; anything else is reset.
+  if ((hi - lo) / PER_PAGE != (newest + this->pages_ - oldest) % this->pages_ || (hi - lo) % PER_PAGE != 0)
+    this->reset(this->next_);
+  return true;
+}
+
+void FlashRing::reset(uint32_t start_seq) {
+  for (size_t s = 0; s < this->sectors_; s++)
+    this->f_.erase_sector(s);
+  this->write_page_ = 0;
+  this->next_ = this->oldest_ = start_seq;
+  this->oldest_page_ = 0;
+  this->any_ = false;
+}
+
+void FlashRing::flush_from(const Store &ram) {
+  if (this->sectors_ < 2)
+    return;
+  while (ram.next_seq() >= this->next_ && ram.next_seq() - this->next_ >= PER_PAGE) {
+    if (ram.oldest_seq() > this->next_) {  // the RAM ring lost records flash never got: start again
+      this->reset(ram.oldest_seq());
+      continue;
+    }
+    uint8_t page[PAGE];
+    memset(page, 0xFF, sizeof(page));
+    put_u32(page, this->next_);
+    for (size_t i = 0; i < PER_PAGE; i++)
+      ram.read(this->next_ + uint32_t(i), page + 4 + i * RECORD);
+    if (this->write_page_ % PAGES_PER_SECTOR == 0) {
+      const size_t sector = this->write_page_ / PAGES_PER_SECTOR;
+      // The sector about to be erased holds the oldest pages once the ring has gone round.
+      const bool holds_oldest = this->any_ && this->oldest_page_ / PAGES_PER_SECTOR == sector &&
+                                this->next_ - this->oldest_ >= PER_PAGE;
+      this->f_.erase_sector(sector);
+      if (holds_oldest) {
+        const size_t gone = PAGES_PER_SECTOR - this->oldest_page_ % PAGES_PER_SECTOR;
+        this->oldest_page_ = (this->oldest_page_ + gone) % this->pages_;
+        this->oldest_ += uint32_t(gone * PER_PAGE);
+      }
+    }
+    if (!this->f_.write(this->write_page_ * PAGE, page, PAGE))
+      return;  // tried again on the next flush
+    if (!this->any_) {
+      this->oldest_ = this->next_;
+      this->oldest_page_ = this->write_page_;
+      this->any_ = true;
+    }
+    this->next_ += PER_PAGE;
+    this->write_page_ = (this->write_page_ + 1) % this->pages_;
+  }
+}
+
+bool FlashRing::read(uint32_t seq, uint8_t out[RECORD]) const {
+  if (!this->any_ || seq < this->oldest_ || seq >= this->next_)
+    return false;
+  const uint32_t k = (seq - this->oldest_) / PER_PAGE;
+  const size_t page = (this->oldest_page_ + k) % this->pages_;
+  uint32_t first;
+  if (!this->page_seq_(page, &first) || first != this->oldest_ + k * PER_PAGE)
+    return false;
+  return this->f_.read(page * PAGE + 4 + ((seq - this->oldest_) % PER_PAGE) * RECORD, out, RECORD);
+}
+
+// ---------------------------------------------------------------- Combined
+
+Combined::Combined(RamRing &ram, FlashRing *flash) : ram_(ram), flash_(flash) {
+  if (this->flash_ == nullptr)
+    return;
+  if (!this->ram_.kept() && !this->flash_->empty())
+    this->ram_.clear(this->flash_->next_seq());  // after a power cut: number on from the flash
+  else if (this->flash_->empty() || this->flash_->next_seq() > this->ram_.next_seq())
+    this->flash_->reset(this->ram_.oldest_seq());
+}
+
+uint32_t Combined::oldest_seq() const {
+  if (this->flash_ != nullptr && !this->flash_->empty() && this->flash_->oldest_seq() < this->ram_.oldest_seq())
+    return this->flash_->oldest_seq();
+  return this->ram_.oldest_seq();
+}
+
+bool Combined::read(uint32_t seq, uint8_t out[RECORD]) const {
+  if (this->ram_.read(seq, out))
+    return true;
+  return this->flash_ != nullptr && this->flash_->read(seq, out);
+}
+
+void Combined::flush() {
+  if (this->flash_ != nullptr)
+    this->flash_->flush_from(this->ram_);
+}
+
+// ---------------------------------------------------------------- Recorder
+
+void Recorder::mark_(uint32_t now_ms, uint32_t utc, Mark why, const Status &s) {
+  uint8_t rec[RECORD];
+  encode_marker(utc, why, rec);
+  this->store_.append(rec);
+  encode_sample(s, rec);
+  this->store_.append(rec);
+  this->in_segment_ = true;
+  this->utc_known_ = utc != 0;
+  this->last_ms_ = now_ms;
+}
+
+void Recorder::tick(uint32_t now_ms, uint32_t utc, const Status &s) {
+  const bool first = this->first_tick_;
+  this->first_tick_ = false;
+  if (!s.answering || !recording_state(s.state)) {
+    this->in_segment_ = false;
+    return;
+  }
+  if (!this->in_segment_) {
+    this->mark_(now_ms, utc, first ? Mark::BOARD_RESTART : Mark::RUN, s);
+    return;
+  }
+  if (!this->utc_known_ && utc != 0) {  // the clock is set now: place what follows
+    this->mark_(now_ms, utc, Mark::CLOCK_SET, s);
+    return;
+  }
+  if (now_ms - this->last_ms_ < INTERVAL_S * 1000)
+    return;
+  this->last_ms_ += INTERVAL_S * 1000;
+  if (now_ms - this->last_ms_ >= INTERVAL_S * 1000)  // a long stall: no catching up
+    this->last_ms_ = now_ms;
+  uint8_t rec[RECORD];
+  encode_sample(s, rec);
+  this->store_.append(rec);
+}
+
+// ---------------------------------------------------------------- HISTORY_READ
+
+size_t encode_read(const Store &store, uint32_t from, uint8_t max, uint8_t *out, size_t cap) {
+  const size_t head = 10;
+  if (cap < head)
+    return 0;
+  if (max > READ_MAX)
+    max = READ_MAX;
+  const uint32_t next = store.next_seq();
+  uint32_t first = from < store.oldest_seq() ? store.oldest_seq() : from;
+  if (first > next)
+    first = next;
+  uint8_t n = 0;
+  // A record that cannot be read (a hole after a failure) is skipped at the start of an answer.
+  for (uint32_t seq = first; seq < next && n < max && head + (n + 1) * RECORD <= cap; seq++) {
+    if (store.read(seq, out + head + n * RECORD)) {
+      n++;
+    } else if (n == 0) {
+      first = seq + 1;
+    } else {
+      break;
+    }
+  }
+  put_u32(out, first);
+  put_u32(out + 4, next);
+  out[8] = uint8_t(INTERVAL_S);
+  out[9] = n;
+  return head + n * RECORD;
+}
+
+}  // namespace history
+}  // namespace flamekeeper
+}  // namespace esphome

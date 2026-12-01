@@ -17,6 +17,7 @@
 #include "push.h"
 #include "relay_client.h"
 #include "controller.h"
+#include "history.h"
 #include "http_api.h"
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
@@ -115,6 +116,7 @@ class BoardServices : public BoardSettings {
   Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) override;
   Outcome name_set(const uint8_t *name, size_t len) override;
   bool board_ids(BoardIds &out) const override;
+  const history::Store *history() const override { return this->history_.get(); }
   // The heater's name in effect: the user's, else the board's default (the build's name).
   const char *name() const;
   // The push engine (an app signed in, a Bluetooth phone left), or nullptr.
@@ -186,6 +188,12 @@ class BoardServices : public BoardSettings {
   std::unique_ptr<HttpApi> http_api_;
   ESPPreferenceObject http_api_pref_;
   char name_[HEATER_NAME_MAX + 1]{};  // the user's name, empty for the default
+  std::unique_ptr<history::RamRing> history_ram_;
+  std::unique_ptr<history::Flash> history_flash_dev_;
+  std::unique_ptr<history::FlashRing> history_flash_;
+  std::unique_ptr<history::Combined> history_;
+  std::unique_ptr<history::Recorder> history_rec_;
+  uint32_t history_ms_{0};
   ESPPreferenceObject name_pref_;
 #ifdef USE_OTA_SIGNED_VERIFICATION
   EspUpdateFlash update_flash_;

@@ -453,6 +453,12 @@ static void test_board_commands() {
   // Source 8 is retired: it has no name.
   CHECK(std::strcmp(fk::source_name(Source(8)), "None") == 0);
 
+  // HISTORY_READ: refused on a board that keeps none, and for 0 records.
+  r.cmd({6, ble::op::HISTORY_READ, 0, 0, 0, 0, 11});
+  CHECK(r.res() == Result::NOT_SUPPORTED);
+  r.cmd({6, ble::op::HISTORY_READ, 0, 0, 0, 0});
+  CHECK(r.res() == Result::BAD_LENGTH);
+
   // BOARD_IDS: u8 n, the serial, the Wi-Fi MAC, the Bluetooth address; n = 0 when there is none.
   CHECK_EQ(r.cmd({6, ble::op::BOARD_IDS}), 3 + 1 + 10 + 12);
   CHECK(r.out[3] == 10 && std::string((const char *) r.out + 4, 10) == "FK2-000123");
