@@ -1207,7 +1207,8 @@ Part 1, the heat exchanger window the burn check judged, only for reasons 3, 4 a
 ### History of readings
 
 The board samples the heater every 15 s while it is not off (starting, heating, fan only,
-stopping, cooling down, priming) and keeps the records in a ring a restart does not clear: an
+stopping, cooling down, priming) and for an hour after each run, so the chart shows the heat
+exchanger, the room and the supply settling (those samples have state 1, off), and keeps the records in a ring a restart does not clear: an
 update or a crash keeps it, a power cut empties it. Boards with a `history` flash partition (rev
 A2) also keep it in flash, writing each record as it comes, which a power cut does not clear.
 Every record has the next number, and **a number never means two records**: over a restart the
@@ -1219,8 +1220,11 @@ bit for it.
 
 | Board | In memory | In flash |
 |---|---|---|
-| ESP32 (8,000 bytes of RTC slow memory) | 798 records, 3.3 running hours | none |
+| ESP32 (8,000 bytes of RTC slow memory) | 798 records, 3.3 h | none |
 | Rev A2 (16,000 bytes of LP SRAM; 192 KB partition) | 1,598 records, 6.6 h | 18,800 records, 78 h |
+
+The hour after a run takes 240 records of these: after one long run the ESP32 ring holds its last
+2.3 hours and the hour after it.
 
 `HISTORY_READ` (`0E`): u32 first record wanted, u8 most records (1-11). Signed in only, on any
 link. Answers u32 first (the first record in this answer: the one asked for, or the oldest kept
@@ -1246,11 +1250,13 @@ A record, little-endian:
 Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) starts a
 segment: bytes 2-5 are its UTC time (u32, 0 while the board does not know the time), byte 6 why (0
 a run began, 1 the clock was set during a run, 2 the board started with the heater already
-running, 3 the board's loop missed a sample and the samples start again), byte 7 bit 0 the time is
+running, or within the hour after a run, 3 the board's loop missed a sample and the samples start again), byte 7 bit 0 the time is
 an estimate (the board's clock was not trusted: restored after a power cut), bytes 8-9 zero. The
 first sample follows the marker at the marker's time, then one every 15 s exactly (a missed sample
-starts a new segment, why 3); a segment ends where the next marker starts. Off time takes no
-records. A segment whose marker has UTC 0 (the board did not know the time) is placed from the next
+starts a new segment, why 3); a segment ends where the next marker starts. The hour after a run
+belongs to the run's segment, at the same 15 s; a run that starts within it carries on that segment
+(no marker), and a restart within it (an update) carries on to the hour's end after a why 2 marker
+when the board's clock is trusted. Other off time takes no records. A segment whose marker has UTC 0 (the board did not know the time) is placed from the next
 marker: when the clock is set during the run, that marker (why 1) comes 0-15 s after the segment's
 last sample.
 

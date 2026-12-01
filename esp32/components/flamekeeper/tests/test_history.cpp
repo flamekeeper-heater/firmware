@@ -1,5 +1,5 @@
 // Host test for the history of readings: the record, the ring a restart keeps, the flash ring
-// across a power cut, the recorder's 15 s cadence and markers, and the HISTORY_READ answer.
+// across a power cut, the recorder's 15 s cadence, markers and hour after a run, and the HISTORY_READ answer.
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -109,11 +109,6 @@ static void test_recorder() {
   for (uint32_t t = 61000; t <= 120000; t += 1000)
     rec.tick(t, 0, true, s);
   CHECK_EQ(ring.next_seq(), 2 + 4);  // one every 15 s: 75, 90, 105, 120 s
-  rec.tick(121000, 0, true, off);
-  rec.tick(400000, 0, true, off);
-  CHECK_EQ(ring.next_seq(), 6);
-  rec.tick(401000, 1768194401u, true, s);  // the next run: a new segment
-  CHECK_EQ(ring.next_seq(), 8);
 
   // Heating already when the board starts, the clock still unknown, then set.
   std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 250, 0);
@@ -147,6 +142,63 @@ static void test_recorder() {
   rec3.tick(2000, 1768194000u, true, s);
   ring3.read(2, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[7] == 0x00 && r[6] == uint8_t(h::Mark::CLOCK_SET));
+}
+
+// Ticks once a second from `from` to before `to` (ms), the clock following.
+static void run(h::Recorder &rec, uint32_t from, uint32_t to, uint32_t utc0, const fk::Status &s) {
+  for (uint32_t t = from; t < to; t += 1000)
+    rec.tick(t, utc0 + t / 1000, true, s);
+}
+
+static void test_after_run() {
+  const uint32_t U = 1768194000u;
+  fk::Status s = heating(), off;
+  off.answering = true;
+  off.state = fk::HeaterState::OFF;
+  uint8_t r[h::RECORD];
+
+  // A run, then an hour of samples (state off) at the same 15 s, then nothing.
+  std::vector<uint32_t> w(h::RamRing::HEADER_WORDS + 700, 0);  // 280 records
+  h::RamRing ring(w.data(), w.size(), 0);
+  uint32_t keep[2] = {0, 0};
+  h::Recorder rec(ring, keep);
+  run(rec, 0, 30000, U, s);         // marker, samples at 0 and 15 s
+  run(rec, 30000, 4000000, U, off);  // off from 30 s
+  CHECK_EQ(ring.next_seq(), 3 + 240);
+  ring.read(3, r);
+  CHECK_EQ(fk::get_u16(r) >> 12, int(fk::HeaterState::OFF));
+  CHECK(keep[0] == 0 && keep[1] != 0);  // the hour is over: nothing to carry on
+  run(rec, 4000000, 4001000, U, s);     // the next run: a new segment
+  ring.read(243, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::RUN));
+
+  // A run within the hour carries on the same segment.
+  std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 250, 0);
+  h::RamRing ring2(w2.data(), w2.size(), 0);
+  h::Recorder rec2(ring2);
+  run(rec2, 0, 30000, U, s);
+  run(rec2, 30000, 630000, U, off);
+  run(rec2, 630000, 660000, U, s);
+  CHECK_EQ(ring2.next_seq(), 1 + 44);  // one marker, a sample every 15 s for 660 s
+
+  // An update restart 30 minutes in: sampling carries on to the hour's end.
+  std::vector<uint32_t> w3(h::RamRing::HEADER_WORDS + 400, 0);
+  h::RamRing ring3(w3.data(), w3.size(), 0);
+  uint32_t keep3[2] = {0, 0};
+  {
+    h::Recorder before(ring3, keep3);
+    run(before, 0, 30000, U, s);
+    run(before, 30000, 1830000, U, off);  // 1800 s of the hour: 120 samples
+  }
+  CHECK_EQ(ring3.next_seq(), 3 + 120);
+  h::RamRing again(w3.data(), w3.size(), 0);
+  h::Recorder after(again, keep3);
+  // The board is back 10 s later, its clock 1840 s after the start; the hour ends at U + 3630.
+  for (uint32_t t = 2000; t < 2000000; t += 1000)
+    after.tick(t, U + 1838 + t / 1000, true, off);
+  again.read(123, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::BOARD_RESTART));
+  CHECK_EQ(again.next_seq(), 123 + 1 + 120);  // the marker, then samples 1840 s to 3625 s
 }
 
 static void test_flash_ring() {
@@ -220,6 +272,7 @@ int main() {
   test_record();
   test_ram_ring();
   test_recorder();
+  test_after_run();
   test_flash_ring();
   test_read_answer();
   return report("history");
