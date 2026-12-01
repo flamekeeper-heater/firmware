@@ -563,6 +563,21 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (!need(0))
         break;
       return outcome(req, opcode, c.clear_fault_log(PHONE), out, cap);
+    case op::BOARD_IDS: {
+      if (!need(0))
+        break;
+      BoardIds ids;
+      if (!board.board_ids(ids))
+        return result(req, opcode, Result::NOT_SUPPORTED, "this board does not say", out, cap);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      size_t sl = strnlen(ids.serial, SERIAL_MAX);
+      out[k++] = uint8_t(sl);
+      memcpy(out + k, ids.serial, sl);
+      k += sl;
+      memcpy(out + k, ids.wifi_mac, 6);
+      memcpy(out + k + 6, ids.bluetooth_mac, 6);
+      return k + 12;
+    }
     case op::SET_NAME:
       if (n > HEATER_NAME_MAX)
         return result(req, opcode, Result::OUT_OF_RANGE, "the name has at most 29 bytes", out, cap);

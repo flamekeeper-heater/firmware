@@ -16,8 +16,9 @@
 #include "esphome/core/log.h"
 #include "pairing.h"
 
-#if SOC_HMAC_SUPPORTED
 #include <esp_efuse.h>
+#include <esp_mac.h>
+#if SOC_HMAC_SUPPORTED
 #include <esp_hmac.h>
 #endif
 #ifdef USE_WIFI
@@ -508,6 +509,29 @@ void BoardServices::info(BoardInfo &out) const {
   out.has_http_api = this->http_api_ != nullptr;
   strncpy(out.name, this->name(), HEATER_NAME_MAX);
   out.name[HEATER_NAME_MAX] = 0;
+}
+
+bool BoardServices::board_ids(BoardIds &out) const {
+  out = BoardIds{};
+  esp_read_mac(out.wifi_mac, ESP_MAC_WIFI_STA);
+  esp_read_mac(out.bluetooth_mac, ESP_MAC_BT);
+  // The serial: production writes it into the eFuse user-data block (BLOCK3) of a board that gets a
+  // board key (PROTOCOL.md, The PIN). It is printable ASCII with zero padding. Other boards have no serial,
+  // and their block can hold other data. Thus the board reads it only when it is set up for the key.
+  if (this->pin_source_ != PinSource::PIN_EFUSE)
+    return true;
+  uint8_t raw[SERIAL_MAX] = {};
+  if (esp_efuse_read_block(EFUSE_BLK3, raw, 0, SERIAL_MAX * 8) != ESP_OK)
+    return true;
+  size_t n = 0;
+  while (n < SERIAL_MAX && raw[n] >= 0x21 && raw[n] <= 0x7E)
+    n++;
+  bool padded = true;
+  for (size_t i = n; i < SERIAL_MAX; i++)
+    padded = padded && raw[i] == 0;
+  if (n > 0 && padded)
+    memcpy(out.serial, raw, n);
+  return true;
 }
 
 const char *BoardServices::name() const {
