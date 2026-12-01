@@ -278,6 +278,21 @@ void Combined::flush() {
 
 // ---------------------------------------------------------------- Recorder
 
+Recorder::Recorder(Store &store, uint32_t *keep) : store_(store), keep_words_(keep) {}
+
+void Recorder::keep_(uint32_t end_utc) {
+  if (this->keep_words_ == nullptr)
+    return;
+  this->keep_words_[0] = end_utc;
+  this->keep_words_[1] = end_utc ^ SALT;
+}
+
+uint32_t Recorder::kept_end_() const {
+  if (this->keep_words_ == nullptr || this->keep_words_[1] != (this->keep_words_[0] ^ SALT))
+    return 0;
+  return this->keep_words_[0];
+}
+
 void Recorder::mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, const Status &s) {
   uint8_t rec[RECORD];
   encode_marker(utc, why, !trusted, rec);
@@ -290,9 +305,28 @@ void Recorder::mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, cons
 }
 
 void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s) {
-  const bool first = this->first_tick_;
-  this->first_tick_ = false;
-  if (!s.answering || !recording_state(s.state)) {
+  const bool first = !this->started_ && s.answering;
+  this->started_ = this->started_ || s.answering;
+  bool record = s.answering && recording_state(s.state);
+  if (s.answering && s.state == HeaterState::OFF) {
+    if (this->in_segment_ && !this->after_run_) {  // a run just ended: an hour of its cool-off
+      this->after_run_ = true;
+      this->after_end_ms_ = now_ms + AFTER_RUN_S * 1000;
+      this->keep_(utc != 0 && trusted ? utc + AFTER_RUN_S : 0);
+    } else if (first && utc != 0 && trusted) {  // restart in that hour: continue until its end
+      const uint32_t end = this->kept_end_();
+      if (end > utc && end - utc <= AFTER_RUN_S) {
+        this->after_run_ = true;
+        this->after_end_ms_ = now_ms + (end - utc) * 1000;
+      }
+    }
+    record = this->after_run_ && int32_t(now_ms - this->after_end_ms_) < 0;
+  }
+  if (this->after_run_ && !(record && s.state == HeaterState::OFF)) {  // the hour is over, or a run
+    this->after_run_ = false;
+    this->keep_(0);
+  }
+  if (!record) {
     this->in_segment_ = false;
     return;
   }
