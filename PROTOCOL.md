@@ -822,7 +822,11 @@ UTC from three sources and its own time zone as a setting.
 **The time zone** is the board's setting: a POSIX `TZ` string the board runs on (so daylight saving
 changes happen without a phone), with the zone's IANA name beside it as a label. `TIME_ZONE_SET`
 sets both; the app sends it when it sets up a board that has no zone, from its time-zone setting,
-and from the schedule page's Sync, never because a phone merely connects. Timers and `START_AT`
+and from the schedule page's Sync. On connecting, a phone sends it only to refresh the rule of the
+zone the board already has: when the board's IANA name is the one the phone would send but its
+offsets or next change no longer match the phone's rules (a POSIX string describes one year's
+pattern, and some zones change theirs), the app sends the same name with a fresh POSIX string, and
+only if that string differs. A zone of another name is never set because a phone connects. Timers and `START_AT`
 are in the heater's local time in that zone, whatever zone a phone is in; changing the zone keeps
 each timer's wall-clock time. With no zone set the board runs on UTC. A factory reset clears it.
 Home Assistant never sets it.
