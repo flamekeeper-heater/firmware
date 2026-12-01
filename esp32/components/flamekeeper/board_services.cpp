@@ -77,8 +77,13 @@ struct OldKeysPref {
 struct HttpApiPref {
   uint8_t data[HttpApi::SERIALIZED_SIZE];
 };
-// The old web password's record (builds before the HTTP API): overwritten with zeros once, so the
-// password does not stay in flash.
+// The heater's name (SET_NAME); len 0 is the board's default.
+struct NamePref {
+  uint8_t len;
+  char data[HEATER_NAME_MAX];
+};
+// The record of a web password from builds without the HTTP API. The board writes zeros on it once,
+// so the password does not stay in flash.
 struct OldWebPasswordPref {
   uint8_t len;
   uint8_t data[64];
@@ -203,6 +208,13 @@ void BoardServices::setup() {
         Automation *a = this->controller_->automation();
         return a != nullptr ? a->utc(millis()) : uint32_t(0);
       });
+  this->name_pref_ = global_preferences->make_preference<NamePref>(fnv1_hash("flamekeeper_name"), true);
+  {
+    NamePref np{};
+    if (this->name_pref_.load(&np) && np.len <= HEATER_NAME_MAX && ble::valid_name(reinterpret_cast<uint8_t *>(np.data), np.len))
+      memcpy(this->name_, np.data, np.len);
+  }
+  this->http_api_->set_name(this->name());
   this->http_api_pref_ = global_preferences->make_preference<HttpApiPref>(fnv1_hash("flamekeeper_http_api"), true);
   {
     HttpApiPref hp{};
@@ -494,6 +506,29 @@ void BoardServices::info(BoardInfo &out) const {
   out.build_utc = uint32_t(App.get_build_time());
   out.has_relay = this->relay_ != nullptr;
   out.has_http_api = this->http_api_ != nullptr;
+  strncpy(out.name, this->name(), HEATER_NAME_MAX);
+  out.name[HEATER_NAME_MAX] = 0;
+}
+
+const char *BoardServices::name() const {
+  if (this->name_[0] != 0)
+    return this->name_;
+  // The board's default: the build's name (at most 20 characters, ESPHome's Bluetooth limit).
+  return App.get_name().c_str();
+}
+
+Outcome BoardServices::name_set(const uint8_t *name, size_t len) {
+  NamePref np{};
+  np.len = uint8_t(len);
+  memcpy(np.data, name, len);
+  memset(this->name_, 0, sizeof(this->name_));
+  memcpy(this->name_, name, len);
+  this->name_pref_.save(&np);
+  global_preferences->sync();
+  if (this->http_api_)
+    this->http_api_->set_name(this->name());
+  ESP_LOGI(TAG, "The heater's name: \"%s\"%s", this->name(), len == 0 ? " (the default)" : "");
+  return Outcome::ok();
 }
 
 #ifdef USE_OTA_SIGNED_VERIFICATION
@@ -640,6 +675,8 @@ Outcome BoardServices::set_pin(uint32_t pin) {
 
 void BoardServices::wifi_status(WifiStatus &out) const {
   out = WifiStatus{};
+  // The mDNS host name is the ESPHome name, never the heater's name (which can be any text).
+  strncpy(out.host, App.get_name().c_str(), HOST_NAME_MAX);
 #ifdef USE_WIFI
   wifi::WiFiComponent *w = wifi::global_wifi_component;
   if (w == nullptr || w->is_disabled())

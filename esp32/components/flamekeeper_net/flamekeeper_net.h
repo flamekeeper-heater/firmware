@@ -64,7 +64,8 @@ class FlamekeeperNet : public Component {
     std::unique_ptr<fk::WifiSession> session;
     uint8_t last_state[fk::ble::STATE_SIZE]{};
     uint8_t last_telemetry[fk::ble::TELEMETRY_SIZE]{};
-    uint8_t last_info[fk::ble::INFO_SIZE]{};
+    uint8_t last_info[fk::ble::INFO_MAX]{};
+    size_t last_info_len{0};
     uint32_t state_ms{0}, telemetry_ms{0}, info_ms{0}, ping_ms{0};
     bool closing{false};
   };
@@ -79,7 +80,7 @@ class FlamekeeperNet : public Component {
   void relay_loop_(uint32_t now, bool online);
   void sweep_relay_();
   void relay_open_(uint8_t channel, uint8_t slot, uint32_t now);
-  void send_info_(Client &c, const uint8_t *rec);
+  void send_info_(Client &c, const uint8_t *rec, size_t len);
   void drop_(int fd);
   void broadcast_(const uint8_t *record, size_t len);
   void push_(Inbox &&in);

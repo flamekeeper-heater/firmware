@@ -27,7 +27,9 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]);
 
 enum Board : uint8_t { BOARD_FLAMEKEEPER_REV_A2 = 2 };  // other codes are for other boards
 
-static const size_t INFO_SIZE = 16;
+// Info: the fixed part, then u8 length and the heater's name (0 to HEATER_NAME_MAX bytes of UTF-8).
+static const size_t INFO_FIXED = 16;
+static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX;
 static const size_t STATE_SIZE = 39;
 static const size_t TELEMETRY_SIZE = 45;
 // What a result or event record may grow to: one indication at the minimum ATT MTU of 135.
@@ -50,6 +52,7 @@ static const uint8_t PRIME_STOP = 0x08;
 static const uint8_t FAULT_RESET = 0x09;
 static const uint8_t HEATER_LOG = 0x0A;        // the heater's own fault log, newest first
 static const uint8_t HEATER_LOG_CLEAR = 0x0B;
+static const uint8_t SET_NAME = 0x0C;  // the name's UTF-8 bytes, 0 to HEATER_NAME_MAX
 static const uint8_t PARAM_DESCRIBE = 0x20;
 static const uint8_t PARAM_GET = 0x21;
 static const uint8_t PARAM_SET = 0x22;
@@ -127,7 +130,11 @@ static const size_t SENSOR_NAME_MAX = 20;
 // Event 05: a Wi-Fi change finished.
 static const uint8_t EVENT_WIFI_CHANGED = 0x05;
 
+// Writes Info (at most INFO_MAX bytes) and returns its length.
 size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out);
+// True for a name that SET_NAME accepts: at most HEATER_NAME_MAX bytes of valid UTF-8 (shortest
+// forms, no surrogates), without control characters (U+0000-001F, U+007F-009F).
+bool valid_name(const uint8_t *s, size_t len);
 size_t encode_state(const Status &s, uint8_t *out);
 size_t encode_telemetry(const Status &s, uint8_t *out);
 
