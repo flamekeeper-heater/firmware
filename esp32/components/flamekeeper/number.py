@@ -17,7 +17,7 @@ DEPENDENCIES = ["flamekeeper"]
 CONF_PARAMETER = "parameter"
 CONF_MULTIPLY = "multiply"
 
-# "Power" 0-100 %: the fixed power demand (0 % = the low end of the heater's range, 100 % = its
+# "Power" 1-100 %: the fixed power demand (1 % = the low end of the heater's range, 100 % = its
 # maximum), and the fan speed in fan-only mode.
 PowerNumber = flamekeeper_ns.class_("PowerNumber", number.Number, cg.Component)
 # A parameter by id: the heater's (through the link; staged until Apply / Save) or the board's own
@@ -51,7 +51,7 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 async def to_code(config):
     if config[CONF_TYPE] == "power":
-        var = await number.new_number(config, min_value=0, max_value=100, step=1)
+        var = await number.new_number(config, min_value=1, max_value=100, step=1)
     else:
         var = await number.new_number(
             config, min_value=config[CONF_MIN_VALUE], max_value=config[CONF_MAX_VALUE], step=config[CONF_STEP]

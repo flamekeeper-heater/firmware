@@ -101,7 +101,7 @@ void LinkClient::send_next_(uint32_t now) {
     link_desired want{};
     want.start = this->start_;
     want.mode = this->mode_;
-    want.power = this->power_;
+    want.power = power_to_level(this->power_);
     want.fuel_trim = this->fuel_trim_;
     want.fan_trim = this->fan_trim_;
     want.flags = uint8_t(this->room_known_ ? LINK_WANT_ROOM_KNOWN : 0);
@@ -451,7 +451,11 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.fan_rpm = fixed(s.fan_rpm, LINK_UNKNOWN_U16, 1.0f);
   out.pump_hz = fixed(s.pump, LINK_UNKNOWN_U16, 100.0f);
   out.glow_w = fixed(s.glow_w, LINK_UNKNOWN_U16, 1.0f);
-  out.power_pct = s.power == LINK_UNKNOWN_U8 ? NAN : float(s.power);
+  // The link carries a level, 0..100 of the heater's range; a run reports it on the 1..100 % scale (0 while not
+  // running).
+  const bool running = out.state == HeaterState::STARTING || out.state == HeaterState::HEATING ||
+                       out.state == HeaterState::FAN_ONLY;
+  out.power_pct = s.power == LINK_UNKNOWN_U8 ? NAN : running ? level_to_power(s.power) : float(s.power);
   out.run_time_s = s.run_time_s == LINK_UNKNOWN_U32 ? NAN : float(s.run_time_s);
   const link_detail &d = this->detail_;
   out.glow_v = fixed(d.glow_v, LINK_UNKNOWN_U16, 100.0f);
@@ -493,7 +497,7 @@ Outcome LinkClient::set_mode(Mode mode) {
 }
 
 Outcome LinkClient::set_power_demand(uint8_t percent) {
-  this->power_ = percent > 100 ? 100 : percent;
+  this->power_ = percent < 1 ? 1 : (percent > 100 ? 100 : percent);
   return Outcome::ok();
 }
 

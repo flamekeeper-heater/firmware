@@ -48,6 +48,13 @@ enum class HeaterState : uint8_t {
   UPDATING = 8,
 };
 
+// The power scale, 1..100 % (1 the low end of the heater's range, 100 its maximum), and the level the
+// link carries (0..100 of the range): 1 % is level 0 and 100 % level 100, a straight line between.
+inline uint8_t power_to_level(uint8_t percent) {
+  return percent <= 1 ? 0 : percent >= 100 ? 100 : uint8_t((uint32_t(percent - 1) * 100 + 49) / 99);
+}
+inline float level_to_power(float level) { return 1.0f + level * 0.99f; }
+
 // What the controller is doing (PROTOCOL.md).
 enum class ControlStatus : uint8_t {
   IDLE = 0,
@@ -337,7 +344,7 @@ class Heater {
   virtual float max_target() const { return 35.0f; }
 
   virtual Outcome set_mode(Mode mode) = 0;  // PRIME starts priming
-  virtual Outcome set_power_demand(uint8_t percent) = 0;  // 0..100
+  virtual Outcome set_power_demand(uint8_t percent) = 0;  // 1..100, 1 the low end of the range
   virtual Outcome set_target(float celsius) = 0;
   virtual Outcome stop_prime() { return Outcome::refuse(Result::NOT_SUPPORTED, "stop priming is not supported"); }
   virtual Outcome start_firmware_update() {

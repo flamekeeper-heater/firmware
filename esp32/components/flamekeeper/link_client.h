@@ -198,7 +198,7 @@ class LinkClient : public Heater {
   uint8_t start_{0};
   bool seen_running_{false};  // the MCU reported our start as under way
   uint8_t mode_{LINK_MODE_OFF};
-  uint8_t power_{0};
+  uint8_t power_{1};  // 1..100 %
   int8_t fuel_trim_{0};
   int16_t fan_trim_{0};
   bool room_known_{false};

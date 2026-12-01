@@ -361,12 +361,14 @@ static void test_commands() {
   r.cmd({2, ble::op::SET_POWER, 60});
   CHECK(r.res() == Result::OK);
   CHECK_EQ(r.h.st.power, 60);
-  r.cmd({2, ble::op::SET_POWER, 0});
+  r.cmd({2, ble::op::SET_POWER, 1});
   CHECK(r.res() == Result::OK);
-  CHECK_EQ(r.h.st.power, 0);
+  CHECK_EQ(r.h.st.power, 1);
+  r.cmd({2, ble::op::SET_POWER, 0});  // the scale starts at 1 %
+  CHECK(r.res() == Result::OUT_OF_RANGE);
   r.cmd({2, ble::op::SET_POWER, 101});
   CHECK(r.res() == Result::OUT_OF_RANGE);
-  CHECK_EQ(r.h.st.power, 0);
+  CHECK_EQ(r.h.st.power, 1);
 
   // An opcode nobody uses.
   r.cmd({3, 0x05, 1});
