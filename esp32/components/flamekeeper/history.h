@@ -1,5 +1,5 @@
 // History of readings (PROTOCOL.md, HISTORY_READ): one 10-byte record every 15 s while the heater
-// is not off, kept in a ring the board's restarts do not clear (RTC or LP memory), and on boards with a
+// is not off and for an hour after each run, kept in a ring the board's restarts do not clear (RTC or LP memory), and on boards with a
 // history partition also in a flash ring. Phones fetch the records they do not have yet and keep the
 // long copy themselves. Plain C++ (host-tested through tests/test_history.cpp).
 //
@@ -18,6 +18,8 @@ namespace history {
 
 static const size_t RECORD = 10;
 static const uint32_t INTERVAL_S = 15;
+// How long sampling goes on after a run ends (the heater off): the cool-off on the chart.
+static const uint32_t AFTER_RUN_S = 3600;
 static const uint8_t MARKER = 0xF;  // the state nibble of a marker record
 // Why a segment starts (marker byte 6): RESUMED after the board's loop stalled past a sample, so that
 // sample times stay exactly 15 s apart within a segment.
@@ -131,20 +133,28 @@ class Combined : public Store {
   FlashRing *flash_;
 };
 
-// Takes a sample every 15 s while the heater is in a recording state, with a marker at each start.
+// Takes a sample every 15 s while the heater is in a recording state, with a marker at each start,
+// and on for an hour after the heater is off (a new run within it carries on the same segment).
 class Recorder {
  public:
-  explicit Recorder(Store &store) : store_(store) {}
-  // About once a second (any rate works); utc 0 while the board does not know the time, and trusted
-  // false while it is an estimate.
+  // keep: two words that a restart does not change (RTC memory), or nullptr. They hold the UTC end
+  // of the hour after a run. Thus after a restart in that hour (an update), sampling continues.
+  explicit Recorder(Store &store, uint32_t *keep = nullptr);
+  // Call about once a second (any rate works). utc is 0 while the board does not know the time.
+  // trusted is false while the time is an estimate.
   void tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s);
 
  protected:
   void mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, const Status &s);
+  void keep_(uint32_t end_utc);
+  uint32_t kept_end_() const;
   Store &store_;
+  uint32_t *keep_words_;
   bool in_segment_{false};
   bool utc_known_{false};  // the segment's marker has a trusted time
-  bool first_tick_{true};
+  bool started_{false};    // the heater answered since the board started
+  bool after_run_{false};  // in the hour after a run
+  uint32_t after_end_ms_{0};
   uint32_t last_ms_{0};
 };
 

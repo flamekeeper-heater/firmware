@@ -88,6 +88,8 @@ static const size_t HISTORY_WORDS = 16000 / 4;
 static const size_t HISTORY_WORDS = 8000 / 4;
 #endif
 RTC_NOINIT_ATTR static uint32_t history_words[HISTORY_WORDS];
+// The end of the hour sampled after a run, so that a restart within it (an update) carries on.
+RTC_NOINIT_ATTR static uint32_t history_after_run[2];
 // More records than 10 minutes can add (40 samples and their markers).
 static const uint32_t HISTORY_SEQ_MARGIN = 200;
 
@@ -258,7 +260,7 @@ void BoardServices::setup() {
       this->history_flash_.reset();
   }
   this->history_ = std::make_unique<history::Combined>(*this->history_ram_, this->history_flash_.get());
-  this->history_rec_ = std::make_unique<history::Recorder>(*this->history_);
+  this->history_rec_ = std::make_unique<history::Recorder>(*this->history_, history_after_run);
   ESP_LOGI(TAG, "History: %u records in memory (%s)%s, records %u to %u", unsigned(this->history_ram_->capacity()),
            this->history_ram_->kept() ? "kept" : "new",
            this->history_flash_ ? ", and a flash ring" : "", unsigned(this->history_->oldest_seq()),
