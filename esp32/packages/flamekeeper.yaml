@@ -477,6 +477,11 @@ sensor:
     name: Uptime
     update_interval: 60s
 
+# The heater name (in the apps and the Bluetooth name). An empty name sets the board default again.
+text:
+  - platform: flamekeeper
+    name: Heater name
+
 text_sensor:
   - platform: flamekeeper
     run_state:

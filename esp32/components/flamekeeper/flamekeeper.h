@@ -30,6 +30,9 @@
 #ifdef USE_NUMBER
 #include "esphome/components/number/number.h"
 #endif
+#ifdef USE_TEXT
+#include "esphome/components/text/text.h"
+#endif
 #ifdef USE_BUTTON
 #include "esphome/components/button/button.h"
 #endif
@@ -239,6 +242,22 @@ class FlamekeeperSelect : public select::Select, public Component, public Status
   FlamekeeperHub *hub_{nullptr};
   SelectKind kind_{SelectKind::HEAT_MODE};
   ESPPreferenceObject pref_;
+};
+#endif
+
+#ifdef USE_TEXT
+// "Heater name": the name that the apps show, and the board's Bluetooth name (SET_NAME). An empty
+// name sets the board's default.
+class NameText : public text::Text, public Component, public StatusView {
+ public:
+  void set_hub(FlamekeeperHub *hub) { this->hub_ = hub; }
+  void setup() override;
+  float get_setup_priority() const override { return setup_priority::DATA - 1.0f; }
+  void show(const Status &s) override;
+
+ protected:
+  void control(const std::string &value) override;
+  FlamekeeperHub *hub_{nullptr};
 };
 #endif
 

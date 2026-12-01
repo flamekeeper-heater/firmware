@@ -134,6 +134,7 @@ struct Field {
 };
 
 static const Field STATUS_FIELDS[] = {
+    {"name", Type::STRING, "", false, FK_DOC("The heater's name, as set in the app (UTF-8, at most 29 bytes)")},
     {"state", Type::STRING, "", false,
      FK_DOC("unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating")},
     {"controller", Type::STRING, "", false, FK_DOC("idle, starting, running, priming, stopping, no_reply")},

@@ -73,11 +73,19 @@ this heater" is `0x8000` for `i16`, `0xFFFF` for `u16`, `0xFF` for `u8`, `0x8000
 | | Content |
 |---|---|
 | Advertisement | Flags; the Flamekeeper service UUID |
-| Scan response | The device name (the ESPHome `name`) |
+| Scan response | The heater's name alone, as the Complete Local Name (AD type `09`): `len+1`, `09`, the name's UTF-8 bytes (0-29) |
 | Connections | Up to 3 at once; advertising continues while a slot is free |
 
 Advertising is ESPHome's shared one, so other services may add their own UUIDs to it. Apps find
-boards by the Flamekeeper UUID. A new phone may pair at any time.
+boards by the Flamekeeper UUID, never by name, and take the board's host name from
+`WIFI_STATUS`, never from the advertised name. A new phone may pair at any time.
+
+The heater's name is the one `SET_NAME` stored on the board, else the board's default (its build
+name, such as `flamekeeper-a1b2c3`). It is both the scan response and the GAP Device Name, and a
+rename shows at once, with no restart and no dropped link; bonds do not depend on it, so no phone
+pairs again. Phones may cache the Device Name (iOS's `CBPeripheral.name`): apps show Info's name.
+A passive (background) scan gets no scan response, so no name. The network names (the mDNS host
+name, the ESPHome name) and Home Assistant's device name do not follow it.
 
 A connection that is not encrypted with a bond 30 s after it connected, or after its last
 accepted pairing request, is dropped, so strangers cannot hold the slots.
@@ -96,7 +104,7 @@ Base UUID `81ceXXXX-024c-414c-9ca7-e0972fed52ee` (random, owned by this project)
 | `1005` | Result | indicate | encrypted + authenticated, bonded |
 | `1006` | Update data | write without response | encrypted + authenticated, bonded ([Board firmware updates](#board-firmware-updates)) |
 
-Also present: GAP (0x1800; Device Name = ESPHome `friendly_name`), GATT (0x1801, with Service
+Also present: GAP (0x1800; Device Name = the heater's name), GATT (0x1801, with Service
 Changed), Device Information (0x180A, unencrypted: Manufacturer "Flamekeeper", Model Number
 "Flamekeeper rev A2", Firmware Revision = the ESPHome project version and build date).
 
@@ -120,7 +128,7 @@ against one notification at the offered MTU (244 bytes).
 
 ### Info (`1001`)
 
-Readable by anyone in range. 16 bytes.
+Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 
 | Offset | Type | Field |
 |---|---|---|
@@ -135,6 +143,8 @@ Readable by anyone in range. 16 bytes.
 | 9 | u8 | firmware version: patch |
 | 10 | u32 | firmware build time, UTC Unix seconds (tells builds of one version apart) |
 | 14 | u16 | while flags bit 0 is set, the seconds until a new pairing is accepted again; otherwise 0 |
+| 16 | u8 | n, the name's length in bytes, 0-29 |
+| 17 | n bytes | the heater's name in effect, UTF-8: the one `SET_NAME` stored, else the board's default (as on the air, see [Advertising](#advertising)) |
 
 Capability bits (what the heater behind this board can do; a missing bit means the app hides the
 control and the matching command is refused with `13`):
@@ -288,6 +298,7 @@ after the previous result:
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone. `2F` at once when the heater has no latched fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
 | `0A` | HEATER_LOG | u8 first entry wanted, counted back from the newest (0 = the newest) | (none), [The heater's fault log](#the-heaters-fault-log) |
 | `0B` | HEATER_LOG_CLEAR | | (none) |
+| `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
 | `20` | PARAM_DESCRIBE | u8 index | |
 | `21` | PARAM_GET | u16 id | |
 | `22` | PARAM_SET | u16 id, i32 value | the parameter's number entity |
@@ -565,7 +576,7 @@ use its Wi-Fi radio at all.
 
 | Op | Over | Arguments | Result data |
 |---|---|---|---|
-| `50` WIFI_STATUS | both | | u8 state (as Info byte 5) ‖ i8 signal, dBm ‖ u8[4] IPv4 address ‖ SSID |
+| `50` WIFI_STATUS | both | | u8 state (as Info byte 5) ‖ i8 signal, dBm ‖ u8[4] IPv4 address ‖ u8 n ‖ the host name, n bytes (ASCII, at most 31; always given, whatever the state: the board answers at `<host>.local` and serves `ws://<host>.local/api/v1`) ‖ SSID (the rest) |
 | `51` WIFI_SET | both | u8 SSID length (1-32) ‖ SSID ‖ u8 password length (0 open network, 8-63) ‖ password | |
 | `52` WIFI_OFF | both | | |
 

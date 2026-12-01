@@ -19,19 +19,26 @@ enum class WifiState : uint8_t { OFF = 0, CONNECTING = 1, CONNECTED = 2, FAILED 
 enum class HaState : uint8_t { OFF = 0, WAITING = 1, CONNECTED = 2 };
 
 static const size_t SSID_MAX = 32;
+// The board's host name on the network: its mDNS name without ".local" (the ESPHome name).
+static const size_t HOST_NAME_MAX = 31;
 static const size_t WIFI_PASSWORD_MIN = 8;  // 0 = an open network
 static const size_t WIFI_PASSWORD_MAX = 63;
 static const size_t HA_KEY_SIZE = 32;
 static const size_t KEY_ID_SIZE = 16;
 static const size_t KEY_SECRET_SIZE = 32;
+// The heater's name (SET_NAME): UTF-8, at most this many bytes. A scan response holds this many
+// bytes in full, with the type and length bytes.
+static const size_t HEATER_NAME_MAX = 29;
 
 struct WifiStatus {
   WifiState state{WifiState::OFF};
   int8_t rssi{0};      // dBm, 0 when not connected
   uint8_t ip[4]{};     // IPv4, zero when not connected
   char ssid[SSID_MAX + 1]{};
+  char host[HOST_NAME_MAX + 1]{};  // the host name in all Wi-Fi states: <host>.local
 };
 
+// Everything Info (1001) reports beyond the heater's capabilities.
 static const size_t HTTP_API_TEXT = 22;  // the token and link code as text: base64url of 16 bytes
 
 // All that Info (1001) reports in addition to the heater's capabilities.
@@ -47,7 +54,8 @@ struct BoardInfo {
   bool has_relay{false};      // capability bit 9: the internet relay
   bool has_http_api{false};   // capability bit 12: the board's web page and HTTP API
   uint8_t version[3]{};       // this build: major, minor, patch
-  uint32_t build_utc{0};      // ...and when it was built
+  uint32_t build_utc{0};      // the time of this build
+  char name[HEATER_NAME_MAX + 1]{};  // the heater's name in use: the user's name, else the board's default
 };
 
 // A board firmware update from the app (PROTOCOL.md).
@@ -187,6 +195,13 @@ class BoardSettings {
   virtual Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) {
     (void) out;
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
+  // The heater's name: 0 to HEATER_NAME_MAX bytes of checked UTF-8 (ble::valid_name). An empty name
+  // sets the board's default.
+  virtual Outcome name_set(const uint8_t *name, size_t len) {
+    (void) name;
+    (void) len;
+    return Outcome::refuse(Result::NOT_SUPPORTED, "the name cannot be set on this board");
   }
 };
 

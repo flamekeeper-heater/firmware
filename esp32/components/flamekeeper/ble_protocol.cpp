@@ -339,7 +339,34 @@ size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo 
   out[9] = info.version[2];
   put_u32(out + 10, info.build_utc);
   put_u16(out + 14, info.pairing_locked ? info.pairing_wait_s : 0);
-  return INFO_SIZE;
+  size_t n = strnlen(info.name, HEATER_NAME_MAX);
+  out[INFO_FIXED] = uint8_t(n);
+  memcpy(out + INFO_FIXED + 1, info.name, n);
+  return INFO_FIXED + 1 + n;
+}
+
+bool valid_name(const uint8_t *s, size_t len) {
+  if (len > HEATER_NAME_MAX)
+    return false;
+  for (size_t i = 0; i < len;) {
+    uint8_t b = s[i];
+    size_t more = b < 0x80 ? 0 : (b & 0xE0) == 0xC0 ? 1 : (b & 0xF0) == 0xE0 ? 2 : (b & 0xF8) == 0xF0 ? 3 : 9;
+    if (more == 9 || i + more >= len)
+      return false;
+    uint32_t cp = more == 0 ? b : b & (0x3F >> more);
+    for (size_t k = 1; k <= more; k++) {
+      if ((s[i + k] & 0xC0) != 0x80)
+        return false;
+      cp = (cp << 6) | (s[i + k] & 0x3F);
+    }
+    static const uint32_t SHORTEST[4] = {0, 0x80, 0x800, 0x10000};
+    if (cp < SHORTEST[more] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+      return false;
+    if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
+      return false;
+    i += 1 + more;
+  }
+  return true;
 }
 
 size_t encode_state(const Status &s, uint8_t *out) {
@@ -536,6 +563,12 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (!need(0))
         break;
       return outcome(req, opcode, c.clear_fault_log(PHONE), out, cap);
+    case op::SET_NAME:
+      if (n > HEATER_NAME_MAX)
+        return result(req, opcode, Result::OUT_OF_RANGE, "the name has at most 29 bytes", out, cap);
+      if (!valid_name(arg, n))
+        return result(req, opcode, Result::OUT_OF_RANGE, "the name is not plain UTF-8 text", out, cap);
+      return outcome(req, opcode, board.name_set(arg, n), out, cap);
 
     case op::PARAM_DESCRIBE:
     case op::PARAM_DESCRIBE_ID: {
@@ -663,6 +696,10 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       out[k + 1] = uint8_t(w.rssi);
       memcpy(out + k + 2, w.ip, 4);
       k += 6;
+      size_t hl = strnlen(w.host, HOST_NAME_MAX);
+      out[k++] = uint8_t(hl);
+      memcpy(out + k, w.host, hl);
+      k += hl;
       size_t sl = strnlen(w.ssid, SSID_MAX);
       memcpy(out + k, w.ssid, sl);
       return k + sl;

@@ -76,6 +76,8 @@ class HttpApi {
 
   // The status answer alone (the tests and the example in the description also use it).
   std::string status_json() const;
+  // The heater's name in use (the board keeps it; status shows it).
+  void set_name(const char *name) { this->name_ = name; }
 
  protected:
   Reply error_(int status, const char *name, const std::string &text, int result = -1) const;
@@ -88,6 +90,7 @@ class HttpApi {
   Random random_;
   Command command_;
   Clock clock_;
+  std::string name_;
   bool on_{false};
   bool has_token_{false};
   uint8_t token_[SECRET_SIZE]{};

@@ -69,6 +69,7 @@ static std::string status_example() {
   h.st.altitude_m = 185;
   c.refresh();
   fk::HttpApi a(c, silent_rng, nullptr, nullptr);
+  a.set_name("Garage heater");
   return a.status_json();
 }
 

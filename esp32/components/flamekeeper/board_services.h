@@ -112,7 +112,10 @@ class BoardServices : public BoardSettings {
   Outcome http_api_token_new(char out[HTTP_API_TEXT + 1]) override;
   Outcome http_api_token_revoke() override;
   Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) override;
-  // The push engine (an app signed in, a Bluetooth phone left), or nullptr.
+  Outcome name_set(const uint8_t *name, size_t len) override;
+  // The heater's name in effect: the user's, else the board's default (the build's name).
+  const char *name() const;
+  // The push engine (an app signed in, a Bluetooth phone disconnected), or nullptr.
   PushEngine *push_engine() { return this->push_.get(); }
   // The connection logic of the internet relay, for the Wi-Fi transport that carries it.
   RelayClient *relay_client() { return this->relay_.get(); }
@@ -180,6 +183,8 @@ class BoardServices : public BoardSettings {
   ESPPreferenceObject push_pref_;
   std::unique_ptr<HttpApi> http_api_;
   ESPPreferenceObject http_api_pref_;
+  char name_[HEATER_NAME_MAX + 1]{};  // the user's name, empty for the default
+  ESPPreferenceObject name_pref_;
 #ifdef USE_OTA_SIGNED_VERIFICATION
   EspUpdateFlash update_flash_;
   std::unique_ptr<BoardUpdate> update_;
