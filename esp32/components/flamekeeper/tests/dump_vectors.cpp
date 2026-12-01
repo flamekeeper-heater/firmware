@@ -944,6 +944,35 @@ static void records() {
     CHECK(none[2] == 0 && none.size() == 13 && none[12] == 0);
     record("result, HISTORY_READ nothing newer than 1004", "result", none.data(), none.size(), result_expect(none));
   }
+  {
+    // After a power cut, before any source set the clock: the marker's time is an estimate (byte 7
+    // bit 0); the real time then starts a new segment (why 1, clock set).
+    Rig r;
+    static uint32_t words[fk::history::RamRing::HEADER_WORDS + 25] = {};
+    fk::history::RamRing ring(words, sizeof(words) / 4, 2000);
+    r.board.hist = &ring;
+    fk::history::Recorder rec(ring);
+    fk::Status st;
+    st.answering = true;
+    st.state = fk::HeaterState::OFF;
+    rec.tick(0, 1768190000u, false, st);
+    st.state = fk::HeaterState::FAN_ONLY;
+    st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
+    rec.tick(1000, 1768190001u, false, st);   // 2000 marker (estimated), 2001 sample
+    rec.tick(10000, 1768194000u, true, st);  // 2002 marker (clock set), 2003 sample
+    Bytes out = r.run({0x59, ble::op::HISTORY_READ, 0xD0, 0x07, 0, 0, 11});
+    CHECK(out[2] == 0 && out[12] == 4 && out[13 + 7] == 0x01 && out[13 + 20 + 7] == 0x00);
+    Obj e = result_expect(out);
+    e.add("history",
+          "{\"first\": 2000, \"next\": 2004, \"intervalS\": 15, \"records\": ["
+          "{\"marker\": true, \"utc\": 1768190001, \"why\": 0, \"estimated\": true}, "
+          "{\"state\": 4, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
+          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}, "
+          "{\"marker\": true, \"utc\": 1768194000, \"why\": 1, \"estimated\": false}, "
+          "{\"state\": 4, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
+          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}]}");
+    record("result, HISTORY_READ an estimated marker, then the clock set", "result", out.data(), out.size(), e);
+  }
 
   // --- RUN_UNTIL: the current run, whoever started it, stops at a UTC time (0 = no end) ---
   {

@@ -19,8 +19,9 @@ namespace history {
 static const size_t RECORD = 10;
 static const uint32_t INTERVAL_S = 15;
 static const uint8_t MARKER = 0xF;  // the state nibble of a marker record
-// Why a segment starts (marker byte 6).
-enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2 };
+// Why a segment starts (marker byte 6): RESUMED after the board's loop stalled past a sample, so that
+// sample times stay exactly 15 s apart within a segment.
+enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2, RESUMED = 3 };
 // The most records one HISTORY_READ answer carries (a result record holds 132 bytes).
 static const uint8_t READ_MAX = 11;
 
@@ -77,9 +78,10 @@ class Flash {
   virtual bool erase_sector(size_t sector) = 0;
 };
 
-// The long ring in flash: pages of 256 bytes, each a u32 sequence number and 25 records in order,
-// filled from the RAM ring 25 at a time (a power cut loses at most the 24 not yet written). A sector
-// is erased just before its first page is written, which drops the oldest 400 records.
+// The long ring in flash: pages of 256 bytes, each a u32 sequence number and up to 25 records in
+// order, each record written as it comes from the RAM ring (a power cut loses only one being written,
+// and numbering goes on exactly). A sector is erased just before its first page is started, which
+// drops the oldest 400 records. An unwritten record slot reads all 0xFF, which no record is.
 class FlashRing {
  public:
   static const size_t SECTOR = 4096;
@@ -92,7 +94,7 @@ class FlashRing {
   uint32_t next_seq() const { return this->next_; }  // the first record not in flash yet
   uint32_t oldest_seq() const { return this->oldest_; }
   bool empty() const { return this->next_ == this->oldest_ && !this->any_; }
-  // Writes whole pages from the RAM ring while it holds 25 records not in flash yet.
+  // Writes the RAM ring's records not in flash yet.
   void flush_from(const Store &ram);
   bool read(uint32_t seq, uint8_t out[RECORD]) const;
   // Records the flash holds at most.
@@ -105,6 +107,7 @@ class FlashRing {
   size_t sectors_{0};
   size_t pages_{0};
   size_t write_page_{0};  // the page the next write goes to
+  size_t write_slot_{0};  // ...and its slot (0: the page is not started)
   uint32_t next_{0}, oldest_{0};
   size_t oldest_page_{0};
   bool any_{false};

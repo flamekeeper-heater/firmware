@@ -154,12 +154,26 @@ bool FlashRing::begin() {
   }
   if (!this->any_) {
     this->write_page_ = 0;
+    this->write_slot_ = 0;
     this->next_ = this->oldest_ = 0;
     this->oldest_page_ = 0;
     return true;
   }
-  this->next_ = hi + PER_PAGE;
-  this->write_page_ = (newest + 1) % this->pages_;
+  // The newest page's written slots: up to the first that reads all 0xFF.
+  size_t used = 0;
+  for (; used < PER_PAGE; used++) {
+    uint8_t r[RECORD];
+    if (!this->f_.read(newest * PAGE + 4 + used * RECORD, r, RECORD))
+      break;
+    bool blank = true;
+    for (uint8_t b : r)
+      blank = blank && b == 0xFF;
+    if (blank)
+      break;
+  }
+  this->next_ = hi + uint32_t(used);
+  this->write_page_ = used == PER_PAGE ? (newest + 1) % this->pages_ : newest;
+  this->write_slot_ = used == PER_PAGE ? 0 : used;
   this->oldest_ = lo;
   this->oldest_page_ = oldest;
   // The pages must run in order from the oldest to the newest; anything else is reset.
@@ -172,6 +186,7 @@ void FlashRing::reset(uint32_t start_seq) {
   for (size_t s = 0; s < this->sectors_; s++)
     this->f_.erase_sector(s);
   this->write_page_ = 0;
+  this->write_slot_ = 0;
   this->next_ = this->oldest_ = start_seq;
   this->oldest_page_ = 0;
   this->any_ = false;
@@ -180,37 +195,45 @@ void FlashRing::reset(uint32_t start_seq) {
 void FlashRing::flush_from(const Store &ram) {
   if (this->sectors_ < 2)
     return;
-  while (ram.next_seq() >= this->next_ && ram.next_seq() - this->next_ >= PER_PAGE) {
+  while (ram.next_seq() > this->next_) {
     if (ram.oldest_seq() > this->next_) {  // the RAM ring lost records flash never got: start again
       this->reset(ram.oldest_seq());
       continue;
     }
-    uint8_t page[PAGE];
-    memset(page, 0xFF, sizeof(page));
-    put_u32(page, this->next_);
-    for (size_t i = 0; i < PER_PAGE; i++)
-      ram.read(this->next_ + uint32_t(i), page + 4 + i * RECORD);
-    if (this->write_page_ % PAGES_PER_SECTOR == 0) {
-      const size_t sector = this->write_page_ / PAGES_PER_SECTOR;
-      // The sector about to be erased holds the oldest pages once the ring has gone round.
-      const bool holds_oldest = this->any_ && this->oldest_page_ / PAGES_PER_SECTOR == sector &&
-                                this->next_ - this->oldest_ >= PER_PAGE;
-      this->f_.erase_sector(sector);
-      if (holds_oldest) {
-        const size_t gone = PAGES_PER_SECTOR - this->oldest_page_ % PAGES_PER_SECTOR;
-        this->oldest_page_ = (this->oldest_page_ + gone) % this->pages_;
-        this->oldest_ += uint32_t(gone * PER_PAGE);
+    uint8_t rec[RECORD];
+    if (!ram.read(this->next_, rec))
+      return;
+    if (this->write_slot_ == 0) {
+      // A new page: erase its sector first if it is the sector's first page.
+      if (this->write_page_ % PAGES_PER_SECTOR == 0) {
+        const size_t sector = this->write_page_ / PAGES_PER_SECTOR;
+        // The sector about to be erased holds the oldest pages once the ring has gone round.
+        const bool holds_oldest = this->any_ && this->oldest_page_ / PAGES_PER_SECTOR == sector &&
+                                  this->next_ - this->oldest_ >= PER_PAGE;
+        this->f_.erase_sector(sector);
+        if (holds_oldest) {
+          const size_t gone = PAGES_PER_SECTOR - this->oldest_page_ % PAGES_PER_SECTOR;
+          this->oldest_page_ = (this->oldest_page_ + gone) % this->pages_;
+          this->oldest_ += uint32_t(gone * PER_PAGE);
+        }
+      }
+      uint8_t head[4];
+      put_u32(head, this->next_);
+      if (!this->f_.write(this->write_page_ * PAGE, head, 4))
+        return;  // tried again on the next flush
+      if (!this->any_) {
+        this->oldest_ = this->next_;
+        this->oldest_page_ = this->write_page_;
+        this->any_ = true;
       }
     }
-    if (!this->f_.write(this->write_page_ * PAGE, page, PAGE))
-      return;  // tried again on the next flush
-    if (!this->any_) {
-      this->oldest_ = this->next_;
-      this->oldest_page_ = this->write_page_;
-      this->any_ = true;
+    if (!this->f_.write(this->write_page_ * PAGE + 4 + this->write_slot_ * RECORD, rec, RECORD))
+      return;
+    this->next_++;
+    if (++this->write_slot_ == PER_PAGE) {
+      this->write_slot_ = 0;
+      this->write_page_ = (this->write_page_ + 1) % this->pages_;
     }
-    this->next_ += PER_PAGE;
-    this->write_page_ = (this->write_page_ + 1) % this->pages_;
   }
 }
 
@@ -283,9 +306,11 @@ void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s
   }
   if (now_ms - this->last_ms_ < INTERVAL_S * 1000)
     return;
+  if (now_ms - this->last_ms_ >= 2 * INTERVAL_S * 1000) {  // a sample was missed: a new segment
+    this->mark_(now_ms, utc, trusted, Mark::RESUMED, s);
+    return;
+  }
   this->last_ms_ += INTERVAL_S * 1000;
-  if (now_ms - this->last_ms_ >= INTERVAL_S * 1000)  // a long stall: no catching up
-    this->last_ms_ = now_ms;
   uint8_t rec[RECORD];
   encode_sample(s, rec);
   this->store_.append(rec);

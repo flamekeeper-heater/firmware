@@ -88,6 +88,8 @@ static const size_t HISTORY_WORDS = 16000 / 4;
 static const size_t HISTORY_WORDS = 8000 / 4;
 #endif
 RTC_NOINIT_ATTR static uint32_t history_words[HISTORY_WORDS];
+// More records than 10 minutes can add (40 samples and their markers).
+static const uint32_t HISTORY_SEQ_MARGIN = 200;
 
 // The flash ring's partition ("history", only on boards whose table has one).
 class PartitionFlash : public history::Flash {
@@ -240,7 +242,13 @@ void BoardServices::setup() {
         return a != nullptr ? a->utc(millis()) : uint32_t(0);
       });
   // The history of readings: the ring a restart keeps, and the flash ring where there is a partition.
-  this->history_ram_ = std::make_unique<history::RamRing>(history_words, HISTORY_WORDS);
+  // After a power cut the RAM ring starts again: its numbering goes on from the last number kept in
+  // NVS (every 10 minutes) plus more than 10 minutes can add, so a number never means two records.
+  this->history_seq_pref_ = global_preferences->make_preference<uint32_t>(fnv1_hash("flamekeeper_hist_seq"), true);
+  uint32_t hist_seq = 0;
+  if (this->history_seq_pref_.load(&hist_seq))
+    hist_seq += HISTORY_SEQ_MARGIN;
+  this->history_ram_ = std::make_unique<history::RamRing>(history_words, HISTORY_WORDS, hist_seq);
   const esp_partition_t *hp_part =
       esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "history");
   if (hp_part != nullptr) {
@@ -417,6 +425,12 @@ void BoardServices::loop(uint32_t now) {
     this->history_rec_->tick(now, a != nullptr ? a->utc(now) : 0, a != nullptr && a->clock_trusted(),
                              this->controller_->status());
     this->history_->flush();
+    const uint32_t next = this->history_->next_seq();
+    if (next != this->history_seq_saved_ && now - this->history_seq_ms_ >= 10 * 60 * 1000) {
+      this->history_seq_ms_ = now;
+      this->history_seq_saved_ = next;
+      this->history_seq_pref_.save(&next);
+    }
   }
   if (this->push_)
     this->push_->loop(now);

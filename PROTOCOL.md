@@ -1209,9 +1209,13 @@ Part 1, the heat exchanger window the burn check judged, only for reasons 3, 4 a
 The board samples the heater every 15 s while it is not off (starting, heating, fan only,
 stopping, cooling down, priming) and keeps the records in a ring a restart does not clear: an
 update or a crash keeps it, a power cut empties it. Boards with a `history` flash partition (rev
-A2) also keep it in flash, which a power cut does not clear (it loses at most the last 24
-records). Every record ever written has the next number; the oldest drop out as the ring fills.
-Apps fetch what they do not have yet and keep the long copy themselves.
+A2) also keep it in flash, writing each record as it comes, which a power cut does not clear.
+Every record has the next number, and **a number never means two records**: over a restart the
+numbering goes on; over a power cut it goes on from the flash (rev A2), or jumps ahead of the last
+number the board kept (every 10 minutes) on boards without flash, so the records the cut lost leave
+a gap. The oldest drop out as the ring fills. Apps fetch what they do not have yet and keep the long
+copy themselves. A board without history answers `HISTORY_READ` with `13`; there is no capability
+bit for it.
 
 | Board | In memory | In flash |
 |---|---|---|
@@ -1222,7 +1226,8 @@ Apps fetch what they do not have yet and keep the long copy themselves.
 link. Answers u32 first (the first record in this answer: the one asked for, or the oldest kept
 if that is gone) ‖ u32 next (the number the next record will get) ‖ u8 interval, s (15) ‖ u8 n ‖
 n records of 10 bytes, in order. n = 0 when nothing is newer. Ask again from first + n until first
-reaches next; one request at a time.
+reaches next; one request at a time. A `first` above the number asked for means the records between
+are gone (dropped out, or lost to a power cut).
 
 A record, little-endian:
 
@@ -1241,9 +1246,13 @@ A record, little-endian:
 Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) starts a
 segment: bytes 2-5 are its UTC time (u32, 0 while the board does not know the time), byte 6 why (0
 a run began, 1 the clock was set during a run, 2 the board started with the heater already
-running), byte 7 bit 0 the time is an estimate (the board's clock was not trusted: restored after a
-power cut), bytes 8-9 zero. The first sample follows the marker at the marker's time, then one every
-15 s; a segment ends where the next marker starts. Off time takes no records.
+running, 3 the board's loop missed a sample and the samples start again), byte 7 bit 0 the time is
+an estimate (the board's clock was not trusted: restored after a power cut), bytes 8-9 zero. The
+first sample follows the marker at the marker's time, then one every 15 s exactly (a missed sample
+starts a new segment, why 3); a segment ends where the next marker starts. Off time takes no
+records. A segment whose marker has UTC 0 (the board did not know the time) is placed from the next
+marker: when the clock is set during the run, that marker (why 1) comes 0-15 s after the segment's
+last sample.
 
 ## Board firmware updates
 
