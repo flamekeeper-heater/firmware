@@ -1528,6 +1528,11 @@ priming or a firmware update) and ends when it is off again or another run begin
 - Relay down: nothing is queued. When the board is signed in again, it sends the current content at
   once as an important update (the relay may have ended the card meanwhile), or the end if the run
   ended meanwhile.
+- Board restart (an update, a crash; not a power cut): the card is kept in memory a restart leaves
+  alone. Once the heater answers after the restart (or 30 s on), a heater still running carries the
+  same card on (same run id, an important update at the first sign-in), and a heater found off gets
+  the run's end at the first sign-in, with its content as of then. An owed end always goes before
+  a new card's start.
 
 **Who.** Every slot with a phone key whose `PUSH_PREFS` flags have bit 1: the phone that started
 the run (its key slot: the phone whose `SET_MODE` or `BURNOFF_START` started it, over any

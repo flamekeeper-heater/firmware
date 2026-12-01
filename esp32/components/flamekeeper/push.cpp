@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 #include "crypto.h"
@@ -282,6 +283,7 @@ void PushEngine::loop(uint32_t now) {
   const bool ready = this->relay_.accepted(now);
 
   this->live_loop_(now, ready);
+  this->live_keep_save_();
 
   // A coalescing window has closed: send, or hold the alerts until the relay is back.
   if (!this->pending_.empty() && uint32_t(now - this->window_start_ms_) >= COALESCE_MS) {
@@ -410,11 +412,11 @@ PushEngine::LiveContent PushEngine::live_content_(uint32_t now, const Status &s)
   return c;
 }
 
-bool PushEngine::live_wants_(int slot, uint8_t source) const {
+bool PushEngine::live_wants_(int slot, uint8_t source, uint8_t starter) const {
   const PushPrefs p = this->prefs_(slot);
   if (!(p.flags & push::FLAG_LIVE))
     return false;
-  if (slot == int(this->live_starter_))
+  if (slot == int(starter))
     return true;  // the phone that started the run
   const Source src = Source(source);
   return (p.flags & (is_automatic(src) ? push::FLAG_LIVE_BOARD : push::FLAG_LIVE_OTHERS)) != 0;
@@ -424,8 +426,9 @@ bool PushEngine::live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const
   // One plain record for every phone it is for (the relay passes it on to their cards unread).
   // The relay drops the slots without a card token itself.
   uint8_t slots = 0;
+  const uint8_t starter = run_id == this->live_card_ ? this->live_starter_ : this->live_end_starter_;
   for (int slot = 0; slot < int(relay::SLOTS); slot++)
-    if (this->access_.app_key(size_t(slot)) != nullptr && this->live_wants_(slot, c.source))
+    if (this->access_.app_key(size_t(slot)) != nullptr && this->live_wants_(slot, c.source, starter))
       slots |= uint8_t(1u << slot);
   if (slots != 0) {
     uint8_t m[LIVE_HEADER_SIZE + push::LIVE_RECORD_SIZE];
@@ -436,9 +439,58 @@ bool PushEngine::live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const
     this->live_sent_++;
   }
   this->live_sent_ms_ = now == 0 ? 1 : now;
-  this->live_last_ = c;
-  this->live_dirty_ = this->live_important_ = this->live_prompt_ = false;
+  if (run_id == this->live_card_) {  // not an earlier card's owed end
+    this->live_last_ = c;
+    this->live_dirty_ = this->live_important_ = this->live_prompt_ = false;
+  }
   return true;
+}
+
+namespace {
+const uint32_t LIVE_KEEP_MAGIC = 0x4C4B4631;  // "FKL1"
+uint32_t keep_check(const uint32_t *w, size_t n) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < n; i++)
+    h = (h ^ w[i]) * 16777619u;
+  return h;
+}
+}  // namespace
+
+void PushEngine::keep_live(uint32_t *words) {
+  this->live_keep_ = words;
+  uint32_t w[LIVE_KEEP_WORDS];
+  for (size_t i = 0; i < LIVE_KEEP_WORDS; i++)
+    w[i] = words[i];
+  std::memcpy(&this->live_kept_, w, sizeof(LiveKeep));
+  const size_t check_at = offsetof(LiveKeep, check) / 4;
+  this->live_restoring_ = this->live_kept_.magic == LIVE_KEEP_MAGIC && this->live_kept_.card != 0 &&
+                          this->live_kept_.check == keep_check(w, check_at);
+  this->live_restore_from_ = 0;
+}
+
+void PushEngine::live_keep_save_() {
+  if (this->live_keep_ == nullptr || this->live_restoring_)
+    return;
+  LiveKeep k{};
+  k.magic = LIVE_KEEP_MAGIC;
+  if (this->live_end_owed_) {  // an owed end first: a running card after it starts again
+    k.card = this->live_end_run_;
+    k.starter = this->live_end_starter_;
+    k.ended = 1;
+    k.end_flags = this->live_end_flags_;
+    k.last = this->live_end_;
+  } else if (this->live_card_ != 0 && this->live_started_) {
+    k.card = this->live_card_;
+    k.starter = this->live_starter_;
+    k.last = this->live_last_;
+  }
+  uint32_t w[LIVE_KEEP_WORDS] = {};
+  std::memcpy(w, &k, sizeof(LiveKeep));
+  const size_t check_at = offsetof(LiveKeep, check) / 4;
+  w[check_at] = keep_check(w, check_at);
+  for (size_t i = 0; i < LIVE_KEEP_WORDS; i++)
+    if (this->live_keep_[i] != w[i])
+      this->live_keep_[i] = w[i];
 }
 
 void PushEngine::live_loop_(uint32_t now, bool ready) {
@@ -446,37 +498,81 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
   const bool reconnected = ready && !this->live_was_ready_;
   this->live_was_ready_ = ready;
 
-  // An end owed from while the relay was down.
-  if (this->live_end_owed_ && ready && this->live_run_ == 0) {
+  // The card from before a restart, once the heater has answered: on if it still runs, else its end.
+  if (this->live_restoring_) {
+    if (this->live_restore_from_ == 0)
+      this->live_restore_from_ = now == 0 ? 1 : now;
+    if (!s.answering && uint32_t(now - this->live_restore_from_) < LIVE_RESTORE_WAIT_MS)
+      return;
+    this->live_restoring_ = false;
+    const LiveKeep &k = this->live_kept_;
+    const bool running = s.answering && s.state != HeaterState::OFF && s.state != HeaterState::UNKNOWN &&
+                         s.state != HeaterState::UPDATING;
+    if (k.ended) {
+      this->live_end_owed_ = true;
+      this->live_end_run_ = k.card;
+      this->live_end_starter_ = k.starter;
+      this->live_end_ = k.last;
+      this->live_end_flags_ = k.end_flags;
+    } else if (running) {
+      this->live_card_ = k.card;
+      this->live_run_ = s.run_id;
+      this->live_adopted_ = s.run_id == 0;  // a restart the controller did not see start the run
+      this->live_starter_ = k.starter;
+      this->live_started_ = true;
+      this->live_last_ = k.last;
+      this->live_dirty_ = this->live_important_ = this->live_prompt_ = true;
+    } else {
+      this->live_last_ = k.last;  // who started it, and when
+      LiveContent c = this->live_content_(now, s);
+      if (!s.answering)
+        c.state = uint8_t(HeaterState::OFF);  // ended with the restart; the heater is not answering
+      const bool bad = s.fault != Fault::NONE || (s.alerts & push::LIVE_FAULT_ALERTS);
+      this->live_end_owed_ = true;
+      this->live_end_run_ = k.card;
+      this->live_end_starter_ = k.starter;
+      this->live_end_ = c;
+      this->live_end_flags_ = uint8_t(push::LIVE_IMPORTANT | (bad ? push::LIVE_FAULT_END : 0));
+      this->live_last_ = LiveContent{};
+      this->live_burnoff_end_ = 0;
+    }
+  }
+
+  // An end owed from while the relay was down (or from before a restart): before any new card.
+  if (this->live_end_owed_ && ready) {
     if (this->live_send_(push::LIVE_END, this->live_end_flags_, this->live_end_run_, this->live_end_, now))
       this->live_end_owed_ = false;
   }
 
-  if (this->live_run_ != 0 && (s.run_id != this->live_run_ || s.state == HeaterState::OFF)) {
+  const bool over = this->live_adopted_ ? (s.state == HeaterState::OFF || s.run_id != 0)
+                                        : (s.run_id != this->live_run_ || s.state == HeaterState::OFF);
+  if (this->live_card_ != 0 && over) {
     // The run is over: the card's end, with its final content.
     const LiveContent c = this->live_content_(now, s);
     const bool bad = s.fault != Fault::NONE || (s.alerts & push::LIVE_FAULT_ALERTS);
     const uint8_t flags = uint8_t(push::LIVE_IMPORTANT | (bad ? push::LIVE_FAULT_END : 0));
-    if (this->live_started_ && !(ready && this->live_send_(push::LIVE_END, flags, this->live_run_, c, now))) {
+    if (this->live_started_ && !(ready && this->live_send_(push::LIVE_END, flags, this->live_card_, c, now))) {
       this->live_end_owed_ = true;
-      this->live_end_run_ = this->live_run_;
+      this->live_end_run_ = this->live_card_;
+      this->live_end_starter_ = this->live_starter_;
       this->live_end_ = c;
       this->live_end_flags_ = flags;
     }
+    this->live_card_ = 0;
     this->live_run_ = 0;
+    this->live_adopted_ = false;
     this->live_started_ = false;
     this->live_last_ = LiveContent{};
     this->live_burnoff_end_ = 0;
   }
 
-  if (this->live_run_ == 0) {
+  if (this->live_card_ == 0) {
     // A run the card follows begins when the heater leaves off for starting, heating or fan only.
     if (s.run_id == 0 || !card_state(s.state))
       return;
-    this->live_run_ = s.run_id;
+    this->live_card_ = this->live_run_ = s.run_id;
     this->live_starter_ = s.starter_slot;
     this->live_started_ = false;
-    this->live_end_owed_ = false;  // a new card replaces an old card's owed end
     this->live_last_ = LiveContent{};
     this->live_last_ = this->live_content_(now, s);
     this->live_dirty_ = this->live_important_ = true;
@@ -502,10 +598,10 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
   const bool may = this->live_sent_ms_ == 0 || gap >= (prompt ? LIVE_PROMPT_GAP_MS : LIVE_GAP_MS);
   const LiveContent c = this->live_content_(now, s);
   if (!this->live_started_) {
-    if (may && this->live_send_(push::LIVE_START, push::LIVE_IMPORTANT, this->live_run_, c, now))
+    if (may && !this->live_end_owed_ && this->live_send_(push::LIVE_START, push::LIVE_IMPORTANT, this->live_card_, c, now))
       this->live_started_ = true;
   } else if (may && (this->live_dirty_ || gap >= LIVE_HEARTBEAT_MS)) {
-    this->live_send_(push::LIVE_UPDATE, this->live_important_ ? push::LIVE_IMPORTANT : 0, this->live_run_, c, now);
+    this->live_send_(push::LIVE_UPDATE, this->live_important_ ? push::LIVE_IMPORTANT : 0, this->live_card_, c, now);
   }
 }
 

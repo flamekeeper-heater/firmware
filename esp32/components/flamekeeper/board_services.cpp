@@ -90,6 +90,8 @@ static const size_t HISTORY_WORDS = 8000 / 4;
 RTC_NOINIT_ATTR static uint32_t history_words[HISTORY_WORDS];
 // The end of the hour sampled after a run, so that a restart within it (an update) carries on.
 RTC_NOINIT_ATTR static uint32_t history_after_run[2];
+// The live card over a restart (PushEngine::LiveKeep), so a run's end still goes out after one.
+RTC_NOINIT_ATTR static uint32_t live_keep_words[PushEngine::LIVE_KEEP_WORDS];
 // More records than 10 minutes can add (40 samples and their markers).
 static const uint32_t HISTORY_SEQ_MARGIN = 200;
 
@@ -216,6 +218,7 @@ void BoardServices::setup() {
       this->push_pref_.save(&copy);
       global_preferences->sync();
     });
+    this->push_->keep_live(live_keep_words);
     this->push_->begin(a.log().newest());
   }
 #ifdef USE_OTA_SIGNED_VERIFICATION

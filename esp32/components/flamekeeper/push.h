@@ -110,6 +110,23 @@ class PushEngine : public PushControl {
     uint8_t fuel_left{0xFF};
   };
   static size_t encode_live_record(uint32_t utc, const LiveContent &c, uint8_t out[push::LIVE_RECORD_SIZE]);
+  // The card kept over a restart (RTC memory), so that a run's end still goes out after one, or its
+  // card carries on if the heater still runs. Words, as that memory wants 32-bit accesses.
+  struct LiveKeep {
+    uint32_t magic;
+    uint32_t card;  // the card's run id (its header's), 0 none
+    uint8_t starter;
+    uint8_t ended;  // the run ended and its end is owed
+    uint8_t end_flags;
+    uint8_t reserved;
+    LiveContent last;  // what was last sent, or the final content when ended
+    uint32_t check;
+  };
+  static const size_t LIVE_KEEP_WORDS = (sizeof(LiveKeep) + 3) / 4;
+  // Before the first loop: the words a restart leaves alone. What they hold from before is taken up
+  // once the heater answers (or 30 s on); from then on they follow the card.
+  void keep_live(uint32_t *words);
+  static const uint32_t LIVE_RESTORE_WAIT_MS = 30000;
   // 00 07 || event || flags || run id (u32, never 0) || slots (a bit per key slot: the phones it is
   // for); the plain record follows.
   static const size_t LIVE_HEADER_SIZE = 9;
@@ -145,7 +162,7 @@ class PushEngine : public PushControl {
   // The live card: what it shows now, whether to send, and the sending.
   void live_loop_(uint32_t now, bool ready);
   LiveContent live_content_(uint32_t now, const Status &s);
-  bool live_wants_(int slot, uint8_t source) const;
+  bool live_wants_(int slot, uint8_t source, uint8_t starter) const;
   bool live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const LiveContent &c, uint32_t now);
 
   Controller &c_;
@@ -171,7 +188,14 @@ class PushEngine : public PushControl {
   uint32_t sent_{0};
 
   // live card
-  uint32_t live_run_{0};         // the run the card follows (State's run id), 0 none
+  void live_keep_save_();
+  uint32_t live_card_{0};        // the card's run id (its header's), 0 no card
+  uint32_t live_run_{0};         // the run the card follows (State's run id)
+  bool live_adopted_{false};     // ...a run from before a restart, which State has no id for
+  uint32_t *live_keep_{nullptr};
+  bool live_restoring_{false};
+  LiveKeep live_kept_{};
+  uint32_t live_restore_from_{0};
   uint8_t live_starter_{0xFF};
   bool live_started_{false};     // its start went out
   bool live_end_owed_{false};    // it ended while the relay was down
@@ -179,6 +203,7 @@ class PushEngine : public PushControl {
   LiveContent live_end_{};       // the final content, while the end is owed
   uint8_t live_end_flags_{0};
   uint32_t live_end_run_{0};  // the owed end's run
+  uint8_t live_end_starter_{0xFF};  // ...and the phone that started it
   uint32_t live_sent_ms_{0};
   bool live_dirty_{false};       // changed since the last send
   bool live_important_{false};   // ...and the change is worth priority

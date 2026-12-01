@@ -11,6 +11,7 @@
 #include <lwip/sockets.h>
 #include <mbedtls/base64.h>
 
+#include <cerrno>
 #include <cstring>
 #include <strings.h>
 
@@ -36,6 +37,7 @@ bool write_all(esp_tls_t *tls, const uint8_t *p, size_t n) {
       p += w;
       n -= size_t(w);
     } else if (w != ESP_TLS_ERR_SSL_WANT_READ && w != ESP_TLS_ERR_SSL_WANT_WRITE) {
+      ESP_LOGW(TAG, "Relay link: write failed (%d, errno %d)", int(w), errno);
       return false;
     }
   }
@@ -286,11 +288,14 @@ void RelaySocket::run_() {
         }
         // In.
         ssize_t n = esp_tls_conn_read(tls, buf, sizeof(buf));
-        if (n == 0)
+        if (n == 0) {
+          ESP_LOGW(TAG, "Relay link: the connection was closed without a close frame");
           break;  // closed under us
+        }
         if (n < 0) {
           if (n == ESP_TLS_ERR_SSL_WANT_READ || n == ESP_TLS_ERR_SSL_WANT_WRITE)
             continue;
+          ESP_LOGW(TAG, "Relay link: read failed (-0x%04X, errno %d)", unsigned(-n), errno);
           break;
         }
         std::vector<uint8_t> &rx = this->rx_;
@@ -332,6 +337,8 @@ void RelaySocket::run_() {
               break;
             case 0x8:  // close
               close_code = len >= 2 ? uint16_t(payload[0] << 8 | payload[1]) : 1005;
+              ESP_LOGW(TAG, "Relay link: the relay closed it (code %u, %.*s)", unsigned(close_code),
+                       int(len > 2 ? len - 2 : 0), reinterpret_cast<const char *>(payload + (len > 2 ? 2 : 0)));
               this->write_frame_(tls, 0x8, payload, len >= 2 ? 2 : 0);
               stop = true;
               break;
