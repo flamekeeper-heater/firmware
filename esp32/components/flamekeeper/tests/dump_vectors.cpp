@@ -114,6 +114,16 @@ struct FakeBoard : fk::BoardSettings {
   fk::BoardUpdater *updater() override { return upd; }
   fk::PushControl *push() override { return psh; }
   fk::Outcome set_pin(uint32_t) override { return fk::Outcome::ok(); }
+  bool has_serial = true;
+  bool board_ids(fk::BoardIds &out) const override {
+    out = fk::BoardIds{};
+    if (has_serial)
+      std::strcpy(out.serial, "FK2-000123");
+    const uint8_t wifi[6] = {0x02, 0x00, 0x00, 0x12, 0x34, 0x56}, bt[6] = {0x02, 0x00, 0x00, 0x12, 0x34, 0x58};
+    std::memcpy(out.wifi_mac, wifi, 6);
+    std::memcpy(out.bluetooth_mac, bt, 6);
+    return true;
+  }
   std::string name;
   fk::Outcome name_set(const uint8_t *n, size_t len) override {
     name.assign(reinterpret_cast<const char *>(n), len);
@@ -826,6 +836,28 @@ static void records() {
     Obj e = result_expect(out);
     e.add("wifiStatus", w.str());
     record("result, WIFI_STATUS connected, host flamekeeper-a1b2c3", "result", out.data(), out.size(), e);
+  }
+
+  // --- BOARD_IDS: the serial (none: length 0), the Wi-Fi MAC, the Bluetooth address (made up) ---
+  {
+    Rig r;
+    auto ids = [&](const char *name, const char *serial) {
+      Bytes out = r.run({0x56, ble::op::BOARD_IDS});
+      CHECK(out[2] == 0);
+      Obj b;
+      b.add("serial", serial == nullptr ? "null" : q(serial)).add("wifiMac", q("02:00:00:12:34:56"))
+          .add("bluetoothMac", q("02:00:00:12:34:58"));
+      Obj e = result_expect(out);
+      e.add("boardIds", b.str());
+      record(name, "result", out.data(), out.size(), e);
+    };
+    Bytes cmd = {0x56, ble::op::BOARD_IDS};
+    Obj c;
+    c.add("requestId", num(cmd[0])).add("opcode", num(cmd[1])).add("args", q(""));
+    record("command BOARD_IDS", "command", cmd.data(), cmd.size(), c);
+    ids("result, BOARD_IDS with serial FK2-000123", "FK2-000123");
+    r.board.has_serial = false;
+    ids("result, BOARD_IDS, no serial", nullptr);
   }
 
   // --- RUN_UNTIL: the current run, whoever started it, stops at a UTC time (0 = no end) ---

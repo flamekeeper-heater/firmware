@@ -86,6 +86,16 @@ struct FakeBoard : fk::BoardSettings {
     pin = p;
     return fk::Outcome::ok();
   }
+  bool has_serial = true;
+  bool board_ids(fk::BoardIds &out) const override {
+    out = fk::BoardIds{};
+    if (has_serial)
+      std::strcpy(out.serial, "FK2-000123");
+    const uint8_t wifi[6] = {0x02, 0x00, 0x00, 0x12, 0x34, 0x56}, bt[6] = {0x02, 0x00, 0x00, 0x12, 0x34, 0x58};
+    std::memcpy(out.wifi_mac, wifi, 6);
+    std::memcpy(out.bluetooth_mac, bt, 6);
+    return true;
+  }
   std::string name = "unset";
   fk::Outcome name_set(const uint8_t *n, size_t len) override {
     name.assign(reinterpret_cast<const char *>(n), len);
@@ -442,6 +452,16 @@ static void test_board_commands() {
   r.cmd({3, ble::op::SET_MODE, 0});
   // Source 8 is retired: it has no name.
   CHECK(std::strcmp(fk::source_name(Source(8)), "None") == 0);
+
+  // BOARD_IDS: u8 n, the serial, the Wi-Fi MAC, the Bluetooth address; n = 0 when there is none.
+  CHECK_EQ(r.cmd({6, ble::op::BOARD_IDS}), 3 + 1 + 10 + 12);
+  CHECK(r.out[3] == 10 && std::string((const char *) r.out + 4, 10) == "FK2-000123");
+  CHECK(r.out[14] == 0x02 && r.out[19] == 0x56 && r.out[20] == 0x02 && r.out[25] == 0x58);
+  r.board.has_serial = false;
+  CHECK_EQ(r.cmd({6, ble::op::BOARD_IDS}), 3 + 1 + 12);
+  CHECK(r.res() == Result::OK && r.out[3] == 0 && r.out[4] == 0x02 && r.out[15] == 0x58);
+  r.cmd({6, ble::op::BOARD_IDS, 0});
+  CHECK(r.res() == Result::BAD_LENGTH);
 
   // SET_NAME: 0-29 bytes of UTF-8 text; anything else is refused and leaves the name alone.
   r.cmd({5, ble::op::SET_NAME, 'G', 0xC3, 0xBC, 'n', 't', 'e', 'r'});  // "Günter"

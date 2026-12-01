@@ -38,6 +38,14 @@ struct WifiStatus {
   char host[HOST_NAME_MAX + 1]{};  // the host name, whatever the Wi-Fi state: <host>.local
 };
 
+// BOARD_IDS: the board's serial number (none on boards without one) and its two addresses.
+static const size_t SERIAL_MAX = 32;
+struct BoardIds {
+  char serial[SERIAL_MAX + 1]{};  // printable ASCII, empty when the board has none
+  uint8_t wifi_mac[6]{};          // as printed, most significant byte first
+  uint8_t bluetooth_mac[6]{};     // the public (identity) address, as printed
+};
+
 // Everything Info (1001) reports beyond the heater's capabilities.
 static const size_t HTTP_API_TEXT = 22;  // the token and link code as text: base64url of 16 bytes
 
@@ -194,6 +202,11 @@ class BoardSettings {
   virtual Outcome http_api_link_code(char out[HTTP_API_TEXT + 1]) {
     (void) out;
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
+  // The board's serial and addresses (BOARD_IDS); false when this board cannot say.
+  virtual bool board_ids(BoardIds &out) const {
+    (void) out;
+    return false;
   }
   // The heater's name: 0 to HEATER_NAME_MAX bytes of checked UTF-8 (ble::valid_name); empty puts the
   // board's default back.
