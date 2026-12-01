@@ -42,7 +42,7 @@ static const uint8_t PRIME_CONFIRM = 0xA5;
 namespace op {
 static const uint8_t SET_MODE = 0x01;
 static const uint8_t SET_HEAT_MODE = 0x02;
-static const uint8_t SET_POWER = 0x03;  // 0-100 %
+static const uint8_t SET_POWER = 0x03;  // 1-100 %
 static const uint8_t SET_TARGET = 0x04;
 static const uint8_t SET_ROOM_SOURCE = 0x06;
 static const uint8_t PRIME_START = 0x07;

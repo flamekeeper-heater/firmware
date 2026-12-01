@@ -222,7 +222,7 @@ number:
     type: parameter
     name: Thermostat min power
     parameter: 0x112
-    min_value: 0
+    min_value: 1
     max_value: 100
     step: 1
     unit_of_measurement: "%"
@@ -232,7 +232,7 @@ number:
     type: parameter
     name: Thermostat max power
     parameter: 0x113
-    min_value: 0
+    min_value: 1
     max_value: 100
     step: 1
     unit_of_measurement: "%"

@@ -166,8 +166,8 @@ Outcome Controller::set_heat_mode(HeatMode mode, Source source) {
 }
 
 Outcome Controller::set_power(int percent, Source source) {
-  if (percent < 0 || percent > 100)
-    return this->finish_("power", source, Outcome::refuse(Result::OUT_OF_RANGE, "the power is 0 to 100 %"));
+  if (percent < 1 || percent > 100)
+    return this->finish_("power", source, Outcome::refuse(Result::OUT_OF_RANGE, "the power is 1 to 100 %"));
   this->power_ = uint8_t(percent);
   HeaterStatus hs;
   this->heater_->read_status(hs);

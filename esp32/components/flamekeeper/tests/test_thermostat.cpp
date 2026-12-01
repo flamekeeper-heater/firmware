@@ -51,7 +51,7 @@ static void test_sanitise() {
   const ThermostatSettings &g = t.settings();
   CHECK_NEAR(g.band, 0.1, 1e-6);
   CHECK(g.integral_min == 0);
-  CHECK(g.min_power == 0);
+  CHECK(g.min_power == 1);
   CHECK(g.max_power == 100);
   CHECK(g.ramp_up == 0 && g.ramp_down == 0);
   CHECK(g.stop_above == 0 && g.start_below == 0);
@@ -69,15 +69,15 @@ static void test_proportional() {
   t.set(plain());  // band 2
   t.enable(0, 20.0f, 20.0f, 0.0f);
   uint32_t now = 0;
-  struct { float room, want; } cases[] = {{22.0f, 0}, {21.0f, 0}, {20.0f, 0}, {19.0f, 50}, {18.0f, 100}, {15.0f, 100}};
+  struct { float room, want; } cases[] = {{22.0f, 1}, {21.0f, 1}, {20.0f, 1}, {19.0f, 50.5f}, {18.0f, 100}, {15.0f, 100}};
   for (auto &c : cases) {
     now += 1000;
     ThermostatOutput o = t.update(now, c.room, 20.0f, true);
     CHECK(o.want_heat);
     CHECK_NEAR(o.demand, c.want, 1e-3);
   }
-  // Quarter of the band below target.
-  CHECK_NEAR(t.update(now + 1000, 19.5f, 20.0f, true).demand, 25.0, 1e-3);
+  // Quarter of the band below target: a quarter of the way from 1 % to 100 %.
+  CHECK_NEAR(t.update(now + 1000, 19.5f, 20.0f, true).demand, 25.75, 1e-3);
 }
 
 static void test_limits() {
@@ -105,16 +105,16 @@ static void test_ramps() {
   uint32_t now = 0;
   for (int i = 0; i < 60; i++)
     t.update(now += 1000, 10.0f, 20.0f, true);
-  CHECK_NEAR(t.demand(), 30.0, 0.01);  // one minute at 30 %/min
+  CHECK_NEAR(t.demand(), 31.0, 0.01);  // one minute at 30 %/min, from the 1 % floor
   for (int i = 0; i < 60; i++)
     t.update(now += 1000, 10.0f, 20.0f, true);
-  CHECK_NEAR(t.demand(), 60.0, 0.01);
+  CHECK_NEAR(t.demand(), 61.0, 0.01);
   for (int i = 0; i < 100; i++)
     t.update(now += 1000, 30.0f, 20.0f, true);  // wants 0
-  CHECK_NEAR(t.demand(), 60.0 - 20.0, 0.01);
+  CHECK_NEAR(t.demand(), 61.0 - 20.0, 0.01);
   for (int i = 0; i < 400; i++)
     t.update(now += 1000, 30.0f, 20.0f, true);
-  CHECK_NEAR(t.demand(), 0.0, 1e-4);  // reaches the target exactly, no undershoot
+  CHECK_NEAR(t.demand(), 1.0, 1e-4);  // reaches the target exactly, no undershoot
   for (int i = 0; i < 400; i++)
     t.update(now += 1000, 10.0f, 20.0f, true);
   CHECK_NEAR(t.demand(), 100.0, 1e-4);  // and no overshoot on the way up
@@ -124,7 +124,7 @@ static void test_ramps() {
   u.set(plain());
   u.enable(0, 10.0f, 20.0f, 0.0f);
   CHECK_NEAR(u.update(1000, 10.0f, 20.0f, true).demand, 100.0, 1e-4);
-  CHECK_NEAR(u.update(2000, 30.0f, 20.0f, true).demand, 0.0, 1e-4);
+  CHECK_NEAR(u.update(2000, 30.0f, 20.0f, true).demand, 1.0, 1e-4);
 }
 
 static void test_hold_not_burning() {
@@ -159,7 +159,7 @@ static void test_integral() {
   // Steady offset of 0.5 C -> P = 12.5 %. The integral must lift the output above that over time.
   uint32_t now = 0;
   float first = t.update(now += 1000, 19.5f, 20.0f, true).demand;
-  CHECK_NEAR(first, 25.0, 0.5);
+  CHECK_NEAR(first, 25.75, 0.5);
   for (int i = 0; i < 119; i++)
     t.update(now += 1000, 19.5f, 20.0f, true);
   // After one integral time the I term equals the P term again: 25 % + 25 %.
@@ -171,7 +171,7 @@ static void test_integral() {
   // Overshoot above target brings the integral back down.
   for (int i = 0; i < 600; i++)
     t.update(now += 1000, 21.0f, 20.0f, true);
-  CHECK_NEAR(t.demand(), 0.0, 1e-3);
+  CHECK_NEAR(t.demand(), 1.0, 1e-3);
 
   // Anti-windup: long saturation at full power, then the room overshoots by 1 C: must drop promptly.
   Thermostat w;
@@ -212,8 +212,8 @@ static void test_nan_room() {
     CHECK(o.want_heat);
     CHECK_NEAR(o.demand, 35.0, 1e-4);
   }
-  // Integral was frozen: when the sensor returns at the target, the output follows P alone.
-  CHECK_NEAR(t.update(now += 1000, 20.0f, 20.0f, true).demand, 0.0, 1e-4);
+  // The integral stays frozen. When the sensor reads the target again, the output follows P alone.
+  CHECK_NEAR(t.update(now += 1000, 20.0f, 20.0f, true).demand, 1.0, 1e-4);
 
   // A missing reading does not restart a stopped heater.
   t.update(now += 1000, 25.0f, 20.0f, true);
@@ -253,7 +253,7 @@ static void test_cycle() {
   CHECK(!t.update(now += 1000, 19.5f, 20.0f, true).want_heat);
   o = t.update(now += 1000, 19.0f, 20.0f, true);
   CHECK(o.want_heat);
-  CHECK_NEAR(o.demand, 50.0, 1e-3);  // P = 50 %, ramps are unlimited here
+  CHECK_NEAR(o.demand, 50.5, 1e-3);  // P = 50 % of the range, ramps are unlimited here
 }
 
 static void test_cycle_restart_resets() {
@@ -285,7 +285,7 @@ static void test_cycle_restart_resets() {
   u.disable();
   CHECK(!u.enabled() && !u.want_heat());
   ThermostatOutput d = u.update(2000000, 10.0f, 20.0f, true);
-  CHECK(!d.want_heat && d.demand == 0);
+  CHECK(!d.want_heat && d.demand == 1);
 }
 
 static void test_enable_hot() {
@@ -358,8 +358,8 @@ static void test_long_gap() {
   a.enable(0, 10.0f, 20.0f, 0.0f);
   b.enable(0, 10.0f, 20.0f, 0.0f);
   // A 10-minute gap counts as 10 s: 10 % of slew, not 100 %.
-  CHECK_NEAR(a.update(600000, 10.0f, 20.0f, true).demand, 10.0, 1e-3);
-  CHECK_NEAR(b.update(10000, 10.0f, 20.0f, true).demand, 10.0, 1e-3);
+  CHECK_NEAR(a.update(600000, 10.0f, 20.0f, true).demand, 11.0, 1e-3);
+  CHECK_NEAR(b.update(10000, 10.0f, 20.0f, true).demand, 11.0, 1e-3);
   // Same for the integral.
   s.integral_min = 1;
   s.ramp_up = 0;

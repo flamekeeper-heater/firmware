@@ -847,6 +847,9 @@ Outcome Automation::timer_set(size_t slot, const TimerSpec &t) {
     if ((t.flags & ~(TimerSpec::ENABLED | TimerSpec::ONE_OFF)) != 0 || t.duration_min < 1 || t.duration_min > 1440 ||
         t.mode < 1 || t.mode > 2 || t.heat_mode > 1 || t.power > 100)
       return Outcome::refuse(Result::OUT_OF_RANGE, "a timer field is out of range");
+    // A fan-only or power-mode run uses the power, and there the power starts at 1 %.
+    if ((t.mode == 2 || t.heat_mode == 0) && t.power < 1)
+      return Outcome::refuse(Result::OUT_OF_RANGE, "the power is 1 to 100 %");
     if (t.mode == 1 && t.heat_mode == 1 &&
         (t.target_x10 < int(std::lround(h->min_target() * 10)) || t.target_x10 > int(std::lround(h->max_target() * 10))))
       return Outcome::refuse(Result::OUT_OF_RANGE, "target temperature out of range");
