@@ -420,6 +420,11 @@ void BoardServices::dump_config() {
 #else
   ESP_LOGCONFIG(TAG, "  Firmware updates from the app: off (no signed_ota_verification in this build)");
 #endif
+  if (this->history_)
+    ESP_LOGCONFIG(TAG, "  History: %u records in memory (%s at start)%s; oldest record %u, next %u",
+                  unsigned(this->history_ram_->capacity()), this->history_ram_->kept() ? "kept" : "new",
+                  this->history_flash_ ? ", and a flash ring" : "", unsigned(this->history_->oldest_seq()),
+                  unsigned(this->history_->next_seq()));
   ESP_LOGCONFIG(TAG, "  Home Assistant: %s",
                 this->ha_mode_ == HaMode::HA_ALWAYS_ON ? "always on" : (this->ha_on_ ? "on (from the app)" : "off"));
 }
