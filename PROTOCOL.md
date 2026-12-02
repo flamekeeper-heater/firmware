@@ -1530,13 +1530,16 @@ the slots it is for) is the relay's to read; the record after it is not encrypte
 passes it to the phones' cards unread.
 
 **When.** A card's run begins when the heater leaves off for starting, heating or fan only (never
-priming or a firmware update) and ends when it is off again or another run begins.
+priming or a firmware update) and ends when it is off again with nothing asked of it (State's mode
+off), or another run begins. A thermostat pause is not an end: the card stays on with the heater
+off and asked bit 1, its updates and heartbeat going on, until the thermostat starts the heater
+again (the same card) or the run ends.
 
 - `start` (event 0) once, important.
-- `update` (1) on a change of state, run kind, run source, fault, alerts, target, power or run end,
-  or the room by 0.5 °C; otherwise every 120 s. Important on a state change, a new alert bit or a
-  new fault.
-- `end` (2) at off, important, with the final content; flags bit 1 when the run ended after a
+- `update` (1) on a change of state, asked, run kind, run source, fault, alerts, target, power or
+  run end, or the room by 0.5 °C; otherwise every 120 s. Important on a change of state or asked, a
+  new alert bit or a new fault.
+- `end` (2) at off with nothing asked, important, with the final content; flags bit 1 when the run ended after a
   fault or with alert bit 1, 2, 7, 10 or 13 on (the relay then keeps the ended card longer).
 - At most one LIVE every 20 s, or 5 s for a start, an important change, or a change of target,
   power, run kind or run end: a change inside the window waits and goes with the latest content at
@@ -1547,7 +1550,9 @@ priming or a firmware update) and ends when it is off again or another run begin
 - Board restart (an update, a crash; not a power cut): the card is kept in memory a restart leaves
   alone. Once the heater answers after the restart (or 30 s on), a heater still running carries the
   same card on (same run id, an important update at the first sign-in), and a heater found off gets
-  the run's end at the first sign-in, with its content as of then. An owed end always goes before
+  the run's end at the first sign-in, with its content as of then. A restart in a thermostat pause
+  ends the run too: the board brings the heater to off after any restart and does not start it
+  again. An owed end always goes before
   a new card's start.
 
 **Who.** Every slot with a phone key whose `PUSH_PREFS` flags have bit 1: the phone that started
@@ -1555,7 +1560,7 @@ the run (its key slot: the phone whose `SET_MODE` or `BURNOFF_START` started it,
 transport) always; a timer's or frost protection's run with flags bit 2; any other source with
 bit 3. The relay drops the slots that have no card.
 
-**Record**, 28 bytes:
+**Record**, 29 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
@@ -1572,6 +1577,7 @@ bit 3. The relay drops the slots that have no card.
 | 19 | u32 | the carbon burn-off's end, UTC (0 none) |
 | 23 | u32 | when the run started, UTC (0 unknown) |
 | 27 | u8 | fuel left, % (`0xFF` unknown) |
+| 28 | u8 | asked: bit 0 off is asked (State's mode off): with the heater stopping or cooling down, the run is ending (the user, a timer, the failsafe, or a stop of the heater's own); bit 1 the thermostat has paused the heater (State byte 0 bit 6): heat is still asked and it starts again by itself. Neither: what State's mode asks is under way |
 
 `dump_vectors.cpp` has a record, one with everything unknown, and whole start, update and end
 frames for slot 2 (`liveStart`, `liveUpdate`, `liveEnd`).

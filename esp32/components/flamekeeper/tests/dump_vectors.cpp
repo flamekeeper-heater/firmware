@@ -1244,6 +1244,18 @@ static std::string relay_vectors() {
   lu.state = uint8_t(fk::HeaterState::UNKNOWN);
   uint8_t live_unknown[fk::push::LIVE_RECORD_SIZE];
   fk::PushEngine::encode_live_record(0, lu, live_unknown);
+  // The same run in a thermostat pause: the heater off, heat still asked (asked bit 1).
+  fk::PushEngine::LiveContent lp = lc;
+  lp.state = uint8_t(fk::HeaterState::OFF);
+  lp.asked = fk::push::LIVE_ASKED_PAUSE;
+  uint8_t live_paused[fk::push::LIVE_RECORD_SIZE];
+  fk::PushEngine::encode_live_record(1795000900u, lp, live_paused);
+  // Off asked, the heater still stopping (asked bit 0).
+  fk::PushEngine::LiveContent lo = lc;
+  lo.state = uint8_t(fk::HeaterState::STOPPING);
+  lo.asked = fk::push::LIVE_ASKED_OFF;
+  uint8_t live_ending[fk::push::LIVE_RECORD_SIZE];
+  fk::PushEngine::encode_live_record(1795001800u, lo, live_ending);
   // Whole frames: start, update, end, for the phone in slot 2 (run id 42, which it started).
   auto live_frame = [&](uint8_t event, uint8_t flags) {
     std::vector<uint8_t> m(fk::PushEngine::LIVE_HEADER_SIZE);
@@ -1254,7 +1266,7 @@ static std::string relay_vectors() {
   const std::vector<uint8_t> live_start = live_frame(fk::push::LIVE_START, fk::push::LIVE_IMPORTANT);
   const std::vector<uint8_t> live_update = live_frame(fk::push::LIVE_UPDATE, 0);
   const std::vector<uint8_t> live_end = live_frame(fk::push::LIVE_END, fk::push::LIVE_IMPORTANT | fk::push::LIVE_FAULT_END);
-  CHECK(live_start.size() == 9 + 28);
+  CHECK(live_start.size() == 9 + fk::push::LIVE_RECORD_SIZE && live_paused[28] == 0x02 && live_ending[28] == 0x01);
 
   // Three more pushes to the phone in slot 2, each as payload, nonce and blob.
   struct PV {
@@ -1330,12 +1342,22 @@ static std::string relay_vectors() {
       .add("liveRecordFields", "{\"utc\": 1795000000, \"state\": 3, \"kind\": 0, "
                                "\"source\": 2, \"fault\": 0, \"alerts\": 1, \"roomC\": 18.4, \"targetC\": 21.5, "
                                "\"power\": 60, \"runEndUtc\": 1795003500, \"burnoffEndUtc\": 0, "
-                               "\"startedUtc\": 1794999600, \"fuelLeft\": 37}")
+                               "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 0}")
       .add("liveRecordUnknown", q(hex(live_unknown, sizeof(live_unknown))))
       .add("liveRecordUnknownFields", "{\"utc\": 0, \"state\": 0, \"kind\": 0, "
                                       "\"source\": 0, \"fault\": 0, \"alerts\": 0, \"roomC\": null, \"targetC\": null, "
                                       "\"power\": null, \"runEndUtc\": 0, \"burnoffEndUtc\": 0, \"startedUtc\": 0, "
-                                      "\"fuelLeft\": null}")
+                                      "\"fuelLeft\": null, \"asked\": 0}")
+      .add("liveRecordPaused", q(hex(live_paused, sizeof(live_paused))))
+      .add("liveRecordPausedFields", "{\"utc\": 1795000900, \"state\": 1, \"kind\": 0, "
+                                     "\"source\": 2, \"fault\": 0, \"alerts\": 1, \"roomC\": 18.4, \"targetC\": 21.5, "
+                                     "\"power\": 60, \"runEndUtc\": 1795003500, \"burnoffEndUtc\": 0, "
+                                     "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 2}")
+      .add("liveRecordEnding", q(hex(live_ending, sizeof(live_ending))))
+      .add("liveRecordEndingFields", "{\"utc\": 1795001800, \"state\": 5, \"kind\": 0, "
+                                     "\"source\": 2, \"fault\": 0, \"alerts\": 1, \"roomC\": 18.4, \"targetC\": 21.5, "
+                                     "\"power\": 60, \"runEndUtc\": 1795003500, \"burnoffEndUtc\": 0, "
+                                     "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 1}")
       .add("liveStart", q(hex(live_start))).add("liveUpdate", q(hex(live_update))).add("liveEnd", q(hex(live_end)))
       .add("pushes", pushes);
   return o.str();

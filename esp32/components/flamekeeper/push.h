@@ -41,7 +41,10 @@ static const size_t NONCE_SIZE = 12;
 static const size_t TAG_SIZE = 16;
 
 // The live card (LIVE, PROTOCOL.md).
-static const size_t LIVE_RECORD_SIZE = 28;
+static const size_t LIVE_RECORD_SIZE = 29;
+// The "asked" byte of the record: off is asked (the run ends), and the thermostat paused the
+// heater (heat is still asked; the heater starts again).
+static const uint8_t LIVE_ASKED_OFF = 0x01, LIVE_ASKED_PAUSE = 0x02;
 static const uint8_t LIVE_START = 0, LIVE_UPDATE = 1, LIVE_END = 2;
 static const uint8_t LIVE_IMPORTANT = 0x01, LIVE_FAULT_END = 0x02;  // LIVE flags
 static const uint16_t LIVE_FAULT_ALERTS = (1u << 1) | (1u << 2) | (1u << 7) | (1u << 10) | (1u << 13);
@@ -110,6 +113,7 @@ class PushEngine : public PushControl {
     uint8_t power{0xFF};
     uint32_t run_end_utc{0}, burnoff_end_utc{0}, started_utc{0};
     uint8_t fuel_left{0xFF};
+    uint8_t asked{0};  // LIVE_ASKED_*
   };
   static size_t encode_live_record(uint32_t utc, const LiveContent &c, uint8_t out[push::LIVE_RECORD_SIZE]);
   // The card kept through a restart (RTC memory). Thus the end of a run goes out after a restart, or
