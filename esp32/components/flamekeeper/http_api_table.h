@@ -76,8 +76,8 @@ static const Param HEAT_MODE_PARAMS[] = {
 };
 static const Param POWER_PARAMS[] = {
     {"percent", Type::INTEGER, "%", POWER_MIN, POWER_MAX, nullptr, 0, true,
-     FK_DOC("The power level: 0 is the low end of the heater's range, 100 its maximum. Also the fan speed "
-            "in fan-only mode.")},
+     FK_DOC("The power level: 1 is the low end of the heater's range, 100 its maximum, a straight line "
+            "between. Also the fan speed in fan-only mode.")},
 };
 static const Param TARGET_PARAMS[] = {
     {"celsius", Type::NUMBER, "degC", NAN, NAN, nullptr, 0, true,
