@@ -50,6 +50,7 @@ static fk::Status heating() {
   s.room_c = 19.5f;
   s.supply_v = 12.625f;
   s.power_pct = 60;
+  s.run_id = 0x00010001;  // boot 1, run 1
   return s;
 }
 
@@ -110,14 +111,17 @@ static void test_recorder() {
     rec.tick(t, 0, true, s);
   CHECK_EQ(ring.next_seq(), 2 + 4);  // one every 15 s: 75, 90, 105, 120 s
 
-  // Heating already when the board starts, the clock still unknown, then set.
+  // The heater heats already when the board starts (a run the board did not start: run id 0). The
+  // clock is unknown at first, then set.
   std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 250, 0);
   h::RamRing ring2(w2.data(), w2.size(), 0);
   h::Recorder rec2(ring2);
-  rec2.tick(5000, 0, true, s);
+  fk::Status adopted = s;
+  adopted.run_id = 0;
+  rec2.tick(5000, 0, true, adopted);
   ring2.read(0, r);
   CHECK(fk::get_u32(r + 2) == 0 && r[6] == uint8_t(h::Mark::BOARD_RESTART));
-  rec2.tick(9000, 1768194000u, true, s);
+  rec2.tick(9000, 1768194000u, true, adopted);
   ring2.read(2, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && fk::get_u32(r + 2) == 1768194000u && r[6] == uint8_t(h::Mark::CLOCK_SET));
 
@@ -164,15 +168,18 @@ static void test_after_run() {
   h::Recorder rec(ring, keep);
   run(rec, 0, 30000, U, s);         // marker, samples at 0 and 15 s
   run(rec, 30000, 4000000, U, off);  // off from 30 s
-  CHECK_EQ(ring.next_seq(), 3 + 240);
+  CHECK_EQ(ring.next_seq(), 3 + 240 + 1);  // a checkpoint after the 200th sample
   ring.read(3, r);
   CHECK_EQ(fk::get_u16(r) >> 12, int(fk::HeaterState::OFF));
   CHECK(keep[0] == 0 && keep[1] != 0);  // the hour is over: nothing to carry on
-  run(rec, 4000000, 4001000, U, s);     // the next run: a new segment
-  ring.read(243, r);
+  fk::Status s2 = s;
+  s2.run_id = 0x00010002;
+  run(rec, 4000000, 4001000, U, s2);  // the next run: a new segment
+  ring.read(244, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::RUN));
 
-  // A run within the hour carries on the same segment.
+  // When the same run heats again within the hour (a thermostat cycle), the records continue with
+  // no marker.
   std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 250, 0);
   h::RamRing ring2(w2.data(), w2.size(), 0);
   h::Recorder rec2(ring2);
@@ -199,6 +206,65 @@ static void test_after_run() {
   again.read(123, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::BOARD_RESTART));
   CHECK_EQ(again.next_seq(), 123 + 1 + 120);  // the marker, then samples 1840 s to 3625 s
+}
+
+// The apps split runs only on why 0. It comes at every new run id, at any point in the segment, and
+// nowhere else. A checkpoint keeps a time in the ring and splits nothing.
+static void test_markers() {
+  const uint32_t U = 1768194000u;
+  fk::Status s = heating(), off, stopping = heating(), fan = heating();
+  off.answering = true;
+  off.state = fk::HeaterState::OFF;
+  stopping.state = fk::HeaterState::STOPPING;
+  fan.state = fk::HeaterState::FAN_ONLY;
+  uint8_t r[h::RECORD];
+  auto why_at = [](h::RamRing &ring, uint32_t seq, uint8_t *r) {
+    ring.read(seq, r);
+    return fk::get_u16(r) >> 12 == h::MARKER ? int(r[6]) : -1;
+  };
+
+  std::vector<uint32_t> w(h::RamRing::HEADER_WORDS + 400, 0);  // 160 records
+  h::RamRing ring(w.data(), w.size(), 0);
+  h::Recorder rec(ring);
+  run(rec, 0, 30000, U, s);            // run 1: marker, 2 samples
+  run(rec, 30000, 60000, U, fan);      // heat -> fan, the same run: samples only
+  run(rec, 60000, 90000, U, stopping);  // stopping, the same run
+  CHECK_EQ(ring.next_seq(), 1 + 6);
+  fk::Status again = fan;
+  again.run_id = 0x00010002;           // started again while the heater stops: a new run
+  run(rec, 90000, 120000, U, again);
+  CHECK_EQ(why_at(ring, 7, r), int(h::Mark::RUN));
+  CHECK_EQ(fk::get_u32(r + 2), U + 90);
+  run(rec, 120000, 240000, U, off);    // off: the hour after the run, the same segment
+  fk::Status third = s;
+  third.run_id = 0x00010003;           // a new run within that hour
+  const uint32_t before = ring.next_seq();
+  run(rec, 240000, 250000, U, third);
+  CHECK_EQ(why_at(ring, before, r), int(h::Mark::RUN));
+  // The heater stops answering for a minute mid-run: the records start again, not a new run.
+  fk::Status lost = third;
+  lost.answering = false;
+  run(rec, 250000, 310000, U, lost);
+  const uint32_t back = ring.next_seq();
+  run(rec, 310000, 320000, U, third);
+  CHECK_EQ(why_at(ring, back, r), int(h::Mark::RESUMED));
+
+  // A long run: a checkpoint after every 200 samples, at the time of the sample that follows it,
+  // the samples still 15 s apart; on an estimated clock it says so.
+  std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 2000, 0);  // 800 records
+  h::RamRing ring2(w2.data(), w2.size(), 0);
+  h::Recorder rec2(ring2);
+  for (uint32_t t = 0; t < 450 * 15000; t += 1000)
+    rec2.tick(t, U + t / 1000, t < 6000000, s);  // the clock an estimate after 6000 s
+  CHECK_EQ(why_at(ring2, 0, r), int(h::Mark::RUN));
+  CHECK_EQ(why_at(ring2, 201, r), int(h::Mark::CHECKPOINT));
+  CHECK_EQ(fk::get_u32(r + 2), U + 200 * 15);
+  CHECK_EQ(r[7], 0);
+  CHECK_EQ(why_at(ring2, 202, r), -1);
+  CHECK_EQ(why_at(ring2, 402, r), int(h::Mark::CHECKPOINT));
+  CHECK_EQ(fk::get_u32(r + 2), U + 400 * 15);
+  CHECK_EQ(r[7], 1);
+  CHECK_EQ(ring2.next_seq(), 1 + 450 + 2);  // 450 samples, a marker and two checkpoints
 }
 
 static void test_flash_ring() {
@@ -274,6 +340,7 @@ int main() {
   test_ram_ring();
   test_recorder();
   test_after_run();
+  test_markers();
   test_flash_ring();
   test_read_answer();
   return report("history");
