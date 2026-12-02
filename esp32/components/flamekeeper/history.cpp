@@ -302,11 +302,22 @@ void Recorder::mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, cons
   this->in_segment_ = true;
   this->utc_known_ = utc != 0 && trusted;
   this->last_ms_ = now_ms;
+  this->since_mark_ = 1;
+  if (why == Mark::RUN)
+    this->new_run_ = false;
 }
 
 void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s) {
   const bool first = !this->started_ && s.answering;
   this->started_ = this->started_ || s.answering;
+  // A run is marked where State's run id changes to a new one, even mid-segment (a run started in
+  // the hour after the last one, or while the heater stops); a run that left no record is not.
+  if (s.run_id != 0 && s.run_id != this->run_id_) {
+    this->run_id_ = s.run_id;
+    this->new_run_ = true;
+  } else if (s.run_id == 0) {
+    this->new_run_ = false;
+  }
   bool record = s.answering && recording_state(s.state);
   if (s.answering && s.state == HeaterState::OFF) {
     if (this->in_segment_ && !this->after_run_) {  // a run just ended: an hour of its cool-off
@@ -330,8 +341,10 @@ void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s
     this->in_segment_ = false;
     return;
   }
-  if (!this->in_segment_) {
-    this->mark_(now_ms, utc, trusted, first ? Mark::BOARD_RESTART : Mark::RUN, s);
+  if (!this->in_segment_ || this->new_run_) {
+    // Records starting again with no new run (the heater's answers came back) are not a new run.
+    const Mark why = this->new_run_ ? Mark::RUN : (first ? Mark::BOARD_RESTART : Mark::RESUMED);
+    this->mark_(now_ms, utc, trusted, why, s);
     return;
   }
   if (!this->utc_known_ && utc != 0 && trusted) {  // the clock is set now: place what follows
@@ -346,8 +359,14 @@ void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s
   }
   this->last_ms_ += INTERVAL_S * 1000;
   uint8_t rec[RECORD];
+  if (this->since_mark_ >= CHECKPOINT_EVERY) {  // the segment goes on; this sample is at its time
+    encode_marker(utc, Mark::CHECKPOINT, !trusted, rec);
+    this->store_.append(rec);
+    this->since_mark_ = 0;
+  }
   encode_sample(s, rec);
   this->store_.append(rec);
+  this->since_mark_++;
 }
 
 // ---------------------------------------------------------------- HISTORY_READ
