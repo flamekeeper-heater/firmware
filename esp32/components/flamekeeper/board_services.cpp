@@ -15,6 +15,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "pairing.h"
+#include "settings_sync.h"
 
 #include <esp_attr.h>
 #include <esp_efuse.h>
@@ -200,7 +201,7 @@ void BoardServices::setup() {
     if (rp.has_key)
       std::memcpy(rp.key, this->relay_->identity().private_key(), relay::PRIVATE_KEY_SIZE);
     this->relay_pref_.save(&rp);
-    global_preferences->sync();
+    settings::write();
     crypto::wipe(&rp, sizeof(rp));
   });
   // Push notifications, through the relay. They start reading the event log here, before the hub
@@ -216,7 +217,7 @@ void BoardServices::setup() {
     this->push_->on_save([this](const PushEngine::Saved &s) {
       PushEngine::Saved copy = s;
       this->push_pref_.save(&copy);
-      global_preferences->sync();
+      settings::write();
     });
     this->push_->keep_live(live_keep_words);
     this->push_->begin(a.log().newest());
@@ -232,7 +233,7 @@ void BoardServices::setup() {
   this->update_->on_save([this](const BoardUpdate::Saved &s) {
     BoardUpdate::Saved copy = s;
     this->update_pref_.save(&copy);
-    global_preferences->sync();
+    settings::write();
   });
 #endif
   // The web page and HTTP API: every write is the command an app sends, through the command handler.
@@ -380,7 +381,7 @@ void BoardServices::load_pin_() {
       } else {
         this->label_pin_ = passkey_from_random([] { return random_uint32(); });
         this->random_pin_pref_.save(&this->label_pin_);
-        global_preferences->sync();
+        settings::write();
       }
       if (this->pin_source_ == PinSource::PIN_EFUSE) {
         char s[7];
@@ -424,6 +425,7 @@ void BoardServices::dump_config() {
 }
 
 void BoardServices::loop(uint32_t now) {
+  settings::loop(now);
   if (this->history_rec_ && now - this->history_ms_ >= 1000) {
     this->history_ms_ = now;
     Automation *a = this->controller_->automation();
@@ -448,7 +450,7 @@ void BoardServices::loop(uint32_t now) {
     HttpApiPref hp{};
     this->http_api_->serialize(hp.data);
     this->http_api_pref_.save(&hp);
-    global_preferences->sync();
+    settings::write();
     crypto::wipe(&hp, sizeof(hp));
     this->http_api_->clean();
   }
@@ -529,7 +531,7 @@ void BoardServices::loop(uint32_t now) {
         this->params_retry_ = false;
         uint32_t none = 0;
         this->params_retry_pref_.save(&none);
-        global_preferences->sync();
+        settings::write();
         ESP_LOGI(TAG, "The heater's parameters are back to their defaults (owed since the factory reset)");
       }
     }
@@ -554,7 +556,7 @@ void BoardServices::save_access_() {
   this->access_.serialize(keys.data, sizeof(keys.data));
   this->keys_pref_.save(&keys);
   memset(&keys, 0, sizeof(keys));
-  global_preferences->sync();
+  settings::write();
   this->access_.clean();
 }
 
@@ -625,7 +627,7 @@ Outcome BoardServices::name_set(const uint8_t *name, size_t len) {
   memset(this->name_, 0, sizeof(this->name_));
   memcpy(this->name_, name, len);
   this->name_pref_.save(&np);
-  global_preferences->sync();
+  settings::write();
   if (this->http_api_)
     this->http_api_->set_name(this->name());
   ESP_LOGI(TAG, "The heater's name: \"%s\"%s", this->name(), len == 0 ? " (the default)" : "");
@@ -755,7 +757,7 @@ Outcome BoardServices::http_api_token_revoke() {
 
 Outcome BoardServices::set_pin(uint32_t pin) {
   PinPref p{PIN_MAGIC, pin};
-  if (!this->pin_pref_.save(&p) || !global_preferences->sync())
+  if (!this->pin_pref_.save(&p) || !settings::write())
     return Outcome::refuse(Result::REFUSED, "the PIN could not be saved");
   this->user_pin_ = pin;
   this->user_pin_valid_ = true;
@@ -847,7 +849,7 @@ void BoardServices::wifi_change_done_(bool ok, const char *why) {
   if (ok) {
     this->wifi_mode_ = 1;
     this->wifi_pref_.save(&this->wifi_mode_);
-    global_preferences->sync();
+    settings::write();
     this->old_password_.assign(this->old_password_.size(), '\0');
     this->old_password_.clear();
     WifiStatus st;
@@ -879,7 +881,7 @@ void BoardServices::wifi_restore_old_() {
   this->wifi_pref_.save(&this->wifi_mode_);
   WifiFallbackPref none{};
   this->wifi_fallback_pref_.save(&none);
-  global_preferences->sync();
+  settings::write();
   this->old_password_.assign(this->old_password_.size(), '\0');
   this->old_password_.clear();
 #endif
@@ -898,7 +900,7 @@ Outcome BoardServices::wifi_off() {
   w->disable();
   this->wifi_mode_ = 2;
   this->wifi_pref_.save(&this->wifi_mode_);
-  global_preferences->sync();
+  settings::write();
   ESP_LOGW(TAG, "Wi-Fi switched off from an app");
   return Outcome::ok();
 #else
@@ -940,7 +942,7 @@ Outcome BoardServices::ha_set(bool on) {
   }
 #endif
   uint8_t v = on ? 1 : 0;
-  if (!this->ha_pref_.save(&v) || !global_preferences->sync())
+  if (!this->ha_pref_.save(&v) || !settings::write())
     return Outcome::refuse(Result::REFUSED, "the setting could not be saved");
   this->restart_soon_(on ? "Home Assistant switched on" : "Home Assistant switched off");
   return Outcome::ok();

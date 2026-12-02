@@ -16,6 +16,7 @@
 #include <strings.h>
 
 #include "esphome/core/log.h"
+#include "esphome/components/flamekeeper/settings_sync.h"
 
 namespace esphome {
 namespace flamekeeper_net {
@@ -216,11 +217,14 @@ void RelaySocket::run_() {
       return same;
     };
 
-    // Not with the heap short: a failed try backs off and comes again later.
+    // Not with the heap short: a failed try backs off and comes again later. The check and the
+    // handshake hold the settings write off (settings_sync.h): the two together could empty the heap.
+    flamekeeper::settings::heavy_begin();
     const uint32_t free8 = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     const uint32_t block = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
     if (free8 < this->min_free_ || block < this->min_block_) {
       ESP_LOGW(TAG, "Not connecting to the relay: %u bytes free (largest block %u)", unsigned(free8), unsigned(block));
+      flamekeeper::settings::heavy_end();
       if (current())
         this->push_({Event::CLOSED, 0, {}});
       xSemaphoreTake(this->lock_, portMAX_DELAY);
@@ -244,6 +248,7 @@ void RelaySocket::run_() {
       ESP_LOGI(TAG, "TLS to %s up; lowest free heap so far %u bytes; stack unused %u bytes", name.c_str(),
                unsigned(low), unsigned(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)));
     up = up && current() && this->handshake_(tls, host, path, proto);
+    flamekeeper::settings::heavy_end();
     uint16_t close_code = 0;
     bool report = true;
     if (up) {

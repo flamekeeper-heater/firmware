@@ -1,6 +1,7 @@
 #include "flamekeeper.h"
 #include "ble_protocol.h"
 #include "heater_log.h"
+#include "settings_sync.h"
 
 #include <esp_random.h>
 #include <esp_system.h>
@@ -145,7 +146,7 @@ void FlamekeeperHub::setup() {
                   [this](size_t i, const Automation::Snapshot &s) {
                     Automation::Snapshot copy = s;
                     this->snapshot_pref_[i].save(&copy);
-                    global_preferences->sync();
+                    settings::write();
                   });
   // The clock (PROTOCOL.md, Clock). The system clock keeps counting over a restart, not over a power
   // cut; whether it was trusted is kept beside it in memory a restart keeps. Over a power cut the
