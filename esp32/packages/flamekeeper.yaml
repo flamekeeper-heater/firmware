@@ -20,6 +20,11 @@ esphome:
     name: flamekeeper.${board_id}
     version: ${firmware_version}
 
+preferences:
+  # The hub itself writes the settings to flash every minute. It waits while the heap is short
+  # (components/flamekeeper/settings_sync.h).
+  flash_write_interval: never
+
 api:
   reboot_timeout: 0s   # no reboot when HA is away; the hub failsafe stops runs that HA started
   actions:
