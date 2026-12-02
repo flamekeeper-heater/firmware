@@ -93,7 +93,7 @@ struct Rig {
   }
   // A LIVE's plain record, if it is for slot `slot`; empty if not.
   static std::vector<uint8_t> live_record(const std::vector<uint8_t> &m, int slot) {
-    if (m.size() != 9 + 28 || !(m[8] & (1u << slot)))
+    if (m.size() != 9 + fk::push::LIVE_RECORD_SIZE || !(m[8] & (1u << slot)))
       return {};
     return std::vector<uint8_t>(m.begin() + 9, m.end());
   }
@@ -428,8 +428,8 @@ static void test_live_card() {
   CHECK(run != 0 && run == r.c.status().run_id);
   CHECK(Rig::live_slots(ls[0]) == std::vector<int>({0}));
   auto rec = Rig::live_record(ls[0], 0);
-  CHECK_EQ(rec.size(), 28);
-  if (rec.size() == 28) {
+  CHECK_EQ(rec.size(), fk::push::LIVE_RECORD_SIZE);
+  if (rec.size() == fk::push::LIVE_RECORD_SIZE) {
     CHECK(rec[4] == uint8_t(HeaterState::HEATING) && rec[6] == uint8_t(Source::PHONE));
     CHECK(rec[5] == 1);  // heat by power (the controller's default)
   }
@@ -446,7 +446,7 @@ static void test_live_card() {
   if (ls.size() == 1) {
     CHECK(ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == 0 && u32(ls[0].data() + 4) == run);
     rec = Rig::live_record(ls[0], 0);
-    CHECK(rec.size() == 28 && rec[14] == 70);
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[14] == 70);
   }
   // A room change waits for the 20 s window.
   mark = r.sent.size();
@@ -458,7 +458,7 @@ static void test_live_card() {
   CHECK_EQ(ls.size(), 1);
   if (ls.size() == 1) {
     rec = Rig::live_record(ls[0], 0);
-    CHECK(rec.size() == 28 && int16_t(u16(rec.data() + 10)) == 180);
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && int16_t(u16(rec.data() + 10)) == 180);
   }
   // Nothing changes: a heartbeat every 120 s.
   mark = r.sent.size();
@@ -476,7 +476,7 @@ static void test_live_card() {
   if (ls.size() == 1) {
     CHECK(ls[0][2] == fk::push::LIVE_END && ls[0][3] == fk::push::LIVE_IMPORTANT && u32(ls[0].data() + 4) == run);
     rec = Rig::live_record(ls[0], 0);
-    CHECK(rec.size() == 28 && rec[4] == uint8_t(HeaterState::OFF) && rec[6] == uint8_t(Source::PHONE));
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[6] == uint8_t(Source::PHONE));
   }
   mark = r.sent.size();
   r.step(200 * SEC);
@@ -549,6 +549,82 @@ static void test_live_card_rules() {
   CHECK(r.lives(mark).empty());
 }
 
+// A thermostat pause keeps the card (heater off, asked bit 1); off asked sets bit 0 until the end.
+static void test_live_card_pause() {
+  Rig r;
+  r.relay_up();
+  r.step(6 * SEC);
+  CHECK(r.c.param_set(fk::T_CYCLE, 1, Source::PHONE).accepted());
+  CHECK(r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
+  CHECK(r.c.set_target(21.0f, Source::PHONE).accepted());
+  auto hold = [&](float room, uint32_t ms) {  // the room probe read every 5 s
+    for (uint32_t t = 0; t < ms; t += 5 * SEC) {
+      r.c.room().probe(room, r.now);
+      r.step(5 * SEC);
+    }
+  };
+  hold(18.0f, 10 * SEC);
+  size_t mark = r.sent.size();
+  r.phone_start(0);
+  hold(18.0f, 10 * SEC);
+  auto ls = r.lives(mark);
+  CHECK(!ls.empty() && ls[0][2] == fk::push::LIVE_START);
+  if (ls.empty())
+    return;
+  const uint32_t run = u32(ls[0].data() + 4);
+  auto rec = Rig::live_record(ls[0], 0);
+  CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[28] == 0);
+  // Warm: after its minimum run time the thermostat stops the heater; the user still asks for heat.
+  hold(23.0f, 11 * 60 * SEC);
+  CHECK(r.h.st.mode == Mode::OFF && r.c.status().thermo_paused);
+  mark = r.sent.size();
+  r.h.st.state = HeaterState::COOLING;
+  hold(23.0f, 10 * SEC);
+  r.h.st.state = HeaterState::OFF;
+  hold(23.0f, 200 * SEC);  // off for minutes: updates and a heartbeat, no end
+  ls = r.lives(mark);
+  CHECK(ls.size() >= 3);
+  for (const auto &m : ls) {
+    CHECK(m[2] == fk::push::LIVE_UPDATE && u32(m.data() + 4) == run);
+    rec = Rig::live_record(m, 0);
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[28] == fk::push::LIVE_ASKED_PAUSE);
+  }
+  CHECK(ls[0][3] == fk::push::LIVE_IMPORTANT);  // the pause begins: important
+  rec = Rig::live_record(ls.back(), 0);
+  CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 0);
+  // Cool again: the same card continues, no new start.
+  mark = r.sent.size();
+  hold(19.0f, 6 * 60 * SEC);
+  CHECK(r.h.st.mode == Mode::HEAT);
+  r.h.st.state = HeaterState::HEATING;
+  hold(19.0f, 10 * SEC);
+  ls = r.lives(mark);
+  CHECK(!ls.empty());
+  for (const auto &m : ls)
+    CHECK(m[2] == fk::push::LIVE_UPDATE && u32(m.data() + 4) == run);
+  rec = Rig::live_record(ls.back(), 0);
+  CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[28] == 0 && rec[4] == uint8_t(HeaterState::HEATING));
+  // Off asked: bit 0 while it stops (important at once), and on the end once the heater is off.
+  mark = r.sent.size();
+  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  r.h.st.state = HeaterState::STOPPING;
+  hold(19.0f, 10 * SEC);
+  ls = r.lives(mark);
+  CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == fk::push::LIVE_IMPORTANT);
+  if (ls.size() == 1) {
+    rec = Rig::live_record(ls[0], 0);
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[28] == fk::push::LIVE_ASKED_OFF);
+  }
+  r.h.st.state = HeaterState::OFF;
+  hold(19.0f, 5 * SEC);
+  ls = r.lives(mark);
+  CHECK(!ls.empty() && ls.back()[2] == fk::push::LIVE_END && u32(ls.back().data() + 4) == run);
+  if (!ls.empty()) {
+    rec = Rig::live_record(ls.back(), 0);
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[28] == fk::push::LIVE_ASKED_OFF);
+  }
+}
+
 static void test_live_card_relay_down() {
   Rig r;
   r.relay_up();
@@ -610,7 +686,7 @@ static void test_live_card_restart() {
       CHECK(ls[0][2] == fk::push::LIVE_END && u32(ls[0].data() + 4) == card);
       CHECK(Rig::live_slots(ls[0]) == std::vector<int>({0}));  // the phone that started it
       auto rec = Rig::live_record(ls[0], 0);
-      CHECK(rec.size() == 28 && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 2 && rec[6] == uint8_t(Source::PHONE));
+      CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 2 && rec[6] == uint8_t(Source::PHONE));
     }
     r.step(300 * SEC);
     CHECK_EQ(r.lives().size(), 1);  // once
@@ -650,6 +726,7 @@ int main() {
   test_fan_retry_not_pushed();
   test_live_card();
   test_live_card_rules();
+  test_live_card_pause();
   test_live_card_relay_down();
   test_live_card_restart();
   return report("push");

@@ -353,6 +353,7 @@ size_t PushEngine::encode_live_record(uint32_t utc, const LiveContent &c, uint8_
   put_u32(out + 19, c.burnoff_end_utc);
   put_u32(out + 23, c.started_utc);
   out[27] = c.fuel_left;
+  out[28] = c.asked;
   return push::LIVE_RECORD_SIZE;
 }
 
@@ -409,6 +410,7 @@ PushEngine::LiveContent PushEngine::live_content_(uint32_t now, const Status &s)
   c.started_utc = this->live_last_.started_utc != 0 ? this->live_last_.started_utc
                                                     : (utc != 0 && utc > s.run_s ? utc - s.run_s : 0);
   c.fuel_left = s.fuel_left;
+  c.asked = uint8_t((s.mode == Mode::OFF ? push::LIVE_ASKED_OFF : 0) | (s.thermo_paused ? push::LIVE_ASKED_PAUSE : 0));
   return c;
 }
 
@@ -544,8 +546,12 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
       this->live_end_owed_ = false;
   }
 
-  const bool over = this->live_adopted_ ? (s.state == HeaterState::OFF || s.run_id != 0)
-                                        : (s.run_id != this->live_run_ || s.state == HeaterState::OFF);
+  // The heater off ends the run only when nothing is asked of it. A thermostat pause keeps the card
+  // (heat asked, asked bit 1). The short time before the heater leaves off after a new start also
+  // keeps it. A run adopted after a restart has no pause (the controller did not start it).
+  const bool off = s.state == HeaterState::OFF;
+  const bool over = this->live_adopted_ ? (off || s.run_id != 0)
+                                        : (s.run_id != this->live_run_ || (off && s.mode == Mode::OFF));
   if (this->live_card_ != 0 && over) {
     // The run is complete: the end of the card, with its final content.
     const LiveContent c = this->live_content_(now, s);
@@ -581,9 +587,9 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
     const LiveContent &l = this->live_last_;
     const bool room_moved = (c.room_c10 == INT16_MIN) != (l.room_c10 == INT16_MIN) ||
                             (c.room_c10 != INT16_MIN && std::abs(int(c.room_c10) - int(l.room_c10)) >= LIVE_ROOM_C10);
-    if (c.state != l.state || (c.alerts & ~l.alerts) || (c.fault != l.fault && c.fault != 0) || reconnected)
-      this->live_important_ = true;  // a reconnect: the relay may have lost the card meanwhile
-    // What the user just asked for shows soon, without taking a push's priority.
+    if (c.state != l.state || c.asked != l.asked || (c.alerts & ~l.alerts) || (c.fault != l.fault && c.fault != 0) || reconnected)
+      this->live_important_ = true;  // a reconnect: possibly the relay lost the card
+    // A request of the user shows soon, without the priority of a push.
     if (this->live_important_ || c.kind != l.kind || c.target_c10 != l.target_c10 || c.power != l.power ||
         c.run_end_utc != l.run_end_utc)
       this->live_prompt_ = true;
