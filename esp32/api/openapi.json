@@ -63,7 +63,7 @@
       "post": {
         "summary": "Set the power level",
         "description": "The power used in power-level mode, and the fan speed in fan-only mode.",
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"percent": {"type": "integer", "description": "The power level: 0 is the low end of the heater's range, 100 its maximum. Also the fan speed in fan-only mode.", "x-unit": "%", "minimum": 1, "maximum": 100}}, "required": ["percent"]}, "example": {"percent": 60}}}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"percent": {"type": "integer", "description": "The power level: 1 is the low end of the heater's range, 100 its maximum, a straight line between. Also the fan speed in fan-only mode.", "x-unit": "%", "minimum": 1, "maximum": 100}}, "required": ["percent"]}, "example": {"percent": 60}}}},
         "responses": {
           "200": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}, "example": {"ok": true}}}},
           "400": {"description": "bad_parameter: A parameter is missing, of the wrong type or out of range; text names it.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}, "example": {"error": "bad_parameter", "text": "A parameter is missing, of the wrong type or out of range; text names it"}}}},
