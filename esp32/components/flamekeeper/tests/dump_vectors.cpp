@@ -915,6 +915,7 @@ static void records() {
     st.state = fk::HeaterState::OFF;
     rec.tick(0, 1768193999u, true, st);  // off: nothing
     st.state = fk::HeaterState::STARTING;
+    st.run_id = 0x00010001;  // a run the board started: why 0
     st.heat_exchanger_c = 21.4f, st.fan_rpm = 1450, st.pump_hz = 1.2f, st.glow_w = 92, st.glow_a = 7.8f;
     st.room_c = 18.5f, st.supply_v = 12.25f, st.power_pct = 1;
     rec.tick(1000, 1768194000u, true, st);  // records 1000 (marker) and 1001
@@ -957,6 +958,7 @@ static void records() {
     st.state = fk::HeaterState::OFF;
     rec.tick(0, 1768190000u, false, st);
     st.state = fk::HeaterState::FAN_ONLY;
+    st.run_id = 0x00010001;
     st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
     rec.tick(1000, 1768190001u, false, st);   // 2000 marker (estimated), 2001 sample
     rec.tick(10000, 1768194000u, true, st);  // 2002 marker (clock set), 2003 sample
@@ -972,6 +974,35 @@ static void records() {
           "{\"state\": 4, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
           "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}]}");
     record("result, HISTORY_READ an estimated marker, then the clock set", "result", out.data(), out.size(), e);
+  }
+  {
+    // A checkpoint (why 4) comes after 200 samples, in the same run and segment. Its time is the time
+    // of the next sample, 15 s after the sample before it.
+    Rig r;
+    static uint32_t words[fk::history::RamRing::HEADER_WORDS + 30] = {};  // 12 records
+    fk::history::RamRing ring(words, sizeof(words) / 4, 3000);
+    r.board.hist = &ring;
+    fk::history::Recorder rec(ring);
+    fk::Status st;
+    st.answering = true;
+    st.state = fk::HeaterState::FAN_ONLY;
+    st.run_id = 0x00010001;
+    st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
+    // 3000 marker, 3001-3200 samples, 3201 checkpoint, 3202-3207 samples.
+    for (uint32_t t = 0; t <= 205 * 15000; t += 1000)
+      rec.tick(t, 1768194000u + t / 1000, true, st);
+    Bytes out = r.run({0x5A, ble::op::HISTORY_READ, 0x7E, 0x0C, 0, 0, 6});  // from 3198, at most 6
+    CHECK(out[2] == 0 && out[12] == 6 && out[13 + 30] == 0x00 && out[13 + 30 + 1] == 0xF0 && out[13 + 30 + 6] == 4);
+    Obj e = result_expect(out);
+    const char *sample =
+        "{\"state\": 4, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
+        "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}";
+    std::string h = std::string("{\"first\": 3198, \"next\": 3208, \"intervalS\": 15, \"records\": [") + sample +
+                    ", " + sample + ", " + sample +
+                    ", {\"marker\": true, \"utc\": 1768197000, \"why\": 4, \"estimated\": false}, " + sample +
+                    ", " + sample + "]}";
+    e.add("history", h);
+    record("result, HISTORY_READ across a checkpoint", "result", out.data(), out.size(), e);
   }
 
   // --- RUN_UNTIL: the current run, whoever started it, stops at a UTC time (0 = no end) ---

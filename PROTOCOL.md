@@ -1228,7 +1228,8 @@ bit for it.
 | Rev A2 (16,000 bytes of LP SRAM; 192 KB partition) | 1,598 records, 6.6 h | 18,800 records, 78 h |
 
 The hour after a run takes 240 records of these: after one long run the ESP32 ring holds its last
-2.3 hours and the hour after it.
+2.3 hours and the hour after it. Markers take a few more: one per run, and a checkpoint every 200
+samples (50 minutes), so that the oldest records the ring holds can always be placed in time.
 
 `HISTORY_READ` (`0E`): u32 first record wanted, u8 most records (1-11). Signed in only, on any
 link. Answers u32 first (the first record in this answer: the one asked for, or the oldest kept
@@ -1251,18 +1252,33 @@ A record, little-endian:
 | 8 | u8 | supply, 0.125 V steps |
 | 9 | u8 | power the heater runs at, % (Telemetry byte 18's scale) |
 
-Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) starts a
-segment: bytes 2-5 are its UTC time (u32, 0 while the board does not know the time), byte 6 why (0
-a run began, 1 the clock was set during a run, 2 the board started with the heater already
-running, or within the hour after a run, 3 the board's loop missed a sample and the samples start again), byte 7 bit 0 the time is
-an estimate (the board's clock was not trusted: restored after a power cut), bytes 8-9 zero. The
-first sample follows the marker at the marker's time, then one every 15 s exactly (a missed sample
-starts a new segment, why 3); a segment ends where the next marker starts. The hour after a run
-belongs to the run's segment, at the same 15 s; a run that starts within it carries on that segment
-(no marker), and a restart within it (an update) carries on to the hour's end after a why 2 marker
-when the board's clock is trusted. Other off time takes no records. A segment whose marker has UTC 0 (the board did not know the time) is placed from the next
-marker: when the clock is set during the run, that marker (why 1) comes 0-15 s after the segment's
-last sample.
+Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) gives
+the time of the sample that follows it: bytes 2-5 are its UTC time (u32, 0 while the board does not
+know the time), byte 6 why, byte 7 bit 0 the time is an estimate (the board's clock was not
+trusted: restored after a power cut), bytes 8-9 zero. Every marker starts a segment: its first
+sample is at the marker's time, then one every 15 s exactly. Why:
+
+| why | Meaning |
+|---|---|
+| 0 | A run began: State's run id changed to a new one. The only marker that starts a run |
+| 1 | The clock was set during a run (or the hour after it) |
+| 2 | The board started with the heater already running, or within the hour after a run |
+| 3 | The samples start again with no new run: the board's loop missed a sample, or the heater stopped answering and answers again |
+| 4 | Checkpoint: after every 200 samples since the last marker, so that the ring always holds a time. The segment and the run go on; its sample is 15 s after the one before |
+
+**Runs.** A run is everything from one why 0 marker to the next, whatever the markers between
+(1-4): the same run as State's run id and the live card. A run begins when a start is accepted
+while the heater's own mode is off, so a start while it is stopping or cooling down is a new run,
+and a switch between heat and fan-only is not. A run's id is new after every board restart, but a
+run under way when the board restarted has no id until it ends (State's run id is 0), so it carries
+on after its why 2 marker with no why 0. A start the heater never acted on leaves no records and no
+marker.
+
+The hour after a run belongs to the run's segment, at the same 15 s; a new run that starts within it
+gets its why 0 marker there, and a restart within it (an update) carries on to the hour's end after
+a why 2 marker when the board's clock is trusted. Other off time takes no records. A segment whose
+marker has UTC 0 (the board did not know the time) is placed from the next marker: when the clock is
+set during the run, that marker (why 1) comes 0-15 s after the segment's last sample.
 
 ## Board firmware updates
 

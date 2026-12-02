@@ -23,7 +23,10 @@ static const uint32_t AFTER_RUN_S = 3600;
 static const uint8_t MARKER = 0xF;  // the state nibble of a marker record
 // Why a segment starts (marker byte 6): RESUMED after the board's loop stalled past a sample, so that
 // sample times stay exactly 15 s apart within a segment.
-enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2, RESUMED = 3 };
+enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2, RESUMED = 3, CHECKPOINT = 4 };
+// A checkpoint marker after this many samples since the last marker, so that the ring always holds
+// a time to place its records by.
+static const uint32_t CHECKPOINT_EVERY = 200;
 // The most records one HISTORY_READ answer carries (a result record holds 132 bytes).
 static const uint8_t READ_MAX = 11;
 
@@ -156,6 +159,9 @@ class Recorder {
   bool after_run_{false};  // in the hour after a run
   uint32_t after_end_ms_{0};
   uint32_t last_ms_{0};
+  uint32_t run_id_{0};      // the last run id seen (in State)
+  bool new_run_{false};     // a new run id without a marker
+  uint32_t since_mark_{0};  // samples since the last marker
 };
 
 // The HISTORY_READ answer after the result header: u32 first, u32 next, u8 interval s, u8 n, n
