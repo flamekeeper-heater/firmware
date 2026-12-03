@@ -1288,6 +1288,30 @@ static void test_glow_health() {
   CHECK(r.a.maintenance().glow_baseline_mohm >= 1190 && r.a.maintenance().glow_baseline_mohm <= 1210);
 }
 
+// "Track glow plug wear" off: the readings and the baseline continue, with no alert, and a raised
+// alert clears. On again: the next drifted start raises the alert. A reading below the baseline
+// counts the same as one above it. "Alert when off by" has no 0.
+static void test_glow_tracking() {
+  Rig r;
+  glow_start(r, 1.0f);
+  glow_start(r, 1.0f);
+  glow_start(r, 1.0f);
+  r.set(fk::M_GLOW_TRACK, 0);
+  for (int i = 0; i < 3; i++)
+    glow_start(r, 0.6f);  // 40 % low
+  CHECK(!(r.c.status().alerts & fk::alert::GLOW_DRIFT));
+  CHECK_EQ(r.a.maintenance().glow_n, 6);  // still read
+  CHECK_EQ(r.a.maintenance().glow_starts, 6);
+  r.set(fk::M_GLOW_TRACK, 1);
+  glow_start(r, 0.6f);
+  CHECK(r.c.status().alerts & fk::alert::GLOW_DRIFT);
+  r.set(fk::M_GLOW_TRACK, 0);
+  r.step(2 * SEC);
+  CHECK(!(r.c.status().alerts & fk::alert::GLOW_DRIFT));
+  CHECK(r.c.param_set(fk::M_GLOW_DRIFT, 0, Source::PHONE).result == Result::OUT_OF_RANGE);
+  CHECK(r.c.param_set(fk::M_GLOW_DRIFT, 5, Source::PHONE).accepted());
+}
+
 // Heating at a steady exchanger temperature, from off: the first 5 minutes do not count.
 static void heat_at(Rig &r, float hx) {
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
@@ -2055,6 +2079,7 @@ int main() {
   test_low_battery();
   test_glow_plug_type_warning();
   test_glow_health();
+  test_glow_tracking();
   test_soot_meter();
   test_soot_tracking_and_reset();
   test_flame_out();

@@ -1188,6 +1188,8 @@ void Automation::step_glow_(uint32_t now, const Status &s) {
   if (s.answering && s.plug_warning)
     this->set_alert_(alert::GLOW_PLUG_TYPE, true,
                      "the glow plug may not be the type set: check the plug type setting, then New glow plug fitted");
+  if (this->c_.tuning().extra(M_GLOW_TRACK) == 0)
+    this->set_alert_(alert::GLOW_DRIFT, false, "");  // wear not tracked: no alert
   const bool on = s.answering && s.state == HeaterState::STARTING && std::isfinite(s.glow_v) &&
                   std::isfinite(s.glow_a) && s.glow_v > 4.0f && s.glow_a > 2.0f;
   if (on) {
@@ -1241,8 +1243,9 @@ void Automation::glow_reading_(uint16_t mohm) {
       sum += m.glow_readings[i];
     m.glow_baseline_mohm = uint16_t(sum / k);
   } else {
+    // The alert comes only while wear tracking is on. The readings and the baseline stay in both cases.
     const int drift = this->c_.tuning().extra(M_GLOW_DRIFT);
-    bool all = drift > 0 && m.glow_n >= 3 && m.glow_baseline_mohm != 0xFFFF && m.glow_baseline_mohm != 0;
+    bool all = this->c_.tuning().extra(M_GLOW_TRACK) != 0 && m.glow_n >= 3 && m.glow_baseline_mohm != 0xFFFF && m.glow_baseline_mohm != 0;
     for (size_t i = m.glow_n >= 3 ? m.glow_n - 3 : 0; all && i < m.glow_n; i++) {
       const float off = std::fabs(float(m.glow_readings[i]) - m.glow_baseline_mohm) / m.glow_baseline_mohm * 100.0f;
       all = off > float(drift);
