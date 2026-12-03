@@ -300,6 +300,7 @@ after the previous result:
 | `0A` | HEATER_LOG | u8 first entry wanted, counted back from the newest (0 = the newest) | (none), [The heater's fault log](#the-heaters-fault-log) |
 | `0B` | HEATER_LOG_CLEAR | | (none) |
 | `0F` | EXCHANGER_MARKS | | (none), [Exchanger marks](#exchanger-marks) |
+| `10` | GAUGE_MARKS | | (none), [Gauge marks](#gauge-marks) |
 | `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
 | `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
@@ -497,6 +498,23 @@ link in the first seconds).
 
 They change only when a setting does: an app reads them again after an accepted `PARAM_SET` or
 `PARAM_APPLY`.
+
+### Gauge marks
+
+`GAUGE_MARKS` returns the fuel pump's and the fan's ranges as they are set on this board, for an
+app's pump and fan gauges (17 bytes): u8 flags (0), then 8 × u16, `0xFFFF` where this heater has no
+such setting or it is not known yet.
+
+| Offset | Field |
+|---|---|
+| 1, 3, 5 | pump minimum, maximum and limit, 0.01 Hz |
+| 7, 9, 11 | fan minimum, maximum and limit, rpm |
+| 13, 15 | fan-only minimum and maximum, rpm: only where fan only has a range of its own |
+
+The minimum and maximum are what the heater runs at the lowest and the highest power; the limit is
+where the scale ends: the heater's own limit setting where it has one, otherwise the top of the
+maximum setting's range. Read with the exchanger marks, and again after an accepted `PARAM_SET` or
+`PARAM_APPLY`. A board without this opcode answers `10` (unknown opcode).
 
 ## Wi-Fi transport (WebSocket)
 
