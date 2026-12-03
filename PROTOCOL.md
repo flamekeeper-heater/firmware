@@ -60,6 +60,16 @@ anything older apps cannot ignore is a new major; an app that does not know the 
 "update the app" and sends nothing (the service UUID stays the same so it can say so). The
 WebSocket path `/api/v1` and subprotocol `flamekeeper.v1` are fixed names.
 
+**Records revision and the frozen core.** Info flags bits 4-7 are the records revision: one more
+whenever a record's layout changes (State, Telemetry and the others; a build-time check ties it to
+their sizes). An app that does not know the revision reads only the **frozen core**, which never
+changes, and offers the board firmware update: Info's 16-byte head (protocol major, board, flags,
+capabilities with bit 8, Wi-Fi and Home Assistant state, version, build, pairing wait), the
+Command and Result framing (request id, opcode, code, then data or text), `UPDATE_BEGIN`,
+`UPDATE_STATUS`, `UPDATE_FINISH` and `UPDATE_ABORT` (`90`-`93`) with their arguments and answers,
+and the data writes on `1006`. So a board too old (or too new) for the app can always be brought up
+to date. A test pins every part of it.
+
 ## Encoding
 
 Little-endian. Fixed-point values are integers with the scale given. "Unknown or not reported by
@@ -134,7 +144,7 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper rev A2; other codes other boards |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 reserved (0); bits 3-7 0. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 1. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -301,6 +311,7 @@ after the previous result:
 | `0B` | HEATER_LOG_CLEAR | | (none) |
 | `0F` | EXCHANGER_MARKS | | (none), [Exchanger marks](#exchanger-marks) |
 | `10` | GAUGE_MARKS | | (none), [Gauge marks](#gauge-marks) |
+| `11` | SETUP | the heater's specifications, 15 bytes | (none), [Setup](#setup) |
 | `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
 | `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
@@ -380,6 +391,7 @@ must ask the user first. The controller's own checks are the same as for the Hom
 | `2A` | refused: the image does not fit the board's update slot |
 | `2B` | refused: the image received does not match its SHA-256 (or bytes are missing) |
 | `2C` | refused: the image is not signed by a key this board trusts, or is not a valid image for it |
+| `2D` | refused: the heater was never set up ("set up needed: finish the heater's setup in the app"), [Setup](#setup) |
 | `2F` | refused, other reason (see the text) |
 
 Apps treat any result code they don't know as a refusal and show the text.
@@ -396,6 +408,7 @@ Unsolicited events (request id 0) go to every subscribed phone and signed-in app
 | `05` Wi-Fi change finished | `00` connected, `2F` failed and the old settings are back | `00`: u8[4] IPv4 address, SSID; `2F`: reason text |
 | `06` the heater answered a fault reset | `00` cleared, or the heater's refusal | text |
 | `08` an alert came on | `00` | u8 alert bit, then the text the app shows (UTF-8, to the end) |
+| `09` setup finished ([Setup](#setup)) | `00` the heater is set up; otherwise why not (the heater refused, or did not confirm within 60 s) | text |
 
 Codes `02` and `07` are not sent and not reused.
 
@@ -796,6 +809,41 @@ a function of the serial alone. Instead:
 pairings from then on; Info byte 2 bit 1 says it was changed. A factory reset deletes it, so the
 label's PIN applies again.
 
+### Setup
+
+A heater must be set up before it runs. Until it is (Info flags bit 2), the board refuses every
+start, heat, fan only and priming, from every source (the apps, Home Assistant, the HTTP API,
+timers, frost protection, the board's own controls), with `2D` "set up needed: finish the heater's
+setup in the app"; off and stop are always accepted. Its specifications read "not known" (`PARAM_GET`
+flags bit 0 clear) until then: Pump size (`0x130`), Low battery cut-off (`0x160`), Altitude fuel
+trim (`0x120`), System voltage (`0x162`), Glow plug voltage (`0x163`), and the heater's fuel rate and
+fan speed, low and high. The board holds no presets: the apps do. Home Assistant has a "Setup" text
+sensor ("Set up", or the reason a run needs setup first). A factory reset makes the board not set up
+again, unless its own configuration says it is (a board set up before it left the bench).
+
+`SETUP` writes them all at once, every value checked first; any value out of range writes nothing:
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | u16 | fuel rate low, 0.01 Hz |
+| 2 | u16 | fuel rate high, 0.01 Hz |
+| 4 | u16 | fan speed low, rpm |
+| 6 | u16 | fan speed high, rpm |
+| 8 | u16 | pump size, 0.1 mL per 1000 strokes |
+| 10 | u8 | system voltage, 12 or 24 |
+| 11 | u8 | glow plug voltage, 12 or 24 |
+| 12 | u16 | low battery cut-off, 0.1 V (0 off) |
+| 14 | u8 | altitude fuel trim, 0 off, 1 on |
+
+Refusals: `12` naming the value and its range (a heater value in its parameter's own range and step;
+low must be below high), `20` the heater is not off, `21` it does not answer, `22` setting changes are
+staged (save or discard them first) or an update runs. Accepted, the board writes its own settings,
+stages the heater's fuel rate and fan speed and applies them: `00` when the heater has none of these
+(it is set up at once), `01` while the heater saves them. Event `09` gives the outcome: `00` set up;
+otherwise the heater refused or did not confirm within 60 s, and the board stays not set up (send
+`SETUP` again). Which heater parameters hold the fuel rate and fan speed is the board's own (the
+pump and fan settings `GAUGE_MARKS` reads).
+
 ### Factory reset
 
 Forgetting every app is the job of the board's button, not the app's. With the board running, hold
@@ -809,6 +857,7 @@ the ESP32's download mode instead). The board stops the heater, then restarts:
   heater parameters back to its defaults, since they are stored on the board. The board waits up
   to 8 s for the safety MCU to confirm; without that it asks again after the restart, every 10 s,
   until the MCU answers. A heater whose parameters are not kept on the board owes nothing.
+- **Setup:** the board is not set up again ([Setup](#setup)), unless its own configuration says it is.
 - **Everything else it stored, cleared too:** timers and frost protection, `START_AT`, the chosen
   Bluetooth thermometer, the time zone, the fuel meters and tank level, the lifetime and
   maintenance counters (glow plug baseline, carbon buildup), the event log, the relay's key pair and
@@ -1107,6 +1156,8 @@ Each source's offset setting is added to its readings.
 | Id | Name | Unit | Range, default | Group, level |
 |---|---|---|---|---|
 | `0x160` | Low battery cut-off | V, 1 decimal | 0 or 9.0-28.0, 11.5 (0 = off) | Battery, basic |
+| `0x162` | System voltage | V | 12 or 24 | Battery, basic |
+| `0x163` | Glow plug voltage | V | 12 or 24 | Glow plug, basic |
 | `0x161` | Low battery delay | s | 10-300, 30 | Battery, advanced |
 | `0x178` | Track carbon buildup | on/off | on | Maintenance, basic |
 | `0x170` | Full after | h | 5-500, 50 | Maintenance, basic |

@@ -577,6 +577,8 @@ text_sensor:
       name: Run state
     controller_status:
       name: Controller status
+    setup:
+      name: Setup
     error:
       name: Error
     fault_reason:

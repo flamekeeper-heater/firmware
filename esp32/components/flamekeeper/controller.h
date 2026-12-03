@@ -92,7 +92,8 @@ struct Status : HeaterStatus {
   uint32_t run_end_utc{0};       // when the current run stops by itself: its timer's end or RUN_UNTIL (0 none)
   uint32_t start_at_utc{0};      // START_AT's start to come (0 none)
   uint16_t start_at_min{0};      // ...and its run's minutes
-  bool board_updating{false};    // a board firmware update runs: every start is refused
+  bool board_updating{false};    // a board firmware update runs: the board refuses every start
+  bool configured{false};        // the heater is set up (SETUP): the board permits runs
   uint8_t relay_phones{0};       // phones signed in through the internet relay (State flag bit 5)
 };
 
@@ -161,6 +162,25 @@ class Controller : public HeaterListener {
   const GaugeParams &gauge_params() const { return this->gauge_; }
   // A parameter in its own unit (raw / 10^decimals); NAN when id is 0, it is not known, or it is 0 or less.
   float param_number(uint16_t id) const;
+
+  // --- setup (PROTOCOL.md, Setup) ---
+  // A board that is not set up refuses every run (heat, fan only, priming) from every source. Its
+  // heater specifications read "not known". SETUP writes them all, and the board is set up when the
+  // heater confirms them.
+  struct SetupValues {
+    uint16_t fuel_low_chz, fuel_high_chz;  // 0.01 Hz
+    uint16_t fan_low_rpm, fan_high_rpm;
+    uint16_t pump_size;   // 0.1 mL per 1000 strokes (F_PUMP_SIZE's raw)
+    uint8_t system_v, glow_v;  // 12 or 24
+    uint16_t cutoff;      // 0.1 V (B_CUTOFF's raw), 0 off
+    uint8_t altitude_trim;  // 0 or 1
+  };
+  Outcome setup(const SetupValues &v, Source source);
+  bool configured() const { return this->configured_; }
+  // At start-up: as stored, or set up by the board's own configuration.
+  void load_configured(bool on) { this->configured_ = on; }
+  void on_configured_changed(std::function<void(bool)> &&cb) { this->configured_cb_ = std::move(cb); }
+  static const uint32_t SETUP_WAIT_MS = 60 * 1000;
   // The top of a parameter's range in its own unit; NAN when id is 0 or there is no such parameter.
   float param_range_max(uint16_t id) const;
   // Stored tuning, from the board's preferences at start-up.
@@ -259,6 +279,18 @@ class Controller : public HeaterListener {
   int demand_sent_{-1};       // the last power demand handed to the heater in temperature mode
   Tuning tuning_;
   ExchangerParams exchanger_;
+  // Host tests build with FLAMEKEEPER_TEST_SET_UP: their controllers start set up, and the setup tests
+  // start theirs not set up. A board build never defines it.
+#ifdef FLAMEKEEPER_TEST_SET_UP
+  bool configured_{true};
+#else
+  bool configured_{false};
+#endif
+  bool setup_pending_{false};  // the heater is applying SETUP's values
+  uint32_t setup_since_ms_{0};
+  std::function<void(bool)> configured_cb_;
+  void setup_done_(Result r, const char *why);
+  bool spec_id_(uint16_t id) const;
   GaugeParams gauge_;
   AltitudeTrim altitude_;
   int altitude_trim_{0};

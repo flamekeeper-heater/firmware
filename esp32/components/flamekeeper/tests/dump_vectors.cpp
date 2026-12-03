@@ -199,8 +199,8 @@ static void records() {
       uint32_t build;
       const char *heater_name;
     };
-    // Masks 0x2a, 0x4c, 0x60 give bits 1..6 each their own on/off pattern; flags bits 0 and 1
-    // likewise (bit 2 is reserved, always 0).
+    // Masks 0x2a, 0x4c and 0x60 give each of bits 1 to 6 its own on/off pattern. Flags bits 0 and 1
+    // do the same. Flags bit 2 (set up) follows bit 0 of the mask. Flags bits 4-7 are the records revision.
     const V vs[] = {
         {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, 300,
          fk::WifiState::CONNECTED, fk::HaState::WAITING, {1, 2, 3}, 1795000000u, "Garage heater"},
@@ -229,6 +229,7 @@ static void records() {
       p.has_http_api = (v.mask & 0x1000) != 0;
       p.version[0] = v.ver[0], p.version[1] = v.ver[1], p.version[2] = v.ver[2];
       p.build_utc = v.build;
+      p.configured = (v.mask & 0x01) != 0;
       // The heater also reports bit 4 (parameters): Info leaves it out.
       size_t n = ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2,
                                   (v.mask & 0xBF) | 0x10 | ((v.mask & 0x800) ? fk::cap::FAULT_LOG : 0), p, out);
@@ -247,7 +248,8 @@ static void records() {
           .add("pinChanged", v.pin ? "true" : "false")
           .add("homeAssistant", num(int(v.ha)))
           .add("firmwareVersion", q(num(v.ver[0]) + "." + num(v.ver[1]) + "." + num(v.ver[2])))
-          .add("buildUtc", num(v.build)).add("pairingWaitS", num(v.wait_s)).add("name", q(v.heater_name));
+          .add("buildUtc", num(v.build)).add("pairingWaitS", num(v.wait_s)).add("name", q(v.heater_name))
+          .add("configured", p.configured ? "true" : "false").add("recordsRevision", num(ble::RECORDS_REVISION));
       record(v.name, "info", out, n, e);
     }
 
@@ -752,6 +754,36 @@ static void records() {
     Obj e = result_expect(lg);
     e.add("log", lo.str());
     record("result, LOG_READ from 2", "result", lg.data(), lg.size(), e);
+
+    // --- setup: a run refused on a board not set up (2D), SETUP (stored, then event 09) ---
+    {
+      Rig su;
+      su.c.load_configured(false);
+      auto add = [&su](uint16_t id, fk::Unit unit, uint8_t dec, int32_t lo, int32_t hi, int32_t v) {
+        su.h.params.push_back({{id, fk::pflag::NEEDS_OFF, unit, dec, lo, hi, 1, "x"}, {true, false, v, 0}});
+      };
+      add(0x80, fk::Unit::HERTZ, 1, 5, 30, 10);
+      add(0x81, fk::Unit::HERTZ, 1, 20, 60, 40);
+      add(0x82, fk::Unit::RPM, 0, 1000, 3000, 1500);
+      add(0x83, fk::Unit::RPM, 0, 3000, 5000, 4000);
+      su.c.set_gauge_params({0x80, 0x81, 9, 0x82, 0x83, 0, 0, 0});
+      Bytes rf = su.run({55, ble::op::SET_MODE, 1});
+      CHECK(rf[2] == uint8_t(fk::Result::NOT_SET_UP));
+      record("result, SET_MODE refused: not set up (2D)", "result", rf.data(), rf.size(), result_expect(rf));
+      // 5 kW, 12 V: fuel 1.20-4.30 Hz, fan 1450-4800 rpm, pump 22.0 mL, glow plug 12 V, cut-off 11.5 V, altitude on.
+      Bytes sc = {56, ble::op::SETUP, 120, 0, 0xAE, 0x01, 0xAA, 0x05, 0xC0, 0x12, 220, 0, 12, 12, 115, 0, 1};
+      Obj scc;
+      scc.add("requestId", num(sc[0])).add("opcode", num(sc[1])).add("args", q(hex(sc.data() + 2, sc.size() - 2)));
+      record("command SETUP (5 kW, 12 V)", "command", sc.data(), sc.size(), scc);
+      // The fake heater confirms during the apply, so setup ends at once. A board answers 01, then sends event 09.
+      Bytes sr2 = su.run(sc);
+      CHECK(sr2[2] == 0 && su.c.configured());
+      record("result, SETUP", "result", sr2.data(), sr2.size(), result_expect(sr2));
+      uint8_t out[ble::RESULT_MAX];
+      size_t n = ble::encode_event(fk::Event::SETUP, fk::Result::OK, 0, "", out, sizeof(out));
+      Bytes ev(out, out + n);
+      record("event 09, setup done", "result", out, n, result_expect(ev));
+    }
 
     // --- the soot buildup: SOOT_RESET (logged as kind 16, a = 1), and BURNOFF_START refused ---
     {

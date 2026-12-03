@@ -1,6 +1,7 @@
 #include "controller.h"
 
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 
 namespace esphome {
@@ -95,6 +96,9 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   if (was == Mode::OFF && mode != Mode::OFF && this->board_updating_)
     return this->finish_(WHAT[m], source,
                          Outcome::refuse(Result::BUSY, "the board is installing a firmware update"));
+  if (was == Mode::OFF && mode != Mode::OFF && !this->configured_)
+    return this->finish_(WHAT[m], source,
+                         Outcome::refuse(Result::NOT_SET_UP, "set up needed: finish the heater's setup in the app"));
   if (was == Mode::OFF && mode != Mode::OFF && this->start_check_) {
     Outcome refused = this->start_check_(source);
     if (!refused.accepted())
@@ -277,9 +281,138 @@ bool Controller::param_info(size_t index, ParamInfo &out) const {
 }
 
 bool Controller::param_get(uint16_t id, ParamValue &out) const {
-  if (Tuning::has(id))
-    return this->tuning_.get(id, out);
-  return (this->heater_->capabilities() & cap::PARAMETERS) && this->heater_->param_get(id, out);
+  const bool found = Tuning::has(id) ? this->tuning_.get(id, out)
+                                     : (this->heater_->capabilities() & cap::PARAMETERS) && this->heater_->param_get(id, out);
+  if (found && !this->configured_ && this->spec_id_(id))
+    out.known = false;  // a heater that is not set up has no specifications yet
+  return found;
+}
+
+// The heater specifications that SETUP writes: the board's own, and the heater's that the YAML names.
+bool Controller::spec_id_(uint16_t id) const {
+  if (id == 0)
+    return false;
+  if (id == F_PUMP_SIZE || id == B_CUTOFF || id == A_ENABLED || id == B_SYSTEM_V || id == B_GLOW_V)
+    return true;
+  const GaugeParams &g = this->gauge_;
+  return id == g.pump_min || id == g.pump_max || id == g.fan_min || id == g.fan_max;
+}
+
+Outcome Controller::setup(const SetupValues &v, Source source) {
+  static const char *WHAT = "setup";
+  auto bad = [&](const char *why) { return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, why)); };
+  if (v.fuel_low_chz >= v.fuel_high_chz)
+    return bad("fuel rate: low must be below high");
+  if (v.fan_low_rpm >= v.fan_high_rpm)
+    return bad("fan speed: low must be below high");
+  if ((v.system_v != 12 && v.system_v != 24) || (v.glow_v != 12 && v.glow_v != 24))
+    return bad("system and glow plug voltage: 12 or 24 V");
+  if (v.altitude_trim > 1)
+    return bad("altitude fuel trim: on or off");
+  if (this->board_updating_ || this->setup_pending_)
+    return this->finish_(WHAT, source, Outcome::refuse(Result::BUSY, "busy: try again in a moment"));
+  // Check the board's own settings on a copy first.
+  Tuning t = this->tuning_;
+  struct Board {
+    uint16_t id;
+    int32_t value;
+    const char *what;
+  } board[] = {{F_PUMP_SIZE, v.pump_size, "pump size: 10.0 to 80.0 mL"},
+               {B_CUTOFF, v.cutoff, "low battery cut-off: 0 (off) or 9.0 to 28.0 V"},
+               {A_ENABLED, v.altitude_trim, "altitude fuel trim"},
+               {B_SYSTEM_V, v.system_v, "system voltage"},
+               {B_GLOW_V, v.glow_v, "glow plug voltage"}};
+  for (const Board &b : board)
+    if (t.set(b.id, b.value).result != Result::OK)
+      return bad(b.what);
+  // The heater's four, in each parameter's own scale, range and step.
+  const GaugeParams &g = this->gauge_;
+  struct HeaterValue {
+    uint16_t id;
+    float value;  // in the parameter's own unit
+    const char *what;
+    int32_t raw;
+    bool use;  // the heater has it
+  } heater[] = {{g.pump_min, v.fuel_low_chz / 100.0f, "fuel rate low", 0, false},
+                {g.pump_max, v.fuel_high_chz / 100.0f, "fuel rate high", 0, false},
+                {g.fan_min, float(v.fan_low_rpm), "fan speed low", 0, false},
+                {g.fan_max, float(v.fan_high_rpm), "fan speed high", 0, false}};
+  const bool has_params = (this->heater_->capabilities() & cap::PARAMETERS) != 0;
+  size_t staged = 0;
+  for (HeaterValue &h : heater) {
+    if (h.id == 0 || !has_params)
+      continue;
+    ParamInfo info;
+    bool found = false;
+    for (size_t i = 0, n = this->heater_->param_count(); i < n && !found; i++)
+      found = this->heater_->param_info(i, info) && info.id == h.id;
+    if (!found)
+      continue;
+    const float scale = std::pow(10.0f, float(info.decimals));
+    h.raw = int32_t(std::lround(h.value * scale));
+    if (std::fabs(h.raw - h.value * scale) > 0.01f || h.raw < info.min || h.raw > info.max ||
+        (info.step > 1 && (h.raw - info.min) % info.step != 0)) {
+      static char why[80];
+      std::snprintf(why, sizeof(why), "%s: %g to %g%s", h.what, info.min / scale, info.max / scale,
+                    info.unit == Unit::RPM ? " rpm" : " Hz");
+      return bad(why);
+    }
+    h.use = true;
+    staged++;
+  }
+  HeaterStatus hs;
+  this->heater_->read_status(hs);
+  if (staged != 0) {
+    if (!hs.answering)
+      return this->finish_(WHAT, source, Outcome::refuse(Result::NO_REPLY, "the heater does not answer"));
+    if (hs.state != HeaterState::OFF || this->user_mode_(hs) != Mode::OFF)
+      return this->finish_(WHAT, source, Outcome::refuse(Result::NOT_OFF, "the heater must be off"));
+    if (hs.params_pending != 0)
+      return this->finish_(WHAT, source,
+                           Outcome::refuse(Result::BUSY, "setting changes are staged: save or discard them first"));
+    for (const HeaterValue &h : heater) {
+      if (!h.use)
+        continue;
+      Outcome o = this->heater_->param_set(h.id, h.raw);
+      if (!o.accepted()) {
+        this->heater_->param_discard();
+        return this->finish_(WHAT, source, o);
+      }
+    }
+  }
+  // All checked: the board's settings, then the heater's apply.
+  this->tuning_ = t;
+  this->apply_tuning_();
+  for (auto &cb : this->tuning_cbs_)
+    cb(this->tuning_);
+  if (staged == 0) {
+    this->setup_done_(Result::OK, "");
+    return this->finish_(WHAT, source, Outcome::ok());
+  }
+  // Pending first: a heater may confirm within param_apply itself.
+  this->setup_pending_ = true;
+  this->setup_since_ms_ = this->now_;
+  Outcome o = this->heater_->param_apply();
+  if (!o.accepted()) {
+    this->setup_pending_ = false;
+    this->heater_->param_discard();
+    return this->finish_(WHAT, source, o);
+  }
+  if (!this->setup_pending_)  // confirmed already
+    return this->finish_(WHAT, source, this->configured_ ? Outcome::ok() : Outcome::refuse(Result::REFUSED, "the heater refused the new settings"));
+  return this->finish_(WHAT, source, Outcome::stored("saving in the heater"));
+}
+
+void Controller::setup_done_(Result r, const char *why) {
+  this->setup_pending_ = false;
+  if (r == Result::OK && !this->configured_) {
+    this->configured_ = true;
+    if (this->configured_cb_)
+      this->configured_cb_(true);
+  }
+  for (auto &cb : this->event_cbs_)
+    cb(Event::SETUP, r, 0, why);
+  this->refresh_();
 }
 
 static bool find_param(const Controller &c, uint16_t id, ParamInfo &out) {
@@ -398,8 +531,10 @@ void Controller::thermostat_step_(uint32_t now) {
 
 void Controller::tick(uint32_t now, bool ha_connected) {
   this->now_ = now;
-  // A Home Assistant value is only current while the API is connected (Home Assistant sends the
-  // state again when it reconnects); a stale one would keep the thermostat on an old reading.
+  if (this->setup_pending_ && uint32_t(now - this->setup_since_ms_) >= SETUP_WAIT_MS)
+    this->setup_done_(Result::NO_REPLY, "the heater did not confirm its new settings: try again");
+  // A Home Assistant value is current only while the API is connected (Home Assistant sends the
+  // state again when it connects again). A stale value keeps the thermostat on an old reading.
   if (!ha_connected)
     this->room_.home_assistant(NAN);
   bool fallback = false;
@@ -481,6 +616,7 @@ void Controller::refresh_() {
   s.ending_source = shown && this->run_source_ == Source::NONE ? this->run_shown_source_ : Source::NONE;
   s.starter_slot = shown && this->run_slot_ >= 0 ? uint8_t(this->run_slot_) : 0xFF;
   s.board_updating = this->board_updating_;
+  s.configured = this->configured_;
   s.failsafe_stopped = this->failsafe_stopped_;
   s.thermo_paused = this->thermo_stopped_ && this->run_source_ != Source::NONE;
   if (this->ha_lost_ms_ != 0) {
@@ -496,6 +632,8 @@ void Controller::refresh_() {
 void Controller::on_heater_event(Event event, Result result, uint16_t id, const char *text) {
   for (auto &cb : this->event_cbs_)
     cb(event, result, id, text);
+  if (event == Event::PARAMS_APPLIED && this->setup_pending_)  // SETUP's outcome follows the apply's
+    this->setup_done_(result, result == Result::OK ? "" : text);
 }
 
 const char *source_name(Source s) {

@@ -13,10 +13,10 @@ src="$here/.."
 out=${TMPDIR:-/tmp}/flamekeeper_test.$$
 mkdir -p "$out"
 trap 'rm -rf "$out"' EXIT
-cxx="c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -g"
-# Kept memory (kept_memory.h): one block, the history ring first. Its layout's static_asserts build
-# here, and no other RTC_NOINIT_ATTR variable may sit in these components (one placed ahead of the
-# block would move the ring, and the next flash would lose its readings).
+cxx="c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -g -DFLAMEKEEPER_TEST_SET_UP"
+# Kept memory (kept_memory.h): one block, the history ring first. The next line compiles the
+# static_asserts of its layout. No other RTC_NOINIT_ATTR variable can be in these components: a
+# variable before the block moves the ring, and the next flash then loses the readings.
 echo '#include "kept_memory.h"' | $cxx -fsyntax-only -I"$src" -x c++ -
 others=$(grep -rln "RTC_NOINIT_ATTR [^#]" "$src/.." --include="*.cpp" --include="*.h" | grep -v "/flamekeeper/kept_memory.cpp$" || true)
 if [ -n "$others" ]; then

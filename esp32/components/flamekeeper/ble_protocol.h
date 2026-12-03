@@ -32,7 +32,13 @@ static const size_t INFO_FIXED = 16;
 static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX;
 static const size_t STATE_SIZE = 40;
 static const size_t TELEMETRY_SIZE = 45;
-// What a result or event record may grow to: one indication at the minimum ATT MTU of 135.
+// The records revision (Info flags bits 4-7) goes up by one when the layout of a record changes.
+// An app that does not know the revision reads only the frozen core (the head of Info and the update
+// path). Thus it can still update the board. A size change here without a new revision fails the build.
+static const uint8_t RECORDS_REVISION = 1;
+static_assert(RECORDS_REVISION == 1 && STATE_SIZE == 40 && TELEMETRY_SIZE == 45,
+              "a record's layout changed: raise RECORDS_REVISION and update this check");
+// The largest result or event record: one indication at the minimum ATT MTU of 135.
 static const size_t RESULT_MAX = 132;
 // The longest command, with space to spare. WIFI_SET with a 32-byte SSID and a 63-byte password is
 // request id, opcode, 1 + 32, 1 + 63 = 99 bytes. handle_command checks the length of each command.
@@ -58,7 +64,9 @@ static const uint8_t SET_NAME = 0x0C;
 static const uint8_t BOARD_IDS = 0x0D;
 // The heat exchanger thresholds as set on this board.
 static const uint8_t EXCHANGER_MARKS = 0x0F;
-static const uint8_t GAUGE_MARKS = 0x10;  // the pump's and the fan's ranges as set on this board  // the heat exchanger thresholds as set on this board
+// The ranges of the pump and the fan as set on this board.
+static const uint8_t GAUGE_MARKS = 0x10;
+static const uint8_t SETUP = 0x11;  // the heater's specifications, all at once: the board set up (15 bytes)  // the pump's and the fan's ranges as set on this board  // the heat exchanger thresholds as set on this board
 static const uint8_t HISTORY_READ = 0x0E;  // u32 first record wanted, u8 most records (1-11)  // answers the serial (u8 n, n bytes) and the Wi-Fi and Bluetooth MACs  // the name's UTF-8 bytes, 0 to HEATER_NAME_MAX
 static const uint8_t PARAM_DESCRIBE = 0x20;
 static const uint8_t PARAM_GET = 0x21;
@@ -130,7 +138,8 @@ static const uint32_t CAP_HTTP_API = 1u << 12;  // the board's web page and HTTP
 static const size_t HEATER_LOG_ENTRY_SIZE = 14;
 static const size_t HEATER_LOG_PAGE = 8;
 static const size_t EXCHANGER_MARKS_SIZE = 15;
-static const size_t GAUGE_MARKS_SIZE = 17;  // u8 flags, 8 x u16: pump 0.01 Hz x3, fan rpm x5 (0xFFFF none)  // u8 flags, 7 x i16 0.1 C (0x7FFF none)  // entries in one HEATER_LOG result
+static const size_t GAUGE_MARKS_SIZE = 17;
+static const size_t SETUP_SIZE = 15;  // u8 flags, 8 x u16: pump 0.01 Hz x3, fan rpm x5 (0xFFFF none)  // u8 flags, 7 x i16 0.1 C (0x7FFF none)  // entries in one HEATER_LOG result
 static const size_t PUSH_PREFS_SIZE = 4;  // u16 alerts, u8 events, u8 flags
 // Bluetooth: an Update data write is the ATT MTU minus the ATT header (3) and the offset (4).
 static const size_t UPDATE_BLE_OVERHEAD = 7;

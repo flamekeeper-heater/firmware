@@ -180,7 +180,7 @@ static void test_info() {
   p.name[0] = 0;
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
-  CHECK_EQ(out[2], 0x02);  // the PIN changed; bit 2 is reserved (0)
+  CHECK_EQ(out[2], 0x12);  // the PIN changed; not set up (bit 2); records revision 1 (bits 4-7)
   // The heater's bits 0-3 and 5, bit 7 (Bluetooth thermometers), bit 10 (a Home Assistant room
   // sensor), bit 11 (the heater's fault log); bit 6 is the board's.
   CHECK_EQ(u16(out + 3), 0x0CAF);
@@ -196,18 +196,22 @@ static void test_info() {
   p.pin_changed = true;
   ble::encode_info(ble::Board(1), fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
-  CHECK_EQ(out[2], 0x02);
+  CHECK_EQ(out[2], 0x12);
+  p.configured = true;  // set up: bit 2
+  ble::encode_info(ble::Board(1), 0, p, out);
+  CHECK_EQ(out[2], 0x16);
+  p.configured = false;
   CHECK_EQ(u16(out + 14), 0);
   // Pairing locked by failed PINs, with the seconds left.
   p.pin_changed = false;
   p.pairing_locked = true;
   p.pairing_wait_s = 300;
   ble::encode_info(ble::Board(1), 0, p, out);
-  CHECK_EQ(out[2], 0x01);
+  CHECK_EQ(out[2], 0x11);
   CHECK_EQ(u16(out + 14), 300);
   p.pairing_locked = false;  // the seconds count only while locked
   ble::encode_info(ble::Board(1), 0, p, out);
-  CHECK_EQ(out[2], 0x00);  // bit 3 (once "bond table full") stays 0
+  CHECK_EQ(out[2], 0x10);  // bit 3 is not used and stays 0
   CHECK_EQ(u16(out + 14), 0);
 }
 
@@ -875,6 +879,35 @@ static void test_gauge_marks() {
   CHECK_EQ(u16(r.out + 6), 0xFFFF);
 }
 
+// The frozen core (PROTOCOL.md, Versioning). An app must always read a board's version and update the
+// board over Bluetooth. These values never change: a change here breaks old apps and boards.
+static void test_frozen_core() {
+  static_assert(ble::PROTOCOL_MAJOR == 1, "frozen");
+  static_assert(ble::INFO_FIXED == 16, "frozen: Info's head");
+  static_assert(ble::op::UPDATE_BEGIN == 0x90 && ble::op::UPDATE_STATUS == 0x91 && ble::op::UPDATE_FINISH == 0x92 &&
+                    ble::op::UPDATE_ABORT == 0x93,
+                "frozen: the update opcodes");
+  static_assert(ble::CAP_BOARD_UPDATE == 1u << 8, "frozen: capability bit 8");
+  static_assert(fk::UPDATE_HASH_SIZE == 32, "frozen: UPDATE_BEGIN's SHA-256");
+  fk::BoardInfo p;
+  p.version[0] = 4, p.version[1] = 5, p.version[2] = 6;
+  p.build_utc = 0x11223344u;
+  p.can_update = true;
+  std::strcpy(p.name, "H");
+  uint8_t out[64];
+  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0, p, out), 18);
+  CHECK(out[0] == 1 && out[1] == 2);                    // protocol major, board
+  CHECK_EQ(out[2] >> 4, ble::RECORDS_REVISION);         // the records revision
+  CHECK(u16(out + 3) & 0x0100);                         // board updates
+  CHECK(out[7] == 4 && out[8] == 5 && out[9] == 6);     // version
+  CHECK_EQ(uint32_t(i32(out + 10)), 0x11223344u);       // build
+  CHECK(out[16] == 1 && out[17] == 'H');                // the name after the 16-byte head
+  // The Result record: request id, opcode, code, then data or text.
+  Rig r;
+  r.cmd({7, ble::op::UPDATE_STATUS, 1});
+  CHECK(r.out[0] == 7 && r.out[1] == ble::op::UPDATE_STATUS && r.res() != Result::OK);
+}
+
 static void test_param_groups() {
   Rig r;
   r.h.params.push_back({{14, fk::pflag::NEEDS_OFF, fk::Unit::SECONDS, 1, 20, 150, 5, "Self-test time",
@@ -882,8 +915,8 @@ static void test_param_groups() {
                         {true, false, 50, 0}});
   r.h.params.push_back({{2, 0, fk::Unit::UNITLESS, 0, 0, 1, 1, "Mystery"}, {true, false, 0, 0}});  // no group
   // In menu order: thermostat, frost protection, room temperature, fuel use, battery, fuel pump (fuel
-  // trim), fan (fan trim), the heater's start-up, altitude, maintenance, then Other.
-  const uint8_t want_codes[] = {1, 9, 10, 8, 11, 2, 3, 4, 7, 12, 0};
+  // trim), fan (fan trim), the heater's start-up, glow plug (its voltage), altitude, maintenance, then Other.
+  const uint8_t want_codes[] = {1, 9, 10, 8, 11, 2, 3, 4, 5, 7, 12, 0};
   const size_t groups = sizeof(want_codes);
   for (size_t i = 0; i < groups; i++) {
     r.cmd({1, ble::op::PARAM_GROUP, uint8_t(i)});
@@ -1026,6 +1059,7 @@ int main() {
   test_heater_log();
   test_params();
   test_gauge_marks();
+  test_frozen_core();
   test_param_groups();
   test_events();
   return report("ble_protocol");
