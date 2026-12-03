@@ -192,6 +192,7 @@ void FlamekeeperHub::setup() {
 #endif
   a.log_board_started(uint16_t(esp_reset_reason()));
   c.set_failsafe_timeout(this->failsafe_ms_);
+  c.set_exchanger_params(this->exchanger_);
   c.set_boot_id(uint16_t(esp_random()));
   c.on_request([](Source source, const char *what, const Outcome &o) {
     if (o.result == Result::OK)
@@ -275,6 +276,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
         v = s.failsafe_left_s == UINT32_MAX ? NAN : float(s.failsafe_left_s);
         break;
       case SensorKey::FUEL_LEFT: v = s.fuel_left == 0xFF ? NAN : float(s.fuel_left); break;
+      case SensorKey::SOOT_METER: v = s.soot_pct == 0xFF ? NAN : float(s.soot_pct); break;
       case SensorKey::FUEL_USED: v = float(this->automation_->meter().saved().life_fuel_ml / 1000.0); break;
       case SensorKey::BURNER_HOURS: v = float(this->automation_->meter().saved().life_burn_s / 3600.0); break;
       case SensorKey::GLOW_PLUG_HOURS: v = float(this->automation_->meter().saved().life_glow_s / 3600.0); break;

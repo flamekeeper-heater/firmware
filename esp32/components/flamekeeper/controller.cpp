@@ -282,6 +282,17 @@ bool Controller::param_get(uint16_t id, ParamValue &out) const {
   return (this->heater_->capabilities() & cap::PARAMETERS) && this->heater_->param_get(id, out);
 }
 
+float Controller::param_number(uint16_t id) const {
+  ParamValue v;
+  if (id == 0 || !this->param_get(id, v) || !v.known || v.value <= 0)
+    return NAN;
+  ParamInfo info;
+  for (size_t i = 0, n = this->param_count(); i < n; i++)
+    if (this->param_info(i, info) && info.id == id)
+      return float(v.value) / std::pow(10.0f, float(info.decimals));
+  return NAN;
+}
+
 const char *Controller::param_help(uint16_t id) const {
   if (Tuning::has(id))
     return Tuning::help(id);

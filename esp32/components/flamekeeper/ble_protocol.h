@@ -30,7 +30,7 @@ enum Board : uint8_t { BOARD_FLAMEKEEPER_REV_A2 = 2 };  // other codes are for o
 // Info: the fixed part, then u8 length and the heater's name (0 to HEATER_NAME_MAX bytes of UTF-8).
 static const size_t INFO_FIXED = 16;
 static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX;
-static const size_t STATE_SIZE = 39;
+static const size_t STATE_SIZE = 40;
 static const size_t TELEMETRY_SIZE = 45;
 // What a result or event record may grow to: one indication at the minimum ATT MTU of 135.
 static const size_t RESULT_MAX = 132;
@@ -56,6 +56,7 @@ static const uint8_t HEATER_LOG_CLEAR = 0x0B;
 static const uint8_t SET_NAME = 0x0C;
 // Answers the serial (u8 n, n bytes) and the Wi-Fi and Bluetooth MACs.
 static const uint8_t BOARD_IDS = 0x0D;
+static const uint8_t EXCHANGER_MARKS = 0x0F;  // the heat exchanger thresholds as set on this board
 static const uint8_t HISTORY_READ = 0x0E;  // u32 first record wanted, u8 most records (1-11)  // answers the serial (u8 n, n bytes) and the Wi-Fi and Bluetooth MACs  // the name's UTF-8 bytes, 0 to HEATER_NAME_MAX
 static const uint8_t PARAM_DESCRIBE = 0x20;
 static const uint8_t PARAM_GET = 0x21;
@@ -124,7 +125,8 @@ static const uint32_t CAP_HA_ROOM = 1u << 10;  // a Home Assistant room temperat
 static const uint32_t CAP_HEATER_LOG = 1u << 11;
 static const uint32_t CAP_HTTP_API = 1u << 12;  // the board's web page and HTTP API (HTTP_API_* opcodes)
 static const size_t HEATER_LOG_ENTRY_SIZE = 14;
-static const size_t HEATER_LOG_PAGE = 8;  // entries in one HEATER_LOG result
+static const size_t HEATER_LOG_PAGE = 8;
+static const size_t EXCHANGER_MARKS_SIZE = 15;  // u8 flags, 7 x i16 0.1 C (0x7FFF none)  // entries in one HEATER_LOG result
 static const size_t PUSH_PREFS_SIZE = 4;  // u16 alerts, u8 events, u8 flags
 // Bluetooth: an Update data write is the ATT MTU minus the ATT header (3) and the offset (4).
 static const size_t UPDATE_BLE_OVERHEAD = 7;

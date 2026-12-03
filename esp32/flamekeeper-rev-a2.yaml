@@ -101,6 +101,13 @@ flamekeeper:
   pin_efuse_key: 5
   # Off until the app switches it on.
   home_assistant: from_app
+  # The safety MCU parameters (stm32/core/params.c) that the exchanger bar of the apps shows. Its
+  # glow plug goes off by time, not by temperature. The overheat latch is in hardware.
+  exchanger_marks:
+    cooldown_end: 0x41
+    derate: 0x50
+    stop: 0x51
+    hardware_cutoff: true
 
 # BOOT (IO9, 10 k pull-up, pressed = low). Hold it 10 s for the factory reset: the board forgets
 # every setting and every paired app, the PIN is the label PIN again, Wi-Fi and Home Assistant are

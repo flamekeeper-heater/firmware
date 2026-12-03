@@ -126,14 +126,14 @@ lane2() {
   obj test_e2e "$here/test_e2e.cpp"
   obj test_soak "$here/test_soak.cpp"
   # The ESP32's controller and automation on top: what Home Assistant and the apps see.
-  for f in controller tuning thermostat automation ble_thermo ble_protocol; do obj $f "$fk/$f.cpp"; done
+  for f in controller tuning thermostat automation ble_thermo ble_protocol history; do obj $f "$fk/$f.cpp"; done
   obj test_ha "$here/test_ha.cpp"
   need core lane1
   exe test_e2e $core_objs heater_model link_client
   run test_e2e
   exe test_soak $core_objs heater_model link_client
   run test_soak --seeds 48
-  exe test_ha $core_objs heater_model link_client controller tuning thermostat automation ble_thermo ble_protocol
+  exe test_ha $core_objs heater_model link_client controller tuning thermostat automation ble_thermo ble_protocol history
   run test_ha
 }
 

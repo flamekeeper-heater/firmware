@@ -75,7 +75,8 @@ enum class SensorKey : uint8_t {
   FUEL_USED,      // lifetime, L
   BURNER_HOURS,   // lifetime, the board's own count
   GLOW_PLUG_HOURS,
-  // The heater's fault log (the safety MCU's).
+  SOOT_METER,     // % of the burn-off alert level
+  // The heater's fault log (on the safety MCU).
   HEATER_FAULT_LOG_ENTRIES,
 };
 
@@ -123,6 +124,11 @@ class FlamekeeperHub : public Component {
   const Status &status() const { return this->controller_->status(); }
 
   void set_failsafe_timeout(uint32_t ms) { this->failsafe_ms_ = ms; }
+  // The heater parameters with its heat exchanger thresholds (EXCHANGER_MARKS), from the YAML.
+  void set_exchanger_params(uint16_t cooldown_end, uint16_t glow_off, uint16_t derate, uint16_t stop,
+                            bool hardware_cutoff) {
+    this->exchanger_ = Controller::ExchangerParams{cooldown_end, glow_off, derate, stop, hardware_cutoff};
+  }
 #ifdef USE_SENSOR
   void set_room_probe(sensor::Sensor *s);
   void set_room_home_assistant(sensor::Sensor *s);
@@ -172,6 +178,7 @@ class FlamekeeperHub : public Component {
   void time_synced_(time::RealTimeClock *rtc, ClockSource source);
 #endif
   uint32_t failsafe_ms_{Controller::DEFAULT_FAILSAFE_MS};
+  Controller::ExchangerParams exchanger_;
   uint32_t last_publish_ms_{0};
   uint32_t last_force_ms_{0};
   std::vector<StatusView *> views_;

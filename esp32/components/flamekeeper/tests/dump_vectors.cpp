@@ -270,12 +270,12 @@ static void records() {
     const fk::Status &s = r.c.status();
     uint8_t out[ble::STATE_SIZE];
     size_t n = ble::encode_state(s, out);
-    CHECK_EQ(n, 39);
+    CHECK_EQ(n, 40);
     CHECK_EQ(s.fault_log_seq, 7);
     CHECK(s.run_source == fk::Source::PHONE);
     Obj e;
     e.add("heaterAnswering", "true").add("failsafeStopped", "false").add("roomFallback", "false")
-        .add("thermostatPaused", "false").add("requestedMode", num(int(fk::Mode::HEAT)))
+        .add("thermostatPaused", "false").add("sootDraining", "false").add("requestedMode", num(int(fk::Mode::HEAT)))
         .add("heatMode", num(int(fk::HeatMode::POWER))).add("power", "45").add("targetC", "21.5")
         .add("roomC", "19.3").add("roomSource", num(int(fk::RoomSource::PROBE)))
         .add("heaterState", num(int(fk::HeaterState::HEATING)))
@@ -283,14 +283,16 @@ static void records() {
         .add("failsafeSecondsLeft", "null").add("runSource", num(int(fk::Source::PHONE)))
         .add("stagedChanges", "0").add("alerts", "0").add("automatic", "0").add("fuelLeft", "null")
         .add("burnoffMinutesLeft", "0").add("timerSlot", "null").add("runEndUtc", "null")
-        .add("runId", num(s.run_id)).add("heaterLogSeq", "7").add("startAtUtc", "null").add("startAtMinutes", "0");
+        .add("runId", num(s.run_id)).add("heaterLogSeq", "7").add("startAtUtc", "null").add("startAtMinutes", "0")
+        .add("sootPercent", "0");  // the meter is on (reminder 50 h) and empty
     CHECK(s.run_id == 1);
+    CHECK_EQ(out[39], 0);
     record("state, heating from a phone", "state", out, n, e);
   }
 
   // --- State flags: masks 0x0f, 0x05, 0x0a, 0x03 ---
-  // Each of bits 0-2 has its own pattern over the four records (0: 1101, 1: 1011, 2: 1100). Bit 3 is
-  // set in the status but no longer sent (heater state 8 says the heater is updating).
+  // Each of bits 0-3 has its own pattern over the four records (0: 1101, 1: 1011, 2: 1100, 3: 1010).
+  // Bit 3 shows the soot burn-off. The record does not send the update flag: heater state 8 shows an update.
   const uint8_t state_masks[4] = {0x0F, 0x05, 0x0A, 0x03};
   for (int i = 0; i < 4; i++) {
     uint8_t m = state_masks[i];
@@ -300,6 +302,8 @@ static void records() {
     s.failsafe_stopped = m & 0x02;
     s.room_fallback = m & 0x04;
     s.update_running = m & 0x08;
+    s.soot_draining = m & 0x08;
+    s.soot_pct = odd ? 42 : 0xFF;
     s.params_pending = uint8_t(i * 2);
     s.mode = odd ? fk::Mode::FAN : fk::Mode::HEAT;
     s.heat_mode = odd ? fk::HeatMode::TEMPERATURE : fk::HeatMode::POWER;
@@ -326,11 +330,11 @@ static void records() {
     s.start_at_min = odd ? 45 : 0;
     uint8_t out[ble::STATE_SIZE];
     size_t n = ble::encode_state(s, out);
-    CHECK_EQ(out[0], (m & 0x07) | (odd ? 0x40 : 0));
+    CHECK_EQ(out[0], (m & 0x0F) | (odd ? 0x40 : 0));
     auto b = [&](int bit) { return std::string((m >> bit) & 1 ? "true" : "false"); };
     Obj e;
     e.add("heaterAnswering", b(0)).add("failsafeStopped", b(1)).add("roomFallback", b(2))
-        .add("thermostatPaused", odd ? "true" : "false").add("requestedMode", num(int(s.mode)))
+        .add("thermostatPaused", odd ? "true" : "false").add("sootDraining", b(3)).add("requestedMode", num(int(s.mode)))
         .add("heatMode", num(int(s.heat_mode))).add("power", num(s.power)).add("targetC", odd ? "35" : "5")
         .add("roomC", odd ? "-3.2" : "null").add("roomSource", num(int(s.room_source)))
         .add("heaterState", num(int(s.state))).add("controllerStatus", num(int(s.control)))
@@ -341,7 +345,8 @@ static void records() {
         .add("burnoffMinutesLeft", odd ? "17" : "0").add("timerSlot", odd ? "3" : "null")
         .add("runEndUtc", odd ? "1768199400" : "null")
         .add("runId", num(s.run_id)).add("heaterLogSeq", odd ? "201" : "0")
-        .add("startAtUtc", odd ? "1768195800" : "null").add("startAtMinutes", odd ? "45" : "0");
+        .add("startAtUtc", odd ? "1768195800" : "null").add("startAtMinutes", odd ? "45" : "0")
+        .add("sootPercent", odd ? "42" : "null");
     char name[48];
     std::snprintf(name, sizeof(name), "state, flags 0x%02x", m);
     record(name, "state", out, n, e);
@@ -597,12 +602,12 @@ static void records() {
       m.add(1.0f, 2.0f, 0.022f, true, i < 90, utc - 3600 + uint32_t(i), int32_t((utc + 3600) / 86400));
     r.a.load_meter(m.saved());
     Bytes mt = r.run({41, ble::op::METERS});
-    CHECK(mt.size() == 3 + 56);
-    static const char *const KEYS[14] = {"runFuelMl",   "runBurnS",   "runGlowS",   "dayFuelMl", "dayBurnS",
-                                         "weekFuelMl",  "weekBurnS",  "monthFuelMl", "monthBurnS", "lifeFuelMl",
-                                         "lifeBurnS",   "lifeGlowS",  "tankUsedMl",  "lowPowerSinceBurnoffS"};
+    CHECK(mt.size() == 3 + 52);
+    static const char *const KEYS[13] = {"runFuelMl",  "runBurnS",  "runGlowS",    "dayFuelMl",  "dayBurnS",
+                                         "weekFuelMl", "weekBurnS", "monthFuelMl", "monthBurnS", "lifeFuelMl",
+                                         "lifeBurnS",  "lifeGlowS", "tankUsedMl"};
     Obj mo;
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 13; i++) {
       const uint8_t *p = mt.data() + 3 + 4 * i;
       uint32_t v = uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
       mo.add(KEYS[i], v == 0xFFFFFFFFu ? "null" : num(v));
@@ -610,6 +615,19 @@ static void records() {
     Obj e1 = result_expect(mt);
     e1.add("meters", mo.str());
     record("result, METERS (an hour at 2 Hz)", "result", mt.data(), mt.size(), e1);
+
+    {  // EXCHANGER_MARKS: no heater marks named on this board, the flame-out check off
+      CHECK(r.c.param_set(fk::M_FLAME_OUT, 0, fk::Source::PHONE).accepted());
+      Bytes xm = r.run({43, ble::op::EXCHANGER_MARKS});
+      CHECK(xm.size() == 3 + ble::EXCHANGER_MARKS_SIZE);
+      Obj xo;
+      xo.add("hardwareCutoff", "false").add("cooldownEndC", "null").add("glowOffC", "null").add("flameOutC", "null")
+          .add("sootFloorC", "160").add("burnoffC", "220").add("throttleC", "null").add("overheatStopC", "null");
+      Obj xe = result_expect(xm);
+      xe.add("exchangerMarks", xo.str());
+      record("result, EXCHANGER_MARKS (board marks only)", "result", xm.data(), xm.size(), xe);
+      CHECK(r.c.param_set(fk::M_FLAME_OUT, 100, fk::Source::PHONE).accepted());
+    }
 
     fk::TimerSpec t;  // weekdays 06:30, 90 min, temperature 21.5 C
     t.flags = fk::TimerSpec::ENABLED;
@@ -748,7 +766,7 @@ static void records() {
       ce.add("requestId", "52").add("opcode", num(ble::op::LOG_DETAIL)).add("args", q(hex(c0.data() + 2, 5)));
       record("command LOG_DETAIL, part 0", "command", c0.data(), c0.size(), ce);
       Bytes p0 = sr.run(c0);
-      CHECK(p0[2] == 0 && p0.size() == 3 + 89);
+      CHECK(p0[2] == 0 && p0.size() == 3 + 90);
       Obj d0;
       d0.add("seq", num(seq)).add("reason", num(p0[7])).add("state", q(hex(p0.data() + 8, ble::STATE_SIZE)))
           .add("telemetry", q(hex(p0.data() + 8 + ble::STATE_SIZE, ble::TELEMETRY_SIZE)));
@@ -1436,7 +1454,7 @@ static std::string sign_in() {
   rig.h.st.answering = true;
   rig.c.tick(1000, false);
   uint8_t state_rec[ble::STATE_SIZE];
-  CHECK_EQ(ble::encode_state(rig.c.status(), state_rec), 39);
+  CHECK_EQ(ble::encode_state(rig.c.status(), state_rec), 40);
 
   uint8_t sealed[64];
   size_t n = board.seal(w::STATE, state_rec, sizeof(state_rec), sealed, sizeof(sealed));

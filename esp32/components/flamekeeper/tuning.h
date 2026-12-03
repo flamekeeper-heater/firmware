@@ -52,10 +52,13 @@ enum TuningId : uint16_t {
   O_BLUETOOTH,
   B_CUTOFF = 0x160,  // V x10, 0 = off
   B_DELAY,           // s
-  M_REMINDER = 0x170,  // h, 0 = never
-  M_LENGTH,            // min
-  M_LOW_POWER,         // %
-  M_GLOW_DRIFT,        // %, 0 = never
+  M_REMINDER = 0x170,  // h under the soot floor for 100 %, 0 = never
+  M_LENGTH,            // min: a full drain at the burn-off temperature, and a button run's most
+  M_GLOW_DRIFT = 0x173,  // %, 0 = never
+  M_SOOT_FLOOR,          // C
+  M_BURNOFF_C,           // C
+  M_BURNOFF_STEP,        // C: the drain time halves for each step above the burn-off temperature
+  M_FLAME_OUT,           // C, 0 = off
 };
 
 class Tuning {
@@ -74,7 +77,7 @@ class Tuning {
     StoredValue items[STORE_MAX];
   };
   // The settings kept in extra_ (all but the thermostat, altitude and trims).
-  static const size_t EXTRA = 16;
+  static const size_t EXTRA = 19;
 
   static size_t count();
   static bool info(size_t index, ParamInfo &out);
@@ -109,7 +112,7 @@ class Tuning {
   int fuel_trim_{0};
   int fan_trim_{0};
   int32_t extra_[EXTRA] = {220, 0, 20, 10, 0, 50, 30, 0, 0, 0,  // in EXTRA_IDS order
-                           115, 30, 50, 20, 40, 30};
+                           115, 30, 50, 20, 30, 160, 220, 15, 100};
 };
 
 }  // namespace flamekeeper

@@ -1082,8 +1082,8 @@ static void test_protocol() {
 
   // METERS: 13 u32
   n = cmd({3, ble::op::METERS});
-  CHECK_EQ(n, 3 + 56);
-  CHECK_EQ(u32(out + 3 + 12), 0);  // 24 h known now (clock set): 0 mL
+  CHECK_EQ(n, 3 + 52);
+  CHECK_EQ(u32(out + 3 + 12), 0);  // the 24 h total is known (clock set): 0 mL
 
   // TIMER_SET / GET / DELETE
   std::vector<uint8_t> ts = {4, ble::op::TIMER_SET, 2, 0x01, 0x1F, 0xBE, 0x01, 0, 0, 0, 0, 90, 0, 1, 1, 0, 0xD7, 0x00};
@@ -1147,7 +1147,7 @@ static void test_protocol() {
   CHECK(cmd({17, ble::op::TANK_SET, 40}) && out[2] == 0);
   r.step(2 * SEC);
   uint8_t st[ble::STATE_SIZE];
-  CHECK_EQ(ble::encode_state(r.c.status(), st), 39);
+  CHECK_EQ(ble::encode_state(r.c.status(), st), 40);
   CHECK_EQ(st[21], 40);
   CHECK_EQ(st[20] & fk::automatic::CLOCK_KNOWN, fk::automatic::CLOCK_KNOWN);
   n = ble::encode_event(fk::Event::ALERT, Result::OK, 2, "heater fault: Overheat", out, sizeof(out));
@@ -1288,31 +1288,120 @@ static void test_glow_health() {
   CHECK(r.a.maintenance().glow_baseline_mohm >= 1190 && r.a.maintenance().glow_baseline_mohm <= 1210);
 }
 
-static void test_burnoff() {
-  Rig r;
-  r.set(fk::M_REMINDER, 5);  // 5 h
-  r.set(fk::M_LOW_POWER, 40);
-  r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
-  r.c.set_power(35, Source::PHONE);
+// Heating at a steady exchanger temperature, from off: the first 5 minutes do not count.
+static void heat_at(Rig &r, float hx) {
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   r.heater_follows();
-  r.h.st.power_pct = 30.0f;
-  r.step(5 * 3600 * SEC + 5 * SEC);
-  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
-  CHECK(r.alerted(9));
-  // Only from off.
-  CHECK(r.a.burnoff_start(20, Source::PHONE).result == Result::NOT_OFF);
+  r.h.st.heat_exchanger_c = hx;
+  r.step(5 * MIN + 2 * SEC);
+}
+
+static void stop(Rig &r) {
   CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
   r.heater_follows();
   r.step(2 * SEC);
+}
+
+static void test_soot_meter() {
+  Rig r;
+  r.set(fk::M_REMINDER, 10);  // 10 h under the floor (160 C) for 100 %
+  CHECK_EQ(r.c.status().soot_pct, 0);
+  // Under the floor the meter fills. The minutes of the start do not count.
+  heat_at(r, 150.0f);
+  CHECK(r.a.maintenance().soot_s <= 3);
+  r.step(3600 * SEC);
+  CHECK(r.a.maintenance().soot_s >= 3598 && r.a.maintenance().soot_s <= 3604);
+  CHECK_EQ(r.c.status().soot_pct, 10);
+  // Between the floor and the burn-off temperature (220 C) it neither fills nor drains.
+  r.h.st.heat_exchanger_c = 200.0f;
+  r.step(3600 * SEC);
+  CHECK_EQ(r.c.status().soot_pct, 10);
+  // 100 %: the alert.
+  r.h.st.heat_exchanger_c = 150.0f;
+  r.step(9 * 3600 * SEC);
+  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  CHECK(r.alerted(9));
+  CHECK_EQ(r.c.status().soot_pct, 100);
+  // 10 minutes just above 220 C drain half. The length setting (20 min) drains all of it. The alert
+  // stays until the meter is empty.
+  r.h.st.heat_exchanger_c = 220.5f;
+  r.step(10 * MIN);
+  CHECK(r.c.status().soot_pct >= 48 && r.c.status().soot_pct <= 50);
+  CHECK(r.c.status().soot_draining);
+  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  // 15 C hotter halves the time: 5 more minutes drain the other half.
+  r.h.st.heat_exchanger_c = 235.5f;
+  r.step(5 * MIN);
+  CHECK(r.c.status().soot_pct <= 1);
+  r.step(20 * SEC);
+  CHECK_EQ(r.c.status().soot_pct, 0);
+  CHECK(!r.c.status().soot_draining);
+  CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
+  // However hot, a full drain takes 5 minutes at least.
+  r.h.st.heat_exchanger_c = 150.0f;
+  r.step(5 * 3600 * SEC);
+  CHECK(r.c.status().soot_pct >= 49 && r.c.status().soot_pct <= 50);
+  r.h.st.heat_exchanger_c = 330.0f;  // 7 steps over: 20 min / 128, held to 5 min
+  r.step(75 * SEC);
+  CHECK(r.c.status().soot_pct >= 24 && r.c.status().soot_pct <= 25);
+  // Fan only and the cooldown do not count.
+  stop(r);
+  const uint32_t kept = r.a.maintenance().soot_s;
+  r.h.st.heat_exchanger_c = 100.0f;
+  r.step(3600 * SEC);
+  CHECK_EQ(r.a.maintenance().soot_s, kept);
+  {  // State byte 39 and flag bit 3
+    NoLink link;
+    NoBoard board;
+    uint8_t out[ble::RESULT_MAX];
+    CHECK_EQ(ble::encode_state(r.c.status(), out), 40);
+    CHECK_EQ(out[39], r.c.status().soot_pct);
+    CHECK_EQ(out[0] & 0x08, 0);
+    // METERS: 13 values
+    const uint8_t in[2] = {9, ble::op::METERS};
+    CHECK_EQ(ble::handle_command(in, 2, r.c, link, board, out, sizeof(out)), 3 + 52);
+    // EXCHANGER_MARKS: the board's own thresholds; none of the heater's named on this board.
+    const uint8_t marks[2] = {9, ble::op::EXCHANGER_MARKS};
+    CHECK_EQ(ble::handle_command(marks, 2, r.c, link, board, out, sizeof(out)), 3 + ble::EXCHANGER_MARKS_SIZE);
+    CHECK_EQ(out[3], 0);
+    CHECK_EQ(u16(out + 4), 0x7FFF);   // cooldown end
+    CHECK_EQ(u16(out + 8), 1000);     // flame-out
+    CHECK_EQ(u16(out + 10), 1600);    // soot floor
+    CHECK_EQ(u16(out + 12), 2200);    // burn-off temperature
+    CHECK_EQ(u16(out + 16), 0x7FFF);  // overheat stop
+  }
+  // A restart keeps it.
+  Rig r2;
+  r2.set(fk::M_REMINDER, 10);
+  r2.a.load_maintenance(r.a.maintenance());
+  r2.step(2 * SEC);
+  CHECK_EQ(r2.c.status().soot_pct, r.c.status().soot_pct);
+  // Off: no meter.
+  r2.set(fk::M_REMINDER, 0);
+  r2.step(2 * SEC);
+  CHECK_EQ(r2.c.status().soot_pct, 0xFF);
+}
+
+static void test_burnoff() {
+  Rig r;
+  r.set(fk::M_REMINDER, 5);  // 5 h
+  r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
+  r.c.set_power(35, Source::PHONE);
+  heat_at(r, 150.0f);
+  r.step(5 * 3600 * SEC);
+  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  // Only from off.
+  CHECK(r.a.burnoff_start(20, Source::PHONE).result == Result::NOT_OFF);
+  stop(r);
   CHECK(r.a.burnoff_start(5, Source::PHONE).result == Result::OUT_OF_RANGE);
   CHECK(r.a.burnoff_start(20, Source::PHONE).accepted());
   CHECK(r.c.status().heat_mode == fk::HeatMode::POWER);
   CHECK_EQ(r.c.status().power, 100);
   CHECK_EQ(r.c.status().burnoff_left_min, 20);
   CHECK(r.c.status().run_source == Source::PHONE);
+  // A heater that never gets hot enough: the run lasts its length, and empties the meter anyway.
   r.heater_follows();
-  r.h.st.power_pct = 100.0f;
+  r.h.st.heat_exchanger_c = 200.0f;
   r.step(10 * MIN);
   CHECK(r.c.status().burnoff_left_min >= 9 && r.c.status().burnoff_left_min <= 10);
   r.step(10 * MIN + 2 * SEC);
@@ -1320,43 +1409,65 @@ static void test_burnoff() {
   r.heater_follows();
   r.step(3 * SEC);
   CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
-  CHECK_EQ(r.a.maintenance().low_power_s, 0);
+  CHECK_EQ(r.a.maintenance().soot_s, 0);
   CHECK(r.c.status().heat_mode == fk::HeatMode::TEMPERATURE);  // the user's own again
   CHECK_EQ(r.c.status().power, 35);
   CHECK_EQ(r.c.status().burnoff_left_min, 0);
-  // Stopped early by a person: the counter stays.
+  // Stopped early by a person: the meter stays.
+  heat_at(r, 150.0f);
   r.step(3600 * SEC);
-  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-  r.heater_follows();
-  r.h.st.power_pct = 30.0f;
-  r.step(3600 * SEC);
-  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
-  r.heater_follows();
-  r.step(2 * SEC);
-  const uint32_t before = r.a.maintenance().low_power_s;
+  stop(r);
+  const uint32_t before = r.a.maintenance().soot_s;
   CHECK(before >= 3590);
   CHECK(r.a.burnoff_start(15, Source::PHONE).accepted());
   r.heater_follows();
-  r.h.st.power_pct = 100.0f;
   r.step(2 * MIN);
-  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  stop(r);
+  CHECK_EQ(r.a.maintenance().soot_s, before);
+  // Hot enough: the run ends once the soot is gone (20 % of 5 h at 250 C: 2 of its 5 minutes,
+  // after the first 5 minutes of heating).
+  CHECK(r.a.burnoff_start(20, Source::PHONE).accepted());
   r.heater_follows();
-  r.step(2 * SEC);
-  CHECK_EQ(r.a.maintenance().low_power_s, before);
-  {  // METERS ends with the low-power time since the last burn-off
-    NoLink link;
-    NoBoard board;
-    uint8_t out[ble::RESULT_MAX];
-    const uint8_t in[2] = {9, ble::op::METERS};
-    CHECK_EQ(ble::handle_command(in, 2, r.c, link, board, out, sizeof(out)), 3 + 56);
-    CHECK_EQ(u32(out + 3 + 52), before);
-  }
-  // 20 minutes at 90 % or more in normal use counts as a burn-off.
+  r.h.st.heat_exchanger_c = 250.0f;
+  r.step(8 * MIN);
+  CHECK(r.c.status().mode == Mode::OFF);
+  CHECK_EQ(r.a.maintenance().soot_s, 0);
+}
+
+static void test_flame_out() {
+  Rig r;
+  // The check never stops a start from cold: under 100 C is permitted until the heat exchanger passes it.
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   r.heater_follows();
-  r.h.st.power_pct = 95.0f;
-  r.step(21 * MIN);
-  CHECK_EQ(r.a.maintenance().low_power_s, 0);
+  r.h.st.heat_exchanger_c = 40.0f;
+  r.step(30 * SEC);
+  CHECK(r.c.status().mode == Mode::HEAT);
+  r.h.st.heat_exchanger_c = 150.0f;
+  r.step(30 * SEC);
+  // One odd reading does not stop it; two in a row do, as a flame-out.
+  const uint32_t mark = r.a.log().newest();
+  r.h.st.heat_exchanger_c = 95.0f;
+  r.step(500);
+  r.h.st.heat_exchanger_c = 150.0f;
+  r.step(3 * SEC);
+  CHECK(r.c.status().mode == Mode::HEAT);
+  r.h.st.heat_exchanger_c = 95.0f;
+  r.step(3 * SEC);
+  CHECK(r.c.status().mode == Mode::OFF);
+  CHECK_EQ(r.logged(fk::LogKind::FAULT, mark), 1);
+  CHECK(r.alerted(2));
+  CHECK(r.c.status().automatic & fk::automatic::DISARMED);
+  // Off (0): no check.
+  r.heater_follows();
+  r.step(2 * SEC);
+  r.set(fk::M_FLAME_OUT, 0);
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.heater_follows();
+  r.h.st.heat_exchanger_c = 150.0f;
+  r.step(5 * SEC);
+  r.h.st.heat_exchanger_c = 60.0f;
+  r.step(10 * SEC);
+  CHECK(r.c.status().mode == Mode::HEAT);
 }
 
 static void test_co() {
@@ -1549,14 +1660,14 @@ static void test_snapshots() {
           rec.b == fk::snap::FAST_FALL);
     const uint8_t s0 = uint8_t(seq), s1 = uint8_t(seq >> 8);
     size_t n = cmd({1, ble::op::LOG_DETAIL, s0, s1, 0, 0, 0});
-    CHECK_EQ(n, 3u + 89);
+    CHECK_EQ(n, 3u + 90);
     CHECK(out[2] == 0 && out[3] == s0 && out[4] == s1 && out[7] == fk::snap::FAST_FALL);
     uint8_t st[ble::STATE_SIZE];
     fk::Status now_st = r.c.status();
     ble::encode_state(now_st, st);
     CHECK(out[8] == st[0] && out[8 + 9] == uint8_t(HeaterState::HEATING));  // State: flags, heater state
     CHECK(((out[8 + 18] | (out[8 + 19] << 8)) & al::BURN) != 0);           // the alert it raised
-    const int hx_now = int16_t(out[8 + 39] | (out[8 + 40] << 8));          // Telemetry byte 0, 0.1 C
+    const int hx_now = int16_t(out[8 + 40] | (out[8 + 41] << 8));          // Telemetry byte 0, 0.1 C
     CHECK(hx_now == int(std::lround(r.h.st.heat_exchanger_c * 10.0f)));
     n = cmd({2, ble::op::LOG_DETAIL, s0, s1, 0, 0, 1});
     CHECK_EQ(n, 3u + 40);
@@ -1939,7 +2050,9 @@ int main() {
   test_low_battery();
   test_glow_plug_type_warning();
   test_glow_health();
+  test_soot_meter();
   test_burnoff();
+  test_flame_out();
   test_co();
   test_fan_stall_retry();
   test_fan_only_stopped();

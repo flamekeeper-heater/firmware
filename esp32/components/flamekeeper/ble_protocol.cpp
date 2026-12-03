@@ -4,6 +4,7 @@
 #include "bytes.h"
 #include "history.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace esphome {
@@ -163,10 +164,9 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
       if (n != 0)
         return bad();
       FuelMeter::Totals t = a.meters(now);
-      const uint32_t v[14] = {t.run_fuel,  t.run_burn,  t.run_glow,  t.day_fuel,   t.day_burn,
+      const uint32_t v[13] = {t.run_fuel,  t.run_burn,  t.run_glow,   t.day_fuel,   t.day_burn,
                               t.week_fuel, t.week_burn, t.month_fuel, t.month_burn, t.life_fuel,
-                              t.life_burn, t.life_glow, t.tank_used,
-                              a.maintenance().low_power_s};  // low-power time since the last burn-off
+                              t.life_burn, t.life_glow, t.tank_used};
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
       for (uint32_t x : v) {
         put_u32(out + k, x);
@@ -395,7 +395,7 @@ bool valid_name(const uint8_t *s, size_t len) {
 size_t encode_state(const Status &s, uint8_t *out) {
   out[0] = (s.answering ? 0x01 : 0) | (s.failsafe_stopped ? 0x02 : 0) | (s.room_fallback ? 0x04 : 0) |
            (s.board_updating ? 0x10 : 0) | (s.relay_phones != 0 ? 0x20 : 0) |
-           (s.thermo_paused ? 0x40 : 0);
+           (s.soot_draining ? 0x08 : 0) | (s.thermo_paused ? 0x40 : 0);
   out[1] = uint8_t(s.mode);
   out[2] = uint8_t(s.heat_mode);
   out[3] = s.power;
@@ -419,6 +419,7 @@ size_t encode_state(const Status &s, uint8_t *out) {
   out[32] = s.fault_log_seq;  // the newest heater fault log entry (0 none); read the log when it changes
   put_u32(out + 33, s.start_at_utc);  // the next START_AT start (0 none) and the minutes of its run
   put_u16(out + 37, s.start_at_min);
+  out[39] = s.soot_pct;  // the soot meter, % of the burn-off alert level (0xFF off)
   return STATE_SIZE;
 }
 
@@ -556,6 +557,24 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (!need(0))
         break;
       return outcome(req, opcode, c.reset_fault(PHONE), out, cap);
+    case op::EXCHANGER_MARKS: {
+      if (!need(0))
+        break;
+      const Controller::ExchangerParams &m = c.exchanger_params();
+      const Tuning &t = c.tuning();
+      const int flame_out = t.extra(M_FLAME_OUT);
+      const float v[7] = {c.param_number(m.cooldown_end), c.param_number(m.glow_off),
+                          flame_out > 0 ? float(flame_out) : NAN,  float(t.extra(M_SOOT_FLOOR)),
+                          float(t.extra(M_BURNOFF_C)),             c.param_number(m.derate),
+                          c.param_number(m.stop)};
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      out[k++] = m.hardware_cutoff ? 0x01 : 0;
+      for (float x : v) {
+        put_u16(out + k, std::isfinite(x) ? uint16_t(int16_t(std::lround(x * 10.0f))) : 0x7FFF);
+        k += 2;
+      }
+      return k;
+    }
     case op::HEATER_LOG: {
       if (!need(1))
         break;
