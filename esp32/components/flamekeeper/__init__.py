@@ -37,6 +37,9 @@ CONF_GLOW_OFF = "glow_off"
 CONF_DERATE = "derate"
 CONF_STOP = "stop"
 CONF_HARDWARE_CUTOFF = "hardware_cutoff"
+CONF_GAUGE_MARKS = "gauge_marks"
+GAUGE_KEYS = ("pump_min", "pump_max", "pump_limit", "fan_min", "fan_max", "fan_limit", "fan_only_min",
+              "fan_only_max")
 
 # The heater parameters (ids) that hold its heat exchanger thresholds, for the apps' exchanger bar
 # (PROTOCOL.md, EXCHANGER_MARKS); an id left out is a threshold this heater does not have.
@@ -49,6 +52,12 @@ EXCHANGER_MARKS_SCHEMA = cv.Schema(
         cv.Optional(CONF_HARDWARE_CUTOFF, default=False): cv.boolean,
     }
 )
+
+# The heater parameters (ids) that hold the pump and fan ranges, for the apps' gauges (PROTOCOL.md,
+# GAUGE_MARKS): the min and max as set, and the limit where the scale ends. A limit left out is the
+# top of the range of the max. The fan-only range is only for a heater that has its own.
+# An id left out is none.
+GAUGE_MARKS_SCHEMA = cv.Schema({cv.Optional(key, default=0): cv.hex_uint16_t for key in GAUGE_KEYS})
 
 # Info byte 1 (PROTOCOL.md).
 BOARDS = {"flamekeeper_rev_a2": 2}
@@ -87,6 +96,7 @@ CONFIG_SCHEMA = cv.Schema(
         # 0s turns the failsafe off.
         cv.Optional(CONF_FAILSAFE_TIMEOUT, default="15min"): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_EXCHANGER_MARKS): EXCHANGER_MARKS_SCHEMA,
+        cv.Optional(CONF_GAUGE_MARKS): GAUGE_MARKS_SCHEMA,
         # Info byte 1, the board the apps are talking to: a name above, or a code for another board.
         cv.Required(CONF_BOARD): cv.Any(cv.one_of(*BOARDS, lower=True), cv.int_range(min=1, max=255)),
         # The PIN (Bluetooth passkey, PROTOCOL.md): a fixed one (from secrets.yaml), or a PIN that
@@ -106,6 +116,9 @@ async def to_code(config):
     cg.add(var.set_heater(heater))
     await cg.register_component(var, config)
     cg.add(var.set_failsafe_timeout(config[CONF_FAILSAFE_TIMEOUT]))
+    if CONF_GAUGE_MARKS in config:
+        g = config[CONF_GAUGE_MARKS]
+        cg.add(var.set_gauge_params(*(g[key] for key in GAUGE_KEYS)))
     if CONF_EXCHANGER_MARKS in config:
         m = config[CONF_EXCHANGER_MARKS]
         cg.add(var.set_exchanger_params(m[CONF_COOLDOWN_END], m[CONF_GLOW_OFF], m[CONF_DERATE], m[CONF_STOP],

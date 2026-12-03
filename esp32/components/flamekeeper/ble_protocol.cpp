@@ -4,6 +4,7 @@
 #include "bytes.h"
 #include "history.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -571,6 +572,25 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       out[k++] = m.hardware_cutoff ? 0x01 : 0;
       for (float x : v) {
         put_u16(out + k, std::isfinite(x) ? uint16_t(int16_t(std::lround(x * 10.0f))) : 0x7FFF);
+        k += 2;
+      }
+      return k;
+    }
+    case op::GAUGE_MARKS: {
+      if (!need(0))
+        break;
+      const Controller::GaugeParams &g = c.gauge_params();
+      auto limit = [&c](uint16_t limit_id, uint16_t max_id) {
+        return limit_id != 0 ? c.param_number(limit_id) : c.param_range_max(max_id);
+      };
+      const float v[8] = {c.param_number(g.pump_min) * 100.0f, c.param_number(g.pump_max) * 100.0f,
+                          limit(g.pump_limit, g.pump_max) * 100.0f, c.param_number(g.fan_min),
+                          c.param_number(g.fan_max), limit(g.fan_limit, g.fan_max),
+                          c.param_number(g.fan_only_min), c.param_number(g.fan_only_max)};
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      out[k++] = 0;
+      for (float x : v) {
+        put_u16(out + k, std::isfinite(x) && x >= 0.0f ? uint16_t(std::min(65534.0f, std::round(x))) : 0xFFFF);
         k += 2;
       }
       return k;

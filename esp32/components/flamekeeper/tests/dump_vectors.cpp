@@ -629,6 +629,31 @@ static void records() {
       CHECK(r.c.param_set(fk::M_FLAME_OUT, 100, fk::Source::PHONE).accepted());
     }
 
+    {  // GAUGE_MARKS: a heater with pump and fan settings, the fan's limit the top of its max's range
+      const size_t before = r.h.params.size();
+      auto add = [&r](uint16_t id, fk::Unit unit, uint8_t dec, int32_t lo, int32_t hi, int32_t v) {
+        r.h.params.push_back({{id, 0, unit, dec, lo, hi, 1, "x"}, {true, false, v, 0}});
+      };
+      add(0x80, fk::Unit::HERTZ, 1, 5, 30, 12);
+      add(0x81, fk::Unit::HERTZ, 1, 20, 60, 43);
+      add(9, fk::Unit::HERTZ, 1, 20, 60, 55);
+      add(0x82, fk::Unit::RPM, 0, 1000, 3000, 1450);
+      add(0x83, fk::Unit::RPM, 0, 3000, 5000, 4800);
+      r.c.set_gauge_params({0x80, 0x81, 9, 0x82, 0x83, 0, 0, 0});
+      Bytes gm = r.run({44, ble::op::GAUGE_MARKS});
+      CHECK(gm.size() == 3 + ble::GAUGE_MARKS_SIZE);
+      Obj go;
+      go.add("pumpMinHz", "1.2").add("pumpMaxHz", "4.3").add("pumpLimitHz", "5.5").add("fanMinRpm", "1450")
+          .add("fanMaxRpm", "4800").add("fanLimitRpm", "5000").add("fanOnlyMinRpm", "null")
+          .add("fanOnlyMaxRpm", "null");
+      Obj ge = result_expect(gm);
+      ge.add("gaugeMarks", go.str());
+      record("result, GAUGE_MARKS (pump and fan settings, fan limit from its range)", "result", gm.data(), gm.size(),
+             ge);
+      r.c.set_gauge_params({});
+      r.h.params.resize(before);
+    }
+
     fk::TimerSpec t;  // weekdays 06:30, 90 min, temperature 21.5 C
     t.flags = fk::TimerSpec::ENABLED;
     t.days = 0x1F;

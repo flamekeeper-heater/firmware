@@ -150,8 +150,20 @@ class Controller : public HeaterListener {
   };
   void set_exchanger_params(const ExchangerParams &p) { this->exchanger_ = p; }
   const ExchangerParams &exchanger_params() const { return this->exchanger_; }
+  // The heater parameters with its pump and fan ranges, for GAUGE_MARKS: from the board's
+  // configuration, 0 where its heater has none. With no limit parameter, the limit is the top of the
+  // maximum's own range.
+  struct GaugeParams {
+    uint16_t pump_min{0}, pump_max{0}, pump_limit{0};  // Hz
+    uint16_t fan_min{0}, fan_max{0}, fan_limit{0};     // rpm
+    uint16_t fan_only_min{0}, fan_only_max{0};         // rpm: only where fan only has its own range
+  };
+  void set_gauge_params(const GaugeParams &p) { this->gauge_ = p; }
+  const GaugeParams &gauge_params() const { return this->gauge_; }
   // A parameter in its own unit (raw / 10^decimals); NAN when id is 0, it is not known, or it is 0 or less.
   float param_number(uint16_t id) const;
+  // The top of a parameter's range in its own unit; NAN when id is 0 or there is no such parameter.
+  float param_range_max(uint16_t id) const;
   // Stored tuning, from the board's preferences at start-up.
   void load_tuning(const Tuning::Store &store);
   // A stored tuning value changed: save it.
@@ -248,6 +260,7 @@ class Controller : public HeaterListener {
   int demand_sent_{-1};       // the last power demand handed to the heater in temperature mode
   Tuning tuning_;
   ExchangerParams exchanger_;
+  GaugeParams gauge_;
   AltitudeTrim altitude_;
   int altitude_trim_{0};
   int trims_sent_fuel_{0x7FFF}, trims_sent_fan_{0x7FFF};

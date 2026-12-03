@@ -193,6 +193,7 @@ void FlamekeeperHub::setup() {
   a.log_board_started(uint16_t(esp_reset_reason()));
   c.set_failsafe_timeout(this->failsafe_ms_);
   c.set_exchanger_params(this->exchanger_);
+  c.set_gauge_params(this->gauge_);
   c.set_boot_id(uint16_t(esp_random()));
   c.on_request([](Source source, const char *what, const Outcome &o) {
     if (o.result == Result::OK)

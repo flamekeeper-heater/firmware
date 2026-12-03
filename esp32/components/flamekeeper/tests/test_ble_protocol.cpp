@@ -839,8 +839,42 @@ static void test_params() {
   CHECK(r.res() == Result::BAD_LENGTH);
 }
 
-// PARAM_GROUP: the groups that have parameters, in menu order, with their names; which parameters
-// are in each comes with PARAM_DESCRIBE.
+// PARAM_GROUP gives the groups that have parameters, in menu order, with their names. PARAM_DESCRIBE
+// gives the group of each parameter.
+// GAUGE_MARKS gives the pump and fan settings that the board's YAML names. With no limit setting, the
+// fan's limit is the top of the Fan max range. 0xFFFF marks a value the heater lacks or has not sent.
+static void test_gauge_marks() {
+  Rig r;
+  r.cmd({1, ble::op::GAUGE_MARKS});  // nothing named: none of them
+  CHECK(r.res() == Result::OK);
+  CHECK_EQ(r.n, 3 + ble::GAUGE_MARKS_SIZE);
+  for (size_t i = 0; i < 8; i++)
+    CHECK_EQ(u16(r.out + 4 + 2 * i), 0xFFFF);
+  auto add = [&r](uint16_t id, fk::Unit unit, uint8_t dec, int32_t lo, int32_t hi, int32_t v, bool known = true) {
+    r.h.params.push_back({{id, 0, unit, dec, lo, hi, 1, "x"}, {known, false, v, 0}});
+  };
+  add(0x80, fk::Unit::HERTZ, 1, 5, 30, 12);
+  add(0x81, fk::Unit::HERTZ, 1, 20, 60, 43);
+  add(9, fk::Unit::HERTZ, 1, 20, 60, 55);
+  add(0x82, fk::Unit::RPM, 0, 1000, 3000, 1450);
+  add(0x83, fk::Unit::RPM, 0, 3000, 5000, 4800);
+  r.c.set_gauge_params({0x80, 0x81, 9, 0x82, 0x83, 0, 0, 0});
+  r.cmd({2, ble::op::GAUGE_MARKS});
+  CHECK(r.res() == Result::OK);
+  CHECK_EQ(r.out[3], 0);
+  CHECK_EQ(u16(r.out + 4), 120);    // pump min, 0.01 Hz
+  CHECK_EQ(u16(r.out + 6), 430);    // pump max
+  CHECK_EQ(u16(r.out + 8), 550);    // pump limit: its own setting
+  CHECK_EQ(u16(r.out + 10), 1450);  // fan min, rpm
+  CHECK_EQ(u16(r.out + 12), 4800);  // fan max
+  CHECK_EQ(u16(r.out + 14), 5000);  // fan limit: the top of Fan max's range
+  CHECK_EQ(u16(r.out + 16), 0xFFFF);  // no fan-only range of its own
+  CHECK_EQ(u16(r.out + 18), 0xFFFF);
+  r.h.params[1].value.known = false;  // a value the heater has not told yet
+  r.cmd({3, ble::op::GAUGE_MARKS});
+  CHECK_EQ(u16(r.out + 6), 0xFFFF);
+}
+
 static void test_param_groups() {
   Rig r;
   r.h.params.push_back({{14, fk::pflag::NEEDS_OFF, fk::Unit::SECONDS, 1, 20, 150, 5, "Self-test time",
@@ -991,6 +1025,7 @@ int main() {
   test_unsupported();
   test_heater_log();
   test_params();
+  test_gauge_marks();
   test_param_groups();
   test_events();
   return report("ble_protocol");
