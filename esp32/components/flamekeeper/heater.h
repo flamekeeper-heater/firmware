@@ -144,6 +144,7 @@ enum class Result : uint8_t {
   TOO_BIG = 0x2A,          // a board firmware image larger than the update slot
   HASH_MISMATCH = 0x2B,    // a board firmware image not as announced (SHA-256), or incomplete
   BAD_IMAGE = 0x2C,        // a board firmware image not signed by a trusted key, or not valid
+  NOT_SET_UP = 0x2D,       // a run on a board whose heater was never set up (SETUP)
   REFUSED = 0x2F,
 };
 
@@ -322,6 +323,7 @@ enum class Event : uint8_t {
   FAULT_RESET = 0x06,      // the heater's answer to "Reset heater fault"
   PARAMS_DEFAULTS = 0x07,  // the heater's answer to "parameters back to defaults" (factory reset)
   ALERT = 0x08,            // an alert came on (id = the alert bit)
+  SETUP = 0x09,            // SETUP's outcome: OK, the board is set up; else why not
 };
 
 class HeaterListener {

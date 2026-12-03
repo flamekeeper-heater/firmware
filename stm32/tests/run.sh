@@ -17,9 +17,9 @@ trap 'rm -rf "$out"' EXIT
 san="-fsanitize=address,undefined -fno-sanitize-recover=undefined -g -O1"
 strict="-std=c99 -pedantic -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion $san"
 ctest="-std=c99 -Wall -Wextra -Werror $san"
-cxx="-std=c++17 -Wall -Wextra -Werror $san"
-# The bring-up build (build.sh bringup): the core's bench requests, and the driver's five functions
-# the console taps renamed to bringup_chip_* (here: the fake chip's).
+cxx="-std=c++17 -Wall -Wextra -Werror -DFLAMEKEEPER_TEST_SET_UP $san"
+# The bring-up build (build.sh bringup): the bench requests of the core, and the five driver
+# functions that the console taps, with the names bringup_chip_* (here: those of the fake chip).
 bench="-DSAFETY_BENCH"
 taps="-Dhal_uart_getc=bringup_chip_uart_getc -Dhal_iwdg_refresh=bringup_chip_iwdg_refresh \
   -Dhal_glow_period=bringup_chip_glow_period -Dhal_pump_oc_arm=bringup_chip_pump_oc_arm \

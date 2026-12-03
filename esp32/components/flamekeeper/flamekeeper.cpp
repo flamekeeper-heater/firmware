@@ -109,6 +109,20 @@ void FlamekeeperHub::setup() {
     this->tuning_pref_.save(st);
     delete st;
   });
+  // Set up (SETUP), kept until a factory reset; or set up by the board's own configuration.
+  this->setup_pref_ = global_preferences->make_preference<uint32_t>(SETUP_KEY);
+  {
+    uint32_t stored = 0;
+    const bool set_up = this->setup_pref_.load(&stored) && stored == SETUP_DONE;
+    c.load_configured(set_up || this->preconfigured_);
+    if (this->preconfigured_)
+      ESP_LOGCONFIG(TAG, "Set up by the board's configuration");
+  }
+  c.on_configured_changed([this](bool on) {
+    uint32_t v = on ? SETUP_DONE : 0;
+    this->setup_pref_.save(&v);
+    settings::write();
+  });
 
   // Automation: timers, the disarmed state, the chosen thermometer, the time zone; the fuel meters.
   Automation &a = *this->automation_;
@@ -306,6 +320,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
     switch (slot.key) {
       case TextKey::RUN_STATE: t = heater_state_name(s.state); break;
       case TextKey::CONTROLLER_STATUS: t = control_status_name(s.control); break;
+      case TextKey::SETUP: t = s.configured ? "Set up" : "Set up needed: finish the heater's setup in the app"; break;
       case TextKey::ERROR: t = fault_name(s.fault); break;
       case TextKey::FAULT_REASON:
         fault_reason_text(s, this->reason_text_, sizeof(this->reason_text_));

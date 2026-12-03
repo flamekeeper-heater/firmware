@@ -561,6 +561,7 @@ void BoardServices::info(BoardInfo &out) const {
   this->wifi_status(w);
   out.wifi = w.state;
   out.pin_changed = this->user_pin_valid_;
+  out.configured = this->controller_->configured();
   out.ha = this->ha_state();
   out.ha_switchable = this->ha_switchable();
 #ifdef USE_OTA_SIGNED_VERIFICATION

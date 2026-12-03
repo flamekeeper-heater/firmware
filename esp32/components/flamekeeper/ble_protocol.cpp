@@ -349,8 +349,9 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]) {
 size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out) {
   out[0] = PROTOCOL_MAJOR;
   out[1] = board;
-  out[2] = (info.pairing_locked ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0);  // bit 2 reserved (0)
-  // Bits 0-3 and 5 come from the heater; the rest from the board.
+  out[2] = uint8_t((info.pairing_locked ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0) | (info.configured ? 0x04 : 0) |
+                   (RECORDS_REVISION << 4));  // bit 3 is 0
+  // Bits 0-3 and 5 come from the heater. The other bits come from the board.
   put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | (info.ha_switchable ? CAP_HA_SWITCH : 0) |
                             ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
                             (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) | (info.has_http_api ? CAP_HTTP_API : 0) |
@@ -558,6 +559,21 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (!need(0))
         break;
       return outcome(req, opcode, c.reset_fault(PHONE), out, cap);
+    case op::SETUP: {
+      if (!need(SETUP_SIZE))
+        break;
+      Controller::SetupValues v;
+      v.fuel_low_chz = get_u16(arg);
+      v.fuel_high_chz = get_u16(arg + 2);
+      v.fan_low_rpm = get_u16(arg + 4);
+      v.fan_high_rpm = get_u16(arg + 6);
+      v.pump_size = get_u16(arg + 8);
+      v.system_v = arg[10];
+      v.glow_v = arg[11];
+      v.cutoff = get_u16(arg + 12);
+      v.altitude_trim = arg[14];
+      return outcome(req, opcode, c.setup(v, PHONE), out, cap);
+    }
     case op::EXCHANGER_MARKS: {
       if (!need(0))
         break;

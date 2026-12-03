@@ -58,6 +58,7 @@ struct BoardInfo {
   uint16_t pairing_wait_s{0};
   WifiState wifi{WifiState::OFF};
   bool pin_changed{false};
+  bool configured{false};  // the heater was set up (Info flags bit 2)
   HaState ha{HaState::OFF};
   bool ha_switchable{false};  // capability bit 6: the app can switch Home Assistant on and off
   bool can_update{false};     // capability bit 8: board firmware updates from the app

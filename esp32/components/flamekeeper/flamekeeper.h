@@ -94,6 +94,7 @@ enum class TextKey : uint8_t {
   CO_SENSOR,     // the CO sensor's state (not fitted, warming up, OK, alarm, sensor fault, too cold)
   // The newest entry of the heater's fault log (on the safety MCU), in words.
   LAST_HEATER_FAULT,
+  SETUP,  // set up, or what a run needs first
 };
 
 class FlamekeeperHub : public Component {
@@ -124,6 +125,8 @@ class FlamekeeperHub : public Component {
   const Status &status() const { return this->controller_->status(); }
 
   void set_failsafe_timeout(uint32_t ms) { this->failsafe_ms_ = ms; }
+  // The board's own configuration sets its heater as set up (no SETUP needed). A factory reset keeps it.
+  void set_preconfigured(bool on) { this->preconfigured_ = on; }
   // The heater parameters with its heat exchanger thresholds (EXCHANGER_MARKS), from the YAML.
   // The heater parameters with its pump and fan ranges (GAUGE_MARKS), from the YAML.
   void set_gauge_params(uint16_t pump_min, uint16_t pump_max, uint16_t pump_limit, uint16_t fan_min,
@@ -164,6 +167,10 @@ class FlamekeeperHub : public Component {
   std::unique_ptr<Automation> automation_;
   bool bluetooth_room_{false};
   ESPPreferenceObject tuning_pref_;
+  ESPPreferenceObject setup_pref_;
+  bool preconfigured_{false};
+  static const uint32_t SETUP_KEY = 0x464B5355UL;   // "FKSU"
+  static const uint32_t SETUP_DONE = 0x53455431UL;  // "SET1"
   ESPPreferenceObject maintenance_pref_;
   ESPPreferenceObject log_pref_;
   ESPPreferenceObject automation_pref_;

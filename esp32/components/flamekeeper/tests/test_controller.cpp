@@ -1,6 +1,7 @@
 // Controller: common checks, run source, the Home Assistant failsafe (only for runs started from
 // Home Assistant), room temperature with fallback.
 #include <cstring>
+#include <vector>
 
 #include "fake_heater.h"
 
@@ -613,6 +614,79 @@ static void test_fault_table() {
   CHECK(std::strcmp(fk::firmware_update_status(c.status(), h), "Not available") == 0);
 }
 
+// A board that is not set up refuses every kind of run from every source. Its specifications read
+// "not known". It always accepts off.
+static void test_not_set_up_refuses_runs() {
+  FakeHeater h;
+  fk::Controller c{&h};
+  c.load_configured(false);
+  const Source sources[] = {Source::PHONE, Source::HOME_ASSISTANT, Source::BOARD, Source::TIMER, Source::FROST,
+                            Source::HTTP_API, Source::RELAY_APP};
+  for (Source src : sources)
+    for (Mode m : {Mode::HEAT, Mode::FAN, Mode::PRIME}) {
+      fk::Outcome o = c.set_mode(m, src);
+      CHECK(o.result == Result::NOT_SET_UP);
+      CHECK(std::strcmp(o.reason, "set up needed: finish the heater's setup in the app") == 0);
+      CHECK(h.st.mode == Mode::OFF);
+    }
+  CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  fk::ParamValue v;
+  CHECK(c.param_get(fk::F_PUMP_SIZE, v) && !v.known);
+  CHECK(c.param_get(fk::B_SYSTEM_V, v) && !v.known);
+  CHECK(c.param_get(fk::T_BAND, v) && v.known);  // not a specification
+  CHECK(!c.status().configured);
+}
+
+// SETUP is all or nothing: one value out of range writes nothing. When all values are good, the
+// controller writes the board's settings and the heater's. The board is set up when the heater
+// confirms.
+static void test_setup_all_or_nothing() {
+  FakeHeater h;
+  auto add = [&h](uint16_t id, fk::Unit unit, uint8_t dec, int32_t lo, int32_t hi, int32_t v) {
+    h.params.push_back({{id, fk::pflag::NEEDS_OFF, unit, dec, lo, hi, 1, "x"}, {true, false, v, 0}});
+  };
+  add(0x80, fk::Unit::HERTZ, 1, 5, 30, 10);
+  add(0x81, fk::Unit::HERTZ, 1, 20, 60, 40);
+  add(0x82, fk::Unit::RPM, 0, 1000, 3000, 1500);
+  add(0x83, fk::Unit::RPM, 0, 3000, 5000, 4000);
+  fk::Controller c{&h};
+  c.load_configured(false);
+  c.set_gauge_params({0x80, 0x81, 9, 0x82, 0x83, 0, 0, 0});
+  std::vector<std::pair<int, int>> events;  // event, result
+  c.on_event([&](fk::Event e, Result r, uint16_t, const char *) { events.push_back({int(e), int(r)}); });
+  fk::Controller::SetupValues v{120, 430, 1450, 4800, 220, 12, 12, 115, 1};
+  // Fan high out of the heater's range: refused, nothing written.
+  fk::Controller::SetupValues bad = v;
+  bad.fan_high_rpm = 5200;
+  fk::Outcome o = c.setup(bad, Source::PHONE);
+  CHECK(o.result == Result::OUT_OF_RANGE);
+  CHECK(std::strstr(o.reason, "fan speed high") != nullptr);
+  CHECK(!c.configured());
+  CHECK_EQ(h.params[3].value.value, 4000);
+  CHECK(!h.params[0].value.staged);
+  CHECK_EQ(c.tuning().extra(fk::B_CUTOFF), 115);  // its default, untouched (only the copy changed)
+  // A board value out of range: refused, nothing written.
+  bad = v;
+  bad.pump_size = 5000;
+  CHECK(c.setup(bad, Source::PHONE).result == Result::OUT_OF_RANGE);
+  CHECK_EQ(h.params[0].value.value, 10);
+  // All good: written, applied, set up.
+  v.cutoff = 230;
+  v.system_v = 24;
+  CHECK(c.setup(v, Source::PHONE).accepted());
+  CHECK(c.configured());
+  CHECK_EQ(h.params[0].value.value, 12);
+  CHECK_EQ(h.params[1].value.value, 43);
+  CHECK_EQ(h.params[2].value.value, 1450);
+  CHECK_EQ(h.params[3].value.value, 4800);
+  CHECK_EQ(c.tuning().extra(fk::B_CUTOFF), 230);
+  CHECK_EQ(c.tuning().extra(fk::B_SYSTEM_V), 24);
+  CHECK(!events.empty() && events.back().first == int(fk::Event::SETUP) && events.back().second == 0);
+  fk::ParamValue pv;
+  CHECK(c.param_get(fk::F_PUMP_SIZE, pv) && pv.known && pv.value == 220);
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+}
+
 int main() {
   test_checks();
   test_same_checks_every_source();
@@ -627,5 +701,7 @@ int main() {
   test_thermostat_safety();
   test_tuning_params();
   test_fault_table();
+  test_not_set_up_refuses_runs();
+  test_setup_all_or_nothing();
   return report("controller");
 }
