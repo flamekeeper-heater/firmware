@@ -116,6 +116,11 @@ switch:
     name: Frost protection
     parameter: 0x140
     icon: mdi:snowflake-thermometer
+  - platform: flamekeeper
+    type: parameter
+    name: Track carbon buildup
+    parameter: 0x178
+    icon: mdi:smoke
   # A heater parameter (the safety MCU's, expert level in the app: hidden until enabled). Staged:
   # sent with "Save settings to heater"; refused while the CO alarm is on.
   - platform: flamekeeper
@@ -168,7 +173,7 @@ number:
     icon: mdi:gauge-empty
   - platform: flamekeeper
     type: parameter
-    name: Soot floor
+    name: Carbon builds below
     parameter: 0x174
     min_value: 100
     max_value: 220
@@ -178,7 +183,7 @@ number:
     icon: mdi:thermometer-low
   - platform: flamekeeper
     type: parameter
-    name: Burn-off temperature
+    name: Carbon burns off above
     parameter: 0x175
     min_value: 180
     max_value: 250
@@ -186,6 +191,26 @@ number:
     unit_of_measurement: "°C"
     mode: box
     icon: mdi:thermometer-high
+  - platform: flamekeeper
+    type: parameter
+    name: Full after
+    parameter: 0x170
+    min_value: 5
+    max_value: 500
+    step: 5
+    unit_of_measurement: "h"
+    mode: box
+    icon: mdi:timer-sand
+  - platform: flamekeeper
+    type: parameter
+    name: Time to burn off
+    parameter: 0x171
+    min_value: 10
+    max_value: 30
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: mdi:timer-fire
   - platform: flamekeeper
     type: parameter
     name: Flame-out temperature
@@ -450,8 +475,8 @@ button:
     type: clear_alerts
     name: Clear alerts
   - platform: flamekeeper
-    type: carbon_burnoff
-    name: Carbon burn-off
+    type: soot_reset
+    name: Reset carbon buildup
   - platform: flamekeeper
     type: glow_new_plug
     name: New glow plug fitted
@@ -468,7 +493,7 @@ sensor:
     fuel_left:
       name: Fuel left
     soot_meter:
-      name: Soot buildup
+      name: Carbon buildup
     fuel_used:
       name: Fuel used
     burner_hours:

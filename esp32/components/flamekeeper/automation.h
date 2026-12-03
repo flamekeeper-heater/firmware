@@ -168,7 +168,6 @@ class Automation {
   Outcome timer_delete(size_t slot);
 
   // --- maintenance, battery, CO ---
-  Outcome burnoff_start(uint8_t minutes, Source source);
   // The current run, whoever started it, stops at end_utc (0: no end). Only while it runs, with the
   // clock known, at most 24 hours ahead. The end of the run clears it. A board restart also clears it
   // (the restart stops the heater).
@@ -184,9 +183,10 @@ class Automation {
     uint16_t minutes;
   };
   static const uint32_t START_AT_CHECK = 0x53544131UL;  // "STA1"
-  uint8_t burnoff_minutes_left(uint32_t now) const;
-  // The soot meter as State byte 39 has it: % of the burn-off alert level, 0-250; 0xFF off.
+  // The soot buildup as State byte 39 has it: % of the alert level, 0-250; 0xFF with tracking off.
   uint8_t soot_percent() const;
+  // SOOT_RESET: the buildup to 0, alert bit 9 cleared, logged (event log kind 16).
+  Outcome soot_reset();
   const Maintenance &maintenance() const { return this->maint_; }
   Outcome glow_new_plug();
   // The board's restart, for the event log (ESP-IDF's reset reason).
@@ -363,15 +363,10 @@ class Automation {
   // maintenance
   Maintenance maint_{MAINTENANCE_CHECK, 0xFFFF, 0, 0, {}, 0};
   float soot_s_{0.0f};          // the soot meter (maint_.soot_s keeps it, whole seconds)
-  bool soot_draining_{false};   // the soot is burning off now (State flag bit 3)
-  bool burnoff_had_soot_{false};  // the burn-off run began with soot to burn: it may end once it is gone
-  bool flame_armed_{false};     // this heating has passed the flame-out temperature
+  bool soot_draining_{false};   // the soot burns off now (State flag bit 3)
+  bool flame_armed_{false};     // this heating went past the flame-out temperature
   uint8_t flame_low_{0};        // readings in a row under it
   uint32_t flame_last_ms_{0};
-  bool burnoff_active_{false};
-  bool burnoff_done_{false};
-  uint8_t burnoff_minutes_{0};
-  uint32_t burnoff_end_ms_{0};
   // log
   EventLog log_book_;
   uint32_t log_saved_ms_{0};

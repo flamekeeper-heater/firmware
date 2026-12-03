@@ -320,7 +320,6 @@ static void records() {
     s.alerts = odd ? 0x0555 : 0x0AAA;
     s.automatic = odd ? 0x05 : 0x0A;
     s.fuel_left = odd ? 37 : 0xFF;
-    s.burnoff_left_min = odd ? 17 : 0;
     s.timer_slot = odd ? 3 : 0xFF;
     s.run_end_utc = odd ? 1768199400u : 0;
     s.run_id = odd ? 0xA5C30007u : 0x00010001u;
@@ -342,7 +341,7 @@ static void records() {
         .add("failsafeSecondsLeft", odd ? "600" : "null").add("runSource", num(int(s.run_source)))
         .add("stagedChanges", num(s.params_pending)).add("alerts", num(s.alerts))
         .add("automatic", num(s.automatic)).add("fuelLeft", odd ? "37" : "null")
-        .add("burnoffMinutesLeft", odd ? "17" : "0").add("timerSlot", odd ? "3" : "null")
+        .add("burnoffMinutesLeft", "0").add("timerSlot", odd ? "3" : "null")
         .add("runEndUtc", odd ? "1768199400" : "null")
         .add("runId", num(s.run_id)).add("heaterLogSeq", odd ? "201" : "0")
         .add("startAtUtc", odd ? "1768195800" : "null").add("startAtMinutes", odd ? "45" : "0")
@@ -753,6 +752,29 @@ static void records() {
     Obj e = result_expect(lg);
     e.add("log", lo.str());
     record("result, LOG_READ from 2", "result", lg.data(), lg.size(), e);
+
+    // --- the soot buildup: SOOT_RESET (logged as kind 16, a = 1), and BURNOFF_START refused ---
+    {
+      Rig sr;
+      Bytes rs = sr.run({52, ble::op::SOOT_RESET});
+      CHECK(rs.size() == 3 && rs[2] == 0);
+      record("result, SOOT_RESET", "result", rs.data(), rs.size(), result_expect(rs));
+      const uint32_t seq = sr.a.log().newest();
+      Bytes sl = sr.run({53, ble::op::LOG_READ, uint8_t(seq), uint8_t(seq >> 8), uint8_t(seq >> 16), uint8_t(seq >> 24)});
+      CHECK(sl[2] == 0 && sl.size() == 3 + 5 + 16);
+      fk::LogRecord rec;
+      CHECK(sr.a.log().read(seq, &rec, 1) == 1 && rec.kind == uint8_t(fk::LogKind::SOOT_CLEARED) && rec.a == 1);
+      Obj so;
+      Obj sa;
+      sa.add("seq", num(seq)).add("utc", rec.utc == 0 ? "null" : num(rec.utc)).add("kind", "16").add("source", "0").add("a", "1").add("b", "0");
+      so.add("newest", num(seq)).add("records", "[" + sa.str() + "]");
+      Obj se = result_expect(sl);
+      se.add("log", so.str());
+      record("result, LOG_READ of a soot reset (kind 16, a = 1)", "result", sl.data(), sl.size(), se);
+      Bytes bo = sr.run({54, ble::op::BURNOFF_START, 20});
+      CHECK(bo[2] == uint8_t(fk::Result::NOT_SUPPORTED));
+      record("result, BURNOFF_START refused (the run was removed)", "result", bo.data(), bo.size(), result_expect(bo));
+    }
 
     // --- a snapshot (LOG_DETAIL): a fast fall, its alert record carrying the reason in b ---
     {
@@ -1278,7 +1300,6 @@ static std::string relay_vectors() {
   lc.target_c10 = 215;          // 21.5 C
   lc.power = 60;
   lc.run_end_utc = 1795003500u;
-  lc.burnoff_end_utc = 0;
   lc.started_utc = 1794999600u;
   lc.fuel_left = 37;
   uint8_t live_rec[fk::push::LIVE_RECORD_SIZE];

@@ -333,7 +333,7 @@ enum class ButtonKind : uint8_t {
   TANK_FILLED,
   REARM_AUTOMATIC,
   CLEAR_ALERTS,
-  CARBON_BURNOFF,
+  SOOT_RESET,
   GLOW_NEW_PLUG,
   // Empties the heater's fault log (on the safety MCU).
   CLEAR_HEATER_FAULT_LOG,

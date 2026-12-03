@@ -350,7 +350,7 @@ size_t PushEngine::encode_live_record(uint32_t utc, const LiveContent &c, uint8_
   put_u16(out + 12, uint16_t(c.target_c10));
   out[14] = c.power;
   put_u32(out + 15, c.run_end_utc);
-  put_u32(out + 19, c.burnoff_end_utc);
+  put_u32(out + 19, 0);  // always 0: the board has no carbon burn-off run
   put_u32(out + 23, c.started_utc);
   out[27] = c.fuel_left;
   out[28] = c.asked;
@@ -384,9 +384,7 @@ PushEngine::LiveContent PushEngine::live_content_(uint32_t now, const Status &s)
   LiveContent c;
   const uint32_t utc = this->a_.utc(now);
   c.state = uint8_t(s.state);
-  if (s.burnoff_left_min > 0)
-    c.kind = 3;
-  else if (s.mode == Mode::FAN)
+  if (s.mode == Mode::FAN)
     c.kind = 2;
   else if (s.mode == Mode::HEAT)
     c.kind = s.heat_mode == HeatMode::TEMPERATURE ? 0 : 1;
@@ -401,12 +399,7 @@ PushEngine::LiveContent PushEngine::live_content_(uint32_t now, const Status &s)
   c.target_c10 = c10(s.target_c);
   c.power = s.power;
   c.run_end_utc = s.run_end_utc;
-  // Burn-off end and run start: fixed once known (recomputing them would move by a second).
-  if (s.burnoff_left_min == 0)
-    this->live_burnoff_end_ = 0;
-  else if (this->live_burnoff_end_ == 0 && utc != 0)
-    this->live_burnoff_end_ = utc + uint32_t(s.burnoff_left_min) * 60;
-  c.burnoff_end_utc = this->live_burnoff_end_;
+  // Run start: fixed when known (a new calculation can move it by a second).
   c.started_utc = this->live_last_.started_utc != 0 ? this->live_last_.started_utc
                                                     : (utc != 0 && utc > s.run_s ? utc - s.run_s : 0);
   c.fuel_left = s.fuel_left;
@@ -536,7 +529,6 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
       this->live_end_ = c;
       this->live_end_flags_ = uint8_t(push::LIVE_IMPORTANT | (bad ? push::LIVE_FAULT_END : 0));
       this->live_last_ = LiveContent{};
-      this->live_burnoff_end_ = 0;
     }
   }
 
@@ -569,7 +561,6 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
     this->live_adopted_ = false;
     this->live_started_ = false;
     this->live_last_ = LiveContent{};
-    this->live_burnoff_end_ = 0;
   }
 
   if (this->live_card_ == 0) {

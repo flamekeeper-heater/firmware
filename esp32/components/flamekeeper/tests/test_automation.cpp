@@ -1376,62 +1376,65 @@ static void test_soot_meter() {
   r2.a.load_maintenance(r.a.maintenance());
   r2.step(2 * SEC);
   CHECK_EQ(r2.c.status().soot_pct, r.c.status().soot_pct);
-  // Off: no meter.
-  r2.set(fk::M_REMINDER, 0);
-  r2.step(2 * SEC);
-  CHECK_EQ(r2.c.status().soot_pct, 0xFF);
 }
 
-static void test_burnoff() {
+// Tracking off: nothing counts, no alert, State shows off, and the value stays. On again: the meter
+// continues. The reset sets 0, clears the alert and makes a log entry. A hot burn that empties the
+// meter also makes a log entry.
+static void test_soot_tracking_and_reset() {
   Rig r;
-  r.set(fk::M_REMINDER, 5);  // 5 h
-  r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
-  r.c.set_power(35, Source::PHONE);
+  r.set(fk::M_REMINDER, 5);  // "Full after" 5 h
   heat_at(r, 150.0f);
   r.step(5 * 3600 * SEC);
   CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
-  // Only from off.
-  CHECK(r.a.burnoff_start(20, Source::PHONE).result == Result::NOT_OFF);
-  stop(r);
-  CHECK(r.a.burnoff_start(5, Source::PHONE).result == Result::OUT_OF_RANGE);
-  CHECK(r.a.burnoff_start(20, Source::PHONE).accepted());
-  CHECK(r.c.status().heat_mode == fk::HeatMode::POWER);
-  CHECK_EQ(r.c.status().power, 100);
-  CHECK_EQ(r.c.status().burnoff_left_min, 20);
-  CHECK(r.c.status().run_source == Source::PHONE);
-  // A heater that never gets hot enough: the run lasts its length, and empties the meter anyway.
-  r.heater_follows();
-  r.h.st.heat_exchanger_c = 200.0f;
-  r.step(10 * MIN);
-  CHECK(r.c.status().burnoff_left_min >= 9 && r.c.status().burnoff_left_min <= 10);
-  r.step(10 * MIN + 2 * SEC);
-  CHECK(r.c.status().mode == Mode::OFF);
-  r.heater_follows();
-  r.step(3 * SEC);
+  CHECK(r.alerts.back().second.find("above 220 °C for about 20 min") != std::string::npos);
+  const uint32_t kept = r.a.maintenance().soot_s;
+  r.set(fk::M_SOOT_TRACK, 0);
+  r.step(2 * SEC);
   CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
-  CHECK_EQ(r.a.maintenance().soot_s, 0);
-  CHECK(r.c.status().heat_mode == fk::HeatMode::TEMPERATURE);  // the user's own again
-  CHECK_EQ(r.c.status().power, 35);
-  CHECK_EQ(r.c.status().burnoff_left_min, 0);
-  // Stopped early by a person: the meter stays.
-  heat_at(r, 150.0f);
-  r.step(3600 * SEC);
-  stop(r);
-  const uint32_t before = r.a.maintenance().soot_s;
-  CHECK(before >= 3590);
-  CHECK(r.a.burnoff_start(15, Source::PHONE).accepted());
-  r.heater_follows();
-  r.step(2 * MIN);
-  stop(r);
-  CHECK_EQ(r.a.maintenance().soot_s, before);
-  // Hot enough: the run ends once the soot is gone (20 % of 5 h at 250 C: 2 of its 5 minutes,
-  // after the first 5 minutes of heating).
-  CHECK(r.a.burnoff_start(20, Source::PHONE).accepted());
-  r.heater_follows();
+  CHECK_EQ(r.c.status().soot_pct, 0xFF);
+  r.step(3600 * SEC);  // the burn stays cold: nothing counts
   r.h.st.heat_exchanger_c = 250.0f;
-  r.step(8 * MIN);
-  CHECK(r.c.status().mode == Mode::OFF);
-  CHECK_EQ(r.a.maintenance().soot_s, 0);
+  r.step(10 * MIN);    // nor hot
+  CHECK(r.a.maintenance().soot_s >= kept && r.a.maintenance().soot_s <= kept + 2);
+  CHECK(!r.c.status().soot_draining);
+  CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
+  r.h.st.heat_exchanger_c = 150.0f;
+  r.set(fk::M_SOOT_TRACK, 1);
+  r.step(2 * SEC);
+  CHECK(r.c.status().soot_pct >= 100);
+  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  // The reset.
+  const uint32_t mark = r.a.log().newest();
+  CHECK(r.a.soot_reset().accepted());
+  r.step(2 * SEC);
+  CHECK_EQ(r.c.status().soot_pct, 0);
+  CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
+  CHECK_EQ(r.logged(fk::LogKind::SOOT_CLEARED, mark), 1);
+  // Burnt clean: one entry when it reaches 0.
+  r.step(1800 * SEC);  // 10 %
+  const uint32_t mark2 = r.a.log().newest();
+  r.h.st.heat_exchanger_c = 250.0f;
+  r.step(5 * MIN);
+  CHECK_EQ(r.c.status().soot_pct, 0);
+  CHECK_EQ(r.logged(fk::LogKind::SOOT_CLEARED, mark2), 1);
+  // "Full after" has no 0.
+  CHECK(r.c.param_set(fk::M_REMINDER, 0, Source::PHONE).result == Result::OUT_OF_RANGE);
+  // The names that the apps show, from the described table. The table has no step (0x176).
+  auto name = [](uint16_t id) {
+    fk::ParamInfo info;
+    for (size_t i = 0; fk::Tuning::info(i, info); i++)
+      if (info.id == id)
+        return std::string(info.name);
+    return std::string();
+  };
+  CHECK(name(0x170) == "Full after");
+  CHECK(name(0x171) == "Time to burn off");
+  CHECK(name(0x174) == "Carbon builds below");
+  CHECK(name(0x175) == "Carbon burns off above");
+  CHECK(name(0x178) == "Track carbon buildup");
+  CHECK(name(0x176).empty());
+  CHECK(std::string(fk::Tuning::help(0x174)) == "Burning with the heat exchanger cooler than this adds to the carbon buildup.");
 }
 
 static void test_flame_out() {
@@ -1777,13 +1780,15 @@ static void test_automation_commands() {
   CHECK_EQ(n, 3 + 7 + 2);
   CHECK_EQ(u16(out + 7), 1);
   CHECK_EQ(out[9], 1);
-  // BURNOFF_START: range, then a run; State byte 22.
-  CHECK(cmd({7, ble::op::BURNOFF_START, 31}) && out[2] == uint8_t(Result::OUT_OF_RANGE));
-  CHECK(cmd({8, ble::op::BURNOFF_START, 12}) && out[2] == 0);
+  // BURNOFF_START: the board has no burn-off run. It refuses the command and starts nothing. State
+  // byte 22 stays 0.
+  CHECK(cmd({7, ble::op::BURNOFF_START, 12}) && out[2] == uint8_t(Result::NOT_SUPPORTED));
+  CHECK(r.c.status().mode == Mode::OFF);
   uint8_t st[ble::STATE_SIZE];
   ble::encode_state(r.c.status(), st);
-  CHECK_EQ(st[22], 12);
-  CHECK_EQ(st[12], uint8_t(Source::PHONE));
+  CHECK_EQ(st[22], 0);
+  // SOOT_RESET over the app protocol.
+  CHECK(cmd({8, ble::op::SOOT_RESET}) && out[2] == 0);
   // Telemetry byte 30: the CO state.
   r.h.st.co_state = uint8_t(fk::CoState::LEARNING);
   r.step(2 * SEC);
@@ -2051,7 +2056,7 @@ int main() {
   test_glow_plug_type_warning();
   test_glow_health();
   test_soot_meter();
-  test_burnoff();
+  test_soot_tracking_and_reset();
   test_flame_out();
   test_co();
   test_fan_stall_retry();

@@ -19,12 +19,13 @@ enum class LogKind : uint8_t {
   DISARMED = 7,
   REARMED = 8,
   LOW_BATTERY_STOP = 9,  // b = supply, mV
-  BURNOFF = 10,          // a = 0 started, 1 finished; b = minutes
+  BURNOFF = 10,          // a carbon burn-off run (a = 0 started, 1 finished; b = minutes); not written
   GLOW_READING = 11,     // b = mOhm
   TANK_SET = 12,         // a = %
   CLOCK_SET = 13,        // a = clock source, b = the correction, s (int32: new minus old; 0 unknown before)
   RELAY_SESSION = 14,    // a = phone key slot, b = 0 opened, 1 closed
   TIMER_SKIPPED = 15,    // a = timer slot, b = the start it missed (UTC): the clock was not trusted then
+  SOOT_CLEARED = 16,     // the soot buildup went to 0: a = 0 burnt off, 1 reset (SOOT_RESET)
 };
 
 struct LogRecord {
