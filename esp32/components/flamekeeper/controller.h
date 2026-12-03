@@ -86,7 +86,6 @@ struct Status : HeaterStatus {
   uint16_t alerts{0};
   uint8_t automatic{0};      // State byte 20
   uint8_t fuel_left{0xFF};   // %, 0xFF = no tank size
-  uint8_t burnoff_left_min{0};  // carbon burn-off run, minutes left
   uint8_t soot_pct{0xFF};        // the soot meter, % of the burn-off alert level (0-250), 0xFF off
   bool soot_draining{false};     // the soot burns off now (State flag bit 3)
   uint8_t timer_slot{0xFF};      // the timer whose run this is (0xFF none)

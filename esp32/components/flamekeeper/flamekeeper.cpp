@@ -583,11 +583,7 @@ void FlamekeeperButton::press_action() {
     case ButtonKind::TANK_FILLED: this->hub_->automation().tank_set(100, Source::HOME_ASSISTANT); break;
     case ButtonKind::REARM_AUTOMATIC: this->hub_->automation().rearm(Source::HOME_ASSISTANT); break;
     case ButtonKind::CLEAR_ALERTS: this->hub_->automation().clear_alerts(0xFFFF); break;
-    case ButtonKind::CARBON_BURNOFF: {
-      Automation &a = this->hub_->automation();
-      a.burnoff_start(uint8_t(c.tuning().extra(M_LENGTH)), src);
-      break;
-    }
+    case ButtonKind::SOOT_RESET: this->hub_->automation().soot_reset(); break;
     case ButtonKind::GLOW_NEW_PLUG: this->hub_->automation().glow_new_plug(); break;
     case ButtonKind::CLEAR_HEATER_FAULT_LOG: c.clear_fault_log(src); break;
   }

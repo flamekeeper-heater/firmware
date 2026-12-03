@@ -305,10 +305,10 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
       if (n != 0)
         return bad();
       return outcome(req, opcode, a.glow_new_plug(), out, cap);
-    case op::BURNOFF_START:
-      if (n != 1)
+    case op::SOOT_RESET:
+      if (n != 0)
         return bad();
-      return outcome(req, opcode, a.burnoff_start(arg[0], source), out, cap);
+      return outcome(req, opcode, a.soot_reset(), out, cap);
     case op::RUN_UNTIL:
       if (n != 4)
         return bad();
@@ -413,7 +413,7 @@ size_t encode_state(const Status &s, uint8_t *out) {
   put_u16(out + 18, s.alerts);
   out[20] = s.automatic;
   out[21] = s.fuel_left;
-  out[22] = s.burnoff_left_min;
+  out[22] = 0;  // always 0: the board has no carbon burn-off run
   out[23] = s.timer_slot;
   put_u32(out + 24, s.run_end_utc);  // the end of any run: from its timer, or from RUN_UNTIL
   put_u32(out + 28, s.run_id);
@@ -564,9 +564,10 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       const Controller::ExchangerParams &m = c.exchanger_params();
       const Tuning &t = c.tuning();
       const int flame_out = t.extra(M_FLAME_OUT);
+      const bool soot = t.extra(M_SOOT_TRACK) != 0;  // soot marks only when the board tracks the buildup
       const float v[7] = {c.param_number(m.cooldown_end), c.param_number(m.glow_off),
-                          flame_out > 0 ? float(flame_out) : NAN,  float(t.extra(M_SOOT_FLOOR)),
-                          float(t.extra(M_BURNOFF_C)),             c.param_number(m.derate),
+                          flame_out > 0 ? float(flame_out) : NAN,  soot ? float(t.extra(M_SOOT_FLOOR)) : NAN,
+                          soot ? float(t.extra(M_BURNOFF_C)) : NAN,             c.param_number(m.derate),
                           c.param_number(m.stop)};
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
       out[k++] = m.hardware_cutoff ? 0x01 : 0;
@@ -1001,17 +1002,16 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
     case op::LOG_DETAIL:
     case op::GLOW_HEALTH:
     case op::GLOW_NEW_PLUG:
-    case op::BURNOFF_START:
+    case op::SOOT_RESET:
     case op::RUN_UNTIL:
     case op::START_AT: {
       Automation *a = c.automation();
       if (a == nullptr)
         return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
-      c.set_start_slot(opcode == op::BURNOFF_START ? link.phone_slot() : -1);  // a burn-off run's starter
-      const size_t k = automation_command(req, opcode, arg, n, *a, c, PHONE, out, cap);
-      c.set_start_slot(-1);
-      return k;
+      return automation_command(req, opcode, arg, n, *a, c, PHONE, out, cap);
     }
+    case op::BURNOFF_START:  // the carbon burn-off run is gone: the soot buildup clears by burning hot
+      return result(req, opcode, Result::NOT_SUPPORTED, "carbon burn-off runs were removed", out, cap);
 
     default:
       return result(req, opcode, Result::UNKNOWN_OPCODE, "unknown opcode", out, cap);

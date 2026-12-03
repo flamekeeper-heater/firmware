@@ -92,7 +92,8 @@ static const uint8_t TIMER_DELETE = 0x78;
 static const uint8_t LOG_READ = 0x79;
 static const uint8_t GLOW_HEALTH = 0x7A;
 static const uint8_t GLOW_NEW_PLUG = 0x7B;
-static const uint8_t BURNOFF_START = 0x7C;
+static const uint8_t BURNOFF_START = 0x7C;  // refused with 13
+static const uint8_t SOOT_RESET = 0x85;     // sets the soot buildup to 0, clears alert bit 9
 static const uint8_t RUN_UNTIL = 0x7D;  // u32 UTC: the current run stops then (0 = no end)
 static const uint8_t START_AT = 0x7E;   // u32 UTC start (0 = cancel), u16 run minutes
 static const uint8_t LOG_DETAIL = 0x7F; // u32 log sequence number, u8 part: the readings kept with it

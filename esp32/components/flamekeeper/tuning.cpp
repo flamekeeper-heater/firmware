@@ -92,19 +92,18 @@ constexpr Entry TABLE[] = {
      "Below this the heater is stopped and will not start, to keep the battery able to restart it. 0 is off."},
     {{B_DELAY, BOARD, Unit::SECONDS, 0, 10, 300, 5, "Low battery delay", G::BATTERY, L::ADVANCED},
      "How long the battery must stay low before the heater is stopped, so a short dip does not stop it."},
-    {{M_REMINDER, BOARD, Unit::HOURS, 0, 0, 500, 5, "Carbon burn-off reminder", G::MAINTENANCE, L::BASIC},
-     "Alerts for a carbon burn-off after this many hours burning with the heat exchanger under the soot floor. 0 never."},
-    {{M_LENGTH, BOARD, Unit::MINUTES, 0, 10, 30, 1, "Carbon burn-off length", G::MAINTENANCE, L::ADVANCED},
-     "Time at the burn-off temperature that burns all the soot off, and the longest a burn-off run lasts."},
+    {{M_SOOT_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track carbon buildup", G::MAINTENANCE, L::BASIC},
+     "Counts carbon building up when the heater burns cool, and clearing when it burns hot. Off: no carbon buildup or alert."},
+    {{M_REMINDER, BOARD, Unit::HOURS, 0, 5, 500, 5, "Full after", G::MAINTENANCE, L::BASIC},
+     "Hours of burning cold that take the carbon buildup to 100 %."},
+    {{M_LENGTH, BOARD, Unit::MINUTES, 0, 10, 30, 1, "Time to burn off", G::MAINTENANCE, L::ADVANCED},
+     "Time at that temperature to clear a full carbon buildup."},
     {{M_GLOW_DRIFT, BOARD, Unit::PERCENT, 0, 0, 80, 5, "Glow plug drift alert", G::MAINTENANCE, L::ADVANCED},
      "Alerts when the glow plug's resistance moves this far from when it was new: it may be wearing out. 0 never."},
-    {{M_SOOT_FLOOR, BOARD, Unit::CELSIUS, 0, 100, 220, 5, "Soot floor", G::MAINTENANCE, L::ADVANCED},
-     "Burning with the heat exchanger under this soots the heater: that time adds to the soot buildup."},
-    {{M_BURNOFF_C, BOARD, Unit::CELSIUS, 0, 180, 250, 5, "Burn-off temperature", G::MAINTENANCE, L::ADVANCED},
-     "Burning with the heat exchanger above this burns soot off and lowers the soot buildup, faster the hotter."},
-    {{M_BURNOFF_STEP, BOARD, Unit::CELSIUS_DIFFERENCE, 0, 5, 50, 5, "Burn-off temperature step", G::MAINTENANCE,
-      L::EXPERT},
-     "Each step above the burn-off temperature halves the time it takes to burn the soot off."},
+    {{M_SOOT_FLOOR, BOARD, Unit::CELSIUS, 0, 100, 220, 5, "Carbon builds below", G::MAINTENANCE, L::ADVANCED},
+     "Burning with the heat exchanger cooler than this adds to the carbon buildup."},
+    {{M_BURNOFF_C, BOARD, Unit::CELSIUS, 0, 180, 250, 5, "Carbon burns off above", G::MAINTENANCE, L::ADVANCED},
+     "Burning with the heat exchanger hotter than this takes carbon off, faster the hotter it runs."},
     {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Flame-out temperature", G::OTHER, L::ADVANCED},
      "Once a run has passed it, the heat exchanger falling under this stops the heater as a flame-out. 0 is off."},
 };
@@ -123,7 +122,7 @@ const uint16_t EXTRA_IDS[Tuning::EXTRA] = {
     F_PUMP_SIZE, F_TANK,           F_LOW_ALERT, F_STOP_AT, FR_ENABLED, FR_TEMP,
     FR_STOP_ABOVE, O_PROBE,        O_HOME_ASSISTANT, O_BLUETOOTH,
     B_CUTOFF,    B_DELAY,          M_REMINDER,  M_LENGTH,  M_GLOW_DRIFT, M_SOOT_FLOOR,
-    M_BURNOFF_C, M_BURNOFF_STEP,   M_FLAME_OUT};
+    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK};
 int extra_index(uint16_t id) {
   for (size_t i = 0; i < Tuning::EXTRA; i++)
     if (EXTRA_IDS[i] == id)

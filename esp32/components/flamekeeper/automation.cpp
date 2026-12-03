@@ -97,7 +97,6 @@ Automation::Automation(Controller &controller) : c_(controller) {
         a |= automatic::TIMER_ENABLED;
     s.automatic = a;
     s.fuel_left = this->fuel_left_();
-    s.burnoff_left_min = this->burnoff_minutes_left(this->c_.now());
     s.soot_pct = this->soot_percent();
     s.soot_draining = this->soot_draining_;
     const bool timer = this->auto_run_ == Source::TIMER && this->timer_slot_ >= 0;
@@ -649,19 +648,8 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
       // Someone stopped a frost run in the cold: it must not start again at once.
       this->c_.param_set(FR_ENABLED, 0, Source::BOARD);
     }
-    if (this->auto_run_ != Source::NONE || this->burnoff_active_)
+    if (this->auto_run_ != Source::NONE)
       this->restore_();
-    if (this->burnoff_active_) {
-      if (this->burnoff_done_) {
-        this->soot_s_ = 0.0f;  // whatever it reached: a small heater, or cold thin air, may never get hot enough
-        this->maint_.soot_s = 0;
-        this->set_alert_(alert::BURNOFF_DUE, false, "");
-        this->log_(LogKind::BURNOFF, Source::NONE, 1, this->burnoff_minutes_);
-        this->save_maintenance_now_();
-      }
-      this->burnoff_active_ = false;
-      this->burnoff_done_ = false;
-    }
     if (this->log_cb_) {
       this->log_cb_(this->log_book_.saved());
       this->log_book_.saved_now();
@@ -756,6 +744,7 @@ const float FADE_WARN_C = 15.0f;
 const float FADE_STOP_C = 25.0f;
 const uint32_t FLAME_SAMPLE_MS = 1000;
 const float SOOT_DRAIN_MIN_S = 5 * 60;
+const float SOOT_STEP_C = 15.0f;  // each step above the burn-off temperature halves the time
 }  // namespace
 
 void Automation::step_burn_(uint32_t now, const Status &s) {
@@ -1285,51 +1274,69 @@ Outcome Automation::glow_new_plug() {
 // ---------------------------------------------------------------- carbon burn-off
 
 void Automation::step_maintenance_(uint32_t now, const Status &s, float dt) {
+  (void) now;
   if (!(dt > 0.0f) || dt > 60.0f)
     dt = 0.0f;
   const Tuning &t = this->c_.tuning();
-  const int hours = t.extra(M_REMINDER);
-  const float full = float(hours) * 3600.0f;
+  const bool was_draining = this->soot_draining_;
+  this->soot_draining_ = false;
+  if (t.extra(M_SOOT_TRACK) == 0) {  // off: nothing counts, no alert; the value is kept
+    this->set_alert_(alert::BURNOFF_DUE, false, "");
+    if (was_draining)
+      this->c_.refresh();
+    return;
+  }
+  const float full = float(t.extra(M_REMINDER)) * 3600.0f;
   // A steady burn: heating, past the first minutes (the start and the warm-up do not count).
   const float hx = s.heat_exchanger_c;
   const bool steady = s.answering && s.state == HeaterState::HEATING && std::isfinite(hx) &&
                       this->heating_since_ms_ != 0 && uint32_t(now - this->heating_since_ms_) >= BURN_SETTLE_MS;
-  const bool was_draining = this->soot_draining_;
-  this->soot_draining_ = false;
-  if (hours > 0 && steady) {
+  const float burnoff_c = float(t.extra(M_BURNOFF_C));
+  const float before = this->soot_s_;
+  if (steady) {
     if (hx < float(t.extra(M_SOOT_FLOOR))) {
       this->soot_s_ += dt;
-    } else if (hx > float(t.extra(M_BURNOFF_C)) && this->soot_s_ > 0.0f) {
-      // The length setting at the burn-off temperature drains it all; each step above halves the
+    } else if (hx > burnoff_c && this->soot_s_ > 0.0f) {
+      // "Time to burn off" at the burn-off temperature clears it all; each 15 C above halves the
       // time, never under 5 minutes.
-      const float above = (hx - float(t.extra(M_BURNOFF_C))) / float(t.extra(M_BURNOFF_STEP));
-      const float drain_s = std::max(SOOT_DRAIN_MIN_S, float(t.extra(M_LENGTH)) * 60.0f / std::exp2(above));
+      const float drain_s = std::max(SOOT_DRAIN_MIN_S, float(t.extra(M_LENGTH)) * 60.0f /
+                                                           std::exp2((hx - burnoff_c) / SOOT_STEP_C));
       this->soot_s_ = std::max(0.0f, this->soot_s_ - full * dt / drain_s);
       this->soot_draining_ = true;
     }
   }
   this->maint_.soot_s = uint32_t(std::lround(this->soot_s_));
-  if (was_draining && this->soot_s_ <= 0.0f)
-    this->save_maintenance_now_();  // emptied by a hot burn: kept at once
-  // Alert bit 9 at 100 %, until the meter is empty again (or off).
-  const bool due = hours > 0 && (this->soot_s_ >= full || ((this->alerts_ & alert::BURNOFF_DUE) && this->soot_s_ > 0.0f));
-  this->set_alert_(alert::BURNOFF_DUE, due, "a carbon burn-off is due: run one from Maintenance");
+  if (before > 0.0f && this->soot_s_ <= 0.0f) {  // burnt clean: log it and save it at once
+    this->log_(LogKind::SOOT_CLEARED, Source::NONE, 0, 0);
+    this->save_maintenance_now_();
+  }
+  // Alert bit 9 at 100 %, until the buildup is gone again.
+  const bool due = this->soot_s_ >= full || ((this->alerts_ & alert::BURNOFF_DUE) && this->soot_s_ > 0.0f);
+  char text[ALERT_TEXT_MAX + 1];
+  std::snprintf(text, sizeof(text), "carbon buildup is high: run the heater above %d °C for about %d min",
+                int(t.extra(M_BURNOFF_C)), int(t.extra(M_LENGTH)));
+  this->set_alert_(alert::BURNOFF_DUE, due, text);
   if (this->soot_draining_ != was_draining)
     this->c_.refresh();
-  // The run's end: its length, or sooner once the soot it began with is gone.
-  if (this->burnoff_active_ && !this->burnoff_done_ && s.mode != Mode::OFF &&
-      (int32_t(now - this->burnoff_end_ms_) >= 0 || (this->burnoff_had_soot_ && this->soot_s_ <= 0.0f))) {
-    this->burnoff_done_ = true;
-    this->stop_(Source::BOARD, "carbon burn-off finished");
-  }
 }
 
 uint8_t Automation::soot_percent() const {
-  const int hours = this->c_.tuning().extra(M_REMINDER);
-  if (hours <= 0)
+  const Tuning &t = this->c_.tuning();
+  if (t.extra(M_SOOT_TRACK) == 0)
     return 0xFF;
-  const float pct = this->soot_s_ * 100.0f / (float(hours) * 3600.0f);
+  const float pct = this->soot_s_ * 100.0f / (float(t.extra(M_REMINDER)) * 3600.0f);
   return uint8_t(std::min(250.0f, std::floor(pct)));
+}
+
+Outcome Automation::soot_reset() {
+  this->soot_s_ = 0.0f;
+  this->maint_.soot_s = 0;
+  this->soot_draining_ = false;
+  this->set_alert_(alert::BURNOFF_DUE, false, "");
+  this->log_(LogKind::SOOT_CLEARED, Source::NONE, 1, 0);
+  this->save_maintenance_now_();
+  this->c_.refresh();
+  return Outcome::ok();
 }
 
 Outcome Automation::run_until(uint32_t end_utc, Source source) {
@@ -1374,39 +1381,6 @@ void Automation::set_start_at_(uint32_t utc, uint16_t minutes) {
   if (this->start_at_cb_)
     this->start_at_cb_(StartAt{START_AT_CHECK, utc, minutes});
   this->c_.refresh();
-}
-
-Outcome Automation::burnoff_start(uint8_t minutes, Source source) {
-  if (minutes < 10 || minutes > 30)
-    return Outcome::refuse(Result::OUT_OF_RANGE, "10 to 30 minutes");
-  const Status &s = this->c_.status();
-  if (s.mode != Mode::OFF || this->burnoff_active_)
-    return Outcome::refuse(Result::NOT_OFF, "the heater must be off");
-  this->saved_settings_ = Restore{true, s.heat_mode, s.target_c, s.power};
-  this->c_.set_heat_mode(HeatMode::POWER, source);
-  this->c_.set_power(100, source);
-  Outcome o = this->c_.set_mode(Mode::HEAT, source);
-  if (!o.accepted()) {
-    this->restore_();
-    return o;
-  }
-  this->burnoff_active_ = true;
-  this->burnoff_done_ = false;
-  this->burnoff_minutes_ = minutes;
-  this->burnoff_had_soot_ = this->soot_s_ > 0.0f;
-  this->burnoff_end_ms_ = this->c_.now() + uint32_t(minutes) * 60 * 1000;
-  this->log_(LogKind::BURNOFF, source, 0, minutes);
-  this->c_.refresh();
-  return o;
-}
-
-uint8_t Automation::burnoff_minutes_left(uint32_t now) const {
-  if (!this->burnoff_active_ || this->burnoff_done_)
-    return 0;
-  const int32_t left = int32_t(this->burnoff_end_ms_ - now);
-  if (left <= 0)
-    return 0;
-  return uint8_t((uint32_t(left) + 59999) / 60000);
 }
 
 // ---------------------------------------------------------------- CO

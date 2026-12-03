@@ -111,7 +111,7 @@ class PushEngine : public PushControl {
     uint16_t alerts{0};
     int16_t room_c10{INT16_MIN}, target_c10{INT16_MIN};
     uint8_t power{0xFF};
-    uint32_t run_end_utc{0}, burnoff_end_utc{0}, started_utc{0};
+    uint32_t run_end_utc{0}, started_utc{0};
     uint8_t fuel_left{0xFF};
     uint8_t asked{0};  // LIVE_ASKED_*
   };
@@ -216,7 +216,6 @@ class PushEngine : public PushControl {
   bool live_prompt_{false};      // ...or the change goes out soon (LIVE_PROMPT_GAP_MS)
   bool live_was_ready_{false};
   uint32_t live_sent_{0};
-  uint32_t live_burnoff_end_{0};
 };
 
 }  // namespace flamekeeper
