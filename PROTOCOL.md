@@ -841,10 +841,10 @@ them.
 
 | Id | Name | Unit | Range, default | Group, level |
 |---|---|---|---|---|
-| `0x130` | Fuel pump size | mL per 1000 strokes, 1 decimal | 10.0-80.0, 22.0 | Fuel use, advanced |
-| `0x131` | Fuel tank size | L, 1 decimal | 0-200.0, 0 = no tank tracking | Fuel use, basic |
-| `0x132` | Low fuel alert | % | 0-50, 20 (0 = none) | Fuel use, basic |
-| `0x133` | Stop at fuel left | % | 0-50, 10 (0 = never) | Fuel use, basic |
+| `0x130` | Pump size | mL per 1000 strokes, 1 decimal | 10.0-80.0, 22.0 | Fuel use, advanced |
+| `0x131` | Tank size | L, 1 decimal | 0-200.0, 0 = no tank tracking | Fuel use, basic |
+| `0x132` | Low fuel alert at | % | 0-50, 20 (0 = none) | Fuel use, basic |
+| `0x133` | Stop the heater at | % | 0-50, 10 (0 = never) | Fuel use, basic |
 | `0x140` | Frost protection | on/off | off | Frost protection, basic |
 | `0x141` | Frost protection temperature | °C, 1 decimal | 1.0-15.0, 5.0 | Frost protection, basic |
 | `0x142` | Frost protection stop above | °C difference, 1 decimal | 0.5-10.0, 3.0 | Frost protection, basic |
@@ -852,8 +852,8 @@ them.
 | `0x151` | Home Assistant temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 
-The pump size default is the common Chinese-heater pump's: 22 mL per 1000 strokes (one stroke per
-Hz). "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
+The pump size default is 22 mL per 1000 strokes (one stroke per Hz), the pump 5 kW and 8 kW heaters
+come with; 2 kW heaters come with a 16 mL pump. "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
 power the thermostat asks for, lower for a quieter heater.
 
 ### Clock
@@ -902,7 +902,7 @@ text: two spellings of one rule differ.
 
 ### Fuel meters and tank
 
-The board counts fuel from the pump: every pump stroke (one per Hz) is "Fuel pump size" / 1000 mL.
+The board counts fuel from the pump: every pump stroke (one per Hz) is "Pump size" / 1000 mL.
 Burner time counts while the heater is starting or heating; glow plug time while the plug draws
 power. Priming counts as fuel but not as burner time.
 
@@ -921,12 +921,12 @@ The 24 h, 7 and 30 day values are `0xFFFFFFFF` while the board does not know the
 it to place fuel in hours and days). Meters survive restarts (saved every 5 minutes while running
 and at every stop). A factory reset clears them with everything else the board stored.
 
-**Tank:** with a "Fuel tank size", fuel left (State byte 21) is size minus the fuel used since
+**Tank:** with a "Tank size", fuel left (State byte 21) is size minus the fuel used since
 `TANK_SET`, in %. `TANK_SET(100)` is "Mark tank as filled" (Home Assistant: the Fuel tank filled
 button); another value says how full it is now.
 
-- At or below "Low fuel alert": alert bit 0.
-- At or below "Stop at fuel left" (when not 0): a run is stopped and starts are refused, from
+- At or below "Low fuel alert at": alert bit 0.
+- At or below "Stop the heater at" (when not 0): a run is stopped and starts are refused, from
   every source, with `2F` "fuel low: fill the tank, then Mark tank as filled"; alert bit 1. Both
   clear with `TANK_SET` above them.
 
@@ -1023,8 +1023,8 @@ to the phones that want it ([Push notifications](#push-notifications)).
 
 | Bit | Alert | Clears |
 |---|---|---|
-| 0 | fuel low (at or below "Low fuel alert") | `TANK_SET` above it |
-| 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop at fuel left" |
+| 0 | fuel low (at or below "Low fuel alert at") | `TANK_SET` above it |
+| 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop the heater at" |
 | 2 | burn problem: a heater fault, the heater stopped by itself, a flame-out under "Flame-out temperature" (the run stopped), or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
 | 3 | automatic starts disarmed after a problem | `AUTO_REARM` |
 | 4 | the Bluetooth thermometer has sent no reading for 10 minutes | when it sends one |
@@ -1117,10 +1117,10 @@ Each source's offset setting is added to its readings.
 | `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
 | `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Other, advanced |
 
-The app asks for the pump size (`0x130`) at onboarding: the same 22 mL and 28 mL pumps are sold for
-2, 5 and 8 kW heaters. A pump's size is what it moves in 1000 strokes (a "22 mL" pump moves
-0.022 mL a stroke), which is what the setting holds: the app asks for the size printed on the
-pump, 22.0 or 28.0.
+The app asks for the pump size (`0x130`) at onboarding, from the heater's size: 2 kW heaters come
+with a 16 mL pump, 5 kW and 8 kW heaters with a 22 mL pump. A pump's size is what it moves in 1000
+strokes (a "22 mL" pump moves 0.022 mL a stroke), which is what the setting holds; the size marked
+on the pump wins over the heater's. A wrong size makes every fuel figure wrong by the same share.
 
 ### Low battery
 
