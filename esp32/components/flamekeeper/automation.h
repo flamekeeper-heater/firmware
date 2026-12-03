@@ -102,7 +102,7 @@ class Automation {
     char tz[TZ_MAX + 1];
   };
 
-  // Glow plug readings and the carbon burn-off counter, kept with the meters.
+  // Glow plug readings and the soot meter, kept with the meters.
   static const size_t GLOW_READINGS = 16;
   struct Maintenance {
     uint32_t check;
@@ -110,7 +110,7 @@ class Automation {
     uint16_t glow_starts;         // readings since the new plug
     uint8_t glow_n;
     uint16_t glow_readings[GLOW_READINGS];  // oldest first
-    uint32_t low_power_s;  // burner time at low power since the last burn-off
+    uint32_t soot_s;  // the soot meter: seconds under the soot floor, minus what hot burns removed
   };
   static const uint32_t MAINTENANCE_CHECK = 0x4D4E5431UL;  // "MNT1"
 
@@ -185,6 +185,8 @@ class Automation {
   };
   static const uint32_t START_AT_CHECK = 0x53544131UL;  // "STA1"
   uint8_t burnoff_minutes_left(uint32_t now) const;
+  // The soot meter as State byte 39 has it: % of the burn-off alert level, 0-250; 0xFF off.
+  uint8_t soot_percent() const;
   const Maintenance &maintenance() const { return this->maint_; }
   Outcome glow_new_plug();
   // The board's restart, for the event log (ESP-IDF's reset reason).
@@ -203,11 +205,11 @@ class Automation {
     uint8_t reason;    // snap:: reason code (the first entry's)
     uint8_t burn;      // 1: window holds the burn check's samples (reasons 3-5)
     uint8_t reserved;
-    uint8_t state[39];      // State, as encoded then
+    uint8_t state[40];      // State, as encoded then
     uint8_t telemetry[45];  // Telemetry, as encoded then
     uint8_t window[40];     // LOG_DETAIL part 1
   };
-  static const uint32_t SNAPSHOT_CHECK = 0x534E5031UL;  // "SNP1"
+  static const uint32_t SNAPSHOT_CHECK = 0x534E5032UL;  // "SNP2"
   static const size_t SNAPSHOTS = 16;
   using SnapshotLoad = std::function<bool(size_t slot, Snapshot &out)>;
   using SnapshotSave = std::function<void(size_t slot, const Snapshot &in)>;
@@ -227,7 +229,7 @@ class Automation {
   void on_meter_save(std::function<void(const FuelMeter::Saved &)> &&cb) { this->meter_cb_ = std::move(cb); }
   void load_maintenance(const Maintenance &in) {
     if (in.check == MAINTENANCE_CHECK && in.glow_n <= GLOW_READINGS)
-      this->maint_ = in;
+      this->maint_ = in, this->soot_s_ = float(in.soot_s);
   }
   void on_maintenance_save(std::function<void(const Maintenance &)> &&cb) { this->maint_cb_ = std::move(cb); }
   void load_log(const EventLog::Saved &in) { this->log_book_.load(in); }
@@ -254,6 +256,7 @@ class Automation {
   void step_fuel_(uint32_t now, const Status &s, uint32_t utc);
   void step_runs_(uint32_t now, const Status &s);
   void step_burn_(uint32_t now, const Status &s);
+  void step_flame_out_(uint32_t now, const Status &s);
   void step_frost_(uint32_t now, const Status &s);
   void step_timers_(uint32_t now, const Status &s, uint32_t utc);
   void step_battery_(uint32_t now, const Status &s);
@@ -359,7 +362,12 @@ class Automation {
   bool glow_read_this_run_{false};
   // maintenance
   Maintenance maint_{MAINTENANCE_CHECK, 0xFFFF, 0, 0, {}, 0};
-  float high_power_s_{0.0f};
+  float soot_s_{0.0f};          // the soot meter (maint_.soot_s keeps it, whole seconds)
+  bool soot_draining_{false};   // the soot is burning off now (State flag bit 3)
+  bool burnoff_had_soot_{false};  // the burn-off run began with soot to burn: it may end once it is gone
+  bool flame_armed_{false};     // this heating has passed the flame-out temperature
+  uint8_t flame_low_{0};        // readings in a row under it
+  uint32_t flame_last_ms_{0};
   bool burnoff_active_{false};
   bool burnoff_done_{false};
   uint8_t burnoff_minutes_{0};

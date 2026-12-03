@@ -66,6 +66,8 @@ SENSORS = {
     "failsafe_time_left": (SensorKey.FAILSAFE_TIME_LEFT, _s("s", 0, icon="mdi:timer-alert", category=DIAG)),
     # The board's fuel and hour meters (an estimate from the pump's strokes).
     "fuel_left": (SensorKey.FUEL_LEFT, _s("%", 0, icon="mdi:gauge")),
+    # The soot meter: % of the carbon burn-off alert level.
+    "soot_meter": (SensorKey.SOOT_METER, _s("%", 0, icon="mdi:smoke")),
     "fuel_used": (
         SensorKey.FUEL_USED,
         _s("L", 2, DEVICE_CLASS_VOLUME, state_class=STATE_CLASS_TOTAL_INCREASING),

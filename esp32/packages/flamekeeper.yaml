@@ -168,6 +168,36 @@ number:
     icon: mdi:gauge-empty
   - platform: flamekeeper
     type: parameter
+    name: Soot floor
+    parameter: 0x174
+    min_value: 100
+    max_value: 220
+    step: 5
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer-low
+  - platform: flamekeeper
+    type: parameter
+    name: Burn-off temperature
+    parameter: 0x175
+    min_value: 180
+    max_value: 250
+    step: 5
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer-high
+  - platform: flamekeeper
+    type: parameter
+    name: Flame-out temperature
+    parameter: 0x177
+    min_value: 0
+    max_value: 150
+    step: 5
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:fire-off
+  - platform: flamekeeper
+    type: parameter
     name: Low battery cut-off
     parameter: 0x160
     multiply: 10
@@ -437,6 +467,8 @@ sensor:
       name: Room temperature
     fuel_left:
       name: Fuel left
+    soot_meter:
+      name: Soot buildup
     fuel_used:
       name: Fuel used
     burner_hours:

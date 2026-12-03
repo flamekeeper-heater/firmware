@@ -31,6 +31,24 @@ CONF_BOARD = "board"
 CONF_PIN = "pin"
 CONF_PIN_EFUSE_KEY = "pin_efuse_key"
 CONF_HOME_ASSISTANT = "home_assistant"
+CONF_EXCHANGER_MARKS = "exchanger_marks"
+CONF_COOLDOWN_END = "cooldown_end"
+CONF_GLOW_OFF = "glow_off"
+CONF_DERATE = "derate"
+CONF_STOP = "stop"
+CONF_HARDWARE_CUTOFF = "hardware_cutoff"
+
+# The heater parameters (ids) that hold its heat exchanger thresholds, for the apps' exchanger bar
+# (PROTOCOL.md, EXCHANGER_MARKS); an id left out is a threshold this heater does not have.
+EXCHANGER_MARKS_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_COOLDOWN_END, default=0): cv.hex_uint16_t,
+        cv.Optional(CONF_GLOW_OFF, default=0): cv.hex_uint16_t,
+        cv.Optional(CONF_DERATE, default=0): cv.hex_uint16_t,
+        cv.Optional(CONF_STOP, default=0): cv.hex_uint16_t,
+        cv.Optional(CONF_HARDWARE_CUTOFF, default=False): cv.boolean,
+    }
+)
 
 # Info byte 1 (PROTOCOL.md).
 BOARDS = {"flamekeeper_rev_a2": 2}
@@ -68,6 +86,7 @@ CONFIG_SCHEMA = cv.Schema(
         # A run that Home Assistant starts stops when Home Assistant is unreachable for this long.
         # 0s turns the failsafe off.
         cv.Optional(CONF_FAILSAFE_TIMEOUT, default="15min"): cv.positive_time_period_milliseconds,
+        cv.Optional(CONF_EXCHANGER_MARKS): EXCHANGER_MARKS_SCHEMA,
         # Info byte 1, the board the apps are talking to: a name above, or a code for another board.
         cv.Required(CONF_BOARD): cv.Any(cv.one_of(*BOARDS, lower=True), cv.int_range(min=1, max=255)),
         # The PIN (Bluetooth passkey, PROTOCOL.md): a fixed one (from secrets.yaml), or a PIN that
@@ -87,6 +106,10 @@ async def to_code(config):
     cg.add(var.set_heater(heater))
     await cg.register_component(var, config)
     cg.add(var.set_failsafe_timeout(config[CONF_FAILSAFE_TIMEOUT]))
+    if CONF_EXCHANGER_MARKS in config:
+        m = config[CONF_EXCHANGER_MARKS]
+        cg.add(var.set_exchanger_params(m[CONF_COOLDOWN_END], m[CONF_GLOW_OFF], m[CONF_DERATE], m[CONF_STOP],
+                                        m[CONF_HARDWARE_CUTOFF]))
     board = var.board()
     cg.add(board.set_board(BOARDS.get(config[CONF_BOARD], config[CONF_BOARD])))
     if CONF_PIN in config:

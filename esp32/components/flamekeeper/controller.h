@@ -87,6 +87,8 @@ struct Status : HeaterStatus {
   uint8_t automatic{0};      // State byte 20
   uint8_t fuel_left{0xFF};   // %, 0xFF = no tank size
   uint8_t burnoff_left_min{0};  // carbon burn-off run, minutes left
+  uint8_t soot_pct{0xFF};        // the soot meter, % of the burn-off alert level (0-250), 0xFF off
+  bool soot_draining{false};     // the soot burns off now (State flag bit 3)
   uint8_t timer_slot{0xFF};      // the timer whose run this is (0xFF none)
   uint32_t run_end_utc{0};       // when the current run stops by itself: its timer's end or RUN_UNTIL (0 none)
   uint32_t start_at_utc{0};      // START_AT's start to come (0 none)
@@ -137,6 +139,19 @@ class Controller : public HeaterListener {
   // What the parameter does; "" when not known (yet), nullptr when there is no such parameter.
   const char *param_help(uint16_t id) const;
   const Tuning &tuning() const { return this->tuning_; }
+  // The heater parameters that hold its heat exchanger thresholds, for EXCHANGER_MARKS: from the
+  // board's configuration, 0 where its heater has none.
+  struct ExchangerParams {
+    uint16_t cooldown_end{0};  // a cooldown runs until the heat exchanger is under it
+    uint16_t glow_off{0};      // in warm-up the glow plug goes off above it (0 or less: the heater's own rule)
+    uint16_t derate{0};        // above it the heater runs at its lowest power
+    uint16_t stop{0};          // above it the firmware stops the heater
+    bool hardware_cutoff{false};  // a hardware overheat cut-off stops the heater whatever the firmware does
+  };
+  void set_exchanger_params(const ExchangerParams &p) { this->exchanger_ = p; }
+  const ExchangerParams &exchanger_params() const { return this->exchanger_; }
+  // A parameter in its own unit (raw / 10^decimals); NAN when id is 0, it is not known, or it is 0 or less.
+  float param_number(uint16_t id) const;
   // Stored tuning, from the board's preferences at start-up.
   void load_tuning(const Tuning::Store &store);
   // A stored tuning value changed: save it.
@@ -232,6 +247,7 @@ class Controller : public HeaterListener {
   uint32_t last_thermo_ms_{0};
   int demand_sent_{-1};       // the last power demand handed to the heater in temperature mode
   Tuning tuning_;
+  ExchangerParams exchanger_;
   AltitudeTrim altitude_;
   int altitude_trim_{0};
   int trims_sent_fuel_{0x7FFF}, trims_sent_fan_{0x7FFF};

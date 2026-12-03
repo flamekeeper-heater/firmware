@@ -171,12 +171,12 @@ it changes.
 
 ### State (`1002`)
 
-What is asked of the heater and what the controller is doing. 39 bytes. Notified on every change
+What is asked of the heater and what the controller is doing. 40 bytes. Notified on every change
 (at most 4 per second, coalesced).
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 room temperature from a fallback source; bit 3 unused (0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise |
+| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 room temperature from a fallback source; bit 3 soot is burning off now (the heat exchanger above "Burn-off temperature" while the [soot meter](#carbon-burn-off) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise |
 | 1 | u8 | requested mode: 0 off, 1 heat, 2 fan only, 3 priming |
 | 2 | u8 | heat mode: 0 power level, 1 temperature |
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
@@ -200,6 +200,7 @@ What is asked of the heater and what the controller is doing. 39 bytes. Notified
 | 32 | u8 | the heater's fault log: its newest entry's number (0 empty); read it again when this changes |
 | 33 | u32 | `START_AT`'s start to come, UTC Unix seconds (0: none) |
 | 37 | u16 | its run's minutes (0 with none) |
+| 39 | u8 | the [soot meter](#carbon-burn-off), % of the burn-off alert level, 0-250 (250: 250 % or more); `0xFF` off ("Carbon burn-off reminder" 0) |
 
 **Heater state** (the backend maps its own states onto these): 0 unknown (no reply), 1 off,
 2 starting, 3 heating, 4 fan only, 5 stopping, 6 cooling down, 7 priming, 8 updating the heater's
@@ -298,6 +299,7 @@ after the previous result:
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone. `2F` at once when the heater has no latched fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
 | `0A` | HEATER_LOG | u8 first entry wanted, counted back from the newest (0 = the newest) | (none), [The heater's fault log](#the-heaters-fault-log) |
 | `0B` | HEATER_LOG_CLEAR | | (none) |
+| `0F` | EXCHANGER_MARKS | | (none), [Exchanger marks](#exchanger-marks) |
 | `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
 | `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
@@ -474,6 +476,27 @@ the heater (or board), i32 staged value`. `PARAM_SET` stages a heater parameter 
 setting at once) exactly as the number entity does. `PARAM_APPLY` (no arguments) applies every
 staged change and saves it in the heater, with the outcome as event `01`; `PARAM_DISCARD` drops
 the staged changes. The heater checks the staged set as a whole and may refuse it.
+
+### Exchanger marks
+
+`EXCHANGER_MARKS` returns the heat exchanger temperatures that matter on this board, as they are
+set now, for an app's exchanger bar (15 bytes): u8 flags, then 7 × i16 in 0.1 °C, `0x7FFF` where
+this heater has no such threshold or it is not known yet (a safety MCU's parameters come over its
+link in the first seconds).
+
+| Offset | Field |
+|---|---|
+| 0 | flags: bit 0 the board has an overheat cut-off in hardware, which stops the heater whatever the firmware does; bits 1-7 0 |
+| 1 | cooldown end: after a stop the fan cools the heater below it |
+| 3 | glow plug off: in warm-up the glow plug goes off above it |
+| 5 | flame-out: "Flame-out temperature" (`0x7FFF` while it is off) |
+| 7 | soot floor |
+| 9 | burn-off temperature |
+| 11 | throttle: above it the heater runs at its lowest power |
+| 13 | overheat stop: above it the firmware stops the heater |
+
+They change only when a setting does: an app reads them again after an accepted `PARAM_SET` or
+`PARAM_APPLY`.
 
 ## Wi-Fi transport (WebSocket)
 
@@ -864,7 +887,7 @@ The board counts fuel from the pump: every pump stroke (one per Hz) is "Fuel pum
 Burner time counts while the heater is starting or heating; glow plug time while the plug draws
 power. Priming counts as fuel but not as burner time.
 
-`METERS` returns 14 × u32, fuel in mL and times in seconds:
+`METERS` returns 13 × u32, fuel in mL and times in seconds:
 
 | Offset | Field |
 |---|---|
@@ -874,7 +897,6 @@ power. Priming counts as fuel but not as burner time.
 | 28, 32 | last 30 days: fuel, burner time |
 | 36, 40, 44 | lifetime: fuel, burner time, glow plug time |
 | 48 | fuel used since the tank was last set (`TANK_SET`) |
-| 52 | burner time at low power since the last carbon burn-off, s (the reminder's counter) |
 
 The 24 h, 7 and 30 day values are `0xFFFFFFFF` while the board does not know the time (they need
 it to place fuel in hours and days). Meters survive restarts (saved every 5 minutes while running
@@ -984,14 +1006,14 @@ to the phones that want it ([Push notifications](#push-notifications)).
 |---|---|---|
 | 0 | fuel low (at or below "Low fuel alert") | `TANK_SET` above it |
 | 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop at fuel left" |
-| 2 | burn problem: a heater fault, the heater stopped by itself, or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
+| 2 | burn problem: a heater fault, the heater stopped by itself, a flame-out under "Flame-out temperature" (the run stopped), or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
 | 3 | automatic starts disarmed after a problem | `AUTO_REARM` |
 | 4 | the Bluetooth thermometer has sent no reading for 10 minutes | when it sends one |
 | 5 | timers enabled, but the board does not know the time | when the time is set |
 | 6 | frost protection on, but no room temperature | when there is one |
 | 7 | battery low: the heater was stopped, starts refused | the supply 0.5 V above the cut-off |
 | 8 | the glow plug's resistance has drifted: it may be wearing out | `ALERTS_CLEAR`, or `GLOW_NEW_PLUG` |
-| 9 | a carbon burn-off is due | a burn-off run, or 20 minutes at high power |
+| 9 | a carbon burn-off is due: the soot meter reached 100 % | the meter empty again: a burn-off run, or burning hot |
 | 10 | CO alarm: the heater was stopped | the heater's fault reset, once the air is clean |
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started although the plug may not be the type set (a 12 V supply; on 24 V it would not start) | `GLOW_NEW_PLUG` |
@@ -1016,6 +1038,14 @@ fault. A recovery to within 7.5 °C ends the fading without a stop. (A heater bu
 steady fuel dips 5-10 °C every half hour or so: the 15 °C line stays clear of those.) Like the fast fall, the warning
 and the stop each need two readings in a row (10 s apart) past their line, so one odd reading
 neither raises the alert nor stops the heater.
+
+**Flame-out** under an absolute temperature, on every heater: once the heat exchanger has reached
+"Flame-out temperature" (`0x177`, 100 °C by default; 0 turns this off) while heating, two readings
+in a row under it, a second apart, stop the run (source board) as a flame-out: event log kind 4
+with fault 8 (flame-out / fuel shortage) and code 0, alert bit 2 with reason 1 (a heater fault),
+and the automatic starts off (bit 3), as for a fading flame. A start from cold is never cut (it has
+not reached it yet; a start that never gets there is the heater's own ignition check), and every
+time the heater leaves heating (a stop, fan only) it must reach it again. The checks above stay.
 
 ### Bluetooth thermometers
 
@@ -1061,8 +1091,11 @@ Each source's offset setting is added to its readings.
 | `0x161` | Low battery delay | s | 10-300, 30 | Battery, advanced |
 | `0x170` | Carbon burn-off reminder | h | 0-500, 50 (0 = never) | Maintenance, basic |
 | `0x171` | Carbon burn-off length | min | 10-30, 20 | Maintenance, advanced |
-| `0x172` | Low power for the reminder | % | 10-80, 40 | Maintenance, expert |
 | `0x173` | Glow plug drift alert | % | 0-80, 30 (0 = never) | Maintenance, advanced |
+| `0x174` | Soot floor | °C | 100-220, 160 | Maintenance, advanced |
+| `0x175` | Burn-off temperature | °C | 180-250, 220 | Maintenance, advanced |
+| `0x176` | Burn-off temperature step | °C difference | 5-50, 15 | Maintenance, expert |
+| `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Other, advanced |
 
 The app asks for the pump size (`0x130`) at onboarding: the same 22 mL and 28 mL pumps are sold for
 2, 5 and 8 kW heaters. A pump's size is what it moves in 1000 strokes (a "22 mL" pump moves
@@ -1097,15 +1130,28 @@ first, at most 16). `GLOW_NEW_PLUG` forgets the readings and starts a new baseli
 
 ### Carbon burn-off
 
-These heaters soot up when they run at low power for long. The board counts burner time at or
-below "Low power for the reminder"; after "Carbon burn-off reminder" hours of it, alert bit 9 (the
-app's Maintenance section offers the run). 20 minutes in a row at 90 % or more also counts as a
-burn-off.
+These heaters soot up when they burn cool for long. The board keeps a **soot meter** by the heat
+exchanger's temperature, while the heater burns steadily (heating, from 5 minutes after it began;
+starting, warm-up, fan only, stopping and cooling down never count):
+
+- **Under "Soot floor"** it fills: "Carbon burn-off reminder" hours there make 100 %, which raises
+  alert bit 9 (the app's Maintenance section offers the run). The bit stays until the meter is
+  empty again.
+- **Above "Burn-off temperature"** it drains: "Carbon burn-off length" minutes there drain 100 %,
+  and the time halves for every "Burn-off temperature step" above it (15 °C by default), never under
+  5 minutes for a full drain. Any time counts: 10 minutes of a 20-minute drain take half off.
+  State flag bit 3 is set while it drains.
+- **In between**, neither.
+
+State byte 39 has it as a % of the alert level (`0xFF` with the reminder at 0, when there is no
+meter). It survives restarts (saved with the meters, and as soon as a hot burn empties it).
 
 `BURNOFF_START(minutes)` (the app's Maintenance section, Home Assistant's "Carbon burn-off" button)
 starts the heater at 100 % power for that long, then stops it and puts the user's heat mode and
 power back. Only from off, with every start check; the run's source is the person who asked. State
-byte 22 counts the minutes down. Off ends it early. A completed run clears the counter and bit 9.
+byte 22 counts the minutes down. A run that began with soot to burn ends sooner once the meter is
+empty. Off ends it early. A completed run empties the meter and clears bit 9, whatever temperature
+it reached (a small heater, or one in cold thin air, may never reach the burn-off temperature).
 
 ### CO
 
@@ -1182,14 +1228,14 @@ restarts, written to flash only on those events; a factory reset clears them.
 | 9 | the Bluetooth thermometer not heard (bit 4) | 18 | a fan-only or priming run stopped by itself (bit 13) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
-readings were kept for this entry"). Part 0, the readings, 89 bytes:
+readings were kept for this entry"). Part 0, the readings, 90 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u32 | the first log sequence number the snapshot covers |
 | 4 | u8 | reason, above (the first entry's) |
-| 5 | 39 bytes | [State](#state-1002), as it was then |
-| 44 | 45 bytes | [Telemetry](#telemetry-1003), as it was then |
+| 5 | 40 bytes | [State](#state-1002), as it was then |
+| 45 | 45 bytes | [Telemetry](#telemetry-1003), as it was then |
 
 For reasons 2 and 18 (and an alert logged with them) the State and Telemetry are the run's last
 ones before it stopped, not the stopped heater's.

@@ -216,7 +216,8 @@ static void test_state_and_telemetry() {
   uint8_t out[64];
   // Everything unknown.
   s.target_c = NAN;
-  CHECK_EQ(ble::encode_state(s, out), 39);
+  CHECK_EQ(ble::encode_state(s, out), 40);
+  CHECK_EQ(out[39], 0xFF);  // no soot meter
   CHECK_EQ(out[32], 0);  // the heater's fault log: empty, or none
   CHECK(i32(out + 33) == 0 && u16(out + 37) == 0);  // no start to come
   CHECK_EQ(out[0], 0);
