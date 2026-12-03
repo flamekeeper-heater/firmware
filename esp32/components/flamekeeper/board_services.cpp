@@ -10,6 +10,7 @@
 
 #include "ble_protocol.h"
 #include "crypto.h"
+#include "kept_memory.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -81,18 +82,8 @@ struct OldKeysPref {
 struct HttpApiPref {
   uint8_t data[HttpApi::SERIALIZED_SIZE];
 };
-// The history of readings' ring, in memory a restart keeps (RTC slow memory on the ESP32, LP SRAM on
-// the C6): most of what each chip has free there (8,136 and 16,360 bytes in the builds' maps).
-#if CONFIG_IDF_TARGET_ESP32C6
-static const size_t HISTORY_WORDS = 16000 / 4;
-#else
-static const size_t HISTORY_WORDS = 8000 / 4;
-#endif
-RTC_NOINIT_ATTR static uint32_t history_words[HISTORY_WORDS];
-// The end of the hour sampled after a run, so that a restart within it (an update) carries on.
-RTC_NOINIT_ATTR static uint32_t history_after_run[2];
-// The live card over a restart (PushEngine::LiveKeep), so a run's end still goes out after one.
-RTC_NOINIT_ATTR static uint32_t live_keep_words[PushEngine::LIVE_KEEP_WORDS];
+// The history ring, the end of the hour sampled after a run, and the live card through a restart are
+// in the board's single kept block (kept_memory.h). Their places are fixed: no other change moves them.
 // More records than 10 minutes can add (40 samples and their markers).
 static const uint32_t HISTORY_SEQ_MARGIN = 200;
 
@@ -219,7 +210,7 @@ void BoardServices::setup() {
       this->push_pref_.save(&copy);
       settings::write();
     });
-    this->push_->keep_live(live_keep_words);
+    this->push_->keep_live(kept::block().live);
     this->push_->begin(a.log().newest());
   }
 #ifdef USE_OTA_SIGNED_VERIFICATION
@@ -254,7 +245,7 @@ void BoardServices::setup() {
   uint32_t hist_seq = 0;
   if (this->history_seq_pref_.load(&hist_seq))
     hist_seq += HISTORY_SEQ_MARGIN;
-  this->history_ram_ = std::make_unique<history::RamRing>(history_words, HISTORY_WORDS, hist_seq);
+  this->history_ram_ = std::make_unique<history::RamRing>(kept::block().history, kept::HISTORY_WORDS, hist_seq);
   const esp_partition_t *hp_part =
       esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "history");
   if (hp_part != nullptr) {
@@ -264,7 +255,7 @@ void BoardServices::setup() {
       this->history_flash_.reset();
   }
   this->history_ = std::make_unique<history::Combined>(*this->history_ram_, this->history_flash_.get());
-  this->history_rec_ = std::make_unique<history::Recorder>(*this->history_, history_after_run);
+  this->history_rec_ = std::make_unique<history::Recorder>(*this->history_, kept::block().history_after_run);
   ESP_LOGI(TAG, "History: %u records in memory (%s)%s, records %u to %u", unsigned(this->history_ram_->capacity()),
            this->history_ram_->kept() ? "kept" : "new",
            this->history_flash_ ? ", and a flash ring" : "", unsigned(this->history_->oldest_seq()),

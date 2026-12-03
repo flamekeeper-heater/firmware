@@ -14,6 +14,16 @@ out=${TMPDIR:-/tmp}/flamekeeper_test.$$
 mkdir -p "$out"
 trap 'rm -rf "$out"' EXIT
 cxx="c++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -g"
+# Kept memory (kept_memory.h): one block, the history ring first. Its layout's static_asserts build
+# here, and no other RTC_NOINIT_ATTR variable may sit in these components (one placed ahead of the
+# block would move the ring, and the next flash would lose its readings).
+echo '#include "kept_memory.h"' | $cxx -fsyntax-only -I"$src" -x c++ -
+others=$(grep -rln "RTC_NOINIT_ATTR [^#]" "$src/.." --include="*.cpp" --include="*.h" | grep -v "/flamekeeper/kept_memory.cpp$" || true)
+if [ -n "$others" ]; then
+  echo "kept memory: RTC_NOINIT_ATTR outside kept_memory.cpp, put it in kept::Block instead: $others"
+  exit 1
+fi
+echo "kept memory: one block, history first"
 $cxx "$here/test_controller.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_controller"
 "$out/test_controller"
 $cxx "$here/test_ble_protocol.cpp" "$src/ble_protocol.cpp" "$src/history.cpp" "$src/automation.cpp" "$src/ble_thermo.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_ble_protocol"

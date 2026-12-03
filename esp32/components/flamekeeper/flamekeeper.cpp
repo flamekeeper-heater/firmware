@@ -1,6 +1,7 @@
 #include "flamekeeper.h"
 #include "ble_protocol.h"
 #include "heater_log.h"
+#include "kept_memory.h"
 #include "settings_sync.h"
 
 #include <esp_random.h>
@@ -25,19 +26,23 @@ struct ClockKeep {
   uint32_t magic, trusted, source, check;
 };
 const uint32_t CLOCK_KEEP_MAGIC = 0x434B3031;  // "CK01"
-RTC_NOINIT_ATTR ClockKeep clock_keep;
+static_assert(sizeof(ClockKeep) <= sizeof(kept::Block::clock), "the clock keep outgrew its kept room");
+// In the board's single kept block (kept_memory.h).
+ClockKeep &clock_keep() { return *reinterpret_cast<ClockKeep *>(kept::block().clock); }
 void clock_keep_set(bool trusted, ClockSource source) {
-  clock_keep.magic = CLOCK_KEEP_MAGIC;
-  clock_keep.trusted = trusted ? 1 : 0;
-  clock_keep.source = uint32_t(source);
-  clock_keep.check = CLOCK_KEEP_MAGIC ^ clock_keep.trusted ^ clock_keep.source ^ 0x5A5A5A5A;
+  ClockKeep &k = clock_keep();
+  k.magic = CLOCK_KEEP_MAGIC;
+  k.trusted = trusted ? 1 : 0;
+  k.source = uint32_t(source);
+  k.check = CLOCK_KEEP_MAGIC ^ k.trusted ^ k.source ^ 0x5A5A5A5A;
 }
 void clock_keep_get(bool *trusted, ClockSource *source) {
-  if (clock_keep.magic != CLOCK_KEEP_MAGIC || clock_keep.trusted > 1 || clock_keep.source > 4 ||
-      clock_keep.check != (CLOCK_KEEP_MAGIC ^ clock_keep.trusted ^ clock_keep.source ^ 0x5A5A5A5A))
+  const ClockKeep &k = clock_keep();
+  if (k.magic != CLOCK_KEEP_MAGIC || k.trusted > 1 || k.source > 4 ||
+      k.check != (CLOCK_KEEP_MAGIC ^ k.trusted ^ k.source ^ 0x5A5A5A5A))
     return;
-  *trusted = clock_keep.trusted != 0;
-  *source = ClockSource(clock_keep.source);
+  *trusted = k.trusted != 0;
+  *source = ClockSource(k.source);
 }
 }  // namespace
 

@@ -121,6 +121,11 @@ switch:
     name: Track carbon buildup
     parameter: 0x178
     icon: mdi:smoke
+  - platform: flamekeeper
+    type: parameter
+    name: Track glow plug wear
+    parameter: 0x179
+    icon: mdi:lightning-bolt-circle
   # A heater parameter (the safety MCU's, expert level in the app: hidden until enabled). Staged:
   # sent with "Save settings to heater"; refused while the CO alarm is on.
   - platform: flamekeeper
@@ -191,6 +196,16 @@ number:
     unit_of_measurement: "°C"
     mode: box
     icon: mdi:thermometer-high
+  - platform: flamekeeper
+    type: parameter
+    name: Alert when off by
+    parameter: 0x173
+    min_value: 5
+    max_value: 80
+    step: 5
+    unit_of_measurement: "%"
+    mode: box
+    icon: mdi:lightning-bolt-outline
   - platform: flamekeeper
     type: parameter
     name: Full after

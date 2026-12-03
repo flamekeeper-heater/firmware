@@ -98,8 +98,10 @@ constexpr Entry TABLE[] = {
      "Hours of burning cold that take the carbon buildup to 100 %."},
     {{M_LENGTH, BOARD, Unit::MINUTES, 0, 10, 30, 1, "Time to burn off", G::MAINTENANCE, L::ADVANCED},
      "Time at that temperature to clear a full carbon buildup."},
-    {{M_GLOW_DRIFT, BOARD, Unit::PERCENT, 0, 0, 80, 5, "Glow plug drift alert", G::MAINTENANCE, L::ADVANCED},
-     "Alerts when the glow plug's resistance moves this far from when it was new: it may be wearing out. 0 never."},
+    {{M_GLOW_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track glow plug wear", G::MAINTENANCE, L::BASIC},
+     "Watches the glow plug's resistance at each start for wear. Off: no wear alert; the readings are still taken."},
+    {{M_GLOW_DRIFT, BOARD, Unit::PERCENT, 0, 5, 80, 5, "Alert when off by", G::MAINTENANCE, L::ADVANCED},
+     "How far from its first readings the plug may drift, three starts in a row, before the alert."},
     {{M_SOOT_FLOOR, BOARD, Unit::CELSIUS, 0, 100, 220, 5, "Carbon builds below", G::MAINTENANCE, L::ADVANCED},
      "Burning with the heat exchanger cooler than this adds to the carbon buildup."},
     {{M_BURNOFF_C, BOARD, Unit::CELSIUS, 0, 180, 250, 5, "Carbon burns off above", G::MAINTENANCE, L::ADVANCED},
@@ -122,7 +124,7 @@ const uint16_t EXTRA_IDS[Tuning::EXTRA] = {
     F_PUMP_SIZE, F_TANK,           F_LOW_ALERT, F_STOP_AT, FR_ENABLED, FR_TEMP,
     FR_STOP_ABOVE, O_PROBE,        O_HOME_ASSISTANT, O_BLUETOOTH,
     B_CUTOFF,    B_DELAY,          M_REMINDER,  M_LENGTH,  M_GLOW_DRIFT, M_SOOT_FLOOR,
-    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK};
+    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK};
 int extra_index(uint16_t id) {
   for (size_t i = 0; i < Tuning::EXTRA; i++)
     if (EXTRA_IDS[i] == id)

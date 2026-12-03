@@ -1111,7 +1111,8 @@ Each source's offset setting is added to its readings.
 | `0x178` | Track carbon buildup | on/off | on | Maintenance, basic |
 | `0x170` | Full after | h | 5-500, 50 | Maintenance, basic |
 | `0x171` | Time to burn off | min | 10-30, 20 | Maintenance, advanced |
-| `0x173` | Glow plug drift alert | % | 0-80, 30 (0 = never) | Maintenance, advanced |
+| `0x179` | Track glow plug wear | on/off | on | Maintenance, basic |
+| `0x173` | Alert when off by | % | 5-80, 30 | Maintenance, advanced |
 | `0x174` | Carbon builds below | °C | 100-220, 160 | Maintenance, advanced |
 | `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
 | `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Other, advanced |
@@ -1139,8 +1140,10 @@ or LiFePO4 battery, 23.0 V a 24 V one):
 
 At every start the board reads the glow plug's hot resistance (glow voltage / current, the median
 over the plug's last 10 s on, once it has been on 15 s). The first 3 starts after a new plug (or
-the first ever) set the plug's baseline. When 3 starts in a row read more than "Glow plug drift
-alert" % away from it, alert bit 8 (a plug wearing out reads higher). Where the heater reports the
+the first ever) set the plug's baseline. When 3 starts in a row read more than "Alert when off by"
+% away from it, above or below, alert bit 8 (a plug wearing out usually reads higher). With "Track
+glow plug wear" off there is no alert (one raised clears); the readings and the baseline are still
+taken, so the record is there when it is switched on again. Where the heater reports the
 plug's drive only as averages, the figure is good only for comparing a plug with itself.
 
 `GLOW_HEALTH` returns u16 baseline in mΩ (`0xFFFF` none yet), u16 last reading in mΩ (`0xFFFF`
