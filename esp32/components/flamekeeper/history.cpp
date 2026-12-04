@@ -60,12 +60,13 @@ void encode_sample(const Status &s, uint8_t out[RECORD]) {
   out[9] = u8_of(s.power_pct, 1.0f);
 }
 
-void encode_marker(uint32_t utc, Mark why, bool estimated, uint8_t out[RECORD]) {
+void encode_marker(uint32_t utc, Mark why, bool estimated, uint32_t interval_s, uint8_t out[RECORD]) {
   memset(out, 0, RECORD);
   put_u16(out, uint16_t(MARKER) << 12);
   put_u32(out + 2, utc);
   out[6] = uint8_t(why);
   out[7] = estimated && utc != 0 ? 0x01 : 0x00;
+  put_u16(out + 8, interval_s == INTERVAL_S ? 0 : uint16_t(interval_s));
 }
 
 // ---------------------------------------------------------------- RamRing
@@ -293,13 +294,14 @@ uint32_t Recorder::kept_end_() const {
   return this->keep_words_[0];
 }
 
-void Recorder::mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, const Status &s) {
+void Recorder::mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, uint32_t interval_s, const Status &s) {
   uint8_t rec[RECORD];
-  encode_marker(utc, why, !trusted, rec);
+  encode_marker(utc, why, !trusted, interval_s, rec);
   this->store_.append(rec);
   encode_sample(s, rec);
   this->store_.append(rec);
   this->in_segment_ = true;
+  this->interval_s_ = interval_s;
   this->utc_known_ = utc != 0 && trusted;
   this->last_ms_ = now_ms;
   this->since_mark_ = 1;
@@ -319,9 +321,10 @@ void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s
   } else if (s.run_id == 0) {
     this->new_run_ = false;
   }
-  bool record = s.answering && recording_state(s.state);
-  if (s.answering && s.state == HeaterState::OFF) {
-    if (this->in_segment_ && !this->after_run_) {  // a run just ended: an hour of its cool-off
+  const bool running = s.answering && recording_state(s.state);
+  const bool off = s.answering && s.state == HeaterState::OFF;
+  if (off) {
+    if (this->was_running_) {  // a run ended: an hour of its cool-off at the rate of the run
       this->after_run_ = true;
       this->after_end_ms_ = now_ms + AFTER_RUN_S * 1000;
       this->keep_(utc != 0 && trusted ? utc + AFTER_RUN_S : 0);
@@ -332,36 +335,48 @@ void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s
         this->after_end_ms_ = now_ms + (end - utc) * 1000;
       }
     }
-    record = this->after_run_ && int32_t(now_ms - this->after_end_ms_) < 0;
   }
-  if (this->after_run_ && !(record && s.state == HeaterState::OFF)) {  // the hour is over, or a run
+  if (this->after_run_ && !(off && int32_t(now_ms - this->after_end_ms_) < 0)) {  // the hour is over, or a run
     this->after_run_ = false;
     this->keep_(0);
   }
-  if (!record) {
+  this->was_running_ = running;
+  if (!running && !off) {  // not answering, or updating: a gap
     this->in_segment_ = false;
     return;
   }
-  if (!this->in_segment_ || this->new_run_) {
-    // Records starting again with no new run (the heater's answers came back) are not a new run.
-    const Mark why = this->new_run_ ? Mark::RUN : (first ? Mark::BOARD_RESTART : Mark::RESUMED);
-    this->mark_(now_ms, utc, trusted, why, s);
+  const uint32_t interval = running || this->after_run_ ? INTERVAL_S : IDLE_INTERVAL_S;
+  // A new run gets a marker when the heater leaves off (or in the hour after a run). A start that
+  // the heater did not act on gets no marker.
+  const bool mark_run = this->new_run_ && interval == INTERVAL_S;
+  if (!this->in_segment_ || mark_run) {
+    // When records start again without a new run (the heater answers again), it is not a new run.
+    const Mark why = mark_run ? Mark::RUN
+                     : first        ? Mark::BOARD_RESTART
+                     : interval == IDLE_INTERVAL_S ? Mark::IDLE
+                                                   : Mark::RESUMED;
+    this->mark_(now_ms, utc, trusted, why, interval, s);
     return;
   }
-  if (!this->utc_known_ && utc != 0 && trusted) {  // the clock is set now: place what follows
-    this->mark_(now_ms, utc, trusted, Mark::CLOCK_SET, s);
+  if (interval != this->interval_s_) {  // the rate changes
+    this->mark_(now_ms, utc, trusted, interval == IDLE_INTERVAL_S ? Mark::IDLE : Mark::RESUMED, interval, s);
     return;
   }
-  if (now_ms - this->last_ms_ < INTERVAL_S * 1000)
-    return;
-  if (now_ms - this->last_ms_ >= 2 * INTERVAL_S * 1000) {  // a sample was missed: a new segment
-    this->mark_(now_ms, utc, trusted, Mark::RESUMED, s);
+  if (!this->utc_known_ && utc != 0 && trusted) {  // the clock is set: give a time to the next records
+    this->mark_(now_ms, utc, trusted, Mark::CLOCK_SET, interval, s);
     return;
   }
-  this->last_ms_ += INTERVAL_S * 1000;
+  const uint32_t step = interval * 1000;
+  if (now_ms - this->last_ms_ < step)
+    return;
+  if (now_ms - this->last_ms_ >= 2 * step) {  // a sample was missed: a new segment
+    this->mark_(now_ms, utc, trusted, Mark::RESUMED, interval, s);
+    return;
+  }
+  this->last_ms_ += step;
   uint8_t rec[RECORD];
-  if (this->since_mark_ >= CHECKPOINT_EVERY) {  // the segment goes on; this sample is at its time
-    encode_marker(utc, Mark::CHECKPOINT, !trusted, rec);
+  if (this->since_mark_ >= CHECKPOINT_EVERY) {  // the segment continues; the marker has this sample's time
+    encode_marker(utc, Mark::CHECKPOINT, !trusted, interval, rec);
     this->store_.append(rec);
     this->since_mark_ = 0;
   }
