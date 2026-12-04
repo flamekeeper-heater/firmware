@@ -98,6 +98,7 @@ struct Status : HeaterStatus {
 };
 
 class Automation;
+class AuxIo;
 
 class Controller : public HeaterListener {
  public:
@@ -208,13 +209,17 @@ class Controller : public HeaterListener {
     this->board_updating_ = on;
     this->refresh_();
   }
-  // Asked before every start (off -> heat, fan or priming), whatever the source: a refusal stops it.
-  void set_start_check(std::function<Outcome(Source)> &&check) { this->start_check_ = std::move(check); }
+  // The controller asks each check before every start (off -> heat, fan or priming), whatever the
+  // source, in the order added. The first refusal stops the start.
+  void add_start_check(std::function<Outcome(Source, Mode)> &&check) { this->start_checks_.push_back(std::move(check)); }
   // Fills the status fields the controller does not own, at every refresh.
   void on_refresh(std::function<void(Status &)> &&cb) { this->refresh_cbs_.push_back(std::move(cb)); }
   // The board's automation (frost protection, timers, fuel, alerts), for the protocol; may be null.
   void set_automation(Automation *a) { this->automation_ = a; }
   Automation *automation() const { return this->automation_; }
+  // The AUX1/AUX2 wires (aux_io.h), for the protocol; may be null.
+  void set_aux(AuxIo *a) { this->aux_ = a; }
+  AuxIo *aux() const { return this->aux_; }
   // An event to every listener (apps, the log), as the heater's own.
   void emit_event(Event event, Result result, uint16_t id, const char *text) {
     for (auto &cb : this->event_cbs_)
@@ -307,9 +312,10 @@ class Controller : public HeaterListener {
   bool bluetooth_room_{false};
   bool ha_room_{false};
   bool board_updating_{false};
-  std::function<Outcome(Source)> start_check_;
+  std::vector<std::function<Outcome(Source, Mode)>> start_checks_;
   std::vector<std::function<void(Status &)>> refresh_cbs_;
   Automation *automation_{nullptr};
+  AuxIo *aux_{nullptr};
   std::vector<std::function<void(const Tuning &)>> tuning_cbs_;
   std::vector<std::function<void(Source, const char *, const Outcome &)>> request_cbs_;
   std::vector<std::function<void(Source)>> stop_cbs_;

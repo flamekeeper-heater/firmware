@@ -1,6 +1,7 @@
 #include "ble_protocol.h"
 
 #include "automation.h"
+#include "aux_io.h"
 #include "bytes.h"
 #include "history.h"
 
@@ -112,6 +113,63 @@ size_t put_sensor(uint8_t *p, const FoundSensor &f) {
   p[10] = fixed_u8_or(f.humidity_pct, 0xFF);
   p[11] = f.battery_pct < 0 ? 0xFF : uint8_t(f.battery_pct);
   return 12;
+}
+
+// The commands for the AUX wires (PROTOCOL.md, AUX wires). A board without AUX wires answers
+// wires = 0 and keeps the records.
+size_t aux_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_t n, AuxIo &x, uint8_t *out, size_t cap) {
+  auto bad = [&]() { return result(req, opcode, Result::BAD_LENGTH, "wrong argument length", out, cap); };
+  const uint8_t wires = uint8_t(x.wires());
+  switch (opcode) {
+    case op::AUX_GET: {
+      AuxRecord r;
+      if (n != 1)
+        return bad();
+      if (!x.get(arg[0], r))
+        return result(req, opcode, Result::OUT_OF_RANGE, "no such wire", out, cap);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      out[k] = arg[0];
+      out[k + 1] = wires;
+      out[k + 2] = r.function;
+      out[k + 3] = r.flags;
+      put_u16(out + k + 4, r.time);
+      put_u16(out + k + 6, r.threshold);
+      put_u16(out + k + 8, r.reserved);
+      return k + 10;
+    }
+    case op::AUX_SET: {
+      if (n != 9)
+        return bad();
+      AuxRecord r;
+      r.function = arg[1];
+      r.flags = arg[2];
+      r.time = get_u16(arg + 3);
+      r.threshold = get_u16(arg + 5);
+      r.reserved = get_u16(arg + 7);
+      return outcome(req, opcode, x.set(arg[0], r), out, cap);
+    }
+    case op::AUX_STATUS: {
+      if (n != 0)
+        return bad();
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      out[k++] = wires;
+      for (size_t i = 0; i < AuxIo::WIRES; i++, k += 4) {
+        const AuxIo::WireStatus w = x.status(i);
+        out[k] = w.function;
+        out[k + 1] = w.flags;
+        put_u16(out + k + 2, w.centivolts);
+      }
+      return k;
+    }
+    case op::AUX_SWITCH:
+      if (n != 2)
+        return bad();
+      if (arg[1] > 1)
+        return result(req, opcode, Result::OUT_OF_RANGE, "on is 0 or 1", out, cap);
+      return outcome(req, opcode, x.switch_output(arg[0], arg[1] != 0), out, cap);
+    default:
+      return result(req, opcode, Result::UNKNOWN_OPCODE, "unknown opcode", out, cap);
+  }
 }
 
 // The automation commands (PROTOCOL.md).
@@ -1040,7 +1098,17 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
       return automation_command(req, opcode, arg, n, *a, c, PHONE, out, cap);
     }
-    case op::BURNOFF_START:  // the carbon burn-off run is gone: the soot buildup clears by burning hot
+    // ---------------------------------------------------------------- AUX wires
+    case op::AUX_GET:
+    case op::AUX_SET:
+    case op::AUX_STATUS:
+    case op::AUX_SWITCH: {
+      AuxIo *x = c.aux();
+      if (x == nullptr)
+        return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
+      return aux_command(req, opcode, arg, n, *x, out, cap);
+    }
+    case op::BURNOFF_START:  // the board has no carbon burn-off run: a hot burn clears the soot buildup
       return result(req, opcode, Result::NOT_SUPPORTED, "carbon burn-off runs were removed", out, cap);
 
     default:

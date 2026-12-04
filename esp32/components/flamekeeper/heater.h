@@ -32,6 +32,7 @@ enum class Source : uint8_t {
   RELAY_APP = 7,  // a phone through the internet relay
   // 8 is reserved (a browser sign-in with a web password): do not use it.
   HTTP_API = 9,   // the HTTP API, the board's own web page included
+  WIRED = 10,     // an AUX input (aux_io.h): a person's switch or a thermostat's contact
 };
 inline bool is_automatic(Source s) { return s == Source::FROST || s == Source::TIMER; }
 

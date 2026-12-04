@@ -7,10 +7,12 @@
 #include <vector>
 
 #include "automation.h"
+#include "aux_io.h"
 #include "board_services.h"
 #include "controller.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/preferences.h"
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
@@ -78,6 +80,8 @@ enum class SensorKey : uint8_t {
   SOOT_METER,     // % of the burn-off alert level
   // The heater's fault log (on the safety MCU).
   HEATER_FAULT_LOG_ENTRIES,
+  AUX1_VOLTAGE,  // unknown unless the wire is an input
+  AUX2_VOLTAGE,
 };
 
 enum class TextKey : uint8_t {
@@ -95,6 +99,43 @@ enum class TextKey : uint8_t {
   // The newest entry of the heater's fault log (on the safety MCU), in words.
   LAST_HEATER_FAULT,
   SETUP,  // set up, or what a run needs first
+  AUX1,   // the wire's function and its state in words
+  AUX2,
+};
+
+// The pins of the AUX wires, from the board's YAML (`aux:`). For each wire: its switch, its voltage
+// (a sensor in volts at the wire) and its read-back if it has one (high while the wire is not at ground).
+class AuxWires : public AuxHardware {
+ public:
+  void add(GPIOPin *out, sensor::Sensor *sense, GPIOPin *contact) {
+    if (this->n_ >= AuxIo::WIRES)
+      return;
+    this->out_[this->n_] = out;
+    this->sense_[this->n_] = sense;
+    this->contact_[this->n_] = contact;
+    this->n_++;
+  }
+  void setup() {
+    for (size_t i = 0; i < this->n_; i++) {
+      this->out_[i]->setup();
+      this->out_[i]->digital_write(false);
+      if (this->contact_[i] != nullptr)
+        this->contact_[i]->setup();
+    }
+  }
+  size_t wires() const override { return this->n_; }
+  float volts(size_t i) const override {
+    return this->sense_[i] != nullptr && this->sense_[i]->has_state() ? this->sense_[i]->state : NAN;
+  }
+  bool has_contact(size_t i) const override { return this->contact_[i] != nullptr; }
+  bool contact_low(size_t i) const override { return this->contact_[i] != nullptr && !this->contact_[i]->digital_read(); }
+  void drive(size_t i, bool on) override { this->out_[i]->digital_write(on); }
+
+ protected:
+  size_t n_{0};
+  GPIOPin *out_[AuxIo::WIRES]{};
+  sensor::Sensor *sense_[AuxIo::WIRES]{};
+  GPIOPin *contact_[AuxIo::WIRES]{};
 };
 
 class FlamekeeperHub : public Component {
@@ -103,6 +144,7 @@ class FlamekeeperHub : public Component {
     this->controller_.reset(new Controller(heater));
     this->board_.reset(new BoardServices(this->controller_.get()));
     this->automation_.reset(new Automation(*this->controller_));
+    this->aux_.reset(new AuxIo(*this->controller_, this->automation_.get()));
     this->controller_->set_bluetooth_room(this->bluetooth_room_);
   }
   // Bluetooth thermometers (flamekeeper_thermo): capability bit 7. This call can come before set_heater
@@ -114,6 +156,9 @@ class FlamekeeperHub : public Component {
   }
   // Frost protection, timers, fuel meters and tank, alerts, the clock, maintenance.
   Automation &automation() { return *this->automation_; }
+  // The AUX wires: their records always (the app's page), the pins only if the YAML gives them.
+  AuxIo &aux() { return *this->aux_; }
+  void add_aux_wire(GPIOPin *out, sensor::Sensor *sense, GPIOPin *contact) { this->aux_wires_.add(out, sense, contact); }
 #ifdef USE_TIME
   // A time source (Home Assistant or other): sets the board's clock while it has a valid time.
   void set_time(time::RealTimeClock *rtc) { this->rtc_ = rtc; }        // Home Assistant's time
@@ -166,6 +211,9 @@ class FlamekeeperHub : public Component {
   std::unique_ptr<Controller> controller_;
   std::unique_ptr<BoardServices> board_;
   std::unique_ptr<Automation> automation_;
+  std::unique_ptr<AuxIo> aux_;
+  AuxWires aux_wires_;
+  ESPPreferenceObject aux_pref_;
   bool bluetooth_room_{false};
   ESPPreferenceObject tuning_pref_;
   ESPPreferenceObject setup_pref_;
@@ -254,6 +302,23 @@ class ParamSwitch : public switch_::Switch, public Component, public StatusView 
   FlamekeeperHub *hub_{nullptr};
   uint16_t id_{0};
   int8_t shown_{-1};
+};
+#endif
+
+#ifdef USE_SWITCH
+// "AUX1 switch", "AUX2 switch": the wire's output with the switch function (20). Other functions refuse.
+class AuxSwitch : public switch_::Switch, public Component, public StatusView {
+ public:
+  void set_hub(FlamekeeperHub *hub) { this->hub_ = hub; }
+  void set_wire(uint8_t wire) { this->wire_ = wire; }
+  void setup() override;
+  float get_setup_priority() const override { return setup_priority::DATA - 1.0f; }
+  void show(const Status &s) override;
+
+ protected:
+  void write_state(bool state) override;
+  FlamekeeperHub *hub_{nullptr};
+  uint8_t wire_{0};
 };
 #endif
 

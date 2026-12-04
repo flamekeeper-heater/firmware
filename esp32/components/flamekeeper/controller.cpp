@@ -115,10 +115,12 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
       }
     }
   }
-  if (was == Mode::OFF && mode != Mode::OFF && this->start_check_) {
-    Outcome refused = this->start_check_(source);
-    if (!refused.accepted())
-      return this->finish_(WHAT[m], source, refused);
+  if (was == Mode::OFF && mode != Mode::OFF) {
+    for (auto &check : this->start_checks_) {
+      Outcome refused = check(source, mode);
+      if (!refused.accepted())
+        return this->finish_(WHAT[m], source, refused);
+    }
   }
   Outcome outcome = Outcome::ok();
   if (mode == Mode::OFF) {
@@ -702,6 +704,7 @@ const char *source_name(Source s) {
     case Source::HTTP_API: return "Web page or API";
     case Source::FROST: return "Frost protection";
     case Source::TIMER: return "Timer";
+    case Source::WIRED: return "A wired input";
     default: return "None";
   }
 }

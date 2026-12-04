@@ -117,6 +117,67 @@ flamekeeper:
     pump_max: 0x02
     fan_min: 0x10
     fan_max: 0x11
+  # AUX1 and AUX2 (PROTOCOL.md, AUX wires): each has a protected switch to ground and a voltage
+  # sense. AUX2 also reads the wire back (a contact to ground). The user sets their jobs in the app.
+  aux:
+    - output_pin: GPIO7     # AUX1_OUT
+      sense: aux1_sense
+    - output_pin: GPIO1     # AUX2_OUT
+      sense: aux2_sense
+      contact_pin:          # AUX2_CONTACT: low while the wire is at ground; both pulls off
+        number: GPIO22
+        mode:
+          input: true
+          pullup: false
+          pulldown: false
+
+# The voltages of the AUX wires: 100 k / 10 k after the input diode (about 0.3 V). Thus the wire is
+# the pin times 11 plus 0.3 V (0-30 V; about +-0.3 V). The average of 8 samples, ten times a second.
+sensor:
+  - platform: adc
+    id: aux1_sense
+    internal: true
+    pin: GPIO0              # AUX1_SENSE, ADC1_CH0
+    attenuation: 12db
+    samples: 8
+    update_interval: 100ms
+    filters:
+      - lambda: "return x < 0.01f ? 0.0f : x * 11.0f + 0.3f;"
+  - platform: adc
+    id: aux2_sense
+    internal: true
+    pin:
+      number: GPIO6         # AUX2_SENSE, ADC1_CH6: its reset pull-up off
+      mode:
+        input: true
+        pullup: false
+    attenuation: 12db
+    samples: 8
+    update_interval: 100ms
+    filters:
+      - lambda: "return x < 0.01f ? 0.0f : x * 11.0f + 0.3f;"
+  - platform: flamekeeper
+    aux1_voltage:
+      name: AUX1 voltage
+    aux2_voltage:
+      name: AUX2 voltage
+
+text_sensor:
+  - platform: flamekeeper
+    aux1:
+      name: AUX1
+    aux2:
+      name: AUX2
+
+switch:
+  - platform: flamekeeper
+    type: aux
+    wire: 1
+    name: AUX1 switch
+  - platform: flamekeeper
+    type: aux
+    wire: 2
+    name: AUX2 switch
 
 # BOOT (IO9, 10 k pull-up, pressed = low). Hold it 10 s for the factory reset: the board forgets
 # every setting and every paired app, the PIN is the label PIN again, Wi-Fi and Home Assistant are

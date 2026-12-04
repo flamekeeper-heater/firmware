@@ -9,6 +9,7 @@ the host.
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
+from esphome import pins
 from esphome.components import sensor
 from esphome.components import time as time_
 from esphome.const import CONF_ID
@@ -40,6 +41,10 @@ CONF_DERATE = "derate"
 CONF_STOP = "stop"
 CONF_HARDWARE_CUTOFF = "hardware_cutoff"
 CONF_GAUGE_MARKS = "gauge_marks"
+CONF_AUX = "aux"
+CONF_OUTPUT_PIN = "output_pin"
+CONF_SENSE = "sense"
+CONF_CONTACT_PIN = "contact_pin"
 GAUGE_KEYS = ("pump_min", "pump_max", "pump_limit", "fan_min", "fan_max", "fan_limit", "fan_only_min",
               "fan_only_max")
 
@@ -60,6 +65,18 @@ EXCHANGER_MARKS_SCHEMA = cv.Schema(
 # top of the range of the max. The fan-only range is only for a heater that has its own.
 # An id left out is none.
 GAUGE_MARKS_SCHEMA = cv.Schema({cv.Optional(key, default=0): cv.hex_uint16_t for key in GAUGE_KEYS})
+
+# The AUX wires, AUX1 then AUX2 (PROTOCOL.md, AUX wires). Each wire has a switch to ground (on = the
+# wire is at ground) and a voltage (a sensor in volts at the wire). It can also have a read-back (an
+# input that is low while the wire is at ground). Left out: a board without AUX wires. That board
+# still keeps the app's choices.
+AUX_WIRE_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_OUTPUT_PIN): pins.gpio_output_pin_schema,
+        cv.Required(CONF_SENSE): cv.use_id(sensor.Sensor),
+        cv.Optional(CONF_CONTACT_PIN): pins.gpio_input_pin_schema,
+    }
+)
 
 # Info byte 1 (PROTOCOL.md).
 BOARDS = {"flamekeeper_rev_a2": 2}
@@ -99,8 +116,10 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_FAILSAFE_TIMEOUT, default="15min"): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_EXCHANGER_MARKS): EXCHANGER_MARKS_SCHEMA,
         cv.Optional(CONF_GAUGE_MARKS): GAUGE_MARKS_SCHEMA,
-        # The heater is set up by this configuration: no SETUP from an app before it runs (PROTOCOL.md,
-        # Setup). For a board fitted and set up already; a factory reset keeps it set up.
+        cv.Optional(CONF_AUX): cv.All(cv.ensure_list(AUX_WIRE_SCHEMA), cv.Length(min=1, max=2)),
+        # This configuration sets up the heater: it needs no SETUP from an app before it runs
+        # (PROTOCOL.md, Setup). Use it for a board that is fitted and set up. A factory reset keeps
+        # the setup.
         cv.Optional(CONF_PRECONFIGURED, default=False): cv.boolean,
         # The heater parameter (id) that holds its glow plug type, 12 or 24 V. Glow plug voltage
         # (0x163) then reads and writes it (PROTOCOL.md, Setup). Left out: the board only stores 0x163.
@@ -133,6 +152,11 @@ async def to_code(config):
         m = config[CONF_EXCHANGER_MARKS]
         cg.add(var.set_exchanger_params(m[CONF_COOLDOWN_END], m[CONF_GLOW_OFF], m[CONF_DERATE], m[CONF_STOP],
                                         m[CONF_HARDWARE_CUTOFF]))
+    for wire in config.get(CONF_AUX, []):
+        out = await cg.gpio_pin_expression(wire[CONF_OUTPUT_PIN])
+        sense = await cg.get_variable(wire[CONF_SENSE])
+        contact = await cg.gpio_pin_expression(wire[CONF_CONTACT_PIN]) if CONF_CONTACT_PIN in wire else cg.nullptr
+        cg.add(var.add_aux_wire(out, sense, contact))
     board = var.board()
     cg.add(board.set_board(BOARDS.get(config[CONF_BOARD], config[CONF_BOARD])))
     if CONF_PIN in config:

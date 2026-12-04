@@ -27,6 +27,9 @@ TEXTS = {
     "relay": (TextKey.RELAY, "mdi:cloud-outline", DIAG),
     # The heater's fault log (the safety MCU's): its newest entry.
     "last_heater_fault": (TextKey.LAST_HEATER_FAULT, "mdi:alert-box-outline", DIAG),
+    # The AUX wires (a board with `aux:`): the function and its state ("Thermostat contact: closed").
+    "aux1": (TextKey.AUX1, "mdi:electric-switch", None),
+    "aux2": (TextKey.AUX2, "mdi:electric-switch", None),
 }
 
 
