@@ -317,6 +317,20 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
       if (n != 6)
         return bad();
       return outcome(req, opcode, a.start_at(get_u32(arg), get_u16(arg + 4)), out, cap);
+    case op::SENSOR_DETAILS: {
+      if (n != 0)
+        return bad();
+      const RoomSensors &rs = a.sensors();
+      FoundSensor f = rs.has_chosen() ? rs.chosen() : FoundSensor{};
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      memcpy(out + k, f.address, 6);
+      out[k + 6] = uint8_t(f.kind);
+      out[k + 7] = f.model;
+      const size_t len = strnlen(f.name, SENSOR_NAME_MAX);
+      out[k + 8] = uint8_t(len);
+      memcpy(out + k + 9, f.name, len);
+      return k + 9 + len;
+    }
     case op::SENSOR_STATUS: {
       if (n != 0)
         return bad();
@@ -1014,6 +1028,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
     case op::SENSOR_FOUND:
     case op::SENSOR_USE:
     case op::SENSOR_STATUS:
+    case op::SENSOR_DETAILS:
     case op::LOG_READ:
     case op::LOG_DETAIL:
     case op::GLOW_HEALTH:

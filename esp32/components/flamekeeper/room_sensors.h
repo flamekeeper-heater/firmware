@@ -21,6 +21,7 @@ struct FoundSensor {
   float humidity_pct{NAN};
   int battery_pct{-1};
   char name[21]{};
+  uint8_t model{0xFF};  // the maker's model code (SwitchBot's), 0xFF none
   uint32_t heard_ms{0};
 };
 
@@ -107,6 +108,8 @@ class RoomSensors {
       f.humidity_pct = r.humidity_pct;
     if (r.battery_pct >= 0)
       f.battery_pct = r.battery_pct;
+    if (r.model != 0xFF)
+      f.model = r.model;
     if (name != nullptr && name[0] != '\0') {
       std::strncpy(f.name, name, sizeof(f.name) - 1);
       f.name[sizeof(f.name) - 1] = '\0';

@@ -355,6 +355,7 @@ after the previous result:
 | `81` | SENSOR_FOUND | u8 index | (none) |
 | `82` | SENSOR_USE | u8[6] address, u8 kind | (none) |
 | `83` | SENSOR_STATUS | | (none) |
+| `86` | SENSOR_DETAILS | | (none): the chosen thermometer's advertised name and model |
 | `90` | UPDATE_BEGIN | u32 image size, u8[32] SHA-256 of the image (Bluetooth only) | (none), [Board firmware updates](#board-firmware-updates) |
 | `91` | UPDATE_STATUS | | (none) |
 | `92` | UPDATE_FINISH | | (none) |
@@ -1142,6 +1143,13 @@ that advertises every few seconds shows up within the first 10-30 s of a scan.
   name: u8[6] address (zero: none chosen), u8 kind, i8 RSSI, i16 temperature 0.1 °C (as the sensor
   sends it, no offset), u8 humidity, u8 battery; then u16 seconds since it was last heard (`0xFFFF`
   never).
+- `SENSOR_DETAILS`: the chosen one's make and model, so an app can name it: u8[6] address (zero:
+  none chosen), u8 kind, u8 model (SwitchBot's model byte from its service data, bit 7 masked off:
+  `0x54` 'T' Meter, `0x69` 'i' Meter Plus, `0x77` 'w' Outdoor Meter, `0x34` '4' Meter Pro, `0x35` '5'
+  Meter Pro CO2, each also seen with bit 5 flipped; `0xFF` for every other make), u8 n, then the name it advertises (n bytes, UTF-8, at most 20; 0 until an
+  advert carrying it is heard: the board listens passively, so a make that sends its name only in a
+  scan response has none). A board without it answers `10`; the app then names the make from the
+  kind alone.
 
 No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature falls back.
 

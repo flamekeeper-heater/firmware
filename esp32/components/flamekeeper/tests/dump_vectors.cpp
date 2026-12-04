@@ -719,6 +719,34 @@ static void records() {
     Obj e4 = result_expect(ss);
     e4.add("sensorStatus", sto.str());
     record("result, SENSOR_STATUS", "result", ss.data(), ss.size(), e4);
+    {  // SENSOR_DETAILS: the chosen Xiaomi (custom firmware) has a name and no model code
+      Bytes sd = r.run({46, ble::op::SENSOR_DETAILS});
+      CHECK(sd[2] == 0 && sd.size() == 3 + 9 + 10);
+      Obj sdo;
+      sdo.add("address", q("C0:FF:EE:12:34:56")).add("kind", "2").add("model", "null").add("name", q("ATC_123456"));
+      Obj e6 = result_expect(sd);
+      e6.add("sensorDetails", sdo.str());
+      record("result, SENSOR_DETAILS (a Xiaomi, no model code)", "result", sd.data(), sd.size(), e6);
+    }
+    {  // ...and a SwitchBot Outdoor Meter: model 'w' (0x77)
+      Rig sw;
+      const uint8_t service[] = {0x77, 0x00, 0x64};
+      const uint8_t maker[] = {0x69, 0x09, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x8b, 0x03, 0x05, 0x99, 0x32, 0x00};
+      fk::ThermoReading swr;
+      CHECK(fk::parse_switchbot_meter(service, sizeof(service), maker, sizeof(maker), swr));
+      const uint8_t swa[6] = {0xD4, 0x12, 0x34, 0x56, 0x78, 0x9A};
+      sw.a.sensors().scan(10, 1000);
+      sw.a.sensors().advert(swa, -58, "WoIOSensor", swr, 1000);
+      sw.a.sensor_use(swa, fk::ThermoKind::SWITCHBOT);
+      Bytes sd = sw.run({47, ble::op::SENSOR_DETAILS});
+      CHECK(sd[2] == 0 && sd[3 + 7] == 0x77);
+      Obj sdo;
+      sdo.add("address", q("D4:12:34:56:78:9A")).add("kind", num(int(fk::ThermoKind::SWITCHBOT))).add("model", "119")
+          .add("name", q("WoIOSensor"));
+      Obj e7 = result_expect(sd);
+      e7.add("sensorDetails", sdo.str());
+      record("result, SENSOR_DETAILS (a SwitchBot Outdoor Meter)", "result", sd.data(), sd.size(), e7);
+    }
 
     uint8_t out[ble::RESULT_MAX];
     size_t n = ble::encode_event(fk::Event::ALERT, fk::Result::OK, 0, "fuel low: about 14 % left", out, sizeof(out));
