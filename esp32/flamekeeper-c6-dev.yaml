@@ -3,17 +3,17 @@
 #
 #   stm32/tools/standin/standin.sh BRIDGE_PORT
 #
-# Everything is the rev A2 profile's but what a dev board changes:
-# * The link UART is UART0 (TX GPIO16, RX GPIO17), which the board's USB serial bridge carries to
-#   the computer. The ROM's boot messages arrive there too; the link drops them as noise.
-# * Its own name (flamekeeper-dev plus the chip's MAC); the Bluetooth name is the board's default.
-# * Updates are not signed (no release key): install over USB from the native USB port, which also
-#   carries the logs. A dev board has no board key, so the PIN is a random one kept on the board,
-#   printed in the log as "Development PIN". Nothing here writes an eFuse.
-# * While the heater was never set up, 20 s after boot the board asks itself for a heat start once
-#   and logs the outcome: refused, 2D (set up needed). Once set up it does nothing.
-# Not on a dev board: the safety MCU's own update (STM_NRST and STM_BOOT go nowhere), the AUX wires
-# (their pins are free, 0-3.3 V only), the buzzer.
+# This build uses the rev A2 profile, with these changes for a dev board:
+# * The link UART is UART0 (TX GPIO16, RX GPIO17). The USB serial bridge of the board carries it to
+#   the computer. The boot messages of the ROM also arrive there. The link drops them as noise.
+# * Its own name (flamekeeper-dev plus the chip MAC). The Bluetooth name is the board default.
+# * Updates are not signed (no release key). Install over USB from the native USB port, which also
+#   carries the logs. A dev board has no board key. Thus the PIN is a random PIN kept on the board,
+#   and the log shows it as "Development PIN". Nothing here writes an eFuse.
+# * If the heater is not set up, 20 s after boot the board asks itself for a heat start once. It
+#   logs the result: refused, 2D (set up needed). When the heater is set up, it does nothing.
+# Not on a dev board: the update of the safety MCU, automatic or not (STM_NRST and STM_BOOT have no
+# connection), the AUX wires (their pins are free, 0-3.3 V only), the buzzer.
 
 packages:
   rev_a2: !include flamekeeper-rev-a2.yaml
@@ -37,6 +37,10 @@ esp32:
   framework:
     advanced:
       signed_ota_verification: !remove
+
+# The stand-in has no ROM bootloader: no automatic update of the safety MCU.
+safety_link:
+  auto_update: false
 
 uart:
   id: link_uart

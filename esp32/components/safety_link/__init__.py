@@ -24,6 +24,7 @@ CODEOWNERS = []
 DEPENDENCIES = ["uart", "flamekeeper"]
 
 CONF_BOOT_PIN = "boot_pin"
+CONF_AUTO_UPDATE = "auto_update"
 CONF_MCU_FIRMWARE = "mcu_firmware"
 
 # The STM32G030K8's application flash: pages 30 and 31 hold its saved data.
@@ -151,6 +152,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_RESET_PIN): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_BOOT_PIN): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_MCU_FIRMWARE): MCU_FIRMWARE_SCHEMA,
+            # The board updates the safety MCU by itself when its version is not this image's
+            # (heater off and cold; link_client.h). Needs the reset and boot pins and an image.
+            cv.Optional(CONF_AUTO_UPDATE, default=True): cv.boolean,
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -171,3 +175,5 @@ async def to_code(config):
         image = cg.progmem_array(fw[CONF_RAW_DATA_ID], [HexInt(b) for b in data])
         major, minor, patch = (int(p) for p in fw[CONF_VERSION].split("."))
         cg.add(var.set_mcu_image(image, len(data), major, minor, patch))
+        if CONF_RESET_PIN in config and config[CONF_AUTO_UPDATE]:
+            cg.add(var.set_auto_update(True))

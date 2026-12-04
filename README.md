@@ -102,10 +102,10 @@ that key. To go back to official releases, flash an official image over USB.
    tools/flash_signed.sh flamekeeper-rev-a2.yaml <board address>
    ```
 
-6. **The safety MCU's firmware** comes inside the ESP32's, and is installed only when asked. Home
-   Assistant's "Heater firmware update status" says when the board carries a newer one; with the
-   heater off and cold, press "Update heater firmware" there (the app has no button for it yet).
-   The heater stays off until the safety MCU reports the new version.
+6. **The safety MCU's firmware** comes inside the ESP32's, and the board installs it by itself
+   when the safety MCU runs another version, with the heater off and cold (up to 3 tries, then the
+   "Heater firmware update failed" alert until the board restarts). Home Assistant's "Update heater
+   firmware" starts it at once. The heater stays off until the safety MCU reports the new version.
 
 Holding BOOT for 10 seconds while the board runs is a factory reset: every paired phone, setting
 and network is forgotten. The firmware and its signing key stay.

@@ -65,7 +65,8 @@ const char *alert_name(uint8_t bit) {
                                       "CO alarm",
                                       "CO sensor fault",
                                       "Glow plug may not be the type set",
-                                      "Heater stopped"};
+                                      "Heater stopped",
+                                      "Heater firmware update failed"};
   return bit < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[bit] : nullptr;
 }
 
@@ -1130,6 +1131,7 @@ void Automation::step_(uint32_t now) {
   this->step_burn_(now, s);
   this->step_flame_out_(now, s);
   this->step_co_(s);
+  this->step_update_(s);
   this->step_battery_(now, s);
   this->step_glow_(now, s);
   this->step_maintenance_(now, s, dt);
@@ -1391,6 +1393,14 @@ void Automation::set_start_at_(uint32_t utc, uint16_t minutes) {
 }
 
 // ---------------------------------------------------------------- CO
+
+void Automation::step_update_(const Status &s) {
+  this->set_alert_(alert::HEATER_UPDATE, s.update_failed,
+                   s.answering ? "heater firmware update failed: the heater runs its previous firmware; the board "
+                                 "tries again when it restarts"
+                               : "heater firmware update failed: the heater cannot run until it succeeds; the board "
+                                 "tries again when it restarts");
+}
 
 void Automation::step_co_(const Status &s) {
   const bool alarm = s.fault == Fault::CO || s.co_state == uint8_t(CoState::ALARM);

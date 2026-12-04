@@ -59,6 +59,7 @@ void LinkClient::loop(uint32_t now) {
     this->send_next_(now);
   if (this->mcu_ != nullptr)
     this->mcu_->on_link(this->up_, this->info_.version);
+  this->auto_step_(now);
 }
 
 // After the updater: the MCU did a reset, so the link starts again with HELLO.
@@ -336,6 +337,8 @@ void LinkClient::on_reply_(const uint8_t *f) {
                   result == LINK_OK ? "fault cleared" : "the heater kept the fault (its cause may still be there)");
       break;
     case LINK_OP_UPDATE_PREPARE:
+      if (this->auto_ours_ && result == LINK_NOT_OFF)
+        this->auto_refused_ = true;
       if (this->mcu_ != nullptr)
         this->mcu_->prepared(result, p, n);
       break;
@@ -433,6 +436,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   }
   out.fault_log_seq = this->log_newest_();  // from the last read, also when the heater does not answer
   out.fault_log_count = uint8_t(this->log_.size());
+  out.update_failed = this->auto_failed_;
   if (this->mcu_running_()) {
     out.update_running = true;
     out.update_progress = this->mcu_->progress();
@@ -574,6 +578,47 @@ Outcome LinkClient::start_mcu_job(McuJob job) {
   if (this->mcu_->may_take(this->now_ - this->heard_ms_))
     return this->mcu_->begin(job, false, this->now_);
   return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
+}
+
+void LinkClient::auto_step_(uint32_t now) {
+  if (!this->auto_update_ || !this->mcu_available_() || this->mcu_running_())
+    return;
+  if (this->auto_ours_) {  // a try ended
+    this->auto_ours_ = false;
+    if (this->auto_refused_) {  // not off and cold: the MCU refused before the update started
+      this->auto_refused_ = false;
+      this->auto_tries_--;
+      this->auto_next_ms_ = now + AUTO_NOT_COLD_MS;
+    } else {
+      this->auto_next_ms_ = now + AUTO_WAIT_MS[this->auto_tries_ - 1];
+    }
+    return;
+  }
+  if (this->up_ && std::memcmp(this->info_.version, this->mcu_->image_version(), 3) == 0) {
+    this->auto_tries_ = 0;  // the MCU runs this build's image
+    this->auto_failed_ = false;
+    return;
+  }
+  if (this->auto_failed_ || int32_t(now - this->auto_next_ms_) < 0)
+    return;
+  if (this->auto_tries_ >= AUTO_TRIES) {
+    this->auto_failed_ = true;
+    return;
+  }
+  if (this->board_updating_)
+    return;
+  bool due;
+  if (this->up_) {
+    const int16_t hx = int16_t(this->status_.heat_exchanger);
+    due = this->have_status_ && this->mode_ == LINK_MODE_OFF && this->status_.state == uint8_t(HeaterState::OFF) &&
+          hx != LINK_UNKNOWN_I16 && hx < AUTO_COLD_C10;
+  } else {
+    due = this->mcu_->may_take(now - this->heard_ms_);  // its own unfinished update, the MCU silent
+  }
+  if (due && this->start_mcu_job(McuJob::UPDATE).accepted()) {
+    this->auto_ours_ = true;
+    this->auto_tries_++;
+  }
 }
 
 const char *LinkClient::firmware_update_text() const {

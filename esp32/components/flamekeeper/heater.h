@@ -193,6 +193,7 @@ struct HeaterStatus {
   uint8_t params_pending{0};
   bool plug_warning{false};  // the run started although the glow plug may not be the type set
   float update_progress{NAN};  // %, heater firmware update
+  bool update_failed{false};   // the board's own update of the heater's firmware gave up (alert bit 14)
 
   // measurements
   float heat_exchanger_c{NAN};
@@ -399,6 +400,8 @@ class Heater {
     (void) value;
     return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters");
   }
+  // A board firmware update runs (board_update.h): the heater's own update waits for it.
+  virtual void set_board_updating(bool on) { (void) on; }
   // The staged changes applied and saved in the heater.
   virtual Outcome param_apply() { return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters"); }
   virtual Outcome param_discard() { return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters"); }

@@ -631,6 +631,126 @@ static void test_home_assistant_texts() {
   }
 }
 
+// ---------------------------------------------------------------- the automatic update (rev A2)
+
+// The board updates the MCU by itself, only when the heater is off and cold and no board update runs.
+// It never does so when the build does not switch it on (a build without safety_link's auto_update).
+static void test_auto_update() {
+  Rig r;
+  r.run(70000);
+  CHECK_EQ(r.mcu.prepares, 0);  // off unless set
+  r.mcu.app_hot = true;         // the heat exchanger at 90 C: not cold
+  r.run(2000);
+  r.client.set_auto_update(true);
+  r.run(70000);
+  CHECK_EQ(r.mcu.prepares, 0);
+  r.mcu.app_state = 3;  // heating, the exchanger cold again
+  r.mcu.app_hot = false;
+  r.run(5000);
+  CHECK_EQ(r.mcu.prepares, 0);
+  r.client.set_board_updating(true);  // the board's own update first
+  r.mcu.app_state = 1;
+  r.run(5000);
+  CHECK_EQ(r.mcu.prepares, 0);
+  // The MCU answers "not off" (a cooldown that the board did not see yet): this is not a try, and the
+  // board tries again a minute later.
+  r.mcu.app_hot = true;
+  r.client.set_board_updating(false);
+  for (int i = 0; i < 2000 && r.mcu.prepares == 0; i++)
+    r.run(1);
+  CHECK_EQ(r.mcu.prepares, 1);
+  r.run(2000);
+  CHECK(!r.upd.running());
+  r.mcu.app_hot = false;
+  r.run(55000);
+  CHECK_EQ(r.mcu.prepares, 1);
+  for (int i = 0; i < 10000 && !r.upd.running(); i++)
+    r.run(1);
+  CHECK(r.st().update_running);
+  r.run(100);
+  CHECK_EQ(r.mcu.prepares, 2);
+  CHECK(r.st().state == fk::HeaterState::UPDATING);
+  CHECK(r.finish());
+  CHECK(r.upd.done());
+  r.run(1000);
+  CHECK(r.runs(2));
+  r.run(15u * 60u * 1000u);
+  CHECK_EQ(r.mcu.prepares, 2);  // up to date: nothing more
+  CHECK(!r.st().update_failed);
+}
+
+// Three tries, 1 and 10 minutes apart, then it gives up (alert bit 14) until an update works.
+static void test_auto_gives_up() {
+  Rig r;
+  r.mcu.pid = 0x460;  // every try fails before anything is erased: the old firmware runs on
+  r.client.set_auto_update(true);
+  r.run(1000);
+  CHECK_EQ(r.mcu.prepares, 1);
+  CHECK(r.finish());
+  r.run(55000);
+  CHECK_EQ(r.mcu.prepares, 1);  // the pause
+  r.run(10000);
+  CHECK_EQ(r.mcu.prepares, 2);
+  CHECK(r.finish());
+  r.run(9u * 60u * 1000u);
+  CHECK_EQ(r.mcu.prepares, 2);
+  r.run(60u * 1000u);
+  CHECK_EQ(r.mcu.prepares, 3);
+  CHECK(r.finish());
+  CHECK(!r.st().update_failed);  // not before HELLO had its minute
+  r.run(65000);
+  CHECK(r.st().update_failed);
+  CHECK(r.runs(1));  // the heater still runs its previous firmware
+  r.run(60u * 60u * 1000u);
+  CHECK_EQ(r.mcu.prepares, 3);  // given up
+  // An update that works (Home Assistant's button, or the next restart's tries) clears it.
+  r.mcu.pid = 0x466;
+  CHECK(r.client.start_firmware_update().accepted());
+  CHECK(r.finish());
+  r.run(2000);
+  CHECK(r.runs(2));
+  CHECK(!r.st().update_failed);
+}
+
+// The whole board loses power mid-write: after the restart the board continues its unfinished update
+// by itself, when the MCU (left in its bootloader) is silent for 5 s.
+static void test_auto_power_loss() {
+  Rig r;
+  r.client.set_auto_update(true);
+  r.mcu.power_loss_write_at = 20;
+  for (int i = 0; i < 20000 && r.mcu.powered; i++)
+    r.run(1);
+  CHECK(!r.mcu.powered);
+  fk::McuUpdate upd(&r.mcu);
+  upd.set_image(r.image.data(), uint32_t(r.image.size()), r.image.data() + 0x100);
+  upd.load(true);
+  fk::LinkClient client(&r.mcu);
+  client.set_mcu_updater(&upd);
+  client.set_auto_update(true);
+  r.mcu.drive_reset(false);
+  r.mcu.drive_boot(false);
+  r.mcu.bootloader_framing(false);
+  r.mcu.power_on();
+  uint32_t t = r.t + 100000;
+  auto run = [&](uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i++) {
+      t++;
+      r.mcu.tick(t);
+      client.loop(t);
+    }
+  };
+  run(4000);
+  CHECK(!upd.running() && !upd.done());  // not silent 5 s yet
+  run(1500);
+  CHECK(upd.running() || upd.done());  // continued by itself, without UPDATE_PREPARE (no firmware runs)
+  for (int i = 0; i < 120000 && upd.running(); i++)
+    run(1);
+  CHECK(upd.done());
+  run(1000);
+  CHECK(r.flash_matches());
+  CHECK(client.up() && client.info().version[1] == 2);
+}
+
 int main() {
   test_commands();
   test_update();
@@ -644,5 +764,8 @@ int main() {
   test_option_bytes();
   test_controller();
   test_home_assistant_texts();
+  test_auto_update();
+  test_auto_gives_up();
+  test_auto_power_loss();
   return report("mcu_update");
 }
