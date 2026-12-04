@@ -632,7 +632,7 @@ static void test_not_set_up_refuses_runs() {
   CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
   fk::ParamValue v;
   CHECK(c.param_get(fk::F_PUMP_SIZE, v) && !v.known);
-  CHECK(c.param_get(fk::B_SYSTEM_V, v) && !v.known);
+  CHECK(c.param_get(fk::B_GLOW_V, v) && !v.known);
   CHECK(c.param_get(fk::T_BAND, v) && v.known);  // not a specification
   CHECK(!c.status().configured);
 }
@@ -654,7 +654,7 @@ static void test_setup_all_or_nothing() {
   c.set_gauge_params({0x80, 0x81, 9, 0x82, 0x83, 0, 0, 0});
   std::vector<std::pair<int, int>> events;  // event, result
   c.on_event([&](fk::Event e, Result r, uint16_t, const char *) { events.push_back({int(e), int(r)}); });
-  fk::Controller::SetupValues v{120, 430, 1450, 4800, 220, 12, 12, 115, 1};
+  fk::Controller::SetupValues v{120, 430, 1450, 4800, 220, 12, 115, 1};
   // Fan high out of the heater's range: refused, nothing written.
   fk::Controller::SetupValues bad = v;
   bad.fan_high_rpm = 5200;
@@ -672,7 +672,6 @@ static void test_setup_all_or_nothing() {
   CHECK_EQ(h.params[0].value.value, 10);
   // All good: written, applied, set up.
   v.cutoff = 230;
-  v.system_v = 24;
   CHECK(c.setup(v, Source::PHONE).accepted());
   CHECK(c.configured());
   CHECK_EQ(h.params[0].value.value, 12);
@@ -680,31 +679,38 @@ static void test_setup_all_or_nothing() {
   CHECK_EQ(h.params[2].value.value, 1450);
   CHECK_EQ(h.params[3].value.value, 4800);
   CHECK_EQ(c.tuning().extra(fk::B_CUTOFF), 230);
-  CHECK_EQ(c.tuning().extra(fk::B_SYSTEM_V), 24);
   CHECK(!events.empty() && events.back().first == int(fk::Event::SETUP) && events.back().second == 0);
   fk::ParamValue pv;
   CHECK(c.param_get(fk::F_PUMP_SIZE, pv) && pv.known && pv.value == 220);
+  h.st.supply_v = 25.0f;  // a 24 V supply, as the 23.0 V cut-off says
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
 }
 
-// The system voltage set against the supply measured, at every start from off: refused on a mismatch
-// with a text naming both; not refused on a match, nor with no supply reading.
-static void test_system_voltage_check() {
+// At every start from off, the controller compares the low battery cut-off with the measured supply.
+// It refuses a cut-off for the other system (18 V or more is for 24 V), and names both values. There
+// is no check when the cut-off is off or when there is no supply reading.
+static void test_cutoff_check() {
   FakeHeater h;
   fk::Controller c{&h};
-  h.st.supply_v = 25.1f;  // a 24 V system; 0x162 is 12 (its default)
+  h.st.supply_v = 25.1f;  // a 24 V supply; the cut-off is 11.5 V (its default)
   fk::Outcome o = c.set_mode(Mode::HEAT, Source::PHONE);
   CHECK(o.result == Result::MISMATCH);
-  CHECK(std::strcmp(o.reason, "System voltage is set to 12 V but the supply reads 25.1 V: correct it in Settings") == 0);
+  CHECK(std::strcmp(o.reason, "Low battery cut-off is 11.5 V but the supply reads 25.1 V: correct it in Settings") == 0);
   CHECK(h.st.mode == Mode::OFF);
-  h.st.supply_v = 13.2f;  // a 12 V system, charging
+  h.st.supply_v = 13.2f;  // a 12 V system that charges
   CHECK(c.set_mode(Mode::FAN, Source::HOME_ASSISTANT).accepted());
   CHECK(c.set_mode(Mode::OFF, Source::HOME_ASSISTANT).accepted());
   h.st.supply_v = NAN;  // no reading: no check
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
-  CHECK(c.param_set(fk::B_SYSTEM_V, 24, Source::PHONE).accepted());
+  CHECK(c.param_set(fk::B_CUTOFF, 230, Source::PHONE).accepted());  // 23.0 V on a 12 V supply
+  h.st.supply_v = 12.8f;
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).result == Result::MISMATCH);
   h.st.supply_v = 26.4f;
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  CHECK(c.param_set(fk::B_CUTOFF, 0, Source::PHONE).accepted());  // off: no check
+  h.st.supply_v = 12.8f;
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
 }
 
@@ -738,7 +744,7 @@ int main() {
   test_fault_table();
   test_not_set_up_refuses_runs();
   test_setup_all_or_nothing();
-  test_system_voltage_check();
+  test_cutoff_check();
   test_glow_plug_voltage_is_the_heaters();
   return report("controller");
 }

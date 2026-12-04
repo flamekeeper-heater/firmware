@@ -175,7 +175,7 @@ class Controller : public HeaterListener {
     uint16_t fuel_low_chz, fuel_high_chz;  // 0.01 Hz
     uint16_t fan_low_rpm, fan_high_rpm;
     uint16_t pump_size;   // 0.1 mL per 1000 strokes (F_PUMP_SIZE's raw)
-    uint8_t system_v, glow_v;  // 12 or 24
+    uint8_t glow_v;       // 12 or 24
     uint16_t cutoff;      // 0.1 V (B_CUTOFF's raw), 0 off
     uint8_t altitude_trim;  // 0 or 1
   };
@@ -185,7 +185,7 @@ class Controller : public HeaterListener {
   void load_configured(bool on) { this->configured_ = on; }
   void on_configured_changed(std::function<void(bool)> &&cb) { this->configured_cb_ = std::move(cb); }
   static const uint32_t SETUP_WAIT_MS = 60 * 1000;
-  static constexpr float SUPPLY_24V_ABOVE = 18.0f;  // a supply above this is a 24 V system
+  static constexpr float SUPPLY_24V_ABOVE = 18.0f;  // a supply above this is a 24 V system (and so is a cut-off of 18.0 V or more)
   // The top of a parameter's range in its own unit; NAN when id is 0 or there is no such parameter.
   float param_range_max(uint16_t id) const;
   // Stored tuning, from the board's preferences at start-up.

@@ -582,10 +582,9 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       v.fan_low_rpm = get_u16(arg + 4);
       v.fan_high_rpm = get_u16(arg + 6);
       v.pump_size = get_u16(arg + 8);
-      v.system_v = arg[10];
-      v.glow_v = arg[11];
-      v.cutoff = get_u16(arg + 12);
-      v.altitude_trim = arg[14];
+      v.glow_v = arg[10];
+      v.cutoff = get_u16(arg + 11);
+      v.altitude_trim = arg[13];
       return outcome(req, opcode, c.setup(v, PHONE), out, cap);
     }
     case op::EXCHANGER_MARKS: {
