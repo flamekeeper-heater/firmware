@@ -207,6 +207,7 @@ class Controller : public HeaterListener {
   // A board firmware update runs (board_update.h): the board refuses every start, from any source.
   void set_board_updating(bool on) {
     this->board_updating_ = on;
+    this->heater_->set_board_updating(on);
     this->refresh_();
   }
   // The controller asks each check before every start (off -> heat, fan or priming), whatever the

@@ -290,7 +290,9 @@ repository, and `keys/` holds its public half. `tools/release.sh` builds, signs 
 release manifest.
 
 **The safety MCU** is updated by the ESP32 with the image its own build carries (`mcu_update.*` on
-`stm32_boot.*`, Home Assistant's "Update heater firmware"). That image is `stm32/build/safety.bin`
+`stm32_boot.*`): by itself whenever the MCU reports another version, with the heater off and cold
+(3 tries, 1 and 10 minutes apart, then alert bit 14 until the board restarts; `link_client.h`), or
+at once from Home Assistant's "Update heater firmware". That image is `stm32/build/safety.bin`
 from the same checkout (`safety_link`'s `mcu_firmware:`; the release tools build it first), and the
 ESPHome build refuses one that is missing, older than its sources, has no vector table, or whose
 HELLO text is not the version in `stm32/core/safety.h`. An update:

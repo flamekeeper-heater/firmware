@@ -1112,6 +1112,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started although the plug may not be the type set (a 12 V supply; on 24 V it would not start) | `GLOW_NEW_PLUG` |
 | 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only stopped by itself: reason" or "priming stopped by itself: fault", or a heater fault's text | `ALERTS_CLEAR` |
+| 14 | heater firmware update failed: the board's own update of the safety MCU (below) failed 3 times in a row since the board started; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | an update that works (the next start of the board tries again) |
 
 `ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their
 cause. Home Assistant has an "Alerts" text sensor with the active alerts, for its own
@@ -1333,6 +1334,7 @@ restarts, written to flash only on those events; a factory reset clears them.
 | 7 | fuel too low to run (bit 1) | 16 | CO sensor fault (bit 11) |
 | 8 | automatic starts disarmed (bit 3) | 17 | glow plug type (bit 12) |
 | 9 | the Bluetooth thermometer not heard (bit 4) | 18 | a fan-only or priming run stopped by itself (bit 13) |
+| | | 19 | heater firmware update failed (bit 14) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
 readings were kept for this entry"). Part 0, the readings, 90 bytes:
@@ -1507,6 +1509,14 @@ encrypted connection. The board accepts only images signed by the project's rele
 them before switching to them, and falls back to the previous build if the new one does not come
 up. (Flashing from a computer with ESPHome, and the safety MCU's own update through the ESP32, are
 separate.)
+
+**The safety MCU's own firmware** (rev A2) comes inside the board's. The board installs it by
+itself whenever the MCU reports another version: with the heater off, its heat exchanger below
+50 °C, and no board update running; the MCU itself also refuses unless it is off and cold. While it
+runs (seconds), heater state is 8 and a start is refused with `22`; frost protection and timers
+wait and start once it ends. A failed try is tried again 1 and then 10 minutes later; after the
+third, alert bit 14 comes on and the board stops trying until it restarts. A board that lost power
+mid-update takes it up again by itself once it is back.
 
 **Releases.** One manifest per board, keyed by board (`rev-a2`), at
 `https://firmware.flamekeeper.app/<board>/manifest.json`:
@@ -1690,7 +1700,7 @@ as stored) act on the phone's own key: the key it signed in with over Wi-Fi or t
 Bluetooth the key issued to that bonded phone (`24` if it has none: ask `WIFI_KEY` first). They are
 kept on the board with the key and deleted with it; a new key starts with the defaults.
 
-- Alert mask: the [alert bits](#alerts). Default every alert but bit 4 (`0x3FEF`). The CO alarm
+- Alert mask: the [alert bits](#alerts). Default every alert but bit 4 (`0x7FEF`). The CO alarm
   (bit 10) is a preference like the others, on by default: a phone that clears it gets no CO alarm
   push (the alarm still stops the heater and shows in the apps).
 - Event mask: bit 0 frost protection started the heater, 1 frost protection's run ended, 2 a timer
@@ -1717,7 +1727,7 @@ kept on the board with the key and deleted with it; a new key starts with the de
   phones that have no push registration.
 
 Class (the urgency the relay sees and maps to the phone's interruption levels): 3 alarm (bit 10),
-2 urgent (bits 11, 7, 1, 2, 3, 6, 13), 1 notice (bits 0, 5), 0 quiet (bits 8, 9, 12, 4 and every
+2 urgent (bits 11, 7, 1, 2, 3, 6, 13, 14), 1 notice (bits 0, 5), 0 quiet (bits 8, 9, 12, 4 and every
 event). A push's class is its most urgent item's.
 
 ### The blob

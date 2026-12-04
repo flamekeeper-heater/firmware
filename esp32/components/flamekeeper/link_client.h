@@ -103,6 +103,19 @@ class LinkClient : public Heater {
   void read_status(HeaterStatus &out) const override;
   const char *firmware_text() const override { return this->info_.text; }
   Outcome start_firmware_update() override { return this->start_mcu_job(McuJob::UPDATE); }
+  // The board updates the safety MCU automatically (rev A2, safety_link). It does this when the MCU
+  // reports a version that is not the version of the image in this build, the heater is off and
+  // cold, and no board update runs. It makes AUTO_TRIES tries in a row, AUTO_WAIT_MS[] apart (the
+  // last is the wait for the HELLO of the started firmware). Then it stops until the board restarts
+  // (HeaterStatus.update_failed, alert bit 14). If the MCU is silent after an incomplete update by
+  // the board, the board takes the MCU again (may_take). A successful update from any start clears
+  // the failure. Off by default.
+  void set_auto_update(bool on) { this->auto_update_ = on; }
+  void set_board_updating(bool on) override { this->board_updating_ = on; }
+  static const uint8_t AUTO_TRIES = 3;
+  static constexpr uint32_t AUTO_WAIT_MS[AUTO_TRIES] = {60000, 600000, 60000};
+  static const uint32_t AUTO_NOT_COLD_MS = 60000;  // the MCU answered "not off": not a try
+  static const int16_t AUTO_COLD_C10 = 500;        // the heat exchanger below this (the MCU's own limit is higher)
   const char *firmware_update_text() const override;
   Outcome set_mode(Mode mode) override;
   Outcome set_power_demand(uint8_t percent) override;
@@ -141,6 +154,7 @@ class LinkClient : public Heater {
   void on_reply_(const uint8_t *frame);
   void down_(const char *why);
   void relink_();
+  void auto_step_(uint32_t now);
   Param *param_(uint16_t id);
   const Param *param_(uint16_t id) const;
   bool params_ready_() const;
@@ -175,7 +189,14 @@ class LinkClient : public Heater {
 
   // the safety MCU updater
   McuUpdater *mcu_{nullptr};
-  bool lent_{false};  // the UART is the updater's
+  bool lent_{false};  // the updater has the UART
+  bool auto_update_{false};
+  bool board_updating_{false};
+  bool auto_ours_{false};     // the running job is an automatic try
+  bool auto_refused_{false};  // ...and the MCU answered UPDATE_PREPARE "not off"
+  bool auto_failed_{false};   // stopped until the board restarts
+  uint8_t auto_tries_{0};
+  uint32_t auto_next_ms_{0};
   mutable char update_text_[96]{};
 
   // what the MCU reported

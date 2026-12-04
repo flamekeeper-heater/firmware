@@ -2068,7 +2068,21 @@ static void test_co_fault_alerts() {
   CHECK(std::string(fk::alert_name(11)) == "CO sensor fault");
   CHECK(fk::alert_name(12) != nullptr);
   CHECK(std::string(fk::alert_name(13)) == "Heater stopped");
-  CHECK(fk::alert_name(14) == nullptr);
+  CHECK(std::string(fk::alert_name(14)) == "Heater firmware update failed");
+  CHECK(fk::alert_name(15) == nullptr);
+  {
+    // The board's update of the heater's firmware failed: bit 14, raised once, set while the failure lasts.
+    Rig r;
+    r.step(2 * SEC);
+    const size_t mark = r.alerts.size();
+    r.h.st.update_failed = true;
+    r.step(2 * SEC);
+    CHECK_EQ(r.count(14, mark), 1);
+    CHECK(r.c.status().alerts & al::HEATER_UPDATE);
+    r.h.st.update_failed = false;
+    r.step(2 * SEC);
+    CHECK(!(r.c.status().alerts & al::HEATER_UPDATE));
+  }
 }
 
 // SENSOR_DETAILS gives the chosen thermometer's advertised name and the SwitchBot model byte. An app
