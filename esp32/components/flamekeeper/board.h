@@ -147,7 +147,7 @@ inline bool relay_host_ok(const uint8_t *host, size_t len) {
 namespace push {
 static const uint16_t DEFAULT_ALERTS = 0x3FEF;  // every alert but bit 4 (thermometer not heard)
 static const uint8_t DEFAULT_EVENTS = 0;
-static const uint8_t FLAG_ON = 0x01;           // notifications on (off: nothing but the CO alarm)
+static const uint8_t FLAG_ON = 0x01;           // notifications on (off: nothing at all)
 static const uint8_t FLAG_LIVE = 0x02;         // the live card on
 static const uint8_t FLAG_LIVE_BOARD = 0x04;   // ...for the board's own runs (timer, frost, burn-off)
 static const uint8_t FLAG_LIVE_OTHERS = 0x08;  // ...for other runs (other phones, Home Assistant, the panel)

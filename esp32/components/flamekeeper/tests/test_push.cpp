@@ -199,7 +199,7 @@ static void test_prefs_and_filters() {
   const uint8_t p2[6] = {3, 3, 3, 3, 3, 3};
   CHECK(r.access.issue_app_key(p2) != nullptr && r.access.app_key(2) != nullptr);
   fk::PushPrefs card;
-  card.alerts = 0x0001;  // only fuel low: GET returns it as stored (the CO alarm goes whatever bit 10 says)
+  card.alerts = 0x0001;  // only fuel low: GET returns it as stored
   card.flags = 0x0B;
   CHECK(r.push.prefs_set(2, card).accepted());
   CHECK(r.push.prefs_get(2, got) && got.alerts == 0x0001 && got.flags == 0x0B);
@@ -214,13 +214,13 @@ static void test_prefs_and_filters() {
   r.h.st.answering = true;
   r.step(5 * SEC);
   CHECK(r.pushes(mark).empty());  // nobody wants it
-  // The CO alarm still goes to every phone with a key, all three (the relay drops those without a
-  // device token).
+  // The CO alarm follows each phone's choice like every other alert: phone 0 has bit 10, phone 1
+  // has notifications off, phone 2 only fuel low. The heater still stops (the safety MCU).
   r.h.st.fault = fk::Fault::NONE;
   r.h.st.co_state = uint8_t(fk::CoState::ALARM);
   r.step(5 * SEC);
   auto ps = r.pushes(mark);
-  CHECK(ps.size() == 1 && ps[0][3] == 3);
+  CHECK(ps.size() == 1 && ps[0][3] == 1);
   // A new key for phone 0 starts from the defaults.
   const uint8_t p0[6] = {1, 1, 1, 1, 1, 1};
   r.access.issue_app_key(p0);
