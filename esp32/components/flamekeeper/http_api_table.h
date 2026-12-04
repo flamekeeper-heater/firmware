@@ -152,7 +152,7 @@ static const Field STATUS_FIELDS[] = {
     {"altitude_m", Type::INTEGER, "m", true, FK_DOC("Altitude")},
     {"run_started_by", Type::STRING, "", true,
      FK_DOC("Who started the current run: home_assistant, phone, board, wifi_app, frost, timer, relay_app, "
-            "http_api; null with no run")},
+            "http_api, wired_input; null with no run")},
     {"run_s", Type::INTEGER, "s", false, FK_DOC("How long the current run has run (0 with no run)")},
     {"run_ends_at", Type::STRING, "", true,
      FK_DOC("When the current run stops by itself, UTC (ISO 8601): a timer's end or the end its minutes set")},

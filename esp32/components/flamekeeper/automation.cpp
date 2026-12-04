@@ -72,7 +72,7 @@ const char *alert_name(uint8_t bit) {
 Automation::Automation(Controller &controller) : c_(controller) {
   this->c_.set_automation(this);
   // Low fuel refuses every start, from every source.
-  this->c_.set_start_check([this](Source) { return this->start_check_(); });
+  this->c_.add_start_check([this](Source, Mode) { return this->start_check_(); });
   this->c_.on_stop_asked([this](Source source) {
     this->stop_asked_ = true;
     if (!is_automatic(source) && !this->own_stop_)

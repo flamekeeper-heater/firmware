@@ -164,6 +164,9 @@ class Automation {
   Outcome clear_alerts(uint16_t mask);
   Outcome rearm(Source source);
   bool disarmed() const { return this->disarmed_; }
+  // Automatic starts off until re-armed, with the "automatic starts are off" alert (an AUX input's
+  // "alarm" option).
+  void disarm(const char *why) { this->disarm_(why); }
 
   // --- timers ---
   bool timer_get(size_t slot, TimerSpec &out) const;

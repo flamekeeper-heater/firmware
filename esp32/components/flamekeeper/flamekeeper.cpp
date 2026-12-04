@@ -157,7 +157,19 @@ void FlamekeeperHub::setup() {
   a.on_save([this](const Automation::Saved &s) { this->automation_pref_.save(&s); });
   a.on_meter_save([this](const FuelMeter::Saved &s) { this->meter_pref_.save(&s); });
   a.on_start_at_save([this](const Automation::StartAt &s) { this->start_at_pref_.save(&s); });
-  // Snapshots: one flash slot each, written (and synced) only when an alert or fault is logged.
+  // The AUX wires: the records (kept on all boards, the app's page shows them), then the pins.
+  this->aux_pref_ = global_preferences->make_preference<AuxIo::Saved>(AuxIo::SAVED_CHECK);
+  {
+    AuxIo::Saved saved;
+    if (this->aux_pref_.load(&saved))
+      this->aux_->load(saved);
+    this->aux_->on_save([this](const AuxIo::Saved &s) { this->aux_pref_.save(&s); });
+    if (this->aux_wires_.wires() > 0) {
+      this->aux_wires_.setup();
+      this->aux_->set_hardware(&this->aux_wires_);
+    }
+  }
+  // Snapshots: one flash slot each, written (and synced) only for a logged alert or fault.
   for (size_t i = 0; i < Automation::SNAPSHOTS; i++)
     this->snapshot_pref_[i] =
         global_preferences->make_preference<Automation::Snapshot>(Automation::SNAPSHOT_CHECK + uint32_t(i));
@@ -258,6 +270,7 @@ void FlamekeeperHub::loop() {
   uint32_t now = millis();
   this->controller_->tick(now, this->ha_connected_());
   this->automation_->tick(now);
+  this->aux_->tick(now);
   this->board_->loop(now);
   if (now - this->last_publish_ms_ < PUBLISH_MS)
     return;
@@ -303,6 +316,8 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
       case SensorKey::GLOW_PLUG_HOURS: v = float(this->automation_->meter().saved().life_glow_s / 3600.0); break;
       // The heater's fault log: the entries from the last read (kept while the heater is silent).
       case SensorKey::HEATER_FAULT_LOG_ENTRIES: v = float(s.fault_log_count); break;
+      case SensorKey::AUX1_VOLTAGE: v = this->aux_->volts(0); break;
+      case SensorKey::AUX2_VOLTAGE: v = this->aux_->volts(1); break;
     }
     bool same = (std::isnan(v) && std::isnan(slot.last)) || v == slot.last;
     if (same && !force && slot.last_ms != 0)
@@ -349,7 +364,9 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
         t = this->alerts_text_.empty() ? "None" : this->alerts_text_.c_str();
         break;
       }
-      // The heater's fault log: its newest entry, as last read.
+      case TextKey::AUX1: t = this->aux_->text(0); break;
+      case TextKey::AUX2: t = this->aux_->text(1); break;
+      // The newest entry of the heater's fault log, from the last read.
       case TextKey::LAST_HEATER_FAULT: {
         HeaterLogEntry e;
         const bool any = this->controller_->fault_log(0, &e, 1) == 1;
@@ -465,6 +482,26 @@ void ParamSwitch::write_state(bool state) {
   this->show(this->hub_->status());
 }
 
+#endif
+
+#ifdef USE_SWITCH
+void AuxSwitch::setup() {
+  this->hub_->add_view(this);
+  this->publish_state(false);  // off after a restart
+}
+
+void AuxSwitch::show(const Status &) {
+  const bool on = (this->hub_->aux().status(this->wire_).flags & aux::ST_ON) != 0;
+  if (on != this->state)
+    this->publish_state(on);
+}
+
+void AuxSwitch::write_state(bool state) {
+  Outcome o = this->hub_->aux().switch_output(this->wire_, state);
+  if (!o.accepted())
+    ESP_LOGW(TAG, "AUX%u switch: %s", unsigned(this->wire_) + 1, o.reason);
+  this->publish_state(o.accepted() ? state : !state);
+}
 #endif
 
 // ---------------------------------------------------------------- selects

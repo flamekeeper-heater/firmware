@@ -85,6 +85,9 @@ SENSORS = {
         SensorKey.HEATER_FAULT_LOG_ENTRIES,
         _s(None, 0, icon="mdi:format-list-numbered", state_class=None, category=DIAG),
     ),
+    # The AUX wires (a board with `aux:`): each one's voltage while it is an input.
+    "aux1_voltage": (SensorKey.AUX1_VOLTAGE, _s("V", 1, DEVICE_CLASS_VOLTAGE)),
+    "aux2_voltage": (SensorKey.AUX2_VOLTAGE, _s("V", 1, DEVICE_CLASS_VOLTAGE)),
 }
 
 CONFIG_SCHEMA = cv.Schema(

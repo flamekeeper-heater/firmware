@@ -196,7 +196,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
-| 12 | u8 | the run was started from, kept while it stops and cools down: 0 no run, 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API (8 is not used) |
+| 12 | u8 | the run was started from, kept while it stops and cools down: 0 no run, 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API, 10 a wired input (AUX1 or AUX2; [AUX wires](#aux-wires)) (8 is not used) |
 | 13 | u8 | heater parameter changes staged and not applied yet; board settings apply at once and never count |
 | 14 | u16 | priming seconds left (0 when not priming) |
 | 16 | u16 | failsafe seconds left before it stops the heater; `0xFFFF` while Home Assistant is connected, the heater is off, or the run was not started from Home Assistant |
@@ -356,6 +356,10 @@ after the previous result:
 | `82` | SENSOR_USE | u8[6] address, u8 kind | (none) |
 | `83` | SENSOR_STATUS | | (none) |
 | `86` | SENSOR_DETAILS | | (none): the chosen thermometer's advertised name and model |
+| `87` | AUX_GET | u8 wire | (none), [AUX wires](#aux-wires) |
+| `88` | AUX_SET | u8 wire, the wire's record (8 bytes) | (none) |
+| `89` | AUX_STATUS | | (none) |
+| `8A` | AUX_SWITCH | u8 wire, u8 on (0 or 1) | (none) |
 | `90` | UPDATE_BEGIN | u32 image size, u8[32] SHA-256 of the image (Bluetooth only) | (none), [Board firmware updates](#board-firmware-updates) |
 | `91` | UPDATE_STATUS | | (none) |
 | `92` | UPDATE_FINISH | | (none) |
@@ -1427,6 +1431,65 @@ gets its why 0 marker there, and a restart within it (an update) carries on to t
 a why 2 marker when the board's clock is trusted. Other off time takes no records. A segment whose
 marker has UTC 0 (the board did not know the time) is placed from the next marker: when the clock is
 set during the run, that marker (why 1) comes 0-15 s after the segment's last sample.
+
+## AUX wires
+
+A board may have two AUX wires, AUX1 and AUX2 (numbered 0 and 1 here). Each has one job, chosen in
+the app: an input, an output, or none (the default). Each is a protected switch to ground and a
+voltage sense (0-30 V, a signal that brings its own voltage); AUX2 also reads the wire back, so only
+AUX2 reads a contact to ground. A wire used as an input keeps its switch off.
+
+**Rules.** An input starts and stops the heater through the same checks as every other source:
+a start from an input is refused for the same reasons (set up, CO, fuel, battery, cooldown) and runs
+it starts have run source 10. An input's stop is a normal stop (burn-off and cooldown). Nothing an
+input does overrides a safety stop. An output turns off at most once every 2 s (relay coils): a
+turn-off that comes sooner waits. A change on an input counts once it has held for the wire's hold
+time; the first reading after a restart is no change (nothing starts at power-up).
+
+**Functions.**
+
+| # | Function | What it does |
+|---|---|---|
+| 0 | none | the switch off, nothing read |
+| 1 | thermostat contact | **closing** starts a heat run if the heater is off and automatic starts are armed (a start that finds it cooling down waits while the contact stays closed). **Open** stops any heat run, whoever started it, and refuses heat starts (`2F`, "the thermostat contact on AUX2 is open"). Fan only and priming are neither stopped nor refused. |
+| 2 | start/stop switch | held: on starts a heat run, off stops any run. Push-button (flag bit 1): each press stops a running heater or starts a heat run. |
+| 3 | run only while present (ignition) | absent: every start refused (`2F`, "the ignition input on AUX1 is off"), and a run stopped once it has been absent for the hold time |
+| 4 | stop when present | present: any run stopped, every start refused (`2F`, "the AUX2 input holds the heater off"). Flag bit 2 (alarm): its arrival also disarms automatic starts (alert bit 3, reason "an external alarm on AUX2"). |
+| 5 | voltage reading | the wire's voltage, nothing else |
+| 16 | on while the heater burns | starting and heating; run-on (time, s) after |
+| 17 | on while the fan runs | starting, heating, fan only, stopping, cooling down |
+| 18 | fault or alarm | a heater fault, the CO alarm or CO sensor fault, or alert bits 2, 10 or 11. Flag bit 3 (buzzer): 0.5 s on, 2 s off. |
+| 19 | low fuel or low battery | flag bits 4-5: 0 either, 1 fuel (alert bits 0 or 1), 2 battery (alert bit 7) |
+| 20 | switch | `AUX_SWITCH` or Home Assistant only; off after a restart |
+
+**Record** (8 bytes, per wire, kept on the board until a factory reset):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u8 | function (above) |
+| 1 | u8 | flags: bit 0 invert (inputs: absent counts as present); bit 1 push-button (2); bit 2 alarm (4); bit 3 buzzer (18); bits 4-5 which (19); bit 6 dry contact (1, 2 and 4, AUX2 only: the wire closed to ground is present) |
+| 2 | u16 | inputs 1-4: hold time, 0.1 s, 1-600 (the app's defaults: 5, and 300 for ignition); function 16: run-on, s, 0-600 |
+| 4 | u16 | inputs 1-4 without bit 6: threshold, 0.1 V, 10-280 (present at or above it; the app's default 60) |
+| 6 | u16 | 0 |
+
+Fields a function does not use are kept as given.
+
+- `AUX_GET(wire)` answers u8 wire, u8 wires (on this board), the record.
+- `AUX_SET(wire, record)`: `12` for a field out of range, an unknown function, a reserved field not
+  0, or a dry contact on a wire without the read-back; `20` to change the function of a wire that
+  can start the heater (1, 2) while a run with source 10 is on.
+- `AUX_STATUS` answers u8 wires, then two entries (AUX1, AUX2) of 4 bytes: u8 function, u8 flags
+  (bit 0 input present, bit 1 output on, bit 2 output fault: the read-back finds the wire not at
+  ground while the switch is on, bit 3 reads a dry contact), u16 voltage 0.01 V (`0xFFFF` none:
+  not an input, or no reading).
+- `AUX_SWITCH(wire, on)`: function 20 only; `13` otherwise and on a board without the wires.
+
+**A board without the wires** answers wires = 0, keeps the records `AUX_SET` stores (checked as if
+AUX2 had the read-back), and drives and reads nothing: the app shows the page with a note.
+
+**Home Assistant** (a board with the wires): "AUX1 voltage" and "AUX2 voltage" (unknown unless the
+wire is an input), "AUX1" and "AUX2" (the function and its state in words), "AUX1 switch" and "AUX2
+switch" (function 20 only, otherwise refused).
 
 ## Board firmware updates
 

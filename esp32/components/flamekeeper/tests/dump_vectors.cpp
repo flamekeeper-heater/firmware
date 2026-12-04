@@ -12,6 +12,7 @@
 
 #include "../access.h"
 #include "../automation.h"
+#include "../aux_io.h"
 #include "../ble_protocol.h"
 #include "../crypto.h"
 #include "../push.h"
@@ -165,10 +166,20 @@ struct FakeBoard : fk::BoardSettings {
   }
 };
 
+// Rev A2's two wires, at fixed readings: AUX1 12.6 V, AUX2 closed to ground.
+struct VectorWires : fk::AuxHardware {
+  size_t wires() const override { return 2; }
+  float volts(size_t i) const override { return i == 0 ? 12.6f : 0.0f; }
+  bool has_contact(size_t i) const override { return i == 1; }
+  bool contact_low(size_t i) const override { return i == 1; }
+  void drive(size_t, bool) override {}
+};
+
 struct Rig {
   FakeHeater h;
   fk::Controller c{&h};
   fk::Automation a{c};  // the automation commands and State's automation bytes
+  fk::AuxIo x{c, &a};   // the AUX wires (none unless a test gives it some)
   FakeLink link;
   FakeBoard board;
   Bytes run(const Bytes &cmd) {
@@ -818,6 +829,39 @@ static void records() {
       Bytes rf = mv.run({57, ble::op::SET_MODE, 1});
       CHECK(rf[2] == uint8_t(fk::Result::MISMATCH));
       record("result, SET_MODE refused: low battery cut-off mismatch (2E)", "result", rf.data(), rf.size(), result_expect(rf));
+    }
+
+    // --- the AUX wires: a record set and read back, the status with and without wires ---
+    {
+      Rig ar;
+      // AUX2: a thermostat contact, dry contact, hold 0.5 s (threshold unused, 6.0 V)
+      Bytes set = ar.run({60, ble::op::AUX_SET, 1, 1, 0x40, 5, 0, 60, 0, 0, 0});
+      CHECK(set.size() == 3 && set[2] == 0);
+      record("result, AUX_SET AUX2 thermostat contact (dry)", "result", set.data(), set.size(), result_expect(set));
+      Bytes bad = ar.run({61, ble::op::AUX_SET, 0, 1, 0x40, 5, 0, 60, 0, 0, 0});
+      CHECK(bad[2] == uint8_t(fk::Result::OUT_OF_RANGE));
+      record("result, AUX_SET refused: a dry contact on AUX1 (12)", "result", bad.data(), bad.size(), result_expect(bad));
+      Bytes get = ar.run({62, ble::op::AUX_GET, 1});
+      CHECK(get.size() == 3 + 10 && get[4] == 0);
+      record("result, AUX_GET AUX2 on a board without wires (wires 0)", "result", get.data(), get.size(), result_expect(get));
+      Bytes st0 = ar.run({63, ble::op::AUX_STATUS});
+      CHECK(st0.size() == 3 + 9 && st0[3] == 0);
+      record("result, AUX_STATUS on a board without wires", "result", st0.data(), st0.size(), result_expect(st0));
+      Bytes sw = ar.run({64, ble::op::AUX_SWITCH, 0, 1});
+      CHECK(sw[2] == uint8_t(fk::Result::NOT_SUPPORTED));
+      record("result, AUX_SWITCH refused: no wires (13)", "result", sw.data(), sw.size(), result_expect(sw));
+      VectorWires hw;
+      ar.x.set_hardware(&hw);
+      Bytes v1 = ar.run({65, ble::op::AUX_SET, 0, 5, 0, 0, 0, 0, 0, 0, 0});  // AUX1: a voltage reading
+      CHECK(v1[2] == 0);
+      ar.c.tick(1000, false);
+      ar.x.tick(1000);
+      Bytes st2 = ar.run({66, ble::op::AUX_STATUS});
+      // wires 2; AUX1 function 5, 12.60 V; AUX2 function 1, present and dry, 0.00 V
+      CHECK(st2.size() == 3 + 9 && st2[3] == 2 && st2[4] == 5 && st2[6] == 0xEC && st2[7] == 0x04 && st2[8] == 1 &&
+            st2[9] == 0x09);
+      record("result, AUX_STATUS: AUX1 voltage 12.60 V, AUX2 thermostat contact closed", "result", st2.data(),
+             st2.size(), result_expect(st2));
     }
 
     // --- the soot buildup: SOOT_RESET (logged as kind 16, a = 1), and BURNOFF_START refused ---
