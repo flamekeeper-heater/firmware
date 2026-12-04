@@ -186,6 +186,7 @@ class BoardServices : public BoardSettings {
   std::unique_ptr<HttpApi> http_api_;
   ESPPreferenceObject http_api_pref_;
   char name_[HEATER_NAME_MAX + 1]{};  // the user's name, empty for the default
+  mutable char default_name_[sizeof("Flamekeeper XXXX")]{};  // made once, from the Bluetooth address
   std::unique_ptr<history::RamRing> history_ram_;
   std::unique_ptr<history::Flash> history_flash_dev_;
   std::unique_ptr<history::FlashRing> history_flash_;
