@@ -67,8 +67,10 @@ static void test_record() {
   s.state = fk::HeaterState::COOLING;
   h::encode_sample(s, r);
   CHECK_EQ(fk::get_u16(r), (int(fk::HeaterState::COOLING) << 12) | 0x0FFF);
-  h::encode_marker(1768194000u, h::Mark::CLOCK_SET, false, r);
-  CHECK(fk::get_u16(r) == 0xF000 && fk::get_u32(r + 2) == 1768194000u && r[6] == 1);
+  h::encode_marker(1768194000u, h::Mark::CLOCK_SET, false, h::INTERVAL_S, r);
+  CHECK(fk::get_u16(r) == 0xF000 && fk::get_u32(r + 2) == 1768194000u && r[6] == 1 && fk::get_u16(r + 8) == 0);
+  h::encode_marker(1768194000u, h::Mark::IDLE, false, h::IDLE_INTERVAL_S, r);
+  CHECK(r[6] == 5 && fk::get_u16(r + 8) == 300);
 }
 
 static void test_ram_ring() {
@@ -100,16 +102,19 @@ static void test_recorder() {
   off.state = fk::HeaterState::OFF;
   rec.tick(0, 1768194000u, true, off);
   rec.tick(30000, 1768194030u, true, off);
-  CHECK_EQ(ring.next_seq(), 0);  // nothing while off
-  fk::Status s = heating();
-  rec.tick(60000, 1768194060u, true, s);  // a run starts: marker, then the first sample
-  CHECK_EQ(ring.next_seq(), 2);
+  CHECK_EQ(ring.next_seq(), 2);  // off: a marker for the slow rate and its sample, the next 300 s on
   uint8_t r[h::RECORD];
   ring.read(0, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::BOARD_RESTART) && fk::get_u16(r + 8) == 300);
+  fk::Status s = heating();
+  rec.tick(60000, 1768194060u, true, s);  // a run starts: marker, then the first sample
+  CHECK_EQ(ring.next_seq(), 4);
+  ring.read(2, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && fk::get_u32(r + 2) == 1768194060u && r[6] == uint8_t(h::Mark::RUN));
+  CHECK_EQ(fk::get_u16(r + 8), 0);  // 15 s
   for (uint32_t t = 61000; t <= 120000; t += 1000)
     rec.tick(t, 0, true, s);
-  CHECK_EQ(ring.next_seq(), 2 + 4);  // one every 15 s: 75, 90, 105, 120 s
+  CHECK_EQ(ring.next_seq(), 4 + 4);  // one every 15 s: 75, 90, 105, 120 s
 
   // The heater heats already when the board starts (a run the board did not start: run id 0). The
   // clock is unknown at first, then set.
@@ -161,22 +166,25 @@ static void test_after_run() {
   off.state = fk::HeaterState::OFF;
   uint8_t r[h::RECORD];
 
-  // A run, then an hour of samples (state off) at the same 15 s, then nothing.
+  // A run, then an hour of samples (state off) at the same 15 s, then one every 300 s.
   std::vector<uint32_t> w(h::RamRing::HEADER_WORDS + 700, 0);  // 280 records
   h::RamRing ring(w.data(), w.size(), 0);
   uint32_t keep[2] = {0, 0};
   h::Recorder rec(ring, keep);
   run(rec, 0, 30000, U, s);         // marker, samples at 0 and 15 s
   run(rec, 30000, 4000000, U, off);  // off from 30 s
-  CHECK_EQ(ring.next_seq(), 3 + 240 + 1);  // a checkpoint after the 200th sample
+  // A checkpoint after the 200th sample; at 3630 s the slow rate: a marker, samples at 3630 and 3930 s.
+  CHECK_EQ(ring.next_seq(), 3 + 240 + 1 + 3);
   ring.read(3, r);
   CHECK_EQ(fk::get_u16(r) >> 12, int(fk::HeaterState::OFF));
+  ring.read(244, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::IDLE) && fk::get_u32(r + 2) == U + 3630);
   CHECK(keep[0] == 0 && keep[1] != 0);  // the hour is over: nothing to carry on
   fk::Status s2 = s;
   s2.run_id = 0x00010002;
   run(rec, 4000000, 4001000, U, s2);  // the next run: a new segment
-  ring.read(244, r);
-  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::RUN));
+  ring.read(247, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::RUN) && fk::get_u16(r + 8) == 0);
 
   // When the same run heats again within the hour (a thermostat cycle), the records continue with
   // no marker.
@@ -205,7 +213,46 @@ static void test_after_run() {
     after.tick(t, U + 1838 + t / 1000, true, off);
   again.read(123, r);
   CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::BOARD_RESTART));
-  CHECK_EQ(again.next_seq(), 123 + 1 + 120);  // the marker, then samples 1840 s to 3625 s
+  CHECK_EQ(again.next_seq(), 123 + 1 + 120 + 2);  // the marker, samples 1840 s to 3625 s, then the slow rate
+}
+
+// Off, outside the hour after a run: a sample every 300 s, in segments with no run. A start that the
+// heater did not act on leaves no marker. A restart while off keeps the slow rate.
+static void test_idle() {
+  const uint32_t U = 1768194000u;
+  fk::Status off, s = heating();
+  off.answering = true;
+  off.state = fk::HeaterState::OFF;
+  uint8_t r[h::RECORD];
+  std::vector<uint32_t> w(h::RamRing::HEADER_WORDS + 250, 0);  // 100 records
+  h::RamRing ring(w.data(), w.size(), 0);
+  h::Recorder rec(ring);
+  run(rec, 0, 3600000, U, off);  // an hour off: 12 samples after the marker
+  CHECK_EQ(ring.next_seq(), 1 + 12);
+  ring.read(0, r);
+  CHECK(r[6] == uint8_t(h::Mark::BOARD_RESTART) && fk::get_u16(r + 8) == 300);  // off from the start
+  fk::Status asked = off;
+  asked.run_id = s.run_id;  // a start accepted, the heater still off
+  run(rec, 3600000, 3610000, U, asked);
+  CHECK_EQ(ring.next_seq(), 13 + 1);  // its 300 s sample, no marker
+  run(rec, 3610000, 3620000, U, s);
+  ring.read(14, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::RUN) && fk::get_u32(r + 2) == U + 3610);
+  // The heater stops answering while off, then answers again: why 5, the slow rate.
+  std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 250, 0);
+  h::RamRing ring2(w2.data(), w2.size(), 0);
+  h::Recorder rec2(ring2);
+  fk::Status lost = off;
+  lost.answering = false;
+  run(rec2, 0, 1000, U, off);
+  run(rec2, 1000, 900000, U, lost);
+  run(rec2, 900000, 901000, U, off);
+  ring2.read(2, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::IDLE) && fk::get_u32(r + 2) == U + 900);
+  // A loop stalled for 10 minutes while off: a new segment.
+  run(rec2, 1600000, 1601000, U, off);
+  ring2.read(4, r);
+  CHECK(fk::get_u16(r) >> 12 == h::MARKER && r[6] == uint8_t(h::Mark::RESUMED) && fk::get_u16(r + 8) == 300);
 }
 
 // The apps split runs only on why 0. It comes at every new run id, at any point in the segment, and
@@ -340,6 +387,7 @@ int main() {
   test_ram_ring();
   test_recorder();
   test_after_run();
+  test_idle();
   test_markers();
   test_flash_ring();
   test_read_answer();

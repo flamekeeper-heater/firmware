@@ -1365,7 +1365,8 @@ Part 1, the heat exchanger window the burn check judged, only for reasons 3, 4 a
 
 The board samples the heater every 15 s while it is not off (starting, heating, fan only,
 stopping, cooling down, priming) and for an hour after each run, so the chart shows the heat
-exchanger, the room and the supply settling (those samples have state 1, off), and keeps the records in a ring a restart does not clear: an
+exchanger, the room and the supply settling (those samples have state 1, off), and every 300 s
+while it is off otherwise; nothing while the heater does not answer or updates. It keeps the records in a ring a restart does not clear: an
 update or a crash keeps it, a power cut empties it. Boards with a `history` flash partition (rev
 A2) also keep it in flash, writing each record as it comes, which a power cut does not clear.
 Every record has the next number, and **a number never means two records**: over a restart the
@@ -1377,16 +1378,18 @@ bit for it.
 
 | Board | In memory | In flash |
 |---|---|---|
-| ESP32 (8,000 bytes of RTC slow memory) | 798 records, 3.3 h | none |
-| Rev A2 (16,000 bytes of LP SRAM; 192 KB partition) | 1,598 records, 6.6 h | 18,800 records, 78 h |
+| ESP32 (8,000 bytes of RTC slow memory) | 798 records: 3.3 h running, or 2.7 days off | none |
+| Rev A2 (16,000 bytes of LP SRAM; 1 MB partition) | 1,598 records, 6.6 h | 102,000 records: 425 h running, or 354 days off |
 
 The hour after a run takes 240 records of these: after one long run the ESP32 ring holds its last
-2.3 hours and the hour after it. Markers take a few more: one per run, and a checkpoint every 200
-samples (50 minutes), so that the oldest records the ring holds can always be placed in time.
+2.3 hours and the hour after it, and a day off takes 288 more. Markers take a few more: one per run,
+one where the slow rate starts, and a checkpoint every 200 samples (50 minutes running, 16.7 hours
+off), so that the oldest records the ring holds can always be placed in time.
 
 `HISTORY_READ` (`0E`): u32 first record wanted, u8 most records (1-11). Signed in only, on any
 link. Answers u32 first (the first record in this answer: the one asked for, or the oldest kept
-if that is gone) ‖ u32 next (the number the next record will get) ‖ u8 interval, s (15) ‖ u8 n ‖
+if that is gone) ‖ u32 next (the number the next record will get) ‖ u8 interval, s (15: a marker's
+interval when its bytes 8-9 are 0) ‖ u8 n ‖
 n records of 10 bytes, in order. n = 0 when nothing is newer. Ask again from first + n until first
 reaches next; one request at a time. A `first` above the number asked for means the records between
 are gone (dropped out, or lost to a power cut).
@@ -1408,16 +1411,18 @@ A record, little-endian:
 Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) gives
 the time of the sample that follows it: bytes 2-5 are its UTC time (u32, 0 while the board does not
 know the time), byte 6 why, byte 7 bit 0 the time is an estimate (the board's clock was not
-trusted: restored after a power cut), bytes 8-9 zero. Every marker starts a segment: its first
-sample is at the marker's time, then one every 15 s exactly. Why:
+trusted: restored after a power cut), bytes 8-9 the segment's interval in s (u16; 0 for the
+answer's interval, 15; 300 at the slow rate). Every marker starts a segment: its first sample is at
+the marker's time, then one every interval exactly. Why:
 
 | why | Meaning |
 |---|---|
 | 0 | A run began: State's run id changed to a new one. The only marker that starts a run |
-| 1 | The clock was set during a run (or the hour after it) |
-| 2 | The board started with the heater already running, or within the hour after a run |
-| 3 | The samples start again with no new run: the board's loop missed a sample, or the heater stopped answering and answers again |
-| 4 | Checkpoint: after every 200 samples since the last marker, so that the ring always holds a time. The segment and the run go on; its sample is 15 s after the one before |
+| 1 | The clock was set |
+| 2 | The board started (the heater running, off, or within the hour after a run) |
+| 3 | The samples start again with no new run: the board's loop missed a sample (two intervals late), the heater stopped answering and answers again, or it left off with no new run id |
+| 4 | Checkpoint: after every 200 samples since the last marker, so that the ring always holds a time. The segment and the run go on; its sample is one interval after the one before |
+| 5 | The slow rate starts: the hour after a run is over, or the heater answers again while off |
 
 **Runs.** A run is everything from one why 0 marker to the next, whatever the markers between
 (1-4): the same run as State's run id and the live card. A run begins when a start is accepted
@@ -1429,7 +1434,9 @@ marker.
 
 The hour after a run belongs to the run's segment, at the same 15 s; a new run that starts within it
 gets its why 0 marker there, and a restart within it (an update) carries on to the hour's end after
-a why 2 marker when the board's clock is trusted. Other off time takes no records. A segment whose
+a why 2 marker when the board's clock is trusted. **Samples at the slow rate (300 s) belong to no
+run**: the run before ends where they start. A start the heater has not acted on yet adds no marker;
+its why 0 comes when the heater leaves off. A segment whose
 marker has UTC 0 (the board did not know the time) is placed from the next marker: when the clock is
 set during the run, that marker (why 1) comes 0-15 s after the segment's last sample.
 

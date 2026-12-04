@@ -1,10 +1,12 @@
-// History of readings (PROTOCOL.md, HISTORY_READ): one 10-byte record every 15 s while the heater
-// is not off and for an hour after each run, kept in a ring the board's restarts do not clear (RTC or LP memory), and on boards with a
-// history partition also in a flash ring. Phones fetch the records they do not have yet and keep the
-// long copy themselves. Plain C++ (host-tested through tests/test_history.cpp).
+// History of readings (PROTOCOL.md, HISTORY_READ). The board writes one 10-byte record every 15 s
+// while the heater is not off, and for an hour after each run. At other times with the heater off,
+// it writes one record every 5 minutes. The records go into a ring that a board restart does not
+// clear (RTC or LP memory). On boards with a history partition, they also go into a flash ring.
+// Phones fetch the records that they do not have and keep the long copy. Plain C++. Host tests are
+// in tests/test_history.cpp.
 //
-// A record is a sample or, with state nibble 0xF, a marker: a new segment starts there, and the
-// samples after it are 15 s apart from its UTC time on.
+// A record is a sample or, with state nibble 0xF, a marker. A marker starts a new segment. From the
+// UTC time of the marker, the samples after it are one interval apart (15 s, or 300 s while off).
 #pragma once
 
 #include <cstddef>
@@ -18,23 +20,26 @@ namespace history {
 
 static const size_t RECORD = 10;
 static const uint32_t INTERVAL_S = 15;
-// How long sampling goes on after a run ends (the heater off): the cool-off on the chart.
+// While the heater is off, outside the hour after a run. These samples belong to no run.
+static const uint32_t IDLE_INTERVAL_S = 300;
+// The sample time after a run ends (the heater is off): the cool-off on the chart.
 static const uint32_t AFTER_RUN_S = 3600;
 static const uint8_t MARKER = 0xF;  // the state nibble of a marker record
-// Why a segment starts (marker byte 6): RESUMED after the board's loop stalled past a sample, so that
-// sample times stay exactly 15 s apart within a segment.
-enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2, RESUMED = 3, CHECKPOINT = 4 };
-// A checkpoint marker after this many samples since the last marker, so that the ring always holds
-// a time to place its records by.
+// Why a segment starts (marker byte 6). RESUMED: the board loop stalled past a sample. Thus the
+// sample times in a segment stay exactly one interval apart. IDLE: the slow rate starts.
+enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2, RESUMED = 3, CHECKPOINT = 4, IDLE = 5 };
+// After this number of samples since the last marker, the board writes a checkpoint marker. Thus
+// the ring always holds a time for its records.
 static const uint32_t CHECKPOINT_EVERY = 200;
 // The most records one HISTORY_READ answer carries (a result record holds 132 bytes).
 static const uint8_t READ_MAX = 11;
 
 // A packed sample of the status (PROTOCOL.md). An unknown reading gets the top value of its field.
 void encode_sample(const Status &s, uint8_t out[RECORD]);
-// estimated: the board's clock was not trusted (restored after a power cut): byte 7 bit 0.
-void encode_marker(uint32_t utc, Mark why, bool estimated, uint8_t out[RECORD]);
-// Whether the heater is in a state worth recording: anything but off, unknown or updating.
+// estimated (byte 7 bit 0): the board's clock is not trusted (restored after a power cut).
+// Bytes 8-9: the interval of the samples after the marker, 0 for INTERVAL_S.
+void encode_marker(uint32_t utc, Mark why, bool estimated, uint32_t interval_s, uint8_t out[RECORD]);
+// Whether the board records the heater's state: all states except off, unknown or updating.
 bool recording_state(HeaterState state);
 
 // The storage of the records, read back by sequence number. Each record written gets the next
@@ -136,8 +141,10 @@ class Combined : public Store {
   FlashRing *flash_;
 };
 
-// Takes a sample every 15 s while the heater is in a recording state, with a marker at each start,
-// and on for an hour after the heater is off (a new run within it carries on the same segment).
+// Takes a sample every 15 s while the heater is in a recording state, with a marker at each start.
+// It continues for an hour after the heater is off. A new run in that hour continues the same
+// segment. At other times with the heater off, it takes a sample every 5 minutes, after an IDLE
+// marker.
 class Recorder {
  public:
   // keep: two words that a restart does not change (RTC memory), or nullptr. They hold the UTC end
@@ -148,7 +155,7 @@ class Recorder {
   void tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s);
 
  protected:
-  void mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, const Status &s);
+  void mark_(uint32_t now_ms, uint32_t utc, bool trusted, Mark why, uint32_t interval_s, const Status &s);
   void keep_(uint32_t end_utc);
   uint32_t kept_end_() const;
   Store &store_;
@@ -157,6 +164,8 @@ class Recorder {
   bool utc_known_{false};  // the segment's marker has a trusted time
   bool started_{false};    // the heater answered since the board started
   bool after_run_{false};  // in the hour after a run
+  bool was_running_{false};  // the last tick was in a recording state
+  uint32_t interval_s_{INTERVAL_S};  // the interval of the segment
   uint32_t after_end_ms_{0};
   uint32_t last_ms_{0};
   uint32_t run_id_{0};      // the last run id seen (in State)

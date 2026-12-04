@@ -1088,8 +1088,6 @@ static void records() {
     fk::history::Recorder rec(ring);
     fk::Status st;
     st.answering = true;
-    st.state = fk::HeaterState::OFF;
-    rec.tick(0, 1768193999u, true, st);  // off: nothing
     st.state = fk::HeaterState::STARTING;
     st.run_id = 0x00010001;  // a run the board started: why 0
     st.heat_exchanger_c = 21.4f, st.fan_rpm = 1450, st.pump_hz = 1.2f, st.glow_w = 92, st.glow_a = 7.8f;
@@ -1131,8 +1129,6 @@ static void records() {
     fk::history::Recorder rec(ring);
     fk::Status st;
     st.answering = true;
-    st.state = fk::HeaterState::OFF;
-    rec.tick(0, 1768190000u, false, st);
     st.state = fk::HeaterState::FAN_ONLY;
     st.run_id = 0x00010001;
     st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
@@ -1179,6 +1175,38 @@ static void records() {
                     ", " + sample + "]}";
     e.add("history", h);
     record("result, HISTORY_READ across a checkpoint", "result", out.data(), out.size(), e);
+  }
+
+  {
+    // The hour after a run ends: a why 5 marker (its bytes 8-9 hold 300), then a sample every 300 s.
+    // These samples belong to no run.
+    Rig r;
+    static uint32_t words[fk::history::RamRing::HEADER_WORDS + 30] = {};  // 12 records
+    fk::history::RamRing ring(words, sizeof(words) / 4, 4000);
+    r.board.hist = &ring;
+    fk::history::Recorder rec(ring);
+    fk::Status st;
+    st.answering = true;
+    st.state = fk::HeaterState::FAN_ONLY;
+    st.run_id = 0x00010001;
+    st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
+    rec.tick(0, 1768194000u, true, st);  // 4000 marker, 4001 sample
+    st.state = fk::HeaterState::OFF;
+    st.fan_rpm = 0, st.room_c = 18.5f;
+    // 4002-4241 the hour's samples (a checkpoint at 4201), 4243 the why 5 marker at 3615 s, 4244-4245.
+    for (uint32_t t = 15000; t <= 3915000; t += 1000)
+      rec.tick(t, 1768194000u + t / 1000, true, st);
+    Bytes out = r.run({0x5B, ble::op::HISTORY_READ, 0x92, 0x10, 0, 0, 11});  // from 4242
+    CHECK(out[2] == 0 && out[12] == 4 && out[13 + 10 + 6] == 5 && out[13 + 10 + 8] == 0x2C && out[13 + 10 + 9] == 0x01);
+    Obj e = result_expect(out);
+    const char *sample =
+        "{\"state\": 1, \"heatExchangerC\": null, \"fanRpm\": 0, \"pumpHz\": null, \"glowW\": null, "
+        "\"glowA\": null, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.5, \"powerPercent\": 20}";
+    std::string h = std::string("{\"first\": 4242, \"next\": 4246, \"intervalS\": 15, \"records\": [") + sample +
+                    ", {\"marker\": true, \"utc\": 1768197615, \"why\": 5, \"estimated\": false, \"intervalS\": 300}, " +
+                    sample + ", " + sample + "]}";
+    e.add("history", h);
+    record("result, HISTORY_READ the hour after a run over: every 300 s", "result", out.data(), out.size(), e);
   }
 
   // --- RUN_UNTIL: the current run, whoever started it, stops at a UTC time (0 = no end) ---
