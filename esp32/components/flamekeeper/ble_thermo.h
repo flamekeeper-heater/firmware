@@ -38,6 +38,7 @@ struct ThermoReading {
   float temperature_c{NAN};
   float humidity_pct{NAN};
   int battery_pct{-1};  // -1 = not in this advert
+  uint8_t model{0xFF};  // the maker's model code where the advert has one (SwitchBot's); 0xFF none
 };
 
 // Service UUIDs and company ids the decoders know.

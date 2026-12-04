@@ -2054,6 +2054,33 @@ static void test_co_fault_alerts() {
   CHECK(fk::alert_name(14) == nullptr);
 }
 
+// SENSOR_DETAILS gives the chosen thermometer's advertised name and the SwitchBot model byte. An app
+// uses them to show the make and model. With no thermometer chosen, all bytes are zero.
+static void test_sensor_details() {
+  Rig r;
+  NoLink link;
+  NoBoard board;
+  uint8_t out[ble::RESULT_MAX];
+  const uint8_t ask[2] = {1, ble::op::SENSOR_DETAILS};
+  CHECK_EQ(ble::handle_command(ask, 2, r.c, link, board, out, sizeof(out)), 3 + 9);
+  CHECK(out[2] == 0 && out[3 + 6] == 0 && out[3 + 8] == 0);
+  // A SwitchBot Outdoor Meter (model 'w'), heard in a scan and chosen.
+  const uint8_t service[] = {0x77, 0x00, 0x64};
+  const uint8_t maker[] = {0x69, 0x09, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x8b, 0x03, 0x05, 0x99, 0x32, 0x00};
+  fk::ThermoReading reading;
+  CHECK(fk::parse_switchbot_meter(service, sizeof(service), maker, sizeof(maker), reading));
+  const uint8_t addr[6] = {0xC0, 0xFF, 0xEE, 0x12, 0x34, 0x56};
+  r.a.sensors().scan(10, r.now);
+  r.a.sensors().advert(addr, -60, "WoIOSensor", reading, r.now);
+  r.a.sensor_use(addr, fk::ThermoKind::SWITCHBOT);
+  const size_t n = ble::handle_command(ask, 2, r.c, link, board, out, sizeof(out));
+  CHECK_EQ(n, 3 + 9 + 10);
+  CHECK(std::memcmp(out + 3, addr, 6) == 0);
+  CHECK_EQ(out[3 + 6], uint8_t(fk::ThermoKind::SWITCHBOT));
+  CHECK_EQ(out[3 + 7], 0x77);
+  CHECK(out[3 + 8] == 10 && std::memcmp(out + 3 + 9, "WoIOSensor", 10) == 0);
+}
+
 int main() {
   test_estimated_clock();
   test_fuel_meter();
@@ -2081,6 +2108,7 @@ int main() {
   test_glow_health();
   test_glow_tracking();
   test_soot_meter();
+  test_sensor_details();
   test_soot_tracking_and_reset();
   test_flame_out();
   test_co();

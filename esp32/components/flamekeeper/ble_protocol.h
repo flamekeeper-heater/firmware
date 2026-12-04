@@ -109,6 +109,7 @@ static const uint8_t SENSOR_SCAN = 0x80;
 static const uint8_t SENSOR_FOUND = 0x81;
 static const uint8_t SENSOR_USE = 0x82;
 static const uint8_t SENSOR_STATUS = 0x83;
+static const uint8_t SENSOR_DETAILS = 0x86;  // the chosen thermometer's advertised name and model
 static const uint8_t UPDATE_BEGIN = 0x90;
 static const uint8_t UPDATE_STATUS = 0x91;
 static const uint8_t UPDATE_FINISH = 0x92;

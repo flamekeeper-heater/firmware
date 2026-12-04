@@ -220,13 +220,16 @@ bool parse_switchbot_meter(const uint8_t *service, size_t service_len, const uin
   if (service == nullptr || service_len < 1 || !switchbot_is_meter(service[0]))
     return false;
   int battery = service_len >= 3 ? (service[2] & 0x7F) : -1;
+  bool ok = false;
   // Newer firmware: company id, MAC[6], two bytes, then the reading at 10..12.
   if (manufacturer != nullptr && manufacturer_len >= 13 && get_u16(manufacturer) == COMPANY_SWITCHBOT)
-    return switchbot_th(manufacturer + 10, battery, out);
+    ok = switchbot_th(manufacturer + 10, battery, out);
   // Meter / Meter Plus: model, flags, battery, then the reading at 3..5.
-  if (service_len >= 6)
-    return switchbot_th(service + 3, battery, out);
-  return false;
+  else if (service_len >= 6)
+    ok = switchbot_th(service + 3, battery, out);
+  if (ok)
+    out.model = service[0] & 0x7F;  // which meter it is (SENSOR_DETAILS)
+  return ok;
 }
 
 namespace {
