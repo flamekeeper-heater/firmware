@@ -393,6 +393,7 @@ must ask the user first. The controller's own checks are the same as for the Hom
 | `2B` | refused: the image received does not match its SHA-256 (or bytes are missing) |
 | `2C` | refused: the image is not signed by a key this board trusts, or is not a valid image for it |
 | `2D` | refused: the heater was never set up ("set up needed: finish the heater's setup in the app"), [Setup](#setup) |
+| `2E` | refused: a setting does not match the heater; the text names it and the reading ("System voltage is set to 12 V but the supply reads 25.1 V: correct it in Settings"), [Setup](#setup) |
 | `2F` | refused, other reason (see the text) |
 
 Apps treat any result code they don't know as a refusal and show the text.
@@ -844,6 +845,16 @@ stages the heater's fuel rate and fan speed and applies them: `00` when the heat
 otherwise the heater refused or did not confirm within 60 s, and the board stays not set up (send
 `SETUP` again). Which heater parameters hold the fuel rate and fan speed is the board's own (the
 pump and fan settings `GAUGE_MARKS` reads).
+
+**Checked at every start.** From off, every start (heat, fan only, priming) compares System voltage
+with the supply the board measures (above 18.0 V is a 24 V system) and refuses a mismatch with `2E`,
+naming both; with no supply reading it does not check. A running heater is never affected. Where
+the heater has its own glow plug type (a safety MCU's), Glow plug voltage is that setting, read and
+written through (written with the heater off, applied at once; `SETUP` writes it with the rest),
+and the heater checks the plug at each start: on a 24 V supply a plug that is not the type set
+refuses the start ("the glow plug is not the type set: correct Glow plug voltage"); on 12 V it
+cannot overheat and starts with alert bit 12. A heater without one cannot be checked: there Glow
+plug voltage is only stored.
 
 ### Factory reset
 
@@ -1520,7 +1531,10 @@ notifications, through a server both can reach (`relay.flamekeeper.app` by defau
 format, close codes, limits and push registrations are in the relay's own protocol document
 ([flamekeeper-heater/relay](https://github.com/flamekeeper-heater/relay), `PROTOCOL.md`); this
 section keeps only what the board does. The relay is **off by default**; the user switches it on
-from the app (`RELAY_SET`). With it off, nothing leaves the home network. The relay only forwards:
+from the app (`RELAY_SET`). With it off, the board talks only to devices on its network, apart from
+asking public time servers for the time (SNTP to 0.pool.ntp.org, 1.pool.ntp.org and
+time.cloudflare.com, once Wi-Fi is up and then hourly, with the DNS lookups for their names). The
+relay only forwards:
 every app frame stays the end-to-end encrypted Wi-Fi frame, so the relay cannot read or send
 commands, State or settings.
 

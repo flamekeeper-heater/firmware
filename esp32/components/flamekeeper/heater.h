@@ -145,6 +145,7 @@ enum class Result : uint8_t {
   HASH_MISMATCH = 0x2B,    // a board firmware image not as announced (SHA-256), or incomplete
   BAD_IMAGE = 0x2C,        // a board firmware image not signed by a trusted key, or not valid
   NOT_SET_UP = 0x2D,       // a run on a board whose heater was never set up (SETUP)
+  MISMATCH = 0x2E,         // a setting does not match the heater (the text names it): correct it
   REFUSED = 0x2F,
 };
 

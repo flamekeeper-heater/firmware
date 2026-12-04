@@ -99,6 +99,20 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   if (was == Mode::OFF && mode != Mode::OFF && !this->configured_)
     return this->finish_(WHAT[m], source,
                          Outcome::refuse(Result::NOT_SET_UP, "set up needed: finish the heater's setup in the app"));
+  if (was == Mode::OFF && mode != Mode::OFF) {
+    // The system voltage set against the supply measured (above 18 V is a 24 V system). No reading,
+    // no check.
+    const int set_v = this->tuning_.extra(B_SYSTEM_V);
+    if (std::isfinite(before.supply_v) && before.supply_v > 1.0f) {
+      const int measured_v = before.supply_v > SUPPLY_24V_ABOVE ? 24 : 12;
+      if (measured_v != set_v) {
+        std::snprintf(this->mismatch_text_, sizeof(this->mismatch_text_),
+                      "System voltage is set to %d V but the supply reads %.1f V: correct it in Settings", set_v,
+                      double(before.supply_v));
+        return this->finish_(WHAT[m], source, Outcome::refuse(Result::MISMATCH, this->mismatch_text_));
+      }
+    }
+  }
   if (was == Mode::OFF && mode != Mode::OFF && this->start_check_) {
     Outcome refused = this->start_check_(source);
     if (!refused.accepted())
@@ -221,6 +235,15 @@ Outcome Controller::start_firmware_update(Source source) {
 }
 
 Outcome Controller::param_set(uint16_t id, int32_t value, Source source) {
+  if (id == B_GLOW_V && this->glow_param_ != 0 && (this->heater_->capabilities() & cap::PARAMETERS)) {
+    Outcome o = this->glow_set_(value);
+    if (o.accepted()) {
+      this->tuning_.set(id, value);
+      for (auto &cb : this->tuning_cbs_)
+        cb(this->tuning_);
+    }
+    return this->finish_("parameter", source, o);
+  }
   if (Tuning::has(id)) {
     Outcome o = this->tuning_.set(id, value);
     if (o.result == Result::OK) {
@@ -281,6 +304,16 @@ bool Controller::param_info(size_t index, ParamInfo &out) const {
 }
 
 bool Controller::param_get(uint16_t id, ParamValue &out) const {
+  if (id == B_GLOW_V && this->glow_param_ != 0 && (this->heater_->capabilities() & cap::PARAMETERS)) {
+    ParamValue h;
+    if (this->tuning_.get(id, out) && this->heater_->param_get(this->glow_param_, h)) {
+      out.known = h.known && this->configured_;  // the heater's own setting is the one in use
+      out.value = h.value;
+      out.staged = h.staged;
+      out.staged_value = h.staged_value;
+      return true;
+    }
+  }
   const bool found = Tuning::has(id) ? this->tuning_.get(id, out)
                                      : (this->heater_->capabilities() & cap::PARAMETERS) && this->heater_->param_get(id, out);
   if (found && !this->configured_ && this->spec_id_(id))
@@ -295,7 +328,28 @@ bool Controller::spec_id_(uint16_t id) const {
   if (id == F_PUMP_SIZE || id == B_CUTOFF || id == A_ENABLED || id == B_SYSTEM_V || id == B_GLOW_V)
     return true;
   const GaugeParams &g = this->gauge_;
-  return id == g.pump_min || id == g.pump_max || id == g.fan_min || id == g.fan_max;
+  return id == g.pump_min || id == g.pump_max || id == g.fan_min || id == g.fan_max || id == this->glow_param_;
+}
+
+// Writes Glow plug voltage to the heater's own plug type: staged and applied at once, heater off.
+Outcome Controller::glow_set_(int32_t volts) {
+  if (volts != 12 && volts != 24)
+    return Outcome::refuse(Result::OUT_OF_RANGE, "glow plug voltage: 12 or 24 V");
+  HeaterStatus hs;
+  this->heater_->read_status(hs);
+  if (!hs.answering)
+    return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
+  if (hs.state != HeaterState::OFF || this->user_mode_(hs) != Mode::OFF)
+    return Outcome::refuse(Result::NOT_OFF, "the heater must be off");
+  if (hs.params_pending != 0)
+    return Outcome::refuse(Result::BUSY, "setting changes are staged: save or discard them first");
+  Outcome o = this->heater_->param_set(this->glow_param_, volts);
+  if (!o.accepted())
+    return o;
+  o = this->heater_->param_apply();
+  if (!o.accepted())
+    this->heater_->param_discard();
+  return o;
 }
 
 Outcome Controller::setup(const SetupValues &v, Source source) {
@@ -336,7 +390,8 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
   } heater[] = {{g.pump_min, v.fuel_low_chz / 100.0f, "fuel rate low", 0, false},
                 {g.pump_max, v.fuel_high_chz / 100.0f, "fuel rate high", 0, false},
                 {g.fan_min, float(v.fan_low_rpm), "fan speed low", 0, false},
-                {g.fan_max, float(v.fan_high_rpm), "fan speed high", 0, false}};
+                {g.fan_max, float(v.fan_high_rpm), "fan speed high", 0, false},
+                {this->glow_param_, float(v.glow_v), "glow plug voltage", 0, false}};
   const bool has_params = (this->heater_->capabilities() & cap::PARAMETERS) != 0;
   size_t staged = 0;
   for (HeaterValue &h : heater) {
@@ -763,7 +818,7 @@ const ReasonRow REASONS[] = {
     {Reason::SELF_TEST, "the start-up self-test failed: the board needs checking", FaultAlert::BURN, false},
     {Reason::PUMP_STAGE, "the fuel pump circuit failed", FaultAlert::BURN, false},
     {Reason::BOARD_HOT, "the board stayed too hot, even at the lowest power", FaultAlert::BURN, false},
-    {Reason::PLUG_TYPE, "the glow plug may not be the type set", FaultAlert::BURN, false},
+    {Reason::PLUG_TYPE, "the glow plug is not the type set: correct Glow plug voltage", FaultAlert::BURN, false},
     {Reason::CO_SENSOR, "the CO sensor reads open or failed its check", FaultAlert::CO_SENSOR, false},
     {Reason::VDDA_HIGH, "the controller's 3.3 V supply is too high", FaultAlert::BURN, false},
     {Reason::VDDA_LOW, "the controller's 3.3 V supply is too low", FaultAlert::BURN, false},

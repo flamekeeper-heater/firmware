@@ -33,6 +33,7 @@ CONF_PIN_EFUSE_KEY = "pin_efuse_key"
 CONF_HOME_ASSISTANT = "home_assistant"
 CONF_EXCHANGER_MARKS = "exchanger_marks"
 CONF_PRECONFIGURED = "preconfigured"
+CONF_GLOW_PLUG_PARAM = "glow_plug_param"
 CONF_COOLDOWN_END = "cooldown_end"
 CONF_GLOW_OFF = "glow_off"
 CONF_DERATE = "derate"
@@ -101,7 +102,10 @@ CONFIG_SCHEMA = cv.Schema(
         # The heater is set up by this configuration: no SETUP from an app before it runs (PROTOCOL.md,
         # Setup). For a board fitted and set up already; a factory reset keeps it set up.
         cv.Optional(CONF_PRECONFIGURED, default=False): cv.boolean,
-        # Info byte 1, the board the apps are talking to: a name above, or a code for another board.
+        # The heater parameter (id) that holds its glow plug type, 12 or 24 V. Glow plug voltage
+        # (0x163) then reads and writes it (PROTOCOL.md, Setup). Left out: the board only stores 0x163.
+        cv.Optional(CONF_GLOW_PLUG_PARAM, default=0): cv.hex_uint16_t,
+        # Info byte 1, the board type that the apps see: a name above, or a code for another board.
         cv.Required(CONF_BOARD): cv.Any(cv.one_of(*BOARDS, lower=True), cv.int_range(min=1, max=255)),
         # The PIN (Bluetooth passkey, PROTOCOL.md): a fixed one (from secrets.yaml), or a PIN that
         # the board derives from the board key in this eFuse key block (the Flamekeeper board; the
@@ -121,6 +125,7 @@ async def to_code(config):
     await cg.register_component(var, config)
     cg.add(var.set_failsafe_timeout(config[CONF_FAILSAFE_TIMEOUT]))
     cg.add(var.set_preconfigured(config[CONF_PRECONFIGURED]))
+    cg.add(var.set_glow_param(config[CONF_GLOW_PLUG_PARAM]))
     if CONF_GAUGE_MARKS in config:
         g = config[CONF_GAUGE_MARKS]
         cg.add(var.set_gauge_params(*(g[key] for key in GAUGE_KEYS)))

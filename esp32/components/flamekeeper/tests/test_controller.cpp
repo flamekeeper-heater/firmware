@@ -687,6 +687,41 @@ static void test_setup_all_or_nothing() {
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
 }
 
+// The system voltage set against the supply measured, at every start from off: refused on a mismatch
+// with a text naming both; not refused on a match, nor with no supply reading.
+static void test_system_voltage_check() {
+  FakeHeater h;
+  fk::Controller c{&h};
+  h.st.supply_v = 25.1f;  // a 24 V system; 0x162 is 12 (its default)
+  fk::Outcome o = c.set_mode(Mode::HEAT, Source::PHONE);
+  CHECK(o.result == Result::MISMATCH);
+  CHECK(std::strcmp(o.reason, "System voltage is set to 12 V but the supply reads 25.1 V: correct it in Settings") == 0);
+  CHECK(h.st.mode == Mode::OFF);
+  h.st.supply_v = 13.2f;  // a 12 V system, charging
+  CHECK(c.set_mode(Mode::FAN, Source::HOME_ASSISTANT).accepted());
+  CHECK(c.set_mode(Mode::OFF, Source::HOME_ASSISTANT).accepted());
+  h.st.supply_v = NAN;  // no reading: no check
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  CHECK(c.param_set(fk::B_SYSTEM_V, 24, Source::PHONE).accepted());
+  h.st.supply_v = 26.4f;
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+}
+
+// Glow plug voltage on a heater with its own plug type parameter: read from it, written to it.
+static void test_glow_plug_voltage_is_the_heaters() {
+  FakeHeater h;
+  h.params.push_back({{0x32, fk::pflag::NEEDS_OFF, fk::Unit::VOLTS, 0, 12, 24, 12, "Glow plug type"}, {true, false, 24, 0}});
+  fk::Controller c{&h};
+  c.set_glow_param(0x32);
+  fk::ParamValue v;
+  CHECK(c.param_get(fk::B_GLOW_V, v) && v.known && v.value == 24);  // the heater's, not the board's 12
+  CHECK(c.param_set(fk::B_GLOW_V, 12, Source::PHONE).accepted());
+  CHECK_EQ(h.params[0].value.value, 12);
+  CHECK(c.param_get(fk::B_GLOW_V, v) && v.value == 12);
+  CHECK(c.param_set(fk::B_GLOW_V, 18, Source::PHONE).result == Result::OUT_OF_RANGE);
+}
+
 int main() {
   test_checks();
   test_same_checks_every_source();
@@ -703,5 +738,7 @@ int main() {
   test_fault_table();
   test_not_set_up_refuses_runs();
   test_setup_all_or_nothing();
+  test_system_voltage_check();
+  test_glow_plug_voltage_is_the_heaters();
   return report("controller");
 }
