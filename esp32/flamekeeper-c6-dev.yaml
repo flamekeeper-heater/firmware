@@ -1,0 +1,44 @@
+# The rev A2 build on an ESP32-C6 dev board (ESP32-C6-DevKitC-1 pinout, 8 MB, a USB serial bridge on
+# UART0). The safety MCU stand-in (stm32/tools/standin) runs on a computer in place of the STM32:
+#
+#   stm32/tools/standin/standin.sh BRIDGE_PORT
+#
+# Everything is the rev A2 profile's but what a dev board changes:
+# * The link UART is UART0 (TX GPIO16, RX GPIO17), which the board's USB serial bridge carries to
+#   the computer. The ROM's boot messages arrive there too; the link drops them as noise.
+# * Its own name (flamekeeper-dev plus the chip's MAC); the Bluetooth name is the board's default.
+# * Updates are not signed (no release key): install over USB from the native USB port, which also
+#   carries the logs. A dev board has no board key, so the PIN is a random one kept on the board,
+#   printed in the log as "Development PIN". Nothing here writes an eFuse.
+# * While the heater was never set up, 20 s after boot the board asks itself for a heat start once
+#   and logs the outcome: refused, 2D (set up needed). Once set up it does nothing.
+# Not on a dev board: the safety MCU's own update (STM_NRST and STM_BOOT go nowhere), the AUX wires
+# (their pins are free, 0-3.3 V only), the buzzer.
+
+packages:
+  rev_a2: !include flamekeeper-rev-a2.yaml
+
+esphome:
+  name: flamekeeper-dev
+  friendly_name: Dev board
+  on_boot:
+    - priority: -100
+      then:
+        - delay: 20s
+        - lambda: |-
+            using namespace esphome::flamekeeper;
+            Controller &c = id(heater).controller();
+            if (c.configured())
+              return;
+            Outcome o = c.set_mode(Mode::HEAT, Source::BOARD);
+            ESP_LOGW("dev", "Start test on a heater never set up: result %02X (%s)", unsigned(o.result), o.reason);
+
+esp32:
+  framework:
+    advanced:
+      signed_ota_verification: !remove
+
+uart:
+  id: link_uart
+  tx_pin: GPIO16
+  rx_pin: GPIO17

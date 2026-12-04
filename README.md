@@ -161,6 +161,20 @@ python3 -I -B -m unittest discover -s stm32/tools/tests                      # t
   and the option bytes read back), `.txt` (the same for people) and `.log` (the console
   transcript).
 
+## On a dev board, without the safety MCU
+
+`esp32/flamekeeper-c6-dev.yaml` is the rev A2 build for an ESP32-C6 dev board (DevKitC-1 pinout,
+8 MB, a USB serial bridge on UART0), with the link on UART0. `stm32/tools/standin/standin.sh`
+runs the safety MCU's core and the tests' heater model on the computer in real time, on that
+bridge's port, so the board can be set up, paired, started and stopped with only USB connected.
+Install over the native USB port (it also carries the logs); the PIN is printed in the log as
+"Development PIN". Not covered: the safety MCU's own update and the board's analog front end.
+
+```bash
+cd esp32 && uv run --with esphome==2026.10.2 esphome run flamekeeper-c6-dev.yaml --device <native USB port>
+stm32/tools/standin/standin.sh <bridge port>
+```
+
 ## Tests
 
 ```bash
