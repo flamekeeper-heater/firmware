@@ -84,7 +84,7 @@ PushPrefs PushEngine::prefs_(int slot) const {
 bool PushEngine::prefs_get(int slot, PushPrefs &out) const {
   if (slot < 0 || slot >= int(relay::SLOTS) || this->access_.app_key(size_t(slot)) == nullptr)
     return false;
-  out = this->prefs_(slot);  // as stored: the CO alarm is sent whatever its bit says
+  out = this->prefs_(slot);  // as stored
   return true;
 }
 
@@ -168,10 +168,8 @@ bool PushEngine::wants_(int slot, const std::vector<Pending> &items) const {
   for (const Pending &pi : items) {
     const Item &it = pi.item;
     if (it.what == 0) {
-      if (it.code == push::CO_BIT)
-        return true;  // the CO alarm reaches every phone, always
       if ((p.flags & push::FLAG_ON) && (p.alerts & (1u << it.code)))
-        return true;
+        return true;  // the CO alarm too: a phone can switch it off (the alarm still stops the heater)
     } else if ((p.flags & push::FLAG_ON) && (p.events & (1u << it.code))) {
       return true;
     }

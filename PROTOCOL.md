@@ -1691,12 +1691,13 @@ Bluetooth the key issued to that bonded phone (`24` if it has none: ask `WIFI_KE
 kept on the board with the key and deleted with it; a new key starts with the defaults.
 
 - Alert mask: the [alert bits](#alerts). Default every alert but bit 4 (`0x3FEF`). The CO alarm
-  (bit 10) is not a preference: the board sends it to every phone whatever its bit says.
+  (bit 10) is a preference like the others, on by default: a phone that clears it gets no CO alarm
+  push (the alarm still stops the heater and shows in the apps).
 - Event mask: bit 0 frost protection started the heater, 1 frost protection's run ended, 2 a timer
   started the heater, 3 a timer's run ended, 4 someone else started the heater (another phone, Home
   Assistant, the heater's own controls), 5 someone else stopped it (or Home Assistant's failsafe),
   6 the board restarted; bit 7 is ignored. Default none.
-- Flags: bit 0 notifications on (off: nothing but the CO alarm); bit 1 the live card on; bit 2
+- Flags: bit 0 notifications on (off: nothing at all); bit 1 the live card on; bit 2
   live cards for the board's own runs (timer, frost protection); bit 3 live cards for
   others' runs (another phone, Home Assistant, the heater's own controls). Default `0x07`. Bits 4-7
   are 0 (else `12`). A run this phone started always gets its card while bit 1 is on.
