@@ -915,7 +915,8 @@ void Automation::step_frost_(uint32_t now, const Status &s) {
   if (this->disarmed_ || s.run_source != Source::NONE || std::isnan(room) || room > frost)
     return;
   bool wait = false;
-  this->start_(Source::FROST, Mode::HEAT, HeatMode::TEMPERATURE, s.power, stop_at, &wait);
+  // At its fixed power (not the thermostat): it stops once the room reaches stop_at, above.
+  this->start_(Source::FROST, Mode::HEAT, HeatMode::POWER, uint8_t(t.extra(FR_POWER)), stop_at, &wait);
 }
 
 void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
@@ -953,7 +954,10 @@ void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
     TimerSpec &t = this->timers_[i];
     if (!t.enabled())
       continue;
-    const uint32_t length = uint32_t(t.duration_min) * 60;
+    // How long 0: runs until someone stops it; it may still start within an hour of its time (a
+    // cooldown, a moment without the clock).
+    const bool open = t.duration_min == 0;
+    const uint32_t length = open ? OPEN_TIMER_START_S : uint32_t(t.duration_min) * 60;
     uint32_t occ = 0, end = 0;
     if (t.one_off()) {
       if (utc >= t.once_utc + length) {
@@ -963,14 +967,14 @@ void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
       }
       if (utc >= t.once_utc) {
         occ = t.once_utc;
-        end = occ + length;
+        end = open ? 0 : occ + length;
       }
     } else {
       for (int days_ago = 0; days_ago <= 1 && occ == 0; days_ago++) {
         uint32_t st = this->weekly_start_(t, utc, days_ago);
         if (st != 0 && utc >= st && utc < st + length) {
           occ = st;
-          end = st + length;
+          end = open ? 0 : st + length;
         }
       }
     }
@@ -1009,7 +1013,7 @@ Outcome Automation::timer_set(size_t slot, const TimerSpec &t) {
     return Outcome::refuse(Result::OUT_OF_RANGE, "no such timer slot");
   if (!t.empty()) {
     Heater *h = this->c_.heater();
-    if ((t.flags & ~(TimerSpec::ENABLED | TimerSpec::ONE_OFF)) != 0 || t.duration_min < 1 || t.duration_min > 1440 ||
+    if ((t.flags & ~(TimerSpec::ENABLED | TimerSpec::ONE_OFF)) != 0 || t.duration_min > 1440 ||
         t.mode < 1 || t.mode > 2 || t.heat_mode > 1 || t.power > 100)
       return Outcome::refuse(Result::OUT_OF_RANGE, "a timer field is out of range");
     // A fan-only or power-mode run uses the power, and there the power starts at 1 %.

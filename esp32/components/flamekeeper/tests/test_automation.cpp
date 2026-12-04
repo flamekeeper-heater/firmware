@@ -249,12 +249,13 @@ static void test_frost() {
   r.step(5 * SEC);
   CHECK(r.c.status().mode == Mode::OFF);
   CHECK(r.c.status().automatic & fk::automatic::FROST_ON);
-  // Cold: frost protection starts a temperature run, its target 8 C.
+  // Cold: frost protection starts a run at its fixed power (50 % by default), not the thermostat.
   r.probe = 4.8f;
   r.step(3 * SEC);
   CHECK(r.c.status().mode == Mode::HEAT);
   CHECK(r.c.status().run_source == Source::FROST);
-  CHECK(r.c.status().heat_mode == fk::HeatMode::TEMPERATURE);
+  CHECK(r.c.status().heat_mode == fk::HeatMode::POWER);
+  CHECK_EQ(r.c.status().power, 50);
   r.heater_follows();
   r.step(60 * SEC);
   // Not warm enough yet: still on. Warm: off, and the user's settings are back.
@@ -487,7 +488,7 @@ static void test_timers() {
   CHECK(r.a.timer_set(0, t).accepted());
   // Out of range fields.
   fk::TimerSpec bad = t;
-  bad.duration_min = 0;
+  bad.duration_min = 1441;
   CHECK(r.a.timer_set(1, bad).result == Result::OUT_OF_RANGE);
   bad = t;
   bad.days = 0;
@@ -525,8 +526,24 @@ static void test_timers() {
   r.step(30 * MIN);
   CHECK(r.c.status().mode == Mode::OFF);
 
-  // The board up 50 minutes without a trusted time when the app sets it at 06:45: the 06:30 start
-  // fell while the clock was not trusted, so it was skipped (logged), and not started late.
+  // A duration of 0 runs until someone stops it. The run starts at 06:30 and continues hours later.
+  {
+    Rig o;
+    fk::TimerSpec u = t;
+    u.duration_min = 0;
+    CHECK(o.a.timer_set(0, u).accepted());
+    CHECK(set_clock_tz(o.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, o.now).accepted());
+    o.step(31 * MIN);
+    CHECK(o.c.status().mode == Mode::HEAT && o.c.status().run_source == Source::TIMER);
+    CHECK_EQ(o.c.status().run_end_utc, 0);
+    o.heater_follows();
+    o.step(5 * 3600 * SEC);
+    CHECK(o.c.status().mode == Mode::HEAT);
+    CHECK(o.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  }
+
+  // The board is up 50 minutes without a trusted time, and the app sets the time at 06:45. The 06:30
+  // start came while the clock was not trusted. The board skips it, logs it, and does not start late.
   Rig q;
   CHECK(q.a.timer_set(0, t).accepted());
   q.now = 50 * MIN;

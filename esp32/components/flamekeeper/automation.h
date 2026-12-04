@@ -38,6 +38,7 @@ struct TimerSpec {
 
   static const uint8_t ENABLED = 0x01;
   static const uint8_t ONE_OFF = 0x02;
+  // duration_min 0: until someone stops it (no end of its own)
   bool enabled() const { return (this->flags & ENABLED) != 0; }
   bool one_off() const { return (this->flags & ONE_OFF) != 0; }
   bool empty() const { return this->flags == 0 && this->duration_min == 0 && this->mode == 0; }
@@ -84,6 +85,8 @@ enum class ClockSource : uint8_t { NONE = 0, APP = 1, HOME_ASSISTANT = 2, NTP = 
 
 class Automation {
  public:
+  // An open-ended timer (how long 0) may still start this long after its time.
+  static const uint32_t OPEN_TIMER_START_S = 3600;
   static const size_t TIMERS = 8;
   static const size_t TZ_MAX = 63;
   static const size_t ZONE_NAME_MAX = 40;  // the zone's IANA name, a label

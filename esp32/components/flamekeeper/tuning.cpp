@@ -80,6 +80,8 @@ constexpr Entry TABLE[] = {
     {{FR_STOP_ABOVE, BOARD, Unit::CELSIUS_DIFFERENCE, 1, 5, 100, 1, "Frost protection stop above", G::FROST,
       L::BASIC},
      "Frost protection stops the heater once the room is this much above its temperature."},
+    {{FR_POWER, BOARD, Unit::PERCENT, 0, 1, 100, 1, "Frost protection power", G::FROST, L::BASIC},
+     "The fixed power a frost protection run burns at, until the room reaches the stop temperature."},
     {{O_PROBE, BOARD, Unit::CELSIUS_DIFFERENCE, 1, -50, 50, 1, "Heater's inlet air offset", G::ROOM, L::ADVANCED},
      "Added to the heater's inlet air reading, to match a thermometer you trust."},
     {{O_HOME_ASSISTANT, BOARD, Unit::CELSIUS_DIFFERENCE, 1, -50, 50, 1, "Home Assistant temperature offset", G::ROOM,
@@ -92,8 +94,6 @@ constexpr Entry TABLE[] = {
      "Below this the heater is stopped and will not start, to keep the battery able to restart it. 0 is off."},
     {{B_DELAY, BOARD, Unit::SECONDS, 0, 10, 300, 5, "Low battery delay", G::BATTERY, L::ADVANCED},
      "How long the battery must stay low before the heater is stopped, so a short dip does not stop it."},
-    {{B_SYSTEM_V, BOARD, Unit::VOLTS, 0, 12, 24, 12, "System voltage", G::BATTERY, L::BASIC},
-     "The supply the heater runs on: 12 V or 24 V."},
     {{B_GLOW_V, BOARD, Unit::VOLTS, 0, 12, 24, 12, "Glow plug voltage", G::GLOW_PLUG, L::BASIC},
      "The glow plug fitted: 12 V or 24 V. It must match the plug, or the heater may not light."},
     {{M_SOOT_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track carbon buildup", G::MAINTENANCE, L::BASIC},
@@ -128,7 +128,7 @@ const uint16_t EXTRA_IDS[Tuning::EXTRA] = {
     F_PUMP_SIZE, F_TANK,           F_LOW_ALERT, F_STOP_AT, FR_ENABLED, FR_TEMP,
     FR_STOP_ABOVE, O_PROBE,        O_HOME_ASSISTANT, O_BLUETOOTH,
     B_CUTOFF,    B_DELAY,          M_REMINDER,  M_LENGTH,  M_GLOW_DRIFT, M_SOOT_FLOOR,
-    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK, B_SYSTEM_V, B_GLOW_V};
+    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK, B_GLOW_V, FR_POWER};
 int extra_index(uint16_t id) {
   for (size_t i = 0; i < Tuning::EXTRA; i++)
     if (EXTRA_IDS[i] == id)

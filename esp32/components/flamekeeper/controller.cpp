@@ -100,15 +100,17 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
     return this->finish_(WHAT[m], source,
                          Outcome::refuse(Result::NOT_SET_UP, "set up needed: finish the heater's setup in the app"));
   if (was == Mode::OFF && mode != Mode::OFF) {
-    // The system voltage set against the supply measured (above 18 V is a 24 V system). No reading,
-    // no check.
-    const int set_v = this->tuning_.extra(B_SYSTEM_V);
-    if (std::isfinite(before.supply_v) && before.supply_v > 1.0f) {
-      const int measured_v = before.supply_v > SUPPLY_24V_ABOVE ? 24 : 12;
-      if (measured_v != set_v) {
+    // Check the low battery cut-off against the measured supply. A cut-off for the other system
+    // never trips, or never lets the heater start. A supply above 18 V is a 24 V system, and a
+    // cut-off of 18 V or more is for 24 V. No check when the cut-off is off or with no supply reading.
+    const int cutoff = this->tuning_.extra(B_CUTOFF);  // 0.1 V
+    if (cutoff != 0 && std::isfinite(before.supply_v) && before.supply_v > 1.0f) {
+      const bool supply24 = before.supply_v > SUPPLY_24V_ABOVE;
+      const bool cutoff24 = cutoff >= int(SUPPLY_24V_ABOVE * 10.0f);
+      if (supply24 != cutoff24) {
         std::snprintf(this->mismatch_text_, sizeof(this->mismatch_text_),
-                      "System voltage is set to %d V but the supply reads %.1f V: correct it in Settings", set_v,
-                      double(before.supply_v));
+                      "Low battery cut-off is %.1f V but the supply reads %.1f V: correct it in Settings",
+                      cutoff / 10.0, double(before.supply_v));
         return this->finish_(WHAT[m], source, Outcome::refuse(Result::MISMATCH, this->mismatch_text_));
       }
     }
@@ -325,7 +327,7 @@ bool Controller::param_get(uint16_t id, ParamValue &out) const {
 bool Controller::spec_id_(uint16_t id) const {
   if (id == 0)
     return false;
-  if (id == F_PUMP_SIZE || id == B_CUTOFF || id == A_ENABLED || id == B_SYSTEM_V || id == B_GLOW_V)
+  if (id == F_PUMP_SIZE || id == B_CUTOFF || id == A_ENABLED || id == B_GLOW_V)
     return true;
   const GaugeParams &g = this->gauge_;
   return id == g.pump_min || id == g.pump_max || id == g.fan_min || id == g.fan_max || id == this->glow_param_;
@@ -359,8 +361,8 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
     return bad("fuel rate: low must be below high");
   if (v.fan_low_rpm >= v.fan_high_rpm)
     return bad("fan speed: low must be below high");
-  if ((v.system_v != 12 && v.system_v != 24) || (v.glow_v != 12 && v.glow_v != 24))
-    return bad("system and glow plug voltage: 12 or 24 V");
+  if (v.glow_v != 12 && v.glow_v != 24)
+    return bad("glow plug voltage: 12 or 24 V");
   if (v.altitude_trim > 1)
     return bad("altitude fuel trim: on or off");
   if (this->board_updating_ || this->setup_pending_)
@@ -374,7 +376,6 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
   } board[] = {{F_PUMP_SIZE, v.pump_size, "pump size: 10.0 to 80.0 mL"},
                {B_CUTOFF, v.cutoff, "low battery cut-off: 0 (off) or 9.0 to 28.0 V"},
                {A_ENABLED, v.altitude_trim, "altitude fuel trim"},
-               {B_SYSTEM_V, v.system_v, "system voltage"},
                {B_GLOW_V, v.glow_v, "glow plug voltage"}};
   for (const Board &b : board)
     if (t.set(b.id, b.value).result != Result::OK)

@@ -393,7 +393,7 @@ must ask the user first. The controller's own checks are the same as for the Hom
 | `2B` | refused: the image received does not match its SHA-256 (or bytes are missing) |
 | `2C` | refused: the image is not signed by a key this board trusts, or is not a valid image for it |
 | `2D` | refused: the heater was never set up ("set up needed: finish the heater's setup in the app"), [Setup](#setup) |
-| `2E` | refused: a setting does not match the heater; the text names it and the reading ("System voltage is set to 12 V but the supply reads 25.1 V: correct it in Settings"), [Setup](#setup) |
+| `2E` | refused: a setting does not match the heater; the text names it and the reading ("Low battery cut-off is 11.5 V but the supply reads 25.1 V: correct it in Settings"), [Setup](#setup) |
 | `2F` | refused, other reason (see the text) |
 
 Apps treat any result code they don't know as a refusal and show the text.
@@ -818,7 +818,7 @@ start, heat, fan only and priming, from every source (the apps, Home Assistant, 
 timers, frost protection, the board's own controls), with `2D` "set up needed: finish the heater's
 setup in the app"; off and stop are always accepted. Its specifications read "not known" (`PARAM_GET`
 flags bit 0 clear) until then: Pump size (`0x130`), Low battery cut-off (`0x160`), Altitude fuel
-trim (`0x120`), System voltage (`0x162`), Glow plug voltage (`0x163`), and the heater's fuel rate and
+trim (`0x120`), Glow plug voltage (`0x163`), and the heater's fuel rate and
 fan speed, low and high. The board holds no presets: the apps do. Home Assistant has a "Setup" text
 sensor ("Set up", or the reason a run needs setup first). A factory reset makes the board not set up
 again, unless its own configuration says it is (a board set up before it left the bench).
@@ -832,10 +832,13 @@ again, unless its own configuration says it is (a board set up before it left th
 | 4 | u16 | fan speed low, rpm |
 | 6 | u16 | fan speed high, rpm |
 | 8 | u16 | pump size, 0.1 mL per 1000 strokes |
-| 10 | u8 | system voltage, 12 or 24 |
-| 11 | u8 | glow plug voltage, 12 or 24 |
-| 12 | u16 | low battery cut-off, 0.1 V (0 off) |
-| 14 | u8 | altitude fuel trim, 0 off, 1 on |
+| 10 | u8 | glow plug voltage, 12 or 24 |
+| 11 | u16 | low battery cut-off, 0.1 V (0 off) |
+| 13 | u8 | altitude fuel trim, 0 off, 1 on |
+
+The board takes either system and needs no setting for it: it measures the supply. **A supply
+above 18.0 V is a 24 V system**, otherwise 12 V (from the supply reading, Telemetry offset 4); an
+app that names the system uses this same rule.
 
 Refusals: `12` naming the value and its range (a heater value in its parameter's own range and step;
 low must be below high), `20` the heater is not off, `21` it does not answer, `22` setting changes are
@@ -846,9 +849,11 @@ otherwise the heater refused or did not confirm within 60 s, and the board stays
 `SETUP` again). Which heater parameters hold the fuel rate and fan speed is the board's own (the
 pump and fan settings `GAUGE_MARKS` reads).
 
-**Checked at every start.** From off, every start (heat, fan only, priming) compares System voltage
-with the supply the board measures (above 18.0 V is a 24 V system) and refuses a mismatch with `2E`,
-naming both; with no supply reading it does not check. A running heater is never affected. Where
+**Checked at every start.** From off, every start (heat, fan only, priming) compares the low
+battery cut-off with the supply the board measures: a cut-off of 18.0 V or more is a 24 V system's,
+below it a 12 V system's, and one for the other system (it would never trip, or never let the heater
+start) is refused with `2E`, naming both ("Low battery cut-off is 11.5 V but the supply reads 25.1 V:
+correct it in Settings"). With the cut-off off, or no supply reading, it does not check. A running heater is never affected. Where
 the heater has its own glow plug type (a safety MCU's), Glow plug voltage is that setting, read and
 written through (written with the heater off, applied at once; `SETUP` writes it with the rest),
 and the heater checks the plug at each start: on a 24 V supply a plug that is not the type set
@@ -909,6 +914,7 @@ them.
 | `0x140` | Frost protection | on/off | off | Frost protection, basic |
 | `0x141` | Frost protection temperature | °C, 1 decimal | 1.0-15.0, 5.0 | Frost protection, basic |
 | `0x142` | Frost protection stop above | °C difference, 1 decimal | 0.5-10.0, 3.0 | Frost protection, basic |
+| `0x143` | Frost protection power | % | 1-100, 50 | Frost protection, basic |
 | `0x150` | Heater's inlet air offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x151` | Home Assistant temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
@@ -1000,8 +1006,9 @@ frost protection temperature, and stops it again once the room is "stop above" w
 
 - Only from off (no run of any kind), with a known room temperature, automatic starts armed, and
   every check a start from an app passes. Source 5 in State.
-- The run is a temperature-mode heat run with the target at temperature + stop above; it stops
-  when the room reaches it, and the user's own heat mode and target are put back.
+- The run is a power-mode heat run at "Frost protection power" (a fixed power, not the
+  thermostat); it stops when the room reaches temperature + stop above, and the user's own heat
+  mode, target and power are put back.
 - No room temperature (source and fallbacks all unknown): no start, alert bit 6.
 - An Off from a person during a frost run turns frost protection off (the setting), so it does
   not start again at once; the app shows it.
@@ -1017,7 +1024,7 @@ bytes:
 | 1 | u8 | weekly: days, bit 0 Monday … bit 6 Sunday |
 | 2 | u16 | weekly: start, minutes after local midnight (0-1439) |
 | 4 | u32 | one-off: start, UTC Unix seconds |
-| 8 | u16 | how long, minutes (1-1440) |
+| 8 | u16 | how long, minutes (1-1440); 0 until someone stops it |
 | 10 | u8 | mode: 1 heat, 2 fan only |
 | 11 | u8 | heat mode: 0 power, 1 temperature |
 | 12 | u8 | power, 1-100 % (power mode, and the fan speed in fan-only mode); a heat-by-temperature timer does not use it and takes any value 0-100 |
@@ -1030,7 +1037,9 @@ record)` stores one (`12` for a field out of range), `TIMER_DELETE(slot)` emptie
   automatic starts are armed, and every start check passes. Source 6. While the heater cools down
   from an earlier run it waits, until the end of its time.
 - At the end of its time it stops the run, if that run is still its own, and the user's own heat
-  mode, target and power are put back (as after a frost run).
+  mode, target and power are put back (as after a frost run). One whose how long is 0 has no end
+  of its own: it runs until someone stops it (State byte 24 is 0), and may still start up to an
+  hour after its time.
 - The heater already running (from anyone): the timer does nothing, and stops nothing.
 - An Off from a person ends that occurrence; the timer stays.
 - A one-off is disabled once its time has passed (run or not); weekly ones repeat.
@@ -1175,7 +1184,6 @@ Each source's offset setting is added to its readings.
 | Id | Name | Unit | Range, default | Group, level |
 |---|---|---|---|---|
 | `0x160` | Low battery cut-off | V, 1 decimal | 0 or 9.0-28.0, 11.5 (0 = off) | Battery, basic |
-| `0x162` | System voltage | V | 12 or 24 | Battery, basic |
 | `0x163` | Glow plug voltage | V | 12 or 24 | Glow plug, basic |
 | `0x161` | Low battery delay | s | 10-300, 30 | Battery, advanced |
 | `0x178` | Track carbon buildup | on/off | on | Maintenance, basic |

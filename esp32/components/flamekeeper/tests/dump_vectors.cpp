@@ -799,7 +799,7 @@ static void records() {
       CHECK(rf[2] == uint8_t(fk::Result::NOT_SET_UP));
       record("result, SET_MODE refused: not set up (2D)", "result", rf.data(), rf.size(), result_expect(rf));
       // 5 kW, 12 V: fuel 1.20-4.30 Hz, fan 1450-4800 rpm, pump 22.0 mL, glow plug 12 V, cut-off 11.5 V, altitude on.
-      Bytes sc = {56, ble::op::SETUP, 120, 0, 0xAE, 0x01, 0xAA, 0x05, 0xC0, 0x12, 220, 0, 12, 12, 115, 0, 1};
+      Bytes sc = {56, ble::op::SETUP, 120, 0, 0xAE, 0x01, 0xAA, 0x05, 0xC0, 0x12, 220, 0, 12, 115, 0, 1};
       Obj scc;
       scc.add("requestId", num(sc[0])).add("opcode", num(sc[1])).add("args", q(hex(sc.data() + 2, sc.size() - 2)));
       record("command SETUP (5 kW, 12 V)", "command", sc.data(), sc.size(), scc);
@@ -812,12 +812,12 @@ static void records() {
       Bytes ev(out, out + n);
       record("event 09, setup done", "result", out, n, result_expect(ev));
     }
-    {  // the system voltage set (12 V) against a 24 V supply: a start refused (2E)
+    {  // the low battery cut-off (11.5 V, a 12 V system's) against a 24 V supply: a start refused (2E)
       Rig mv;
       mv.h.st.supply_v = 25.1f;
       Bytes rf = mv.run({57, ble::op::SET_MODE, 1});
       CHECK(rf[2] == uint8_t(fk::Result::MISMATCH));
-      record("result, SET_MODE refused: system voltage mismatch (2E)", "result", rf.data(), rf.size(), result_expect(rf));
+      record("result, SET_MODE refused: low battery cut-off mismatch (2E)", "result", rf.data(), rf.size(), result_expect(rf));
     }
 
     // --- the soot buildup: SOOT_RESET (logged as kind 16, a = 1), and BURNOFF_START refused ---
