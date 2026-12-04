@@ -192,7 +192,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
-| 8 | u8 | room temperature source: 0 board probe (the default), 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7). With no reading from it, the first of these that has one is used (flag bit 2) |
+| 8 | u8 | room temperature source: 0 the heater's inlet air (the board's probe; the default), 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7). With no reading from it, the first of these that has one is used (flag bit 2) |
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
@@ -303,7 +303,7 @@ after the previous result:
 | `02` | SET_HEAT_MODE | u8 0 power level, 1 temperature | Heat mode select |
 | `03` | SET_POWER | u8 1-100 % (0: out of range) | Power number |
 | `04` | SET_TARGET | i16 0.1 °C | Heater climate target temperature |
-| `06` | SET_ROOM_SOURCE | u8 0 board probe, 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7) | Room temperature source select |
+| `06` | SET_ROOM_SOURCE | u8 0 the heater's inlet air (the board's probe), 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7) | Room temperature source select |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone. `2F` at once when the heater has no latched fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
@@ -909,7 +909,7 @@ them.
 | `0x140` | Frost protection | on/off | off | Frost protection, basic |
 | `0x141` | Frost protection temperature | °C, 1 decimal | 1.0-15.0, 5.0 | Frost protection, basic |
 | `0x142` | Frost protection stop above | °C difference, 1 decimal | 0.5-10.0, 3.0 | Frost protection, basic |
-| `0x150` | Board probe offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
+| `0x150` | Heater's inlet air offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x151` | Home Assistant temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 

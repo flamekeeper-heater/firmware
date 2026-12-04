@@ -56,8 +56,8 @@ const param_def PARAM_TABLE[] = {
      F(overheat_derate_c10), 1, "Above this the heater runs at its lowest power."},
     {0x51, "Overheat stop", PARAM_UNIT_C, 1, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 1600, 2550, 50,
      F(overheat_stop_c10), 1, "Above this it stops. The board's own latch trips at about 270 C, whatever is set."},
-    {0x52, "CO sensor fitted", PARAM_UNIT_NONE, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 0, 1, 1, F(co_fitted),
-     0, "1 on a board with the CO sensor. 0 only on a board built without it: there is then no CO alarm."},
+    {0x52, "CO sensor fitted", PARAM_UNIT_NONE, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF | PARAM_FLAG_READ_ONLY, 0, 1,
+     1, F(co_fitted), 0, "Whether this board was built with the CO sensor, set at the factory. An unplugged sensor is a fault."},
 };
 const size_t PARAM_COUNT = sizeof(PARAM_TABLE) / sizeof(PARAM_TABLE[0]);
 typedef char table_fits_staged_mask[sizeof(PARAM_TABLE) / sizeof(PARAM_TABLE[0]) <= 32u ? 1 : -1];
@@ -151,12 +151,14 @@ int params_apply(params *ps, int heater_off, int save) {
 
 void params_discard(params *ps) { ps->staged_mask = 0; }
 
-/* The table's values only: a figure outside it (the bring-up build's tune) stays as it is. */
+/* The table's values only: a figure outside it (the bring-up build's tune) stays as it is, and so does a
+ * factory value (read-only over the link). */
 void params_defaults(params *ps) {
   burn_params d;
   burn_params_default(&d);
   for (size_t i = 0; i < PARAM_COUNT; i++)
-    params_write_field(&ps->live, &PARAM_TABLE[i], params_read_field(&d, &PARAM_TABLE[i]));
+    if (!(PARAM_TABLE[i].flags & PARAM_FLAG_READ_ONLY))  /* a factory value stays (CO-1) */
+      params_write_field(&ps->live, &PARAM_TABLE[i], params_read_field(&d, &PARAM_TABLE[i]));
   ps->staged_mask = 0;
   ps->save_pending = 1;
 }

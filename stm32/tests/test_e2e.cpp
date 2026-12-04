@@ -351,11 +351,16 @@ static void test_glow_fault_reset_keeps_budget() {
 }
 
 static void test_co_not_fitted() {
-  // CO_FITTED is a parameter (CO-1): off, nothing reads the sensor, whatever the pin says.
+  // CO_FITTED is a factory value (CO-1): no app can turn the alarm off over the link.
   Bench b;
   b.co_adc = 0;  // no sensor on the board: R_CO_LOAD pulls CO_ADC to ground
   b.run(10 * SEC);
-  CHECK(b.client.param_set(0x52, 0).accepted());
+  CHECK(!b.client.param_set(0x52, 0).accepted());
+  b.run(1 * SEC);
+  CHECK(b.s.burn.p.co_fitted == 1);
+  // The factory sets it (the bring-up console writes the table directly). When it is off, nothing
+  // reads the sensor, whatever the pin says.
+  CHECK(params_set(&b.s.params, 0x52, 0) == LINK_STORED);
   b.run(1 * SEC);
   CHECK(b.client.param_apply().accepted());
   b.run(1 * SEC);
@@ -371,7 +376,7 @@ static void test_co_not_fitted() {
   // never "absent" (CO-2).
   b.client.set_mode(Mode::OFF);
   CHECK(b.run_until_state(BURN_STATE_OFF, 25 * MIN));
-  b.client.param_set(0x52, 1);
+  params_set(&b.s.params, 0x52, 1);
   b.run(1 * SEC);
   b.client.param_apply();
   b.run(1 * SEC);

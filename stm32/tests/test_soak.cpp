@@ -798,8 +798,8 @@ struct Bench : HeaterBench<Bench> {
         break;
       case F_CO_OPEN: co_adc = e.a ? 10 : -1; break;  // an open sensor reads 10
       case F_CO_HEATER: co_heater_dead = e.a != 0; break;
-      case U_CO_FITTED:
-        client.param_set(0x52, int32_t(e.a));
+      case U_CO_FITTED:  // a factory value: written directly to the table (CO-1), applied over the link
+        params_set(&s.params, 0x52, int32_t(e.a));
         client.param_apply();
         break;
       case F_VDDA: vdda_level = uint16_t(e.a), vdda_until = now + e.b; break;

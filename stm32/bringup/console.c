@@ -683,7 +683,7 @@ static const char *cmd_par(console *c, words *ws) {
     int32_t v;
     if (!num(ws->w[1], 0, 0xFFFF, &id) || !parse_i32(ws->w[2], &v))
       return "usage: par <id> <value> (raw units, as listed without the point)";
-    r = s->mcu.param_set(s->mcu.ctx, (uint16_t) id, v);
+    r = params_set(&s->params, (uint16_t) id, v);  /* factory values too, at the factory (CO-1) */
   } else {
     return "usage: par | par <id> <value> | par apply | par save | par discard";
   }
