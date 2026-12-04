@@ -613,8 +613,14 @@ bool BoardServices::board_ids(BoardIds &out) const {
 const char *BoardServices::name() const {
   if (this->name_[0] != 0)
     return this->name_;
-  // The board's default: the build's name (at most 20 characters, ESPHome's Bluetooth limit).
-  return App.get_name().c_str();
+  // The board's default: "Flamekeeper " and the last four hex digits of its Bluetooth identity
+  // address (BOARD_IDS). Each board shows the same name on its sticker.
+  if (this->default_name_[0] == 0) {
+    uint8_t bt[6] = {};
+    esp_read_mac(bt, ESP_MAC_BT);
+    snprintf(this->default_name_, sizeof(this->default_name_), "Flamekeeper %02X%02X", bt[4], bt[5]);
+  }
+  return this->default_name_;
 }
 
 Outcome BoardServices::name_set(const uint8_t *name, size_t len) {

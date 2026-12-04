@@ -90,8 +90,9 @@ Advertising is ESPHome's shared one, so other services may add their own UUIDs t
 boards by the Flamekeeper UUID, never by name, and take the board's host name from
 `WIFI_STATUS`, never from the advertised name. A new phone may pair at any time.
 
-The heater's name is the one `SET_NAME` stored on the board, else the board's default (its build
-name, such as `flamekeeper-a1b2c3`). It is both the scan response and the GAP Device Name, and a
+The heater's name is the one `SET_NAME` stored on the board, else the board's default: "Flamekeeper "
+and the last four hex digits of its Bluetooth identity address (`BOARD_IDS`), upper case, such as
+`Flamekeeper A1B2`. It is both the scan response and the GAP Device Name, and a
 rename shows at once, with no restart and no dropped link; bonds do not depend on it, so no phone
 pairs again. Phones may cache the Device Name (iOS's `CBPeripheral.name`): apps show Info's name.
 A passive (background) scan gets no scan response, so no name. The network names (the mDNS host
