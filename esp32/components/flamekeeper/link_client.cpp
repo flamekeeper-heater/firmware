@@ -594,7 +594,7 @@ void LinkClient::auto_step_(uint32_t now) {
     }
     return;
   }
-  if (this->up_ && std::memcmp(this->info_.version, this->mcu_->image_version(), 3) == 0) {
+  if (this->runs_image_()) {
     this->auto_tries_ = 0;  // the MCU runs this build's image
     this->auto_failed_ = false;
     return;
@@ -607,18 +607,43 @@ void LinkClient::auto_step_(uint32_t now) {
   }
   if (this->board_updating_)
     return;
-  bool due;
-  if (this->up_) {
-    const int16_t hx = int16_t(this->status_.heat_exchanger);
-    due = this->have_status_ && this->mode_ == LINK_MODE_OFF && this->status_.state == uint8_t(HeaterState::OFF) &&
-          hx != LINK_UNKNOWN_I16 && hx < AUTO_COLD_C10;
-  } else {
-    due = this->mcu_->may_take(now - this->heard_ms_);  // its own unfinished update, the MCU silent
-  }
+  const bool due = this->up_ ? this->off_and_cold_()
+                             : this->mcu_->may_take(now - this->heard_ms_);  // its own incomplete update
   if (due && this->start_mcu_job(McuJob::UPDATE).accepted()) {
     this->auto_ours_ = true;
     this->auto_tries_++;
   }
+}
+
+bool LinkClient::runs_image_() const {
+  return this->up_ && std::memcmp(this->info_.version, this->mcu_->image_version(), 3) == 0;
+}
+
+bool LinkClient::off_and_cold_() const {
+  const int16_t hx = int16_t(this->status_.heat_exchanger);
+  return this->have_status_ && this->mode_ == LINK_MODE_OFF && this->status_.state == uint8_t(HeaterState::OFF) &&
+         hx != LINK_UNKNOWN_I16 && hx < AUTO_COLD_C10;
+}
+
+Outcome LinkClient::retry_firmware_update() {
+  if (!this->auto_update_ || !this->mcu_available_())
+    return Heater::retry_firmware_update();
+  if (this->mcu_running_())
+    return Outcome::refuse(Result::BUSY, McuUpdater::BUSY_TEXT);
+  if (this->board_updating_)
+    return Outcome::refuse(Result::BUSY, "the board is installing a firmware update");
+  if (this->runs_image_())
+    return Outcome::refuse(Result::REFUSED, "the heater already runs this firmware");
+  if (this->up_ ? !this->off_and_cold_() : !this->mcu_->may_take(this->now_ - this->heard_ms_))
+    return this->up_ ? Outcome::refuse(Result::NOT_OFF, "turn the heater off and let it cool down first")
+                     : Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
+  Outcome o = this->start_mcu_job(McuJob::UPDATE);
+  if (o.accepted()) {
+    this->auto_failed_ = false;  // a new round, and this is its first try
+    this->auto_tries_ = 1;
+    this->auto_ours_ = true;
+  }
+  return o;
 }
 
 const char *LinkClient::firmware_update_text() const {

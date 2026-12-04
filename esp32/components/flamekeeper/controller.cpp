@@ -238,6 +238,13 @@ Outcome Controller::start_firmware_update(Source source) {
   return this->finish_("heater firmware update", source, this->heater_->start_firmware_update());
 }
 
+Outcome Controller::retry_firmware_update(Source source) {
+  if (this->board_updating_)
+    return this->finish_("heater firmware update", source,
+                         Outcome::refuse(Result::BUSY, "the board is installing a firmware update"));
+  return this->finish_("heater firmware update", source, this->heater_->retry_firmware_update());
+}
+
 Outcome Controller::param_set(uint16_t id, int32_t value, Source source) {
   if (id == B_GLOW_V && this->glow_param_ != 0 && (this->heater_->capabilities() & cap::PARAMETERS)) {
     Outcome o = this->glow_set_(value);

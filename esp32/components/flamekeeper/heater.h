@@ -400,6 +400,10 @@ class Heater {
     (void) value;
     return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no parameters");
   }
+  // "Try again" (HEATER_UPDATE): the board's own update of the heater's firmware, a new round now.
+  virtual Outcome retry_firmware_update() {
+    return Outcome::refuse(Result::NOT_SUPPORTED, "this board does not update the heater's firmware by itself");
+  }
   // A board firmware update runs (board_update.h): the heater's own update waits for it.
   virtual void set_board_updating(bool on) { (void) on; }
   // The staged changes applied and saved in the heater.
