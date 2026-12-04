@@ -1187,7 +1187,7 @@ void Automation::step_glow_(uint32_t now, const Status &s) {
   // The heater started with a plug-type warning (a 12 V supply: it could not overheat the plug).
   if (s.answering && s.plug_warning)
     this->set_alert_(alert::GLOW_PLUG_TYPE, true,
-                     "the glow plug may not be the type set: check the plug type setting, then New glow plug fitted");
+                     "the glow plug may not be the type set: check Glow plug voltage in Settings, then New glow plug fitted");
   if (this->c_.tuning().extra(M_GLOW_TRACK) == 0)
     this->set_alert_(alert::GLOW_DRIFT, false, "");  // wear not tracked: no alert
   const bool on = s.answering && s.state == HeaterState::STARTING && std::isfinite(s.glow_v) &&

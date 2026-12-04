@@ -159,6 +159,10 @@ class Controller : public HeaterListener {
     uint16_t fan_only_min{0}, fan_only_max{0};         // rpm: only where fan only has its own range
   };
   void set_gauge_params(const GaugeParams &p) { this->gauge_ = p; }
+  // The heater parameter that holds its glow plug's type (12 or 24 V), from the board's
+  // configuration: Glow plug voltage (0x163) is then that parameter, read and written through.
+  // 0: the heater has none (0x163 is the board's own, informational).
+  void set_glow_param(uint16_t id) { this->glow_param_ = id; }
   const GaugeParams &gauge_params() const { return this->gauge_; }
   // A parameter in its own unit (raw / 10^decimals); NAN when id is 0, it is not known, or it is 0 or less.
   float param_number(uint16_t id) const;
@@ -181,6 +185,7 @@ class Controller : public HeaterListener {
   void load_configured(bool on) { this->configured_ = on; }
   void on_configured_changed(std::function<void(bool)> &&cb) { this->configured_cb_ = std::move(cb); }
   static const uint32_t SETUP_WAIT_MS = 60 * 1000;
+  static constexpr float SUPPLY_24V_ABOVE = 18.0f;  // a supply above this is a 24 V system
   // The top of a parameter's range in its own unit; NAN when id is 0 or there is no such parameter.
   float param_range_max(uint16_t id) const;
   // Stored tuning, from the board's preferences at start-up.
@@ -286,12 +291,15 @@ class Controller : public HeaterListener {
 #else
   bool configured_{false};
 #endif
-  bool setup_pending_{false};  // the heater is applying SETUP's values
+  bool setup_pending_{false};  // the heater applies SETUP's values now
+  char mismatch_text_[96]{};   // the last MISMATCH refusal's text (Outcome keeps a pointer)
   uint32_t setup_since_ms_{0};
   std::function<void(bool)> configured_cb_;
   void setup_done_(Result r, const char *why);
   bool spec_id_(uint16_t id) const;
   GaugeParams gauge_;
+  uint16_t glow_param_{0};
+  Outcome glow_set_(int32_t volts);
   AltitudeTrim altitude_;
   int altitude_trim_{0};
   int trims_sent_fuel_{0x7FFF}, trims_sent_fan_{0x7FFF};

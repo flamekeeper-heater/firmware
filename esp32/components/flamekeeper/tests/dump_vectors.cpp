@@ -812,6 +812,13 @@ static void records() {
       Bytes ev(out, out + n);
       record("event 09, setup done", "result", out, n, result_expect(ev));
     }
+    {  // the system voltage set (12 V) against a 24 V supply: a start refused (2E)
+      Rig mv;
+      mv.h.st.supply_v = 25.1f;
+      Bytes rf = mv.run({57, ble::op::SET_MODE, 1});
+      CHECK(rf[2] == uint8_t(fk::Result::MISMATCH));
+      record("result, SET_MODE refused: system voltage mismatch (2E)", "result", rf.data(), rf.size(), result_expect(rf));
+    }
 
     // --- the soot buildup: SOOT_RESET (logged as kind 16, a = 1), and BURNOFF_START refused ---
     {
