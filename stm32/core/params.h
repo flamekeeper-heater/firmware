@@ -25,6 +25,9 @@ enum { PARAM_GROUP_PUMP = 2, PARAM_GROUP_FAN = 3, PARAM_GROUP_START = 4, PARAM_G
        PARAM_GROUP_STOP = 6, PARAM_GROUP_OTHER = 0 };
 enum { PARAM_LEVEL_BASIC = 0, PARAM_LEVEL_ADVANCED = 1, PARAM_LEVEL_EXPERT = 2 };
 #define PARAM_FLAG_HEATER_OFF (1u << 0) /* applied only while the heater is off */
+/* Set at the factory only (the bring-up console): read-only over the link, and kept by a parameter
+ * reset. The app protocol's flag bit 2. */
+#define PARAM_FLAG_READ_ONLY (1u << 2)
 
 typedef struct {
   uint16_t id;          /* stable: the ESP32 merges its own settings (0x100 up) after these */

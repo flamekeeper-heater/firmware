@@ -126,14 +126,6 @@ switch:
     name: Track glow plug wear
     parameter: 0x179
     icon: mdi:lightning-bolt-circle
-  # A heater parameter (the safety MCU's, expert level in the app: hidden until enabled). Staged:
-  # sent with "Save settings to heater"; refused while the CO alarm is on.
-  - platform: flamekeeper
-    type: parameter
-    name: CO sensor fitted
-    parameter: 0x52
-    icon: mdi:molecule-co
-    disabled_by_default: true
 
 select:
   - platform: flamekeeper

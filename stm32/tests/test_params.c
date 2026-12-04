@@ -29,10 +29,12 @@ static void test_table(void) {
   CHECK(params_find(0x04)->max == 1000); /* priming at most 10 Hz */
   CHECK(params_find(0x30)->max == 90);   /* glow at most 90 W */
   CHECK(params_find(0x51)->max <= 2550); /* below the hardware latch */
-  /* CO-1: the CO sensor's presence is this setting, fitted by default (an unset or damaged table
-   * never loses the alarm), applied only with the heater off. */
+  /* CO-1: this setting tells if the CO sensor is present. It is on (fitted) by default, so an
+   * unset or damaged table never loses the alarm. It applies only with the heater off. It is a
+   * factory value: read-only over the link. */
   const param_def *co = params_find(0x52);
-  CHECK(co != NULL && co->min == 0 && co->max == 1 && (co->flags & PARAM_FLAG_HEATER_OFF));
+  CHECK(co != NULL && co->min == 0 && co->max == 1 && (co->flags & PARAM_FLAG_HEATER_OFF) &&
+        (co->flags & PARAM_FLAG_READ_ONLY));
   CHECK(ps.live.co_fitted == 1);
 }
 
@@ -86,7 +88,7 @@ static void test_stage_apply(void) {
 
   params_defaults(&ps);
   CHECK(ps.live.pump_max_cHz == 550 && ps.live.cool_c10 == 500 && ps.save_pending);
-  CHECK(ps.live.co_fitted == 1);
+  CHECK(ps.live.co_fitted == 0);  /* the factory's value stays through a reset to defaults */
 }
 
 static void test_image(void) {

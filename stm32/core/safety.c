@@ -186,7 +186,11 @@ static int on_param_get(void *ctx, uint16_t id, link_param_value *out) {
   return LINK_OK;
 }
 
+/* Over the link, the MCU never writes a factory value (read-only, CO-1). The bring-up console does. */
 static int on_param_set(void *ctx, uint16_t id, int32_t value) {
+  const param_def *d = params_find(id);
+  if (d != NULL && (d->flags & PARAM_FLAG_READ_ONLY))
+    return LINK_REFUSED;
   return params_set(&((safety *) ctx)->params, id, value);
 }
 

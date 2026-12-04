@@ -322,9 +322,12 @@ and refuses starts. It is not a certified CO alarm.
 
 The safety core owns it and the board feeds it a reading a second, with the sensor's heater on from
 power-up (off a few seconds once per warm-up, to check it). Whether a sensor is fitted is the
-"CO sensor fitted" parameter alone, on by default; a sensor fault ends a run like the alarm, with
-its own fault code. Setting it to "not fitted" is refused while the alarm is on (a board without
-the sensor, showing a sensor fault, can still be set). Below -30 C the state reads "too cold" and the alarm still acts. The learnt
+"CO sensor fitted" parameter alone, on by default and set at the factory: read-only over the link,
+so no app, Home Assistant or the HTTP API can change it, and kept by a parameter reset; only the
+bring-up console writes it (`par 0x52 0`, apply, save, on a board built without the sensor). A
+sensor fault (an unplugged or broken sensor on a board that has one) ends a run like the alarm,
+with its own fault code, and is never read as "no sensor". Setting it to "not fitted" is refused
+while the alarm is on. Below -30 C the state reads "too cold" and the alarm still acts. The learnt
 clean-air resistance is kept in a small log in the plug record's flash page, so the page is rarely
 erased. DETAIL carries the state and a rough ppm reading.
 
