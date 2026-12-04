@@ -751,6 +751,39 @@ static void test_auto_power_loss() {
   CHECK(client.up() && client.info().version[1] == 2);
 }
 
+// HEATER_UPDATE ("Try again"): a fresh round now, under the same checks; 13 where the board does not
+// update its own MCU.
+static void test_try_again() {
+  {
+    Rig r;
+    CHECK(r.client.retry_firmware_update().result == Result::NOT_SUPPORTED);  // auto_update off
+    CHECK_EQ(r.mcu.prepares, 0);
+  }
+  Rig r;
+  r.mcu.pid = 0x460;
+  r.client.set_auto_update(true);
+  r.run(13u * 60u * 1000u);  // three tries, then given up
+  CHECK(r.st().update_failed);
+  CHECK_EQ(r.mcu.prepares, 3);
+  r.mcu.pid = 0x466;
+  r.mcu.app_hot = true;  // not cold
+  r.run(1000);
+  CHECK(r.client.retry_firmware_update().result == Result::NOT_OFF);
+  r.mcu.app_hot = false;
+  r.run(1000);
+  r.client.set_board_updating(true);
+  CHECK(r.client.retry_firmware_update().result == Result::BUSY);
+  r.client.set_board_updating(false);
+  CHECK(r.client.retry_firmware_update().accepted());
+  CHECK(!r.st().update_failed);  // trying again
+  CHECK(r.client.retry_firmware_update().result == Result::BUSY);
+  CHECK(r.finish());
+  r.run(2000);
+  CHECK(r.runs(2));
+  CHECK(!r.st().update_failed);
+  CHECK(r.client.retry_firmware_update().result == Result::REFUSED);  // nothing to do
+}
+
 int main() {
   test_commands();
   test_update();
@@ -767,5 +800,6 @@ int main() {
   test_auto_update();
   test_auto_gives_up();
   test_auto_power_loss();
+  test_try_again();
   return report("mcu_update");
 }

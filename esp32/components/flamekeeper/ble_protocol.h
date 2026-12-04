@@ -66,8 +66,12 @@ static const uint8_t BOARD_IDS = 0x0D;
 static const uint8_t EXCHANGER_MARKS = 0x0F;
 // The ranges of the pump and the fan as set on this board.
 static const uint8_t GAUGE_MARKS = 0x10;
-static const uint8_t SETUP = 0x11;  // the heater's specifications, all at once: the board set up (15 bytes)  // the pump's and the fan's ranges as set on this board  // the heat exchanger thresholds as set on this board
-static const uint8_t HISTORY_READ = 0x0E;  // u32 first record wanted, u8 most records (1-11)  // answers the serial (u8 n, n bytes) and the Wi-Fi and Bluetooth MACs  // the name's UTF-8 bytes, 0 to HEATER_NAME_MAX
+// "Try again": the board updates the safety MCU at once.
+static const uint8_t HEATER_UPDATE = 0x12;
+// The heater's specifications, all at once: the board setup (15 bytes).
+static const uint8_t SETUP = 0x11;
+// u32 first record wanted, u8 most records (1-11).
+static const uint8_t HISTORY_READ = 0x0E;
 static const uint8_t PARAM_DESCRIBE = 0x20;
 static const uint8_t PARAM_GET = 0x21;
 static const uint8_t PARAM_SET = 0x22;

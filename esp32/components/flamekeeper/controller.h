@@ -123,6 +123,7 @@ class Controller : public HeaterListener {
   Outcome start_prime(Source source) { return this->set_mode(Mode::PRIME, source); }
   Outcome stop_prime(Source source);
   Outcome start_firmware_update(Source source);
+  Outcome retry_firmware_update(Source source);  // HEATER_UPDATE
   Outcome param_set(uint16_t id, int32_t value, Source source);
   // The staged changes applied and saved in the heater (one Apply that always saves).
   Outcome param_apply(Source source);

@@ -112,6 +112,8 @@ class LinkClient : public Heater {
   // the failure. Off by default.
   void set_auto_update(bool on) { this->auto_update_ = on; }
   void set_board_updating(bool on) override { this->board_updating_ = on; }
+  // HEATER_UPDATE: a new round of AUTO_TRIES, the first at once. The checks are the automatic ones.
+  Outcome retry_firmware_update() override;
   static const uint8_t AUTO_TRIES = 3;
   static constexpr uint32_t AUTO_WAIT_MS[AUTO_TRIES] = {60000, 600000, 60000};
   static const uint32_t AUTO_NOT_COLD_MS = 60000;  // the MCU answered "not off": not a try
@@ -155,6 +157,8 @@ class LinkClient : public Heater {
   void down_(const char *why);
   void relink_();
   void auto_step_(uint32_t now);
+  bool off_and_cold_() const;
+  bool runs_image_() const;
   Param *param_(uint16_t id);
   const Param *param_(uint16_t id) const;
   bool params_ready_() const;

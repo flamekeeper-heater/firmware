@@ -313,6 +313,7 @@ after the previous result:
 | `0F` | EXCHANGER_MARKS | | (none), [Exchanger marks](#exchanger-marks) |
 | `10` | GAUGE_MARKS | | (none), [Gauge marks](#gauge-marks) |
 | `11` | SETUP | the heater's specifications, 15 bytes | (none), [Setup](#setup) |
+| `12` | HEATER_UPDATE | | (none): "Try again" for alert bit 14, on any link. The board's update of the safety MCU (rev A2, [Board firmware updates](#board-firmware-updates)) now, a new round of 3 tries; bit 14 goes off while it tries and comes on again (event `08`) if the round fails. `13` on a board that does not update its own heater controller, `20` unless the heater is off and cold (off, no run asked, the heat exchanger below 50 °C; the safety MCU also checks, and if it refuses, the board asks again a minute later), `22` while an update (the heater's or the board's) runs, `2F` when the heater already runs the board's version, `21` when the heater does not answer and there is no unfinished update of the board's own to take up |
 | `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
 | `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
@@ -409,7 +410,7 @@ Unsolicited events (request id 0) go to every subscribed phone and signed-in app
 
 | Event | Result byte | Data |
 |---|---|---|
-| `01` parameters applied and saved in the heater | `00` ("saved in the heater"), `2F` ("the heater refused the changes") | text |
+| `01` parameters applied and saved in the heater | `00` ("saved in the heater"), `2F` (the heater refused the changes, or could not save them), `12` (the heater refused one value: that value is dropped, its `PARAM_GET` value is the heater's again, and the others carry on: a later `01` with `00` follows) | u16 the parameter refused (as `PARAM_GET`'s id; 0 with `00` and `2F`), then text |
 | `03` parameter value changed (by the heater, another phone or Home Assistant) | `00` | u16 id |
 | `04` failsafe stopped the heater | `00` | reason text |
 | `05` Wi-Fi change finished | `00` connected, `2F` failed and the old settings are back | `00`: u8[4] IPv4 address, SSID; `2F`: reason text |
@@ -1112,7 +1113,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started although the plug may not be the type set (a 12 V supply; on 24 V it would not start) | `GLOW_NEW_PLUG` |
 | 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only stopped by itself: reason" or "priming stopped by itself: fault", or a heater fault's text | `ALERTS_CLEAR` |
-| 14 | heater firmware update failed: the board's own update of the safety MCU (below) failed 3 times in a row since the board started; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | an update that works (the next start of the board tries again) |
+| 14 | heater firmware update failed: the board's own update of the safety MCU (below) failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
 
 `ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their
 cause. Home Assistant has an "Alerts" text sensor with the active alerts, for its own
@@ -1515,7 +1516,8 @@ itself whenever the MCU reports another version: with the heater off, its heat e
 50 °C, and no board update running; the MCU itself also refuses unless it is off and cold. While it
 runs (seconds), heater state is 8 and a start is refused with `22`; frost protection and timers
 wait and start once it ends. A failed try is tried again 1 and then 10 minutes later; after the
-third, alert bit 14 comes on and the board stops trying until it restarts. A board that lost power
+third, alert bit 14 comes on and the board stops trying until it restarts, or until an app sends
+`HEATER_UPDATE` ("Try again"). A board that lost power
 mid-update takes it up again by itself once it is back.
 
 **Releases.** One manifest per board, keyed by board (`rev-a2`), at

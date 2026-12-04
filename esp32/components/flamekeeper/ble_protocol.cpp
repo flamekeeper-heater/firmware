@@ -537,6 +537,16 @@ size_t encode_event(Event event, Result r, uint16_t id, const char *text, uint8_
     put_u16(out + n, id);
     return n + 2;
   }
+  if (event == Event::PARAMS_APPLIED) {  // u16 the refused parameter (0: none), then the text
+    size_t n = result(0, uint8_t(event), r, nullptr, out, cap);
+    put_u16(out + n, id);
+    n += 2;
+    size_t len = text != nullptr ? strlen(text) : 0;
+    if (len > cap - n)
+      len = cap - n;
+    memcpy(out + n, text, len);
+    return n + len;
+  }
   if (event == Event::ALERT) {  // u8 alert bit, then the text
     size_t n = result(0, uint8_t(event), r, nullptr, out, cap);
     out[n++] = uint8_t(id);
@@ -631,6 +641,10 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (!need(0))
         break;
       return outcome(req, opcode, c.reset_fault(PHONE), out, cap);
+    case op::HEATER_UPDATE:
+      if (!need(0))
+        break;
+      return outcome(req, opcode, c.retry_firmware_update(PHONE), out, cap);
     case op::SETUP: {
       if (!need(SETUP_SIZE))
         break;

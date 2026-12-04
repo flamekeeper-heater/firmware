@@ -768,6 +768,17 @@ static void records() {
     Obj e5 = result_expect(ev);
     e5.add("alert", al.str());
     record("event 08, alert (fuel low)", "result", out, n, e5);
+
+    // Event 01 with the one parameter the heater refused: u16 id, then the text.
+    n = ble::encode_event(fk::Event::PARAMS_APPLIED, fk::Result::OUT_OF_RANGE, 0x0105, "Parameter 5 refused", out,
+                          sizeof(out));
+    CHECK(n == 3 + 2 + 19 && out[3] == 0x05 && out[4] == 0x01 && out[5] == 'P');
+    Bytes ev01(out, out + n);
+    Obj ap;
+    ap.add("id", "261").add("text", q("Parameter 5 refused"));
+    Obj e01 = result_expect(ev01);
+    e01.add("applied", ap.str());
+    record("event 01, a value refused (12, id)", "result", out, n, e01);
   }
 
   // --- event log, glow plug health ---

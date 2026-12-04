@@ -1396,10 +1396,10 @@ void Automation::set_start_at_(uint32_t utc, uint16_t minutes) {
 
 void Automation::step_update_(const Status &s) {
   this->set_alert_(alert::HEATER_UPDATE, s.update_failed,
-                   s.answering ? "heater firmware update failed: the heater runs its previous firmware; the board "
-                                 "tries again when it restarts"
-                               : "heater firmware update failed: the heater cannot run until it succeeds; the board "
-                                 "tries again when it restarts");
+                   s.answering ? "heater firmware update failed: the heater runs its previous firmware. Try again "
+                                 "from the app with the heater off; the board also tries again when it restarts"
+                               : "heater firmware update failed: the heater cannot run until it succeeds. Try again "
+                                 "from the app with the heater off; the board also tries again when it restarts");
 }
 
 void Automation::step_co_(const Status &s) {
