@@ -503,6 +503,8 @@ sensor:
       name: Carbon buildup
     fuel_used:
       name: Fuel used
+    run_fuel_used:
+      name: Fuel used this run
     burner_hours:
       name: Burner hours
     glow_plug_hours:

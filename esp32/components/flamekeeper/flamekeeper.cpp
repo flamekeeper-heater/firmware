@@ -312,6 +312,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
       case SensorKey::FUEL_LEFT: v = s.fuel_left == 0xFF ? NAN : float(s.fuel_left); break;
       case SensorKey::SOOT_METER: v = s.soot_pct == 0xFF ? NAN : float(s.soot_pct); break;
       case SensorKey::FUEL_USED: v = float(this->automation_->meter().saved().life_fuel_ml / 1000.0); break;
+      case SensorKey::RUN_FUEL_USED: v = this->automation_->meter().saved().run_fuel_ml / 1000.0f; break;
       case SensorKey::BURNER_HOURS: v = float(this->automation_->meter().saved().life_burn_s / 3600.0); break;
       case SensorKey::GLOW_PLUG_HOURS: v = float(this->automation_->meter().saved().life_glow_s / 3600.0); break;
       // The heater's fault log: the entries from the last read (kept while the heater is silent).

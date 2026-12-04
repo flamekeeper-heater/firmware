@@ -72,6 +72,11 @@ SENSORS = {
         SensorKey.FUEL_USED,
         _s("L", 2, DEVICE_CLASS_VOLUME, state_class=STATE_CLASS_TOTAL_INCREASING),
     ),
+    # The fuel of this run. Between runs, the fuel of the last run, until the next run starts (then 0).
+    "run_fuel_used": (
+        SensorKey.RUN_FUEL_USED,
+        _s("L", 3, DEVICE_CLASS_VOLUME, state_class=STATE_CLASS_TOTAL_INCREASING, icon="mdi:fuel"),
+    ),
     "burner_hours": (
         SensorKey.BURNER_HOURS,
         _s("h", 1, DEVICE_CLASS_DURATION, state_class=STATE_CLASS_TOTAL_INCREASING, category=DIAG),
