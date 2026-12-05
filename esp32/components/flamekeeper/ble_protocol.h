@@ -46,6 +46,7 @@ static const size_t COMMAND_MAX = 128;
 static const size_t PARAM_NAME_MAX = 40;    // parameter names in PARAM_DESCRIBE
 static const size_t PARAM_DESC_FIXED = 21;  // the bytes of PARAM_DESCRIBE before the name
 static const uint8_t PRIME_CONFIRM = 0xA5;
+static const uint8_t RESET_CONFIRM = 0xA5;  // FACTORY_RESET: "the user confirmed the reset"
 
 namespace op {
 static const uint8_t SET_MODE = 0x01;
@@ -81,6 +82,8 @@ static const uint8_t PARAM_GROUP = 0x25;
 static const uint8_t PARAM_HELP = 0x26;
 static const uint8_t PARAM_DESCRIBE_ID = 0x27;
 static const uint8_t FORGET_ME = 0x30;
+// u8 RESET_CONFIRM. The same as a long push on BOOT. Bluetooth only, with the heater off.
+static const uint8_t FACTORY_RESET = 0x31;
 static const uint8_t WIFI_KEY = 0x32;
 static const uint8_t PIN_SET = 0x40;
 // 0x41 is reserved: do not use it.

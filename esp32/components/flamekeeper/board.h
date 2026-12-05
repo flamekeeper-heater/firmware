@@ -183,7 +183,13 @@ class BoardSettings {
   virtual Outcome ha_set(bool on) = 0;  // restarts the board when it changes
   virtual Outcome ha_key(uint8_t out[HA_KEY_SIZE]) = 0;
   virtual Outcome ha_key_new(uint8_t out[HA_KEY_SIZE]) = 0;
-  // Board firmware updates; nullptr when this build takes none.
+  // FACTORY_RESET, after the checks of its link and of the heater. The board refuses for its own
+  // reasons (an update of its firmware). Else it resets as from the button and sends the result
+  // before the restart.
+  virtual Outcome factory_reset_from_app() {
+    return Outcome::refuse(Result::NOT_SUPPORTED, "this board cannot reset itself");
+  }
+  // Board firmware updates; nullptr when this build does not accept them.
   virtual BoardUpdater *updater() { return nullptr; }
   // The internet relay and push notifications; nullptr when this build has none.
   virtual RelayControl *relay() { return nullptr; }

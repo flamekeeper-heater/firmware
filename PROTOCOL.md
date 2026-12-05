@@ -326,6 +326,7 @@ after the previous result:
 | `26` | PARAM_HELP | u16 id | (none): what a parameter does |
 | `27` | PARAM_DESCRIBE_ID | u16 id | (none): `PARAM_DESCRIBE` for one parameter by id |
 | `30` | FORGET_ME | | (this phone removes the board: its app keys are deleted (Wi-Fi, relay and push all hang on them), over any transport; its Bluetooth bond stays, see [Pairing again](#mechanism). Over Wi-Fi or the relay the result goes out first, then the board closes the connection; over Bluetooth the app closes the link) |
+| `31` | FACTORY_RESET | u8 `A5` = "the user confirmed the reset" | (Bluetooth only: the [factory reset](#factory-reset), as from the button; the result goes out before the restart) |
 | `32` | WIFI_KEY | | (Bluetooth only: issues this phone's Wi-Fi key, see [Wi-Fi keys](#wi-fi-keys)) |
 | `40` | PIN_SET | u32 new PIN, 0-999999 | (none) |
 | `50` | WIFI_STATUS | | (Wi-Fi signal sensor) |
@@ -869,9 +870,24 @@ plug voltage is only stored.
 
 ### Factory reset
 
-Forgetting every app is the job of the board's button, not the app's. With the board running, hold
-BOOT 10 to 30 s and let go (the reset starts on release; held through a reset or power-up, BOOT is
-the ESP32's download mode instead). The board stops the heater, then restarts:
+Two ways start it, with the same effect. With the board running, hold BOOT 10 to 30 s and let go
+(the reset starts on release; held through a reset or power-up, BOOT is the ESP32's download mode
+instead): the board stops the heater, then restarts. Or a phone paired over Bluetooth sends
+`FACTORY_RESET` with `A5` (the app asks the user first). It is refused:
+
+- over Wi-Fi, the relay or the HTTP API (`28`): only a phone paired with the PIN, within Bluetooth
+  range, resets the board; Home Assistant has no factory reset;
+- without `A5` (`23`);
+- unless the heater is off and stopped (`20`): not in a heat run or fan-only, a run a wired input
+  started, starting, stopping, cooling down or priming;
+- during a firmware update (`22`): the heater's, a board update being installed, or a new board
+  firmware in its first minute (a restart then would roll it back). A board firmware upload still
+  being received is dropped.
+
+Accepted, it answers `00`, and about 3 s later (up to 8 s, see Settings below) the board restarts;
+a repeat before then answers `00` too. The phone that sent it has lost its bond and keys like every
+other: its app removes the board, and its own Bluetooth bond is stale, so the user forgets the board
+in the phone's Bluetooth settings before pairing again with the label's PIN. What the reset clears:
 
 - **Access:** every Bluetooth bond and Wi-Fi key deleted, the PIN back to the label's, Wi-Fi
   settings deleted and Wi-Fi off, Home Assistant off and its key deleted.

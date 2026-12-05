@@ -724,6 +724,25 @@ void BoardServices::factory_reset() {
   this->params_deadline_ms_ = millis() + RESET_WAIT_MS;
 }
 
+Outcome BoardServices::factory_reset_from_app() {
+  if (reset_pending)
+    return Outcome::ok();  // a reset is in progress (a repeated command)
+  BoardUpdate *u = this->board_update();
+  if (u != nullptr) {
+    if (u->confirming())
+      return Outcome::refuse(Result::BUSY, "the new board firmware is still being checked: try again in a minute");
+    UpdateStatus us;
+    u->update_status(us);
+    if (us.state == UpdateState::INSTALLING)
+      return Outcome::refuse(Result::BUSY, "a board firmware update is being installed");
+    if (us.state != UpdateState::NONE)
+      u->update_abort();  // the reset also removes an upload in progress
+  }
+  ESP_LOGW(TAG, "Factory reset from the app");
+  this->factory_reset();
+  return Outcome::ok();
+}
+
 // ---------------------------------------------------------------- the web page and HTTP API
 
 uint8_t BoardServices::http_api_flags() const {

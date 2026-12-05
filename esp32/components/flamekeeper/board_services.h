@@ -90,6 +90,7 @@ class BoardServices : public BoardSettings {
 
   // BOOT held for 10 s: sets the settings and access to the factory state, then restarts.
   void factory_reset();
+  Outcome factory_reset_from_app() override;
 
   // --- BoardSettings ---
   Outcome set_pin(uint32_t pin) override;

@@ -108,7 +108,8 @@ that key. To go back to official releases, flash an official image over USB.
    Assistant's "Update heater firmware" starts it at once. The heater stays off until the safety MCU reports the new version.
 
 Holding BOOT for 10 seconds while the board runs is a factory reset: every paired phone, setting
-and network is forgotten. The firmware and its signing key stay.
+and network is forgotten. The firmware and its signing key stay. A phone paired over Bluetooth can
+start the same reset from the app while the heater is off (`FACTORY_RESET`, PROTOCOL.md).
 
 ## Safety MCU firmware
 

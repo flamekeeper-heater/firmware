@@ -43,6 +43,8 @@ class BoardUpdate : public BoardUpdater {
   static const uint32_t IDLE_DROP_MS = 5 * 60 * 1000;  // no data for this time: the board drops it
   static const uint32_t RESTART_DELAY_MS = 1000;       // UPDATE_FINISH's result goes out first
   static const uint32_t CONFIRM_MS = 60 * 1000;        // as ESPHome's safe_mode boot_is_good_after
+  // A new build that is not confirmed yet: a restart at this time rolls it back.
+  bool confirming() const { return this->saved_.pending != 0; }
 
   // Kept over restarts: the result of the last update, and whether an update waits to confirm.
   struct Saved {
