@@ -81,5 +81,23 @@ bool parse_thermo_advert(const uint8_t *ad, size_t len, ThermoReading &out, char
 // "none" for NONE.
 const char *thermo_kind_name(ThermoKind k);
 
+// The Bluetooth scan settings for a new listening share (Automation::thermo_listen_percent): the
+// window, as a share of the interval (0.625 ms units), and the instructions for the ESPHome tracker.
+// A new window applies only when the scan restarts, so the caller always stops the scan. With a
+// share above 0, the scan is continuous, and the tracker loop restarts it after the stop. That loop
+// acts only on a change of its own state. An idle scanner (share 0) gets no such change, so the
+// caller starts it at once.
+struct ScanPlan {
+  uint32_t window;  // 0: no scan
+  bool continuous;
+  bool start_now;
+};
+inline ScanPlan scan_plan(uint32_t interval, uint8_t percent, bool scanner_idle) {
+  uint32_t window = interval * percent / 100;
+  if (percent != 0 && window == 0)
+    window = 1;
+  return {window, window != 0, window != 0 && scanner_idle};
+}
+
 }  // namespace flamekeeper
 }  // namespace esphome
