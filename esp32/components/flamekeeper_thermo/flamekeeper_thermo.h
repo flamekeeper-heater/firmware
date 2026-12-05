@@ -16,11 +16,8 @@ class ThermoListener : public Component {
   void setup() override;
   void dump_config() override;
   void loop() override;
-  // Scan windows in 0.625 ms units: the usual one, and the wider one while an app searches.
-  void set_windows(uint32_t normal, uint32_t search) {
-    this->normal_window_ = normal;
-    this->search_window_ = search;
-  }
+  // The tracker's scan interval, 0.625 ms units: the window is a share of it (Automation::thermo_listen_percent).
+  void set_interval(uint32_t interval) { this->interval_ = interval; }
 
  protected:
   static void on_advert_(void *self, const ble_device_base::RawAdvertisement &adv);
@@ -28,9 +25,8 @@ class ThermoListener : public Component {
 
   flamekeeper::FlamekeeperHub *hub_{nullptr};
   esp32_ble_tracker::ESP32BLETracker *tracker_{nullptr};
-  uint32_t normal_window_{0};
-  uint32_t search_window_{0};
-  bool searching_{false};
+  uint32_t interval_{0};
+  uint8_t percent_{0xFF};  // as applied; 0xFF: not yet
 };
 
 }  // namespace flamekeeper_thermo

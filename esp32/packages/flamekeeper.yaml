@@ -78,14 +78,18 @@ flamekeeper_ble:
   id: ble
 
 # Bluetooth thermometers as a room temperature source (BTHome, Xiaomi, Govee, SwitchBot, RuuviTag,
-# Qingping: flamekeeper/ble_thermo.h). Passive listening, about 9 % of the radio's time next to
-# Wi-Fi: each advert has about a 1 in 10 chance of being heard, so a thermometer that advertises
-# every few seconds can take a long scan to show up.
+# Qingping: flamekeeper/ble_thermo.h). Passive listening. The board state sets its share of time
+# (Automation::thermo_listen_percent): all of it while an app searches, and 20 % with a chosen
+# thermometer. That is 50 % while the thermometer controls a heat run, and all of it while the
+# chosen thermometer is silent for some time. Otherwise none. The interval, 156.875 ms, is not near
+# a divisor of the common advertising periods (1 s, 1.285 s, 2 s, 60 s). Thus the adverts of a
+# sensor cannot stay in the scan gap for long. 320 ms is a quarter of the 1.285 s of a RuuviTag, and
+# it hid one for more than a minute. This window is for start-up, before the first board loop sets it.
 esp32_ble_tracker:
   scan_parameters:
     active: false
-    interval: 320ms
-    window: 30ms
+    interval: 156.875ms
+    window: 31.25ms
 
 flamekeeper_thermo:
 

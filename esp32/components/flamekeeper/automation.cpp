@@ -1036,6 +1036,22 @@ Outcome Automation::timer_delete(size_t slot) { return this->timer_set(slot, Tim
 
 // ---------------------------------------------------------------- sensors
 
+uint8_t Automation::thermo_listen_percent(uint32_t now) {
+  if (this->sensors_.scanning(now))
+    return 100;
+  if (!this->sensors_.has_chosen())
+    return 0;
+  const Status &s = this->c_.status();
+  const bool steering =
+      s.mode == Mode::HEAT && s.heat_mode == HeatMode::TEMPERATURE && s.room_source == RoomSource::BLUETOOTH;
+  const uint32_t heard = this->sensors_.chosen().heard_ms != 0 ? this->sensors_.chosen().heard_ms
+                                                                 : this->sensor_chosen_ms_;
+  const uint32_t silent = now - heard;
+  if (silent >= (steering ? THERMO_CATCH_UP_STEERING_MS : THERMO_CATCH_UP_MS) && silent < RoomSensors::STALE_MS)
+    return 100;
+  return steering ? THERMO_LISTEN_STEERING : THERMO_LISTEN;
+}
+
 void Automation::sensor_use(const uint8_t address[6], ThermoKind kind) {
   this->sensors_.use(address, kind);
   this->sensor_chosen_ms_ = this->last_ms_ == 0 ? 1 : this->last_ms_;
