@@ -363,8 +363,34 @@ static void test_payload_layout() {
         fk::push::alert_class(8) == 0 && fk::push::alert_class(4) == 0);
 }
 
-// A fan stall the safety MCU retries is not pushed; the lockout after the retries is, once, as an
-// urgent "heater stopped" (fan only: nothing burns) carrying the fault (7) and the reason (7).
+// A fan-only run the heater ends by itself, with no fault: the push carries only the bracketed reason
+// (the title says "Fan-only or priming run stopped" already).
+static void test_fan_only_stop_reason() {
+  Rig r;
+  r.relay_up();
+  r.step(SEC);
+  CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+  r.h.st.state = HeaterState::FAN_ONLY;
+  r.step(SEC);
+  size_t mark = r.sent.size();
+  r.h.st.panel_fault = uint8_t(fk::Reason::DEADMAN);
+  r.h.st.state = HeaterState::OFF;
+  r.h.st.mode = Mode::OFF;
+  r.step(10 * SEC);
+  auto ps = r.pushes(mark);
+  CHECK_EQ(ps.size(), 1);
+  if (ps.size() == 1) {
+    auto p = r.open(ps[0], 0, r.k0);
+    CHECK(!p.empty() && p[10] == 13);
+    if (!p.empty())
+      CHECK(std::string(reinterpret_cast<const char *>(p.data() + 27), p[26]) ==
+            "the board lost contact with the heater");
+  }
+}
+
+// The board does not push a fan stall that the safety MCU retries. It pushes the lockout after the
+// retries once, as an urgent "heater stopped" (fan only: nothing burns), with the fault (7) and the
+// reason (7).
 static void test_fan_retry_not_pushed() {
   Rig r;
   r.relay_up();
@@ -394,7 +420,7 @@ static void test_fan_retry_not_pushed() {
     // Its text: the fault without "heater fault: ", cut at the last whole word within 48 bytes.
     if (!p.empty())
       CHECK(std::string(reinterpret_cast<const char *>(p.data() + 27), p[26]) ==
-            "Fan (the fan stalled again: locked out until the");
+            "fan problem (the fan stalled again; locked out");
   }
 }
 
@@ -723,6 +749,7 @@ int main() {
   test_co_repeats();
   test_held_while_relay_down();
   test_events();
+  test_fan_only_stop_reason();
   test_fan_retry_not_pushed();
   test_live_card();
   test_live_card_rules();

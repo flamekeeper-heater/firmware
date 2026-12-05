@@ -109,7 +109,7 @@ enum class Reason : uint8_t {
   FAN_STAGE = 15,       // the fan's switch stuck on, or the fan turns against its command
   SELF_TEST = 16,       // the pre-start self-test of the interlocks failed
   PUMP_STAGE = 17,      // the pump's circuit (overcurrent, open coil, high side)
-  BOARD_HOT = 18,       // the board stayed too hot even at the lowest power
+  BOARD_HOT = 18,       // the heater electronics stayed too hot even at the lowest power
   PLUG_TYPE = 19,       // the glow plug is not the type set, or its check is missing
   CO_SENSOR = 20,       // the CO sensor reads open, or failed its heater check
   VDDA_HIGH = 21,       // the safety MCU's 3.3 V supply above 3.6 V

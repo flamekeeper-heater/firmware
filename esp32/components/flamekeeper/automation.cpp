@@ -2,6 +2,7 @@
 #include "ble_protocol.h"
 #include "bytes.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -49,23 +50,32 @@ bool tz_ok(const char *tz) {
 
 bool burning(HeaterState s) { return s == HeaterState::STARTING || s == HeaterState::HEATING; }
 
+// A fault's name inside a sentence: its first letter in lower case.
+struct FaultLower {
+  char c[48];
+  explicit FaultLower(Fault f) {
+    std::snprintf(this->c, sizeof(this->c), "%s", fault_name(f));
+    this->c[0] = char(std::tolower(uint8_t(this->c[0])));
+  }
+};
+
 }  // namespace
 
 const char *alert_name(uint8_t bit) {
   static const char *const NAMES[] = {"Fuel low",
                                       "Fuel too low to run",
                                       "Burn problem",
-                                      "Frost protection and timers disarmed",
-                                      "Bluetooth thermometer lost",
+                                      "Frost protection and timers off",
+                                      "No reading from the Bluetooth thermometer",
                                       "Clock not set",
                                       "Frost protection has no room temperature",
                                       "Battery low",
-                                      "Glow plug wearing",
-                                      "Carbon burn-off due",
+                                      "Glow plug wearing out",
+                                      "Carbon buildup is high",
                                       "CO alarm",
                                       "CO sensor fault",
-                                      "Glow plug may not be the type set",
-                                      "Heater stopped",
+                                      "Glow plug may be the wrong type",
+                                      "Fan-only or priming run stopped",
                                       "Safety chip update failed"};
   return bit < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[bit] : nullptr;
 }
@@ -114,11 +124,11 @@ Outcome Automation::start_check_() const {
   const int stop = this->c_.tuning().extra(F_STOP_AT);
   const uint8_t left = this->fuel_left_();
   if (stop > 0 && left != 0xFF && left <= stop)
-    return Outcome::refuse(Result::REFUSED, "fuel low: fill the tank, then Mark tank as filled");
+    return Outcome::refuse(Result::REFUSED, "fuel too low to run: fill the tank, then tap Tank filled");
   if (s.fault == Fault::CO || s.co_state == uint8_t(CoState::ALARM))
-    return Outcome::refuse(Result::REFUSED, "CO alarm: air the space, then reset the heater fault");
+    return Outcome::refuse(Result::REFUSED, "CO alarm: ventilate the space. Reset the heater fault only once the air is clean");
   if (s.fault == Fault::CO_SENSOR || s.co_state == uint8_t(CoState::SENSOR_FAULT))
-    return Outcome::refuse(Result::REFUSED, "CO sensor fault: the heater cannot run until the sensor reads again");
+    return Outcome::refuse(Result::REFUSED, "CO sensor fault: the heater will not start. Check the sensor's plug, then reset the heater fault");
   const float cutoff = this->c_.tuning().extra(B_CUTOFF) / 10.0f;
   if (cutoff > 0.0f && s.answering && std::isfinite(s.supply_v) && s.supply_v < cutoff + 0.2f) {
     static char why[64];
@@ -488,7 +498,7 @@ void Automation::step_fuel_(uint32_t now, const Status &s, uint32_t utc) {
   std::snprintf(text, sizeof(text), "fuel low: about %u %% left", unsigned(left));
   this->set_alert_(alert::FUEL_LOW, low > 0 && left <= low, text);
   const bool too_low = stop > 0 && left <= stop;
-  this->set_alert_(alert::FUEL_STOP, too_low, "fuel too low to run: fill the tank, then Mark tank as filled");
+  this->set_alert_(alert::FUEL_STOP, too_low, "fuel too low to run: fill the tank, then tap Tank filled");
   if (too_low && s.mode != Mode::OFF && !this->stop_asked_)
     this->stop_(Source::BOARD, "fuel too low to run");
 }
@@ -624,15 +634,15 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     this->save_meter_();
     // Priming ends on its own when its time is up: only a fault makes that a problem.
     if (!this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
-      // Nothing burns in fan only or priming: such a stop is "Heater stopped", not a burn problem.
+      // Nothing burns in fan only or priming: such a stop is "Fan-only or priming run stopped", not a burn problem.
       const bool no_burn = this->no_burn_run_(s);
-      const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming" : "fan-only";
+      const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming run" : "fan-only run";
       char text[ALERT_TEXT_MAX + 1];
       const char *why = reason_text(s.panel_fault);
       if (s.fault != Fault::NONE)
-        std::snprintf(text, sizeof(text), "%s stopped by itself: %s", what, fault_name(s.fault));
+        std::snprintf(text, sizeof(text), "%s stopped by itself (%s)", what, FaultLower(s.fault).c);
       else if (why != nullptr && why[0] != '\0')
-        std::snprintf(text, sizeof(text), "%s stopped by itself: %s", what, why);
+        std::snprintf(text, sizeof(text), "%s stopped by itself (%s)", what, why);
       else
         std::snprintf(text, sizeof(text), "%s stopped by itself", what);
       this->stop_snap_ = no_burn ? snap::HEATER_STOPPED : snap::STOPPED_BY_ITSELF;
@@ -705,12 +715,12 @@ void Automation::step_fault_(const Status &s) {
       // A retried fault that appears with the heater off is the one past the retries: the lockout.
       const bool locked_out = changed && s.state == HeaterState::OFF && reason_retried(s.panel_fault);
       if (why == nullptr || why[0] == '\0')
-        std::snprintf(text, sizeof(text), "heater fault: %s", fault_name(s.fault));
+        std::snprintf(text, sizeof(text), "heater fault: %s", FaultLower(s.fault).c);
       else if (locked_out)
-        std::snprintf(text, sizeof(text), "heater fault: %s (%s again: locked out until the heater fault is reset)",
-                      fault_name(s.fault), why);
+        std::snprintf(text, sizeof(text), "heater fault: %s (%s again; locked out until the heater fault is reset)",
+                      FaultLower(s.fault).c, why);
       else
-        std::snprintf(text, sizeof(text), "heater fault: %s (%s)", fault_name(s.fault), why);
+        std::snprintf(text, sizeof(text), "heater fault: %s (%s)", FaultLower(s.fault).c, why);
       // Nothing burns in fan only or priming: the run stopped, it is no burn problem.
       if (this->no_burn_run_(s))
         this->raise_(alert::HEATER_STOPPED, text, snap::HEATER_STOPPED);
@@ -856,7 +866,7 @@ void Automation::step_burn_(uint32_t now, const Status &s) {
   this->fading_from_c_ = NAN;
   this->stop_(Source::BOARD, "the flame was failing");
   this->raise_(alert::BURN,
-               "the heater was stopped: its flame was failing. Check the exhaust, fuel and air intake before the "
+               "the heater was stopped: its flame was failing. Check the fuel, exhaust and air intake before the "
                "next start",
                snap::FADE_STOP);
   this->disarm_("the heater was stopped because its flame was failing");
@@ -889,9 +899,10 @@ void Automation::step_flame_out_(uint32_t now, const Status &s) {
   this->flame_low_ = 0;
   this->stop_(Source::BOARD, "flame-out");
   this->log_(LogKind::FAULT, Source::NONE, uint16_t(Fault::FLAME_OUT), 0);
-  char text[ALERT_TEXT_MAX + 1];
-  std::snprintf(text, sizeof(text), "the heater was stopped: flame-out, the heat exchanger fell under %d °C", limit);
-  this->raise_(alert::BURN, text, snap::HEATER_FAULT);
+  this->raise_(alert::BURN,
+               "the heater was stopped: the flame went out. Check the fuel, exhaust and air intake before the next "
+               "start",
+               snap::HEATER_FAULT);
   this->disarm_("the heater was stopped by a flame-out");
 }
 
@@ -927,7 +938,7 @@ void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
   bool any = false;
   for (const TimerSpec &t : this->timers_)
     any = any || t.enabled();
-  this->set_alert_(alert::NO_CLOCK, any && utc == 0, "timers are set, but the board does not know the time: open the app");
+  this->set_alert_(alert::NO_CLOCK, any && utc == 0, "timers are set, but the heater does not know the time: open the app");
   if (utc == 0)
     return;
   if (this->run_end_utc_ != 0 && utc >= this->run_end_utc_ && s.mode != Mode::OFF && !this->stop_asked_)
@@ -1209,7 +1220,8 @@ void Automation::step_glow_(uint32_t now, const Status &s) {
   // The heater started with a plug-type warning (a 12 V supply: it could not overheat the plug).
   if (s.answering && s.plug_warning)
     this->set_alert_(alert::GLOW_PLUG_TYPE, true,
-                     "the glow plug may not be the type set: check Glow plug voltage in Settings, then New glow plug fitted");
+                     "the glow plug may be the wrong type: set Glow plug voltage to match it (12 V or 24 V), then tap New glow "
+                     "plug fitted");
   if (this->c_.tuning().extra(M_GLOW_TRACK) == 0)
     this->set_alert_(alert::GLOW_DRIFT, false, "");  // wear not tracked: no alert
   const bool on = s.answering && s.state == HeaterState::STARTING && std::isfinite(s.glow_v) &&
@@ -1273,10 +1285,8 @@ void Automation::glow_reading_(uint16_t mohm) {
       all = off > float(drift);
     }
     if (all) {
-      char text[110];
-      std::snprintf(text, sizeof(text), "the glow plug reads %u mOhm, %u when new: it may be wearing out",
-                    unsigned(mohm), unsigned(m.glow_baseline_mohm));
-      this->set_alert_(alert::GLOW_DRIFT, true, text);
+      this->set_alert_(alert::GLOW_DRIFT, true,
+                       "the glow plug's resistance has drifted from when it was new: it may be wearing out");
     }
   }
   this->save_maintenance_now_();
@@ -1372,7 +1382,7 @@ Outcome Automation::run_until(uint32_t end_utc, Source source) {
   if (end_utc != 0) {
     const uint32_t utc = this->trusted_ ? this->utc(this->c_.now()) : 0;
     if (utc == 0)
-      return Outcome::refuse(Result::REFUSED, "the board does not know the time: open the app");
+      return Outcome::refuse(Result::REFUSED, "the heater does not know the time: open the app");
     if (end_utc <= utc || end_utc - utc > 24 * 3600)
       return Outcome::refuse(Result::OUT_OF_RANGE, "the end must be within the next 24 hours");
   }
@@ -1387,7 +1397,7 @@ Outcome Automation::start_at(uint32_t start_utc, uint16_t minutes) {
       return Outcome::refuse(Result::NOT_OFF, "the heater is not off");
     const uint32_t utc = this->trusted_ ? this->utc(this->c_.now()) : 0;
     if (utc == 0)
-      return Outcome::refuse(Result::REFUSED, "the board does not know the time: open the app");
+      return Outcome::refuse(Result::REFUSED, "the heater does not know the time: open the app");
     if (start_utc <= utc || start_utc - utc > 24 * 3600)
       return Outcome::refuse(Result::OUT_OF_RANGE, "the start must be within the next 24 hours");
     if (minutes < 1 || minutes > 1440)
@@ -1422,10 +1432,9 @@ void Automation::step_co_(const Status &s) {
   const bool alarm = s.fault == Fault::CO || s.co_state == uint8_t(CoState::ALARM);
   const bool sensor = s.fault == Fault::CO_SENSOR || s.co_state == uint8_t(CoState::SENSOR_FAULT);
   this->set_alert_(alert::CO_ALARM, alarm,
-                   "CO alarm: the heater was stopped. Air the space; reset the heater fault once the air is clean");
+                   "CO alarm: the heater was stopped. Ventilate the space. Reset only once the air is clean");
   this->set_alert_(alert::CO_SENSOR, sensor,
-                   "CO sensor fault: the heater was stopped or cannot start. Once the sensor reads again, reset the "
-                   "heater fault");
+                   "CO sensor fault: the heater will not start. Check the sensor's plug, then reset the heater fault");
   // The safety MCU stops the heater itself; this is the second layer.
   if ((alarm || sensor) && s.mode != Mode::OFF && !this->stop_asked_)
     this->stop_(Source::BOARD, alarm ? "CO alarm" : "CO sensor fault");
