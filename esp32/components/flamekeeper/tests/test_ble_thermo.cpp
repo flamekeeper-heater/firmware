@@ -426,7 +426,25 @@ static void test_advert() {
   }
 }
 
+// A search from 0 % listening (nothing chosen, the scanner idle) starts the scan itself, because
+// the tracker's loop does not restart an idle scanner. The tracker restarts a running scan. At 0 %
+// the scan stays stopped.
+static void test_scan_plan() {
+  const uint32_t interval = 251;  // 156.875 ms
+  ScanPlan p = scan_plan(interval, 100, true);
+  CHECK(p.window == interval && p.continuous && p.start_now);
+  p = scan_plan(interval, 20, false);  // a share from a running scan: the tracker restarts it
+  CHECK(p.window == 50 && p.continuous && !p.start_now);
+  p = scan_plan(interval, 0, false);  // the search ends, nothing chosen: no scan, no restart
+  CHECK(p.window == 0 && !p.continuous && !p.start_now);
+  p = scan_plan(interval, 0, true);
+  CHECK(!p.continuous && !p.start_now);
+  p = scan_plan(interval, 1, true);  // a share too small for a whole unit still listens
+  CHECK(p.window == 2 && p.start_now);
+}
+
 int main() {
+  test_scan_plan();
   test_bthome();
   test_xiaomi_custom();
   test_govee();

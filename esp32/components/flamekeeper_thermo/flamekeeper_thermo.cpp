@@ -18,21 +18,21 @@ void ThermoListener::dump_config() {
 }
 
 // The scan follows the automation's listening share (all of it while an app searches, a share with a
-// thermometer chosen, none otherwise). The tracker applies a new window when its scan restarts, so
-// the scan is stopped and, unless the share is 0, its own loop starts it again.
+// thermometer chosen, none otherwise), as fk::scan_plan says.
 void ThermoListener::loop() {
   const uint8_t percent = this->hub_->automation().thermo_listen_percent(millis());
   if (percent == this->percent_ || this->interval_ == 0)
     return;
   this->percent_ = percent;
-  uint32_t window = this->interval_ * percent / 100;
-  if (percent != 0 && window == 0)
-    window = 1;
+  const bool idle = this->tracker_->get_scanner_state() == esp32_ble_tracker::ScannerState::IDLE;
+  const fk::ScanPlan plan = fk::scan_plan(this->interval_, percent, idle);
+  const uint32_t window = plan.window;
   if (window != 0)
     this->tracker_->set_scan_window(window);
-  this->tracker_->stop_scan();  // also clears "continuous"...
-  if (window != 0)
-    this->tracker_->set_scan_continuous(true);  // ...so the tracker starts it again once stopped
+  this->tracker_->stop_scan();  // also clears "continuous"
+  this->tracker_->set_scan_continuous(plan.continuous);
+  if (plan.start_now)
+    this->tracker_->start_scan();
   ESP_LOGD(TAG, "Thermometers: listening %u %% (scan window %.1f of %.1f ms)", unsigned(percent), window * 0.625f,
            this->interval_ * 0.625f);
 }
