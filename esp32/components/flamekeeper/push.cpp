@@ -38,14 +38,21 @@ PushEngine::PushEngine(Controller &c, Automation &a, Access &access, RelayClient
   this->c_.on_event([this](Event e, Result, uint16_t id, const char *text) {
     if (e != Event::ALERT || id >= 16 || text == nullptr)
       return;
-    // Heater stopped (13): the notification's title says that already, so only what follows the
-    // first ": " (the reason, or the fault). A text too long is cut at its last space that fits.
+    // Fan-only or priming run stopped (13): the title of the notification tells this. Thus the text is
+    // only the reason or the fault: the part after the first ": " ("heater fault: ..."), else the part
+    // in the brackets ("fan-only run stopped by itself (...)"). A long text stops at its last fit space.
+    size_t n = std::strlen(text);
     if (id == 13) {
       const char *after = std::strstr(text, ": ");
-      if (after != nullptr)
+      const char *open = std::strchr(text, '(');
+      if (after != nullptr) {
         text = after + 2;
+        n = std::strlen(text);
+      } else if (open != nullptr && n > 0 && text[n - 1] == ')') {
+        n = size_t(text + n - 1 - (open + 1));
+        text = open + 1;
+      }
     }
-    size_t n = std::strlen(text);
     if (n > push::TEXT_MAX) {
       n = push::TEXT_MAX;
       while (n > 0 && text[n] != ' ')

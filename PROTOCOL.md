@@ -341,7 +341,7 @@ after the previous result:
 | `72` | METERS | | (Fuel used / Burner hours / Glow plug hours sensors), [Fuel](#fuel-meters-and-tank) |
 | `73` | TANK_SET | u8 fuel in the tank, 0-100 % (100: filled up) | Fuel tank filled button (100) |
 | `74` | ALERTS_CLEAR | u16 alert bits | Clear alerts button |
-| `75` | AUTO_REARM | | Re-arm frost protection and timers button |
+| `75` | AUTO_REARM | | Turn frost protection and timers back on button |
 | `76` | TIMER_GET | u8 slot | (none), [Timers](#timers) |
 | `77` | TIMER_SET | u8 slot, timer record | (none) |
 | `78` | TIMER_DELETE | u8 slot | (none) |
@@ -864,7 +864,7 @@ correct it in Settings"). With the cut-off off, or no supply reading, it does no
 the heater has its own glow plug type (a safety MCU's), Glow plug voltage is that setting, read and
 written through (written with the heater off, applied at once; `SETUP` writes it with the rest),
 and the heater checks the plug at each start: on a 24 V supply a plug that is not the type set
-refuses the start ("the glow plug is not the type set: correct Glow plug voltage"); on 12 V it
+refuses the start ("the glow plug is the wrong type; set Glow plug voltage to match it"); on 12 V it
 cannot overheat and starts with alert bit 12. A heater without one cannot be checked: there Glow
 plug voltage is only stored.
 
@@ -1011,12 +1011,12 @@ it to place fuel in hours and days). Meters survive restarts (saved every 5 minu
 and at every stop). A factory reset clears them with everything else the board stored.
 
 **Tank:** with a "Tank size", fuel left (State byte 21) is size minus the fuel used since
-`TANK_SET`, in %. `TANK_SET(100)` is "Mark tank as filled" (Home Assistant: the Fuel tank filled
+`TANK_SET`, in %. `TANK_SET(100)` is "Tank filled" (Home Assistant: the Fuel tank filled
 button); another value says how full it is now.
 
 - At or below "Low fuel alert at": alert bit 0.
 - At or below "Stop the heater at" (when not 0): a run is stopped and starts are refused, from
-  every source, with `2F` "fuel low: fill the tank, then Mark tank as filled"; alert bit 1. Both
+  every source, with `2F` "fuel too low to run: fill the tank, then tap Tank filled"; alert bit 1. Both
   clear with `TANK_SET` above them.
 
 The estimate drifts with the pump (a few %): the app says "about".
@@ -1128,7 +1128,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 10 | CO alarm: the heater was stopped | the heater's fault reset, once the air is clean |
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started although the plug may not be the type set (a 12 V supply; on 24 V it would not start) | `GLOW_NEW_PLUG` |
-| 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only stopped by itself: reason" or "priming stopped by itself: fault", or a heater fault's text | `ALERTS_CLEAR` |
+| 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only run stopped by itself (reason)" or "priming run stopped by itself (fault)", or a heater fault's text | `ALERTS_CLEAR` |
 | 14 | safety chip update failed: the board's own update of the heater's safety chip, the safety MCU (below), failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
 
 `ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their

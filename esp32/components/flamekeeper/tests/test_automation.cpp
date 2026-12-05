@@ -1890,7 +1890,7 @@ static void test_fan_stall_retry() {
     r.h.st.state = HeaterState::STOPPING;
     r.step(SEC);
     CHECK_EQ(r.count(2, mark), 1);
-    CHECK(r.alerts.back().second == "heater fault: Fan (the fan stalled)");
+    CHECK(r.alerts.back().second == "heater fault: fan problem (the fan stalled)");
     r.h.st.state = HeaterState::COOLING;
     r.step(30 * SEC);
     r.h.st.state = HeaterState::OFF;
@@ -1939,7 +1939,7 @@ static void test_fan_stall_retry() {
     r.h.st.mode = Mode::OFF;
     r.step(3 * SEC);
     CHECK_EQ(r.count(2, mark), 1);
-    CHECK(r.alerts.back().second == "the heater stopped by itself: the link from the board went silent");
+    CHECK(r.alerts.back().second == "the heater stopped by itself (the board lost contact with the heater)");
   }
   {
     // A latched fault raises one alert, also when the link drops and comes back.
@@ -1948,7 +1948,7 @@ static void test_fan_stall_retry() {
     r.fault(Fault::GLOW_PLUG, Reason::GLOW_STAGE);
     r.step(2 * SEC);
     CHECK_EQ(r.count(2, mark), 1);
-    CHECK(r.alerts.back().second == "heater fault: Glow plug (the glow plug circuit failed)");
+    CHECK(r.alerts.back().second == "heater fault: glow plug problem (the glow plug circuit failed)");
     r.h.st.answering = false;
     r.step(5 * SEC);
     r.h.st.answering = true;
@@ -1983,7 +1983,7 @@ static void test_fan_only_stopped() {
     CHECK(!(r.c.status().alerts & al::BURN));
     CHECK_EQ(r.count(13, mark), 1);
     CHECK_EQ(r.count(2, mark), 0);
-    CHECK(r.alerts.back().second == "fan-only stopped by itself: the link from the board went silent");
+    CHECK(r.alerts.back().second == "fan-only run stopped by itself (the board lost contact with the heater)");
     CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, log_mark), 1);
     const uint32_t seq = r.a.log().newest();
     fk::LogRecord rec;
@@ -2007,7 +2007,7 @@ static void test_fan_only_stopped() {
     r.h.st.state = HeaterState::OFF;
     r.h.st.mode = Mode::OFF;
     r.step(3 * SEC);
-    CHECK(r.alerts.back().second == "fan-only stopped by itself");
+    CHECK(r.alerts.back().second == "fan-only run stopped by itself");
     Rig h;
     CHECK(h.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
     h.heater_follows();
@@ -2067,7 +2067,7 @@ static void test_co_fault_alerts() {
   CHECK(std::string(fk::alert_name(10)) == "CO alarm");
   CHECK(std::string(fk::alert_name(11)) == "CO sensor fault");
   CHECK(fk::alert_name(12) != nullptr);
-  CHECK(std::string(fk::alert_name(13)) == "Heater stopped");
+  CHECK(std::string(fk::alert_name(13)) == "Fan-only or priming run stopped");
   CHECK(std::string(fk::alert_name(14)) == "Safety chip update failed");
   CHECK(fk::alert_name(15) == nullptr);
   {

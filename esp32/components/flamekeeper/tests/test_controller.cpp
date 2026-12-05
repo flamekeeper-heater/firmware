@@ -542,8 +542,8 @@ static void test_fault_table() {
   CHECK(fk::fault_alert(Fault::CO_SENSOR, 0xEE) == FaultAlert::CO_SENSOR);  // an unknown reason: by fault
   CHECK(fk::fault_alert(Fault::GLOW_PLUG, uint8_t(Reason::PLUG_TYPE)) == FaultAlert::BURN);
   CHECK(fk::fault_alert(Fault(99), 0) == FaultAlert::BURN);  // a fault code not in the table
-  CHECK(std::strcmp(fk::fault_name(Fault::CO_SENSOR), "CO sensor") == 0);
-  CHECK(std::strcmp(fk::fault_name(Fault(99)), "Other") == 0);
+  CHECK(std::strcmp(fk::fault_name(Fault::CO_SENSOR), "Carbon monoxide sensor fault") == 0);
+  CHECK(std::strcmp(fk::fault_name(Fault(99)), "Other fault") == 0);
 
   // The fan stall retry: only while it starts or runs fan only.
   fk::HeaterStatus s;
@@ -593,7 +593,7 @@ static void test_fault_table() {
   s.panel_fault = uint8_t(Reason::DEADMAN);
   s.state = HeaterState::OFF;
   fk::fault_reason_text(s, text, sizeof(text));
-  CHECK(std::strcmp(text, "The link from the board went silent") == 0);
+  CHECK(std::strcmp(text, "The board lost contact with the heater") == 0);
   CHECK(!fk::fault_retrying(s));
 
   // The CO sensor's state.

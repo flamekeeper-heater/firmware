@@ -790,21 +790,21 @@ struct FaultRow {
 };
 const FaultRow FAULTS[] = {
     {Fault::NONE, "None", FaultAlert::NONE},
-    {Fault::VOLTAGE, "Supply voltage", FaultAlert::BURN},
+    {Fault::VOLTAGE, "Supply voltage problem", FaultAlert::BURN},
     {Fault::VOLTAGE_LOW, "Supply voltage low", FaultAlert::BURN},
     {Fault::VOLTAGE_HIGH, "Supply voltage high", FaultAlert::BURN},
-    {Fault::GLOW_PLUG, "Glow plug", FaultAlert::BURN},
-    {Fault::PUMP, "Fuel pump", FaultAlert::BURN},
-    {Fault::OVERHEAT, "Overheat", FaultAlert::BURN},
-    {Fault::FAN, "Fan", FaultAlert::BURN},
-    {Fault::FLAME_OUT, "Flame-out or fuel shortage", FaultAlert::BURN},
-    {Fault::TEMP_SENSOR, "Temperature sensor", FaultAlert::BURN},
-    {Fault::START_FAILURE, "Start failure", FaultAlert::BURN},
-    {Fault::CO, "CO above limit", FaultAlert::CO_ALARM},
-    {Fault::INTAKE_SENSOR, "Intake air sensor", FaultAlert::BURN},
-    {Fault::COMMS, "Heater communication", FaultAlert::BURN},
-    {Fault::CO_SENSOR, "CO sensor", FaultAlert::CO_SENSOR},
-    {Fault::CONTROLLER, "Heater controller", FaultAlert::BURN},
+    {Fault::GLOW_PLUG, "Glow plug problem", FaultAlert::BURN},
+    {Fault::PUMP, "Fuel pump problem", FaultAlert::BURN},
+    {Fault::OVERHEAT, "Overheated", FaultAlert::BURN},
+    {Fault::FAN, "Fan problem", FaultAlert::BURN},
+    {Fault::FLAME_OUT, "Flame went out or no fuel", FaultAlert::BURN},
+    {Fault::TEMP_SENSOR, "Temperature sensor problem", FaultAlert::BURN},
+    {Fault::START_FAILURE, "Failed to start", FaultAlert::BURN},
+    {Fault::CO, "Carbon monoxide too high", FaultAlert::CO_ALARM},
+    {Fault::INTAKE_SENSOR, "Intake air sensor problem", FaultAlert::BURN},
+    {Fault::COMMS, "Heater not answering", FaultAlert::BURN},
+    {Fault::CO_SENSOR, "Carbon monoxide sensor fault", FaultAlert::CO_SENSOR},
+    {Fault::CONTROLLER, "Heater controller fault", FaultAlert::BURN},
 };
 
 struct ReasonRow {
@@ -816,7 +816,7 @@ struct ReasonRow {
 const ReasonRow REASONS[] = {
     {Reason::NONE, "", FaultAlert::NONE, false},
     {Reason::ASKED, "stopped as asked", FaultAlert::NONE, false},
-    {Reason::DEADMAN, "the link from the board went silent", FaultAlert::BURN, false},
+    {Reason::DEADMAN, "the board lost contact with the heater", FaultAlert::BURN, false},
     {Reason::NO_FLAME, "no flame after every ignition attempt", FaultAlert::BURN, false},
     {Reason::FLAME_LOST, "the flame went out", FaultAlert::BURN, false},
     {Reason::OVERHEAT_LIMIT, "the heat exchanger passed its temperature limit", FaultAlert::BURN, false},
@@ -832,8 +832,8 @@ const ReasonRow REASONS[] = {
     {Reason::FAN_STAGE, "the fan's drive failed: stuck on, or the fan turned by itself", FaultAlert::BURN, false},
     {Reason::SELF_TEST, "the start-up self-test failed: the board needs checking", FaultAlert::BURN, false},
     {Reason::PUMP_STAGE, "the fuel pump circuit failed", FaultAlert::BURN, false},
-    {Reason::BOARD_HOT, "the board stayed too hot, even at the lowest power", FaultAlert::BURN, false},
-    {Reason::PLUG_TYPE, "the glow plug is not the type set: correct Glow plug voltage", FaultAlert::BURN, false},
+    {Reason::BOARD_HOT, "the heater electronics stayed too hot, even at the lowest power", FaultAlert::BURN, false},
+    {Reason::PLUG_TYPE, "the glow plug is the wrong type; set Glow plug voltage to match it", FaultAlert::BURN, false},
     {Reason::CO_SENSOR, "the CO sensor reads open or failed its check", FaultAlert::CO_SENSOR, false},
     {Reason::VDDA_HIGH, "the controller's 3.3 V supply is too high", FaultAlert::BURN, false},
     {Reason::VDDA_LOW, "the controller's 3.3 V supply is too low", FaultAlert::BURN, false},
@@ -862,7 +862,7 @@ const ReasonRow *reason_row(uint8_t reason) {
 
 const char *fault_name(Fault f) {
   const FaultRow *r = fault_row(f);
-  return r != nullptr ? r->name : "Other";
+  return r != nullptr ? r->name : "Other fault";
 }
 
 const char *reason_text(uint8_t reason) {

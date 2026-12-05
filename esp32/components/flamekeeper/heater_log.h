@@ -11,8 +11,8 @@
 namespace esphome {
 namespace flamekeeper {
 
-// "#12 Overheat: the heat exchanger over its limit, while running, 3 h 25 min after a reset (heat
-// exchanger 251.3 C, supply 23.80 V, board 46 C)"; "None" for no entry (nullptr). Cut to fit out.
+// "#12 Overheated: the heat exchanger over its limit, while running, 3 h 25 min after a reset (heat
+// exchanger 251.3 C, supply 23.80 V, board 46 C)"; "None" for no entry (nullptr). Cut to fit in out.
 void heater_log_text(const HeaterLogEntry *e, char *out, size_t cap);
 
 }  // namespace flamekeeper

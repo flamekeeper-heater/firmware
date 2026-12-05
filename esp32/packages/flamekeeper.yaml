@@ -481,7 +481,7 @@ button:
     name: Fuel tank filled
   - platform: flamekeeper
     type: rearm_automatic
-    name: Re-arm frost protection and timers
+    name: Turn frost protection and timers back on
   - platform: flamekeeper
     type: clear_alerts
     name: Clear alerts
