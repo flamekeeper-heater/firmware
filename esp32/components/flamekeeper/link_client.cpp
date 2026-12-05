@@ -633,7 +633,7 @@ Outcome LinkClient::retry_firmware_update() {
   if (this->board_updating_)
     return Outcome::refuse(Result::BUSY, "the board is installing a firmware update");
   if (this->runs_image_())
-    return Outcome::refuse(Result::REFUSED, "the heater already runs this firmware");
+    return Outcome::refuse(Result::REFUSED, "the safety chip already runs the board's version");
   if (this->up_ ? !this->off_and_cold_() : !this->mcu_->may_take(this->now_ - this->heard_ms_))
     return this->up_ ? Outcome::refuse(Result::NOT_OFF, "turn the heater off and let it cool down first")
                      : Outcome::refuse(Result::NO_REPLY, "the heater does not answer");

@@ -1113,7 +1113,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started although the plug may not be the type set (a 12 V supply; on 24 V it would not start) | `GLOW_NEW_PLUG` |
 | 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only stopped by itself: reason" or "priming stopped by itself: fault", or a heater fault's text | `ALERTS_CLEAR` |
-| 14 | heater firmware update failed: the board's own update of the safety MCU (below) failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
+| 14 | safety chip update failed: the board's own update of the heater's safety chip, the safety MCU (below), failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
 
 `ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their
 cause. Home Assistant has an "Alerts" text sensor with the active alerts, for its own
@@ -1335,7 +1335,7 @@ restarts, written to flash only on those events; a factory reset clears them.
 | 7 | fuel too low to run (bit 1) | 16 | CO sensor fault (bit 11) |
 | 8 | automatic starts disarmed (bit 3) | 17 | glow plug type (bit 12) |
 | 9 | the Bluetooth thermometer not heard (bit 4) | 18 | a fan-only or priming run stopped by itself (bit 13) |
-| | | 19 | heater firmware update failed (bit 14) |
+| | | 19 | safety chip update failed (bit 14) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
 readings were kept for this entry"). Part 0, the readings, 90 bytes:

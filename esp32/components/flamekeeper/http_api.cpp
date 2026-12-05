@@ -337,6 +337,24 @@ std::string HttpApi::status_json() const {
     j.null("fuel_left_l");
     j.null("tank_l");
   }
+  j.number("fuel_rate_l_h", fuel_rate_l_h(s, this->controller_.tuning()), 2);
+  const Automation *a = this->controller_.automation();
+  if (a != nullptr) {
+    const FuelMeter::Saved &m = a->meter().saved();
+    j.number("run_fuel_l", m.run_fuel_ml / 1000.0f, 3);
+    j.number("fuel_used_l", float(m.life_fuel_ml / 1000.0), 2);
+    j.number("burner_h", float(m.life_burn_s / 3600.0), 1);
+    j.number("glow_plug_h", float(m.life_glow_s / 3600.0), 2);
+  } else {
+    j.null("run_fuel_l");
+    j.null("fuel_used_l");
+    j.null("burner_h");
+    j.null("glow_plug_h");
+  }
+  if (s.soot_pct == 0xFF)
+    j.null("carbon_buildup_percent");
+  else
+    j.integer("carbon_buildup_percent", s.soot_pct);
   if (s.failsafe_left_s == UINT32_MAX)
     j.null("failsafe_left_s");
   else

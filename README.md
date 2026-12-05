@@ -104,8 +104,8 @@ that key. To go back to official releases, flash an official image over USB.
 
 6. **The safety MCU's firmware** comes inside the ESP32's, and the board installs it by itself
    when the safety MCU runs another version, with the heater off and cold (up to 3 tries, then the
-   "Heater firmware update failed" alert until the board restarts). Home Assistant's "Update heater
-   firmware" starts it at once. The heater stays off until the safety MCU reports the new version.
+   "Safety chip update failed" alert until the board restarts, or Try again in the app). Home
+   Assistant's "Update heater firmware" starts it at once. The heater stays off until the safety MCU reports the new version.
 
 Holding BOOT for 10 seconds while the board runs is a factory reset: every paired phone, setting
 and network is forgotten. The firmware and its signing key stay.

@@ -68,7 +68,7 @@ static const uint16_t CO_ALARM = 1u << 10;
 static const uint16_t CO_SENSOR = 1u << 11;
 static const uint16_t GLOW_PLUG_TYPE = 1u << 12;  // a run started with a plug-type warning
 static const uint16_t HEATER_STOPPED = 1u << 13;  // a fan-only or priming run stopped by itself
-static const uint16_t HEATER_UPDATE = 1u << 14;   // the board's own update of the heater's firmware gave up
+static const uint16_t HEATER_UPDATE = 1u << 14;   // the board's own update of the heater's safety chip gave up
 }  // namespace alert
 // An alert bit's name, as Home Assistant's "Alerts" lists it; nullptr past the last bit.
 const char *alert_name(uint8_t bit);

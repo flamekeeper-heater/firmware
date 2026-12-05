@@ -75,7 +75,8 @@ enum class SensorKey : uint8_t {
   FAILSAFE_TIME_LEFT,
   FUEL_LEFT,
   FUEL_USED,      // lifetime, L
-  RUN_FUEL_USED,  // this run (the last one between runs), L
+  RUN_FUEL_USED,  // this run (between runs: the last run), L
+  FUEL_RATE,      // L/h at this time: the pump's frequency x the pump size (0 idle)
   BURNER_HOURS,   // lifetime, the board's own count
   GLOW_PLUG_HOURS,
   SOOT_METER,     // % of the burn-off alert level

@@ -2068,7 +2068,7 @@ static void test_co_fault_alerts() {
   CHECK(std::string(fk::alert_name(11)) == "CO sensor fault");
   CHECK(fk::alert_name(12) != nullptr);
   CHECK(std::string(fk::alert_name(13)) == "Heater stopped");
-  CHECK(std::string(fk::alert_name(14)) == "Heater firmware update failed");
+  CHECK(std::string(fk::alert_name(14)) == "Safety chip update failed");
   CHECK(fk::alert_name(15) == nullptr);
   {
     // The board's update of the heater's firmware failed: bit 14, raised once, set while the failure lasts.
