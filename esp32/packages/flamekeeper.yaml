@@ -505,6 +505,8 @@ sensor:
       name: Fuel used
     run_fuel_used:
       name: Fuel used this run
+    fuel_rate:
+      name: Fuel rate
     burner_hours:
       name: Burner hours
     glow_plug_hours:

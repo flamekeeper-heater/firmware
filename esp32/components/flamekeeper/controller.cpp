@@ -765,6 +765,10 @@ const char *heater_firmware_text(const Heater &h) {
   return t[0] != '\0' ? t : "Unknown";
 }
 
+float fuel_rate_l_h(const Status &s, const Tuning &t) {
+  return s.answering ? s.pump_hz * t.pump_ml_per_stroke() * 3.6f : NAN;
+}
+
 const char *firmware_update_status(const Status &s, const Heater &h) {
   return (s.capabilities & cap::FIRMWARE_UPDATE) ? h.firmware_update_text() : "Not available";
 }

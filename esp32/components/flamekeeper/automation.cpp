@@ -66,7 +66,7 @@ const char *alert_name(uint8_t bit) {
                                       "CO sensor fault",
                                       "Glow plug may not be the type set",
                                       "Heater stopped",
-                                      "Heater firmware update failed"};
+                                      "Safety chip update failed"};
   return bit < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[bit] : nullptr;
 }
 
@@ -1396,10 +1396,10 @@ void Automation::set_start_at_(uint32_t utc, uint16_t minutes) {
 
 void Automation::step_update_(const Status &s) {
   this->set_alert_(alert::HEATER_UPDATE, s.update_failed,
-                   s.answering ? "heater firmware update failed: the heater runs its previous firmware. Try again "
-                                 "from the app with the heater off; the board also tries again when it restarts"
-                               : "heater firmware update failed: the heater cannot run until it succeeds. Try again "
-                                 "from the app with the heater off; the board also tries again when it restarts");
+                   s.answering ? "safety chip update failed: the heater runs its previous firmware. Try again from "
+                                 "the app with the heater off; the board also tries again when it restarts"
+                               : "safety chip update failed: the heater cannot run until it succeeds. Try again from "
+                                 "the app with the heater off; the board also tries again when it restarts");
 }
 
 void Automation::step_co_(const Status &s) {

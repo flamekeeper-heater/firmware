@@ -328,6 +328,8 @@ const char *source_name(Source s);
 // Home Assistant's "Heater firmware" (the safety MCU's name and version, "Unknown" before it
 // answered) and "Heater firmware update status" ("Not available" without an image to install).
 const char *heater_firmware_text(const Heater &h);
+// The fuel the pump delivers now, L/h: its frequency x the pump size set (0 idle, NAN with no reply).
+float fuel_rate_l_h(const Status &s, const Tuning &t);
 const char *firmware_update_status(const Status &s, const Heater &h);
 
 }  // namespace flamekeeper

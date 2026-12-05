@@ -12,6 +12,7 @@ from esphome.const import (
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
     DEVICE_CLASS_VOLUME,
+    DEVICE_CLASS_VOLUME_FLOW_RATE,
 )
 
 from . import CONF_FLAMEKEEPER_ID, FlamekeeperHub, flamekeeper_ns
@@ -77,6 +78,8 @@ SENSORS = {
         SensorKey.RUN_FUEL_USED,
         _s("L", 3, DEVICE_CLASS_VOLUME, state_class=STATE_CLASS_TOTAL_INCREASING, icon="mdi:fuel"),
     ),
+    # The fuel the pump delivers, L/h (its frequency x the set pump size): 0 idle, unknown with no reply.
+    "fuel_rate": (SensorKey.FUEL_RATE, _s("L/h", 2, DEVICE_CLASS_VOLUME_FLOW_RATE, icon="mdi:fuel")),
     "burner_hours": (
         SensorKey.BURNER_HOURS,
         _s("h", 1, DEVICE_CLASS_DURATION, state_class=STATE_CLASS_TOTAL_INCREASING, category=DIAG),

@@ -251,7 +251,17 @@ static void test_status() {
   CHECK(has(s, "\"fuel_left_l\":null"));
   CHECK(has(s, "\"run_started_by\":null"));
   CHECK(has(s, "\"target_min_c\":5.0") && has(s, "\"target_max_c\":35.0") && has(s, "\"minutes_max\":1440"));
-  // A fault, with its text and whether the heater is still retrying.
+  // The fuel rate in L/h: the pump's 2.5 Hz times the set pump size. It is null when the
+  // heater is silent.
+  char rate[48];
+  std::snprintf(rate, sizeof(rate), "\"fuel_rate_l_h\":%.2f", 2.5 * r.c.tuning().pump_ml_per_stroke() * 3.6);
+  CHECK(has(s, rate));
+  r.h.st.answering = false;
+  r.c.refresh();
+  CHECK(has(r.a.status_json(), "\"fuel_rate_l_h\":null"));
+  r.h.st.answering = true;
+  r.c.refresh();
+  // A fault, with its text and the retrying flag of the heater.
   r.h.st.fault = fk::Fault::OVERHEAT;
   r.c.refresh();
   s = r.a.status_json();
