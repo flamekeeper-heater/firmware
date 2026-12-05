@@ -853,6 +853,24 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (!need(0))
         break;
       return outcome(req, opcode, link.forget_me(), out, cap);
+    case op::FACTORY_RESET: {
+      if (!need(1))
+        break;
+      // Only a phone paired with the PIN, beside the heater: never over Wi-Fi, the relay or the API.
+      if (link.transport() != Transport::BLUETOOTH)
+        return result(req, opcode, Result::BLUETOOTH_ONLY, "a factory reset is sent over Bluetooth", out, cap);
+      if (arg[0] != RESET_CONFIRM)
+        return result(req, opcode, Result::NOT_CONFIRMED, "ask the user to confirm the factory reset", out, cap);
+      // The reset restarts the board: never while the heater runs, stops or cools down, or during an update.
+      const Status &st = c.status();
+      if (st.update_running || st.state == HeaterState::UPDATING || st.board_updating)
+        return result(req, opcode, Result::BUSY, "a firmware update is under way", out, cap);
+      if (st.mode != Mode::OFF)
+        return result(req, opcode, Result::NOT_OFF, "turn the heater off first", out, cap);
+      if (st.state != HeaterState::OFF && st.state != HeaterState::UNKNOWN)
+        return result(req, opcode, Result::NOT_OFF, "the heater is not off yet (wait for the cooldown)", out, cap);
+      return outcome(req, opcode, board.factory_reset_from_app(), out, cap);
+    }
     case op::WIFI_KEY: {
       if (!need(0))
         break;

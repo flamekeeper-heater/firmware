@@ -81,6 +81,13 @@ struct FakeBoard : fk::BoardSettings {
   uint32_t pin = 0;
   std::string ssid, wifi_pw;
   bool switchable = true, ha_on = false, key_set = false;
+  int resets = 0;
+  fk::Outcome reset_result = fk::Outcome::ok();
+  fk::Outcome factory_reset_from_app() override {
+    if (reset_result.result == Result::OK)
+      resets++;
+    return reset_result;
+  }
   int wifi_offs = 0, new_keys = 0;
   fk::Outcome set_pin(uint32_t p) override {
     pin = p;
@@ -588,6 +595,55 @@ static void test_board_commands() {
   CHECK(r.res() == Result::NOT_SUPPORTED);
 }
 
+// The factory reset from the app needs a paired phone over Bluetooth and the user's confirmation.
+// The reset restarts the board, so the board refuses it while the heater runs, stops, cools down or
+// gets an update.
+static void test_factory_reset() {
+  Rig r;
+  r.h.st.answering = true;
+  r.c.refresh();
+  r.link.t = fk::Transport::WIFI;
+  r.cmd({1, ble::op::FACTORY_RESET, ble::RESET_CONFIRM});
+  CHECK(r.res() == Result::BLUETOOTH_ONLY);
+  r.link.t = fk::Transport::RELAY;
+  r.cmd({1, ble::op::FACTORY_RESET, ble::RESET_CONFIRM});
+  CHECK(r.res() == Result::BLUETOOTH_ONLY);
+  r.link.t = fk::Transport::HTTP_API;
+  r.cmd({1, ble::op::FACTORY_RESET, ble::RESET_CONFIRM});
+  CHECK(r.res() == Result::BLUETOOTH_ONLY);
+  r.link.t = fk::Transport::BLUETOOTH;
+  r.cmd({2, ble::op::FACTORY_RESET, 0x00});
+  CHECK(r.res() == Result::NOT_CONFIRMED);
+  r.cmd({2, ble::op::FACTORY_RESET});
+  CHECK(r.res() == Result::BAD_LENGTH);
+  CHECK_EQ(r.board.resets, 0);
+  // A run, then its cooldown: refused.
+  r.cmd({3, ble::op::SET_MODE, 1});
+  r.cmd({4, ble::op::FACTORY_RESET, ble::RESET_CONFIRM});
+  CHECK(r.res() == Result::NOT_OFF && r.text() == "turn the heater off first");
+  r.cmd({5, ble::op::SET_MODE, 0});
+  r.h.st.state = fk::HeaterState::COOLING;
+  r.c.refresh();
+  r.cmd({6, ble::op::FACTORY_RESET, ble::RESET_CONFIRM});
+  CHECK(r.res() == Result::NOT_OFF);
+  r.h.st.state = fk::HeaterState::OFF;
+  r.h.st.update_running = true;
+  r.c.refresh();
+  r.cmd({7, ble::op::FACTORY_RESET, ble::RESET_CONFIRM});
+  CHECK(r.res() == Result::BUSY);
+  CHECK_EQ(r.board.resets, 0);
+  r.h.st.update_running = false;
+  r.c.refresh();
+  // The board's own refusal goes to the app. When the heater is off and idle, the reset starts.
+  r.board.reset_result = fk::Outcome::refuse(Result::BUSY, "a board firmware update is being installed");
+  r.cmd({8, ble::op::FACTORY_RESET, ble::RESET_CONFIRM});
+  CHECK(r.res() == Result::BUSY);
+  r.board.reset_result = fk::Outcome::ok();
+  CHECK_EQ(r.cmd({9, ble::op::FACTORY_RESET, ble::RESET_CONFIRM}), 3u);
+  CHECK(r.res() == Result::OK);
+  CHECK_EQ(r.board.resets, 1);
+}
+
 static void test_update_commands() {
   Rig r;
   // No updater in this build: refused, capability bit 8 off.
@@ -1053,6 +1109,7 @@ int main() {
   test_state_and_telemetry();
   test_commands();
   test_board_commands();
+  test_factory_reset();
   test_update_commands();
   test_relay_commands();
   test_unsupported();
