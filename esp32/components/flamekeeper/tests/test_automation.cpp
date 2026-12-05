@@ -2112,6 +2112,50 @@ static void test_sensor_details() {
   CHECK(out[3 + 8] == 10 && std::memcmp(out + 3 + 9, "WoIOSensor", 10) == 0);
 }
 
+// How much the board listens for thermometers, by state. 100 % while an app searches, 0 % with no
+// thermometer chosen. With one chosen: 20 %, or 50 % while it steers a heat run. 100 % after 2
+// minutes of silence (1 minute while it steers), until the board hears it again or loses it.
+static void test_thermo_listening() {
+  using A = fk::Automation;
+  Rig r;
+  const uint8_t addr[6] = {0xC1, 0x99, 0x65, 0x7F, 0xE4, 0x51};
+  fk::ThermoReading reading;
+  reading.kind = fk::ThermoKind::RUUVI;
+  reading.temperature_c = 20.5f;
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), 0);  // nothing chosen: no scan at all
+  r.a.sensors().scan(30, r.now);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), 100);
+  r.a.sensors().advert(addr, -62, "", reading, r.now);
+  r.step(31 * SEC);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), 0);
+  r.a.sensor_use(addr, fk::ThermoKind::RUUVI);
+  r.a.sensors().advert(addr, -62, "", reading, r.now);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), A::THERMO_LISTEN);
+  r.step(119 * SEC);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), A::THERMO_LISTEN);
+  r.step(2 * SEC);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), 100);  // silent 2 minutes: full listening to find it again
+  r.a.sensors().advert(addr, -62, "", reading, r.now);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), A::THERMO_LISTEN);
+  r.step(11 * MIN);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), A::THERMO_LISTEN);  // lost: back to the usual share
+  // Its reading steers a heat run: a larger share, and 100 % after one minute of silence.
+  r.a.sensors().advert(addr, -62, "", reading, r.now);
+  CHECK(r.c.set_room_source(fk::RoomSource::BLUETOOTH, Source::PHONE).accepted());
+  CHECK(r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.heater_follows();
+  r.step(SEC);
+  r.a.sensors().advert(addr, -62, "", reading, r.now);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), A::THERMO_LISTEN_STEERING);
+  r.step(61 * SEC);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), 100);
+  // A search while chosen: all of it.
+  r.a.sensors().advert(addr, -62, "", reading, r.now);
+  r.a.sensors().scan(30, r.now);
+  CHECK_EQ(r.a.thermo_listen_percent(r.now), 100);
+}
+
 int main() {
   test_estimated_clock();
   test_fuel_meter();
@@ -2140,6 +2184,7 @@ int main() {
   test_glow_tracking();
   test_soot_meter();
   test_sensor_details();
+  test_thermo_listening();
   test_soot_tracking_and_reset();
   test_flame_out();
   test_co();

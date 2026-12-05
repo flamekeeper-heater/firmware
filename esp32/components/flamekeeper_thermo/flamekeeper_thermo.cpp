@@ -17,22 +17,24 @@ void ThermoListener::dump_config() {
                 "SwitchBot, RuuviTag, Qingping");
 }
 
-// While an app searches (SENSOR_SCAN, 5-60 s), listen about a third of the time instead of a tenth,
-// so a thermometer that advertises every few seconds is heard within the search; then back to the
-// light duty that leaves Wi-Fi and the phones' Bluetooth their airtime. The tracker applies a new
-// window when its scan restarts, so the scan is stopped and its own loop starts it again.
+// The scan follows the automation's listening share (all of it while an app searches, a share with a
+// thermometer chosen, none otherwise). The tracker applies a new window when its scan restarts, so
+// the scan is stopped and, unless the share is 0, its own loop starts it again.
 void ThermoListener::loop() {
-  if (this->search_window_ == 0)
+  const uint8_t percent = this->hub_->automation().thermo_listen_percent(millis());
+  if (percent == this->percent_ || this->interval_ == 0)
     return;
-  const bool searching = this->hub_->automation().sensors().scanning(millis());
-  if (searching == this->searching_)
-    return;
-  this->searching_ = searching;
-  this->tracker_->set_scan_window(searching ? this->search_window_ : this->normal_window_);
-  this->tracker_->stop_scan();                 // also clears "continuous"...
-  this->tracker_->set_scan_continuous(true);   // ...so the tracker starts it again once stopped
-  ESP_LOGD(TAG, "Thermometer search %s: scan window %.0f ms", searching ? "on" : "off",
-           (searching ? this->search_window_ : this->normal_window_) * 0.625f);
+  this->percent_ = percent;
+  uint32_t window = this->interval_ * percent / 100;
+  if (percent != 0 && window == 0)
+    window = 1;
+  if (window != 0)
+    this->tracker_->set_scan_window(window);
+  this->tracker_->stop_scan();  // also clears "continuous"...
+  if (window != 0)
+    this->tracker_->set_scan_continuous(true);  // ...so the tracker starts it again once stopped
+  ESP_LOGD(TAG, "Thermometers: listening %u %% (scan window %.1f of %.1f ms)", unsigned(percent), window * 0.625f,
+           this->interval_ * 0.625f);
 }
 
 // The raw adverts, not the tracker's parsed devices. The tracker builds those for every advert of

@@ -1152,9 +1152,14 @@ Meter, Meter Plus, Outdoor Meter and Meter Pro, RuuviTag (the RuuviTag and Ruuvi
 mode, data formats 5 and 3, and in the older tags' "weather station" mode, formats 2 and 4; also
 format 6), Qingping (CGG1, CGDK2, CGP1W and others), and Xiaomi models on their own firmware that
 send their readings unencrypted (Mi Temperature and Humidity Monitor LYWSDCGQ; the LYWSD03MMC on its
-own firmware encrypts them and needs the pvvx/ATC firmware). Listening is passive: about 9 % of the
-radio's time, and about 31 % while `SENSOR_SCAN` runs (back to 9 % when it ends), so a thermometer
-that advertises every few seconds shows up within the first 10-30 s of a scan.
+own firmware encrypts them and needs the pvvx/ATC firmware). Listening is passive, its share of the
+radio's time set by the board's state: all of it while `SENSOR_SCAN` runs; with a thermometer
+chosen 20 %, 50 % while its reading steers a heat run (heat by temperature, room source 2), and all
+of it once the chosen one has been silent for 2 minutes (1 while it steers) until it is heard again
+or lost; none with no thermometer chosen. The scan's period (156.875 ms) is no near divisor of the
+usual advertising periods, so no thermometer stays unheard for long. A thermometer that advertises
+every second or few shows up within seconds of a scan; one that sends once a minute (Shelly BLU H&T)
+needs the scan to run a minute.
 
 - `SENSOR_SCAN(seconds)`: starts looking for that long (5-60 s; the list is emptied). `00` at
   once; the app then reads the list with `SENSOR_FOUND` as it fills.

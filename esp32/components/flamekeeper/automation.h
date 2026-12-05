@@ -227,6 +227,16 @@ class Automation {
 
   // --- Bluetooth thermometers ---
   RoomSensors &sensors() { return this->sensors_; }
+  // How much of each scan interval the board listens for Bluetooth thermometers, %. 0 stops the
+  // scan. All of it while an app searches (a person waits, at most 60 s). With a sensor chosen: a
+  // share that hears a sensor that sends every few seconds many times a minute. The share is larger
+  // while its reading controls a heat run. All of it when the chosen sensor is silent for
+  // THERMO_CATCH_UP_MS (THERMO_CATCH_UP_STEERING_MS while it controls a run), until the board hears
+  // it again or loses it. Thus the board hears a sensor that sends once a minute at least every 2-3
+  // minutes. No sensor chosen and no search: 0.
+  static const uint8_t THERMO_LISTEN = 20, THERMO_LISTEN_STEERING = 50;
+  static const uint32_t THERMO_CATCH_UP_MS = 2 * 60 * 1000, THERMO_CATCH_UP_STEERING_MS = 60 * 1000;
+  uint8_t thermo_listen_percent(uint32_t now);
   void sensor_use(const uint8_t address[6], ThermoKind kind);
 
   // --- persistence ---
