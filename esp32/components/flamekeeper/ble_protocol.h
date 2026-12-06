@@ -116,6 +116,9 @@ static const uint8_t SENSOR_SCAN = 0x80;
 static const uint8_t SENSOR_FOUND = 0x81;
 static const uint8_t SENSOR_USE = 0x82;
 static const uint8_t SENSOR_STATUS = 0x83;
+// -> u8 flags (bit 0 Home Assistant connected, bit 1 a sensor set, bit 2 a reading), i16 0.1 C (no
+// offset; 0x8000 none), u8 n, the entity id (n bytes)
+static const uint8_t HA_ROOM_STATUS = 0x8B;
 static const uint8_t SENSOR_DETAILS = 0x86;  // the chosen thermometer's advertised name and model
 static const uint8_t AUX_GET = 0x87;     // u8 wire -> u8 wire, u8 wires, the wire's 8-byte record
 static const uint8_t AUX_SET = 0x88;     // u8 wire, the 8-byte record

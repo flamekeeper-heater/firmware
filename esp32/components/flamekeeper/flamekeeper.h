@@ -187,9 +187,12 @@ class FlamekeeperHub : public Component {
                             bool hardware_cutoff) {
     this->exchanger_ = Controller::ExchangerParams{cooldown_end, glow_off, derate, stop, hardware_cutoff};
   }
+  // The Home Assistant room sensor ("Room temperature sensor" in Home Assistant). The YAML gives the
+  // entity until one is set in Home Assistant. set_room_entity(): false when the id is not valid.
+  void set_room_entity_default(const char *id) { this->room_entity_default_ = id; }
+  bool set_room_entity(const std::string &id);
 #ifdef USE_SENSOR
   void set_room_probe(sensor::Sensor *s);
-  void set_room_home_assistant(sensor::Sensor *s);
   void set_altitude_sensor(sensor::Sensor *s);
   void set_pressure_sensor(sensor::Sensor *s);
   void set_intake_sensor(sensor::Sensor *s);
@@ -208,6 +211,7 @@ class FlamekeeperHub : public Component {
 
  protected:
   bool ha_connected_() const;
+  void subscribe_room_entity_();
   void publish_(uint32_t now, bool force);
 
   std::unique_ptr<Controller> controller_;
@@ -231,7 +235,15 @@ class FlamekeeperHub : public Component {
   ESPPreferenceObject snapshot_pref_[Automation::SNAPSHOTS];
   ESPPreferenceObject time_pref_;       // the last trusted time, saved every 10 minutes (kept through a power cut)
   ESPPreferenceObject zone_name_pref_;  // the zone's IANA name (TIME_ZONE_SET)
-  struct ZoneName {
+  ESPPreferenceObject room_entity_pref_;  // the Home Assistant room sensor
+  struct RoomEntity {
+    char id[Controller::HA_ENTITY_MAX + 1];
+  };
+  const char *room_entity_default_{""};
+  // The entity that Home Assistant is asked for. The API keeps a pointer to it: it holds the last
+  // entity set (also after the setting is cleared, when the readings are ignored).
+  char room_subscribed_[Controller::HA_ENTITY_MAX + 1]{};
+  bool room_subscription_{false};  struct ZoneName {
     char name[Automation::ZONE_NAME_MAX + 1];
   };
   uint32_t app_clock_ms_{0};
@@ -352,6 +364,20 @@ class NameText : public text::Text, public Component, public StatusView {
   void setup() override;
   float get_setup_priority() const override { return setup_priority::DATA - 1.0f; }
   void show(const Status &s) override;
+
+ protected:
+  void control(const std::string &value) override;
+  FlamekeeperHub *hub_{nullptr};
+};
+#endif
+
+#ifdef USE_TEXT
+// "Room temperature sensor": the Home Assistant entity that the room reading comes from.
+class RoomEntityText : public text::Text, public Component {
+ public:
+  void set_hub(FlamekeeperHub *hub) { this->hub_ = hub; }
+  void setup() override;
+  float get_setup_priority() const override { return setup_priority::DATA - 1.0f; }
 
  protected:
   void control(const std::string &value) override;

@@ -1138,6 +1138,19 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
       return automation_command(req, opcode, arg, n, *a, c, PHONE, out, cap);
     }
+    case op::HA_ROOM_STATUS: {  // the Home Assistant room sensor, set in Home Assistant
+      if (n != 0)
+        return result(req, opcode, Result::BAD_LENGTH, "wrong argument length", out, cap);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      const char *id = c.ha_entity();
+      const size_t len = strnlen(id, Controller::HA_ENTITY_MAX);
+      const float v = c.room().home_assistant_c();
+      out[k] = uint8_t((c.ha_connected() ? 0x01 : 0) | (len != 0 ? 0x02 : 0) | (std::isfinite(v) ? 0x04 : 0));
+      put_fixed_i16(out + k + 1, v, 10.0f);
+      out[k + 3] = uint8_t(len);
+      memcpy(out + k + 4, id, len);
+      return k + 4 + len;
+    }
     // ---------------------------------------------------------------- AUX wires
     case op::AUX_GET:
     case op::AUX_SET:

@@ -2229,6 +2229,39 @@ static void test_clock_restart_and_long_run() {
   CHECK_EQ(q.a.utc(t), uint32_t(BASE + elapsed_ms / 1000));
 }
 
+// The Home Assistant room sensor is set in Home Assistant ("Room temperature sensor"). The board takes
+// only a well-formed entity id, drops the old entity's reading on a change, and HA_ROOM_STATUS tells
+// an app the entity, the reading and whether Home Assistant is connected.
+static void test_ha_room_status() {
+  using C = fk::Controller;
+  CHECK(C::ha_entity_valid("", 0));
+  CHECK(C::ha_entity_valid("sensor.bedroom_temperature", 26));
+  CHECK(!C::ha_entity_valid("sensor.", 7));
+  CHECK(!C::ha_entity_valid(".bedroom", 8));
+  CHECK(!C::ha_entity_valid("bedroom", 7));
+  CHECK(!C::ha_entity_valid("sensor.Bedroom", 14));
+  CHECK(!C::ha_entity_valid("sensor.a.b", 10));
+  Rig r;
+  NoLink link;
+  NoBoard board;
+  uint8_t out[ble::RESULT_MAX];
+  const uint8_t ask[2] = {1, ble::op::HA_ROOM_STATUS};
+  CHECK_EQ(ble::handle_command(ask, 2, r.c, link, board, out, sizeof(out)), 3 + 4);
+  CHECK(out[2] == 0 && out[3] == 0 && out[4] == 0x00 && out[5] == 0x80 && out[6] == 0);  // not set, no reading
+  CHECK(r.c.set_ha_entity("sensor.bedroom_temperature", 26));
+  CHECK(!r.c.set_ha_entity("Bedroom", 7));
+  r.c.room().home_assistant(18.4f);
+  r.c.tick(r.now, true);
+  CHECK_EQ(ble::handle_command(ask, 2, r.c, link, board, out, sizeof(out)), 3 + 4 + 26);
+  CHECK_EQ(out[3], 0x07);  // connected, set, a reading
+  CHECK(out[4] == 184 && out[5] == 0);
+  CHECK(out[6] == 26 && std::memcmp(out + 7, "sensor.bedroom_temperature", 26) == 0);
+  CHECK(r.c.set_ha_entity("sensor.kitchen", 14));  // another entity: the old reading goes
+  CHECK(std::isnan(r.c.room().home_assistant_c()));
+  CHECK(r.c.set_ha_entity("", 0));
+  CHECK_EQ(r.c.ha_entity()[0], '\0');
+}
+
 int main() {
   test_estimated_clock();
   test_fuel_meter();
@@ -2258,6 +2291,7 @@ int main() {
   test_glow_tracking();
   test_soot_meter();
   test_sensor_details();
+  test_ha_room_status();
   test_sensor_search_page();
   test_thermo_listening();
   test_soot_tracking_and_reset();

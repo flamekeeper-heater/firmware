@@ -34,6 +34,7 @@ class RoomTemperature {
   // A Home Assistant sensor only updates on change, so it is valid while it has a number (HA sends
   // "unavailable" as NaN, and Controller::tick drops the value while the API is disconnected).
   void home_assistant(float celsius) { this->ha_c_ = celsius; }
+  float home_assistant_c() const { return this->ha_c_; }  // as Home Assistant sends it, no offset
   // The chosen Bluetooth thermometer's reading (as it sends it); NAN forgets it.
   void bluetooth(float celsius, uint32_t now) {
     this->bt_c_ = celsius;
@@ -204,6 +205,14 @@ class Controller : public HeaterListener {
   // The board can use Bluetooth thermometers (capability bit 7, room source 2).
   void set_bluetooth_room(bool on) { this->bluetooth_room_ = on; }
   void set_ha_room(bool on) { this->ha_room_ = on; }  // the build has a Home Assistant room sensor
+  // The Home Assistant entity that the room reading comes from: the "Room temperature sensor" text
+  // setting in Home Assistant. "" when none is set. ha_entity_valid(): "", or the form
+  // domain.object_id of lower-case letters, digits and '_', at most HA_ENTITY_MAX characters.
+  static const size_t HA_ENTITY_MAX = 100;
+  static bool ha_entity_valid(const char *id, size_t len);
+  bool set_ha_entity(const char *id, size_t len);  // false: not valid, nothing changed
+  const char *ha_entity() const { return this->ha_entity_; }
+  bool ha_connected() const { return this->ha_connected_; }  // as at the last tick
   bool bluetooth_room() const { return this->bluetooth_room_; }
   // A board firmware update runs (board_update.h): the board refuses every start, from any source.
   void set_board_updating(bool on) {
@@ -313,6 +322,8 @@ class Controller : public HeaterListener {
   int fuel_trim_() const;  // the set fuel trim plus the altitude's, held to +-30 %
   bool bluetooth_room_{false};
   bool ha_room_{false};
+  bool ha_connected_{false};
+  char ha_entity_[HA_ENTITY_MAX + 1]{};
   bool board_updating_{false};
   std::vector<std::function<Outcome(Source, Mode)>> start_checks_;
   std::vector<std::function<void(Status &)>> refresh_cbs_;
