@@ -139,15 +139,22 @@ static void test_records(void) {
   CHECK_EQ(t2.co_ppm, 0xFFFF);
   CHECK_EQ(t2.board, (int16_t) 0x8000);
 
-  link_param_desc pd = {3, 30, 0x110, 2, 5, 1, -50, 300, 5, 1, 2, "Thermostat band, 24 char"};
+  link_param_desc pd = {3, 30, 0x110, 2 | LINK_PARAM_HAS_DEFAULT, 5, 1, -50, 300, 5, 1, 2, -20,
+                        "Thermostat band, 24 char"};
   n = link_encode_param_desc(&pd, b);
-  CHECK_EQ(n, 21 + 24); /* names are at most 24 bytes */
-  CHECK_EQ(b[19], 1);   /* group, then level, before the name */
+  CHECK_EQ(n, 25 + 24); /* names are at most 24 bytes */
+  CHECK_EQ(b[4], 0x0A); /* flags: bit 3, the default is known */
+  CHECK_EQ(b[19], 1);   /* group, level and the default before the name */
   CHECK_EQ(b[20], 2);
+  const uint8_t def_bytes[4] = {0xEC, 0xFF, 0xFF, 0xFF}; /* -20, little-endian */
+  CHECK(memcmp(b + 21, def_bytes, 4) == 0);
+  CHECK_EQ(b[25], 'T');
   link_param_desc pd2;
   CHECK(link_decode_param_desc(b, n, &pd2));
   CHECK_EQ(pd2.group, 1);
   CHECK_EQ(pd2.level, 2);
+  CHECK_EQ(pd2.def, -20);
+  CHECK_EQ(pd2.flags, 0x0A);
   CHECK_EQ(pd2.min, -50);
   CHECK_EQ(pd2.id, 0x110);
   CHECK_EQ(strlen(pd2.name), 24);

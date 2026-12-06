@@ -162,10 +162,6 @@ class Controller : public HeaterListener {
     uint16_t fan_only_min{0}, fan_only_max{0};         // rpm: only where fan only has its own range
   };
   void set_gauge_params(const GaugeParams &p) { this->gauge_ = p; }
-  // The heater parameter that holds its glow plug's type (12 or 24 V), from the board's
-  // configuration: Glow plug voltage (0x163) is then that parameter, read and written through.
-  // 0: the heater has none (0x163 is the board's own, informational).
-  void set_glow_param(uint16_t id) { this->glow_param_ = id; }
   const GaugeParams &gauge_params() const { return this->gauge_; }
   // A parameter in its own unit (raw / 10^decimals); NAN when id is 0, it is not known, or it is 0 or less.
   float param_number(uint16_t id) const;
@@ -178,11 +174,16 @@ class Controller : public HeaterListener {
     uint16_t fuel_low_chz, fuel_high_chz;  // 0.01 Hz
     uint16_t fan_low_rpm, fan_high_rpm;
     uint16_t pump_size;   // 0.1 mL per 1000 strokes (F_PUMP_SIZE's raw)
-    uint8_t glow_v;       // 12 or 24
     uint16_t cutoff;      // 0.1 V (B_CUTOFF's raw), 0 off
     uint8_t altitude_trim;  // 0 or 1
   };
   Outcome setup(const SetupValues &v, Source source);
+  // PUMP_SIZE_SET: Pump size (F_PUMP_SIZE, raw). rescale false: the same as PARAM_SET. rescale true
+  // (a different pump fitted): the heater's Pump min and Pump max (the gauge's ids) become
+  // old x old_size / new_size, at their step, so the fuel per hour stays. Then all or nothing: both
+  // rates are applied and saved in the heater first, and the size is set only when the heater
+  // confirms. Refused unless the heater is off.
+  Outcome set_pump_size(int32_t size, bool rescale, Source source);
   bool configured() const { return this->configured_; }
   // At start-up: as stored, or set up by the board's own configuration.
   void load_configured(bool on) { this->configured_ = on; }
@@ -312,10 +313,14 @@ class Controller : public HeaterListener {
   uint32_t setup_since_ms_{0};
   std::function<void(bool)> configured_cb_;
   void setup_done_(Result r, const char *why);
+  // PUMP_SIZE_SET with new rates: the size to set when the heater confirms their apply.
+  bool pump_size_pending_{false};
+  int32_t pump_size_new_{0};
+  uint32_t pump_size_since_ms_{0};
+  bool pump_size_ok_{false};  // the last apply's outcome
+  void pump_size_done_(Result r);
   bool spec_id_(uint16_t id) const;
   GaugeParams gauge_;
-  uint16_t glow_param_{0};
-  Outcome glow_set_(int32_t volts);
   AltitudeTrim altitude_;
   int altitude_trim_{0};
   int trims_sent_fuel_{0x7FFF}, trims_sent_fan_{0x7FFF};

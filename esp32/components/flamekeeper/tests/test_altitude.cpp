@@ -40,13 +40,11 @@ static void test_sanitise() {
   AltitudeSettings s;
   s.pct_per_1000m = 99;
   s.max_reduction = -4;
-  s.max_increase = 80;
   s.smoothing_s = 99999;
   s.deadband_pct = 0.0f;
   a.set(s);
   CHECK(a.settings().pct_per_1000m == 30);
   CHECK(a.settings().max_reduction == 0);
-  CHECK(a.settings().max_increase == 30);
   CHECK(a.settings().smoothing_s == 3600);
   CHECK(a.settings().deadband_pct == 0.5f);
   s.smoothing_s = -1;
@@ -122,18 +120,10 @@ static void test_clamps() {
   AltitudeTrim a;
   AltitudeSettings s = on();
   s.max_reduction = 15;
-  s.max_increase = 5;
   a.set(s);
   a.sample(0, 5000.0f);  // wants -50
   CHECK(a.trim() == -15);
-  a.sample(1000, -400.0f);  // wants +4: within the clamp
-  CHECK_NEAR(a.ideal_trim(), 4.0, 1e-4);
-  a.sample(2000, -500.0f);  // wants +5
-  CHECK_NEAR(a.ideal_trim(), 5.0, 1e-4);
-  CHECK(a.trim() == 5);
-  // Default max_increase 0: never adds fuel.
-  s.max_increase = 0;
-  a.set(s);
+  a.sample(1000, -500.0f);  // below sea level: never adds fuel
   CHECK_NEAR(a.ideal_trim(), 0.0, 1e-6);
   CHECK(a.trim() == 0);
 }

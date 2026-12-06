@@ -179,11 +179,22 @@ static void test_mcu_reset_mid_run() {
 static void test_parameters() {
   Bench b;
   b.run(10 * SEC);  // the client describes the table, then fetches each help text
-  CHECK(b.client.param_count() == PARAM_COUNT);
+  // The factory values (read-only: CO sensor fitted) are not listed: the rest, each with its default.
+  size_t factory = 0;
+  for (size_t i = 0; i < PARAM_COUNT; i++)
+    factory += (PARAM_TABLE[i].flags & PARAM_FLAG_READ_ONLY) ? 1 : 0;
+  CHECK(factory == 1 && b.client.param_count() == PARAM_COUNT - factory);
   esphome::flamekeeper::ParamInfo info;
   CHECK(b.client.param_info(0, info));
   CHECK(std::strcmp(info.name, "Pump min") == 0);
   CHECK(info.id == 0x01 && info.decimals == 2 && info.max == 400);
+  burn_params defaults;
+  burn_params_default(&defaults);
+  for (size_t i = 0; i < b.client.param_count(); i++) {
+    CHECK(b.client.param_info(i, info) && info.id != 0x52);
+    CHECK((info.flags & esphome::flamekeeper::pflag::DEFAULT_KNOWN) &&
+          info.def == params_read_field(&defaults, params_find(info.id)));
+  }
   CHECK(std::strlen(b.client.param_help(0x11)) > 10);
   esphome::flamekeeper::ParamValue v;
   CHECK(b.client.param_get(0x11, v) && v.known && v.value == 4500);

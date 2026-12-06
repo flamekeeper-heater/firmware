@@ -155,9 +155,13 @@ static void test_co_sensor_fault_and_states() {
   b.run(12 * MIN);
   CHECK(std::string(fk::co_state_name(b.st())) == "OK");
   CHECK(b.st().co_ppm == 0.0f);
-  // "CO sensor fitted" (0x52): in the table the apps and Home Assistant read, on by default.
+  // "CO sensor fitted" (0x52) is a factory value, not a setting: the apps and Home Assistant do not
+  // see it as a parameter. They read the CO sensor state (Telemetry byte 30).
   fk::ParamValue v;
-  CHECK(b.c.param_get(0x52, v) && v.known && v.value == 1);
+  CHECK(!b.c.param_get(0x52, v));
+  uint8_t tel[64];
+  fk::ble::encode_telemetry(b.st(), tel);
+  CHECK(tel[30] != uint8_t(fk::CoState::NOT_FITTED));
   b.c.set_power(50, Source::PHONE);
   CHECK(b.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   CHECK(b.until([&] { return b.st().state == HeaterState::HEATING; }, 5 * MIN));

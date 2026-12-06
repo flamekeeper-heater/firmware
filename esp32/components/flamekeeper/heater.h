@@ -110,7 +110,7 @@ enum class Reason : uint8_t {
   SELF_TEST = 16,       // the pre-start self-test of the interlocks failed
   PUMP_STAGE = 17,      // the pump's circuit (overcurrent, open coil, high side)
   BOARD_HOT = 18,       // the heater electronics stayed too hot even at the lowest power
-  PLUG_TYPE = 19,       // the glow plug is not the type set, or its check is missing
+  PLUG_TYPE = 19,       // the glow plug not recognised, or (24 V supply) its type not found yet
   CO_SENSOR = 20,       // the CO sensor reads open, or failed its heater check
   VDDA_HIGH = 21,       // the safety MCU's 3.3 V supply above 3.6 V
   VDDA_LOW = 22,        // the safety MCU's 3.3 V supply below 3.0 V, or never up after a reset
@@ -238,6 +238,7 @@ namespace pflag {
 static const uint8_t NEEDS_OFF = 1u << 0;
 static const uint8_t BOARD = 1u << 1;  // a board setting: applied at once, no Apply needed
 static const uint8_t READ_ONLY = 1u << 2;
+static const uint8_t DEFAULT_KNOWN = 1u << 3;  // ParamInfo::def holds the default value
 }  // namespace pflag
 
 // The settings menu a parameter belongs in (PROTOCOL.md). Codes are stable; the order
@@ -294,6 +295,7 @@ enum class Unit : uint8_t {
   MILLILITRES = 12,
   VOLTS = 13,
   HOURS = 14,
+  PERCENT_90W = 15,  // % of 90 W: an app may show the watts
 };  // long names: HZ and similar names are macros on some toolchains
 
 struct ParamInfo {
@@ -307,6 +309,7 @@ struct ParamInfo {
   const char *name{""};
   ParamGroup group{ParamGroup::OTHER};
   ParamLevel level{ParamLevel::BASIC};
+  int32_t def{0};  // the default value, raw; valid with pflag::DEFAULT_KNOWN
 };
 
 struct ParamValue {
@@ -363,10 +366,11 @@ class Heater {
   // Inputs from the board: NAN when unknown.
   virtual void set_room_temperature(float celsius) = 0;
   virtual void set_altitude(float metres) { (void) metres; }
-  // The fuel trim (%, the altitude trim included) and fan trim (rpm) the controller wants applied.
-  virtual void set_trims(int fuel_pct, int fan_rpm) {
+  // The fuel trim and the fan trim (both %, -30..30; the fuel trim includes the altitude trim)
+  // the controller wants applied.
+  virtual void set_trims(int fuel_pct, int fan_pct) {
     (void) fuel_pct;
-    (void) fan_rpm;
+    (void) fan_pct;
   }
   // A new glow plug is fitted: a heater that checks the plug's type forgets the old one.
   virtual Outcome glow_plug_fitted() { return Outcome::ok(); }

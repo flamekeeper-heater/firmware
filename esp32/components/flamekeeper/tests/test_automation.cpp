@@ -1180,7 +1180,6 @@ static void test_protocol() {
 static void test_low_battery() {
   Rig r;
   r.set(fk::B_CUTOFF, 115);  // 11.5 V
-  r.set(fk::B_DELAY, 30);
   r.h.st.supply_v = 11.6f;   // below cut-off + 0.2: starts refused
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).result == Result::REFUSED);
   {

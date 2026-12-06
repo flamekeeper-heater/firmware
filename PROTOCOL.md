@@ -312,7 +312,7 @@ after the previous result:
 | `0B` | HEATER_LOG_CLEAR | | (none) |
 | `0F` | EXCHANGER_MARKS | | (none), [Exchanger marks](#exchanger-marks) |
 | `10` | GAUGE_MARKS | | (none), [Gauge marks](#gauge-marks) |
-| `11` | SETUP | the heater's specifications, 15 bytes | (none), [Setup](#setup) |
+| `11` | SETUP | the heater's specifications, 13 bytes | (none), [Setup](#setup) |
 | `12` | HEATER_UPDATE | | (none): "Try again" for alert bit 14, on any link. The board's update of the safety MCU (rev A2, [Board firmware updates](#board-firmware-updates)) now, a new round of 3 tries; bit 14 goes off while it tries and comes on again (event `08`) if the round fails. `13` on a board that does not update its own heater controller, `20` unless the heater is off and cold (off, no run asked, the heat exchanger below 50 °C; the safety MCU also checks, and if it refuses, the board asks again a minute later), `22` while an update (the heater's or the board's) runs, `2F` when the heater already runs the board's version, `21` when the heater does not answer and there is no unfinished update of the board's own to take up |
 | `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
@@ -364,6 +364,8 @@ after the previous result:
 | `89` | AUX_STATUS | | (none) |
 | `8A` | AUX_SWITCH | u8 wire, u8 on (0 or 1) | (none) |
 | `8B` | HA_ROOM_STATUS | | (none), [Bluetooth thermometers](#bluetooth-thermometers): the Home Assistant room sensor |
+| `8C` | HA_ROOM_SET | u8 n, the entity id (n bytes of ASCII, 0-100; n = 0 clears it) | Room temperature sensor text: the same setting. `12` for an id that is not `domain.object_id` (lower-case letters, digits, `_`), `13` on a board without Home Assistant |
+| `8D` | PUMP_SIZE_SET | u16 pump size (0.1 mL per 1000 strokes), u8 how (0 the rates stay, 1 a different pump) | (none), [Pump size](#pump-size) |
 | `90` | UPDATE_BEGIN | u32 image size, u8[32] SHA-256 of the image (Bluetooth only) | (none), [Board firmware updates](#board-firmware-updates) |
 | `91` | UPDATE_STATUS | | (none) |
 | `92` | UPDATE_FINISH | | (none) |
@@ -460,15 +462,16 @@ the same for one parameter found by its id, `12` for an unknown id):
 | 0 | u8 | index |
 | 1 | u8 | count (parameters in the table) |
 | 2 | u16 | id (stable for this board; used by GET and SET) |
-| 4 | u8 | flags: bit 0 the heater must be off to apply it; bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only |
-| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h. An app shows an unknown unit as a plain number |
+| 4 | u8 | flags: bit 0 the heater must be off to apply it; bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only; bit 3 the default is known (offset 21) |
+| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W). An app shows an unknown unit as a plain number |
 | 6 | u8 | decimals (display value = raw / 10^decimals) |
 | 7 | u8 | group, below (the settings menu it is in) |
 | 8 | u8 | level: 0 basic (always shown), 1 advanced (in the Advanced menus), 2 expert (only with Expert mode on); an app shows an unknown level as expert |
 | 9 | i32 | minimum |
 | 13 | i32 | maximum |
 | 17 | i32 | step |
-| 21 | | name, UTF-8, the Home Assistant entity name (at most 40 bytes) |
+| 21 | i32 | default, raw like minimum and maximum (0 when flags bit 3 is clear). An app may offer "back to the default" with it |
+| 25 | | name, UTF-8, the Home Assistant entity name (at most 40 bytes) |
 
 **Settings menus.** `PARAM_GROUP(index)` for index 0 .. count-1 returns the groups that have
 parameters on this board, in the order the app shows them: u8 index, u8 count (groups on this
@@ -829,8 +832,7 @@ start, heat, fan only and priming, from every source (the apps, Home Assistant, 
 timers, frost protection, the board's own controls), with `2D` "set up needed: finish the heater's
 setup in the app"; off and stop are always accepted. Its specifications read "not known" (`PARAM_GET`
 flags bit 0 clear) until then: Pump size (`0x130`), Low battery cut-off (`0x160`), Altitude fuel
-trim (`0x120`), Glow plug voltage (`0x163`), and the heater's fuel rate and
-fan speed, low and high. The board holds no presets: the apps do. Home Assistant has a "Setup" text
+trim (`0x120`), and the heater's fuel rate and fan speed, low and high. The board holds no presets: the apps do. Home Assistant has a "Setup" text
 sensor ("Set up", or the reason a run needs setup first). A factory reset makes the board not set up
 again, unless its own configuration says it is (a board set up before it left the bench).
 
@@ -843,9 +845,8 @@ again, unless its own configuration says it is (a board set up before it left th
 | 4 | u16 | fan speed low, rpm |
 | 6 | u16 | fan speed high, rpm |
 | 8 | u16 | pump size, 0.1 mL per 1000 strokes |
-| 10 | u8 | glow plug voltage, 12 or 24 |
-| 11 | u16 | low battery cut-off, 0.1 V (0 off) |
-| 13 | u8 | altitude fuel trim, 0 off, 1 on |
+| 10 | u16 | low battery cut-off, 0.1 V (0 off) |
+| 12 | u8 | altitude fuel trim, 0 off, 1 on |
 
 The board takes either system and needs no setting for it: it measures the supply. **A supply
 above 18.0 V is a 24 V system**, otherwise 12 V (from the supply reading, Telemetry offset 4); an
@@ -864,13 +865,29 @@ pump and fan settings `GAUGE_MARKS` reads).
 battery cut-off with the supply the board measures: a cut-off of 18.0 V or more is a 24 V system's,
 below it a 12 V system's, and one for the other system (it would never trip, or never let the heater
 start) is refused with `2E`, naming both ("Low battery cut-off is 11.5 V but the supply reads 25.1 V:
-correct it in Settings"). With the cut-off off, or no supply reading, it does not check. A running heater is never affected. Where
-the heater has its own glow plug type (a safety MCU's), Glow plug voltage is that setting, read and
-written through (written with the heater off, applied at once; `SETUP` writes it with the rest),
-and the heater checks the plug at each start: on a 24 V supply a plug that is not the type set
-refuses the start ("the glow plug is the wrong type; set Glow plug voltage to match it"); on 12 V it
-cannot overheat and starts with alert bit 12. A heater without one cannot be checked: there Glow
-plug voltage is only stored.
+correct it in Settings"). With the cut-off off, or no supply reading, it does not check. A running
+heater is never affected. There is no glow plug voltage setting: a heater with a safety MCU finds
+the plug's type itself at a cold start. A plug it does not recognise refuses the start (fault reason
+19, "glow plug not recognised"); a 24 V plug on a 12 V supply, or a warm start on a 12 V supply
+before the type is found, starts with alert bit 12.
+
+### Pump size
+
+`PUMP_SIZE_SET` sets Pump size (`0x130`, the same raw value: 0.1 mL per 1000 strokes) with u8 how:
+
+- **0:** the same as `PARAM_SET 0x130`. The heater's fuel rates stay as they are.
+- **1:** a different pump is fitted. The board also sets the heater's Pump min and Pump max (the
+  parameters `GAUGE_MARKS` reads) to old x old size / new size, at each parameter's step, so the
+  fuel per hour stays the same. Both are checked first (each in its range, min below max): one out
+  of range writes nothing. With the heater off, the board stages both and applies them (the heater
+  saves them), and sets the size only when the heater confirms. A refused apply sets nothing.
+
+Answers: `00` (how 0, or a heater that confirms at once), `01` while the heater saves the rates
+(event `01`, parameters applied, gives the outcome; the size follows it, with event `03` for
+`0x130`). Refusals: `12` naming the size or the rate, or how above 1; `13` the heater has no pump
+rate parameters, or the pump size is not known yet (a heater not set up); `20` the heater is not
+off; `21` it does not answer; `22` setting changes are staged, or a setup or update runs. Fuel per
+hour is the app's to show: L/h = Hz x pump size (mL) x 3.6 / 1000.
 
 ### Factory reset
 
@@ -1131,7 +1148,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 9 | the carbon buildup reached 100 %: "carbon buildup is high: run the heater above 220 °C for about 20 min" (the two settings' values) | the buildup at 0 again: burning hot, or `SOOT_RESET`; "Track carbon buildup" off |
 | 10 | CO alarm: the heater was stopped | the heater's fault reset, once the air is clean |
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
-| 12 | glow plug type: a run started although the plug may not be the type set (a 12 V supply; on 24 V it would not start) | `GLOW_NEW_PLUG` |
+| 12 | glow plug type: a run started with a plug warning, on a 12 V supply: a 24 V plug (it heats less), or a plug not checked cold since it was fitted (on 24 V such a start is refused) | `GLOW_NEW_PLUG` |
 | 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only run stopped by itself (reason)" or "priming run stopped by itself (fault)", or a heater fault's text | `ALERTS_CLEAR` |
 | 14 | safety chip update failed: the board's own update of the heater's safety chip, the safety MCU (below), failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
 
@@ -1226,7 +1243,9 @@ one is set there. On a change, the board drops its Home Assistant connection onc
 connects again within seconds and sends the new entity's state. `HA_ROOM_STATUS` tells an app what
 to show: u8 flags (bit 0 Home Assistant connected, bit 1 a sensor set, bit 2 a reading in), i16
 temperature 0.1 °C as Home Assistant sends it, with no offset (`8000`: none), u8 n, the entity id
-(n bytes, at most 100; 0: none set). The app cannot set the entity.
+(n bytes, at most 100; 0: none set). `HA_ROOM_SET` sets the entity from an app, any link: it does
+exactly what the text setting does (stored, the text shows it, the connection dropped once), and
+answers `00` with no data.
 
 ## Maintenance, battery, CO and the event log
 
@@ -1235,8 +1254,6 @@ temperature 0.1 °C as Home Assistant sends it, with no offset (`8000`: none), u
 | Id | Name | Unit | Range, default | Group, level |
 |---|---|---|---|---|
 | `0x160` | Low battery cut-off | V, 1 decimal | 0 or 9.0-28.0, 11.5 (0 = off) | Battery, basic |
-| `0x163` | Glow plug voltage | V | 12 or 24 | Glow plug, basic |
-| `0x161` | Low battery delay | s | 10-300, 30 | Battery, advanced |
 | `0x178` | Track carbon buildup | on/off | on | Maintenance, basic |
 | `0x170` | Full after | h | 5-500, 50 | Maintenance, basic |
 | `0x171` | Time to burn off | min | 10-30, 20 | Maintenance, advanced |
@@ -1244,7 +1261,7 @@ temperature 0.1 °C as Home Assistant sends it, with no offset (`8000`: none), u
 | `0x173` | Alert when off by | % | 5-80, 30 | Maintenance, advanced |
 | `0x174` | Carbon builds below | °C | 100-220, 160 | Maintenance, advanced |
 | `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
-| `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Other, advanced |
+| `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Fuel pump, advanced |
 
 The app asks for the pump size (`0x130`) at onboarding, from the heater's size: 2 kW heaters come
 with a 16 mL pump, 5 kW and 8 kW heaters with a 22 mL pump. A pump's size is what it moves in 1000
@@ -1260,7 +1277,7 @@ or LiFePO4 battery, 23.0 V a 24 V one):
   "battery low (11.3 V): charge it first". A refused automatic start disarms frost protection and
   timers, as any refused automatic start.
 - **A run is stopped** (a normal stop: burn-off and cooldown) when the supply stays below the
-  cut-off for "Low battery delay" while heating or in fan-only mode, or below the cut-off − 1.0 V
+  cut-off for 30 s while heating or in fan-only mode, or below the cut-off − 1.0 V
   while starting (the glow plug's 8-10 A pulls any battery down; only a collapsing one goes that
   low). The cooldown after a stop is never cut short. Alert bit 7.
 - Bit 7 clears when the supply is back 0.5 V above the cut-off.

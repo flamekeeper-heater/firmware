@@ -247,15 +247,6 @@ Outcome Controller::retry_firmware_update(Source source) {
 }
 
 Outcome Controller::param_set(uint16_t id, int32_t value, Source source) {
-  if (id == B_GLOW_V && this->glow_param_ != 0 && (this->heater_->capabilities() & cap::PARAMETERS)) {
-    Outcome o = this->glow_set_(value);
-    if (o.accepted()) {
-      this->tuning_.set(id, value);
-      for (auto &cb : this->tuning_cbs_)
-        cb(this->tuning_);
-    }
-    return this->finish_("parameter", source, o);
-  }
   if (Tuning::has(id)) {
     Outcome o = this->tuning_.set(id, value);
     if (o.result == Result::OK) {
@@ -316,16 +307,6 @@ bool Controller::param_info(size_t index, ParamInfo &out) const {
 }
 
 bool Controller::param_get(uint16_t id, ParamValue &out) const {
-  if (id == B_GLOW_V && this->glow_param_ != 0 && (this->heater_->capabilities() & cap::PARAMETERS)) {
-    ParamValue h;
-    if (this->tuning_.get(id, out) && this->heater_->param_get(this->glow_param_, h)) {
-      out.known = h.known && this->configured_;  // the heater's own setting is the one in use
-      out.value = h.value;
-      out.staged = h.staged;
-      out.staged_value = h.staged_value;
-      return true;
-    }
-  }
   const bool found = Tuning::has(id) ? this->tuning_.get(id, out)
                                      : (this->heater_->capabilities() & cap::PARAMETERS) && this->heater_->param_get(id, out);
   if (found && !this->configured_ && this->spec_id_(id))
@@ -337,31 +318,10 @@ bool Controller::param_get(uint16_t id, ParamValue &out) const {
 bool Controller::spec_id_(uint16_t id) const {
   if (id == 0)
     return false;
-  if (id == F_PUMP_SIZE || id == B_CUTOFF || id == A_ENABLED || id == B_GLOW_V)
+  if (id == F_PUMP_SIZE || id == B_CUTOFF || id == A_ENABLED)
     return true;
   const GaugeParams &g = this->gauge_;
-  return id == g.pump_min || id == g.pump_max || id == g.fan_min || id == g.fan_max || id == this->glow_param_;
-}
-
-// Writes Glow plug voltage to the heater's own plug type: staged and applied at once, heater off.
-Outcome Controller::glow_set_(int32_t volts) {
-  if (volts != 12 && volts != 24)
-    return Outcome::refuse(Result::OUT_OF_RANGE, "glow plug voltage: 12 or 24 V");
-  HeaterStatus hs;
-  this->heater_->read_status(hs);
-  if (!hs.answering)
-    return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
-  if (hs.state != HeaterState::OFF || this->user_mode_(hs) != Mode::OFF)
-    return Outcome::refuse(Result::NOT_OFF, "the heater must be off");
-  if (hs.params_pending != 0)
-    return Outcome::refuse(Result::BUSY, "setting changes are staged: save or discard them first");
-  Outcome o = this->heater_->param_set(this->glow_param_, volts);
-  if (!o.accepted())
-    return o;
-  o = this->heater_->param_apply();
-  if (!o.accepted())
-    this->heater_->param_discard();
-  return o;
+  return id == g.pump_min || id == g.pump_max || id == g.fan_min || id == g.fan_max;
 }
 
 Outcome Controller::setup(const SetupValues &v, Source source) {
@@ -371,11 +331,9 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
     return bad("fuel rate: low must be below high");
   if (v.fan_low_rpm >= v.fan_high_rpm)
     return bad("fan speed: low must be below high");
-  if (v.glow_v != 12 && v.glow_v != 24)
-    return bad("glow plug voltage: 12 or 24 V");
   if (v.altitude_trim > 1)
     return bad("altitude fuel trim: on or off");
-  if (this->board_updating_ || this->setup_pending_)
+  if (this->board_updating_ || this->setup_pending_ || this->pump_size_pending_)
     return this->finish_(WHAT, source, Outcome::refuse(Result::BUSY, "busy: try again in a moment"));
   // Check the board's own settings on a copy first.
   Tuning t = this->tuning_;
@@ -385,8 +343,7 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
     const char *what;
   } board[] = {{F_PUMP_SIZE, v.pump_size, "pump size: 10.0 to 80.0 mL"},
                {B_CUTOFF, v.cutoff, "low battery cut-off: 0 (off) or 9.0 to 28.0 V"},
-               {A_ENABLED, v.altitude_trim, "altitude fuel trim"},
-               {B_GLOW_V, v.glow_v, "glow plug voltage"}};
+               {A_ENABLED, v.altitude_trim, "altitude fuel trim"}};
   for (const Board &b : board)
     if (t.set(b.id, b.value).result != Result::OK)
       return bad(b.what);
@@ -401,8 +358,7 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
   } heater[] = {{g.pump_min, v.fuel_low_chz / 100.0f, "fuel rate low", 0, false},
                 {g.pump_max, v.fuel_high_chz / 100.0f, "fuel rate high", 0, false},
                 {g.fan_min, float(v.fan_low_rpm), "fan speed low", 0, false},
-                {g.fan_max, float(v.fan_high_rpm), "fan speed high", 0, false},
-                {this->glow_param_, float(v.glow_v), "glow plug voltage", 0, false}};
+                {g.fan_max, float(v.fan_high_rpm), "fan speed high", 0, false}};
   const bool has_params = (this->heater_->capabilities() & cap::PARAMETERS) != 0;
   size_t staged = 0;
   for (HeaterValue &h : heater) {
@@ -467,6 +423,86 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
   if (!this->setup_pending_)  // confirmed already
     return this->finish_(WHAT, source, this->configured_ ? Outcome::ok() : Outcome::refuse(Result::REFUSED, "the heater refused the new settings"));
   return this->finish_(WHAT, source, Outcome::stored("saving in the heater"));
+}
+
+Outcome Controller::set_pump_size(int32_t size, bool rescale, Source source) {
+  static const char *WHAT = "pump size";
+  if (!rescale)
+    return this->param_set(F_PUMP_SIZE, size, source);
+  Tuning check = this->tuning_;
+  if (check.set(F_PUMP_SIZE, size).result != Result::OK)
+    return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, "pump size: 10.0 to 80.0 mL"));
+  ParamValue old_size;
+  if (!this->param_get(F_PUMP_SIZE, old_size) || !old_size.known || old_size.value <= 0)
+    return this->finish_(WHAT, source, Outcome::refuse(Result::NOT_SUPPORTED, "the pump size is not known yet"));
+  const uint16_t ids[2] = {this->gauge_.pump_min, this->gauge_.pump_max};
+  const bool has_params = (this->heater_->capabilities() & cap::PARAMETERS) != 0;
+  ParamInfo info[2];
+  int32_t raw[2];
+  for (int k = 0; k < 2; k++) {
+    bool found = false;
+    for (size_t i = 0, n = has_params ? this->heater_->param_count() : 0; ids[k] != 0 && i < n && !found; i++)
+      found = this->heater_->param_info(i, info[k]) && info[k].id == ids[k];
+    if (!found)
+      return this->finish_(WHAT, source, Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no pump rate settings"));
+  }
+  HeaterStatus hs;
+  this->heater_->read_status(hs);
+  if (!hs.answering)
+    return this->finish_(WHAT, source, Outcome::refuse(Result::NO_REPLY, "the heater does not answer"));
+  if (hs.state != HeaterState::OFF || this->user_mode_(hs) != Mode::OFF)
+    return this->finish_(WHAT, source, Outcome::refuse(Result::NOT_OFF, "the heater must be off"));
+  if (this->board_updating_ || this->setup_pending_ || this->pump_size_pending_)
+    return this->finish_(WHAT, source, Outcome::refuse(Result::BUSY, "busy: try again in a moment"));
+  if (hs.params_pending != 0)
+    return this->finish_(WHAT, source,
+                         Outcome::refuse(Result::BUSY, "setting changes are staged: save or discard them first"));
+  for (int k = 0; k < 2; k++) {
+    ParamValue v;
+    if (!this->heater_->param_get(ids[k], v) || !v.known)
+      return this->finish_(WHAT, source, Outcome::refuse(Result::NO_REPLY, "the heater's pump rates are not known yet"));
+    // The same fuel per hour with the new pump, held to the parameter's step.
+    const double want = double(v.value) * double(old_size.value) / double(size);
+    const int32_t step = info[k].step > 1 ? info[k].step : 1;
+    raw[k] = info[k].min + int32_t(std::lround((want - info[k].min) / step)) * step;
+    if (raw[k] < info[k].min || raw[k] > info[k].max) {
+      static char why[112];
+      const float scale = std::pow(10.0f, float(info[k].decimals));
+      std::snprintf(why, sizeof(why), "%s: %g Hz with this pump, outside %g to %g Hz", k == 0 ? "pump min" : "pump max",
+                    raw[k] / scale, info[k].min / scale, info[k].max / scale);
+      return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, why));
+    }
+  }
+  if (raw[0] >= raw[1])
+    return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, "pump rate: min must stay below max"));
+  for (int k = 0; k < 2; k++) {
+    Outcome o = this->heater_->param_set(ids[k], raw[k]);
+    if (!o.accepted()) {
+      this->heater_->param_discard();
+      return this->finish_(WHAT, source, o);
+    }
+  }
+  // Pending first: a heater may confirm within param_apply itself.
+  this->pump_size_pending_ = true;
+  this->pump_size_new_ = size;
+  this->pump_size_since_ms_ = this->now_;
+  Outcome o = this->heater_->param_apply();
+  if (!o.accepted()) {
+    this->pump_size_pending_ = false;
+    this->heater_->param_discard();
+    return this->finish_(WHAT, source, o);
+  }
+  if (!this->pump_size_pending_)  // confirmed already
+    return this->finish_(WHAT, source, this->pump_size_ok_ ? Outcome::ok()
+                                                            : Outcome::refuse(Result::REFUSED, "the heater refused the new pump rates"));
+  return this->finish_(WHAT, source, Outcome::stored("saving in the heater"));
+}
+
+void Controller::pump_size_done_(Result r) {
+  this->pump_size_pending_ = false;
+  this->pump_size_ok_ = r == Result::OK;
+  if (r == Result::OK)
+    this->param_set(F_PUMP_SIZE, this->pump_size_new_, Source::BOARD);
 }
 
 void Controller::setup_done_(Result r, const char *why) {
@@ -630,6 +666,8 @@ void Controller::tick(uint32_t now, bool ha_connected) {
   this->ha_connected_ = ha_connected;
   if (this->setup_pending_ && uint32_t(now - this->setup_since_ms_) >= SETUP_WAIT_MS)
     this->setup_done_(Result::NO_REPLY, "the heater did not confirm its new settings: try again");
+  if (this->pump_size_pending_ && uint32_t(now - this->pump_size_since_ms_) >= SETUP_WAIT_MS)
+    this->pump_size_done_(Result::NO_REPLY);
   // A Home Assistant value is current only while the API is connected (Home Assistant sends the
   // state again when it connects again). A stale value keeps the thermostat on an old reading.
   if (!ha_connected)
@@ -731,6 +769,8 @@ void Controller::on_heater_event(Event event, Result result, uint16_t id, const 
     cb(event, result, id, text);
   if (event == Event::PARAMS_APPLIED && this->setup_pending_)  // SETUP's outcome follows the apply's
     this->setup_done_(result, result == Result::OK ? "" : text);
+  if (event == Event::PARAMS_APPLIED && this->pump_size_pending_)  // so does PUMP_SIZE_SET's
+    this->pump_size_done_(result);
 }
 
 const char *source_name(Source s) {
@@ -865,7 +905,7 @@ const ReasonRow REASONS[] = {
     {Reason::SELF_TEST, "the start-up self-test failed: the board needs checking", FaultAlert::BURN, false},
     {Reason::PUMP_STAGE, "the fuel pump circuit failed", FaultAlert::BURN, false},
     {Reason::BOARD_HOT, "the heater electronics stayed too hot, even at the lowest power", FaultAlert::BURN, false},
-    {Reason::PLUG_TYPE, "the glow plug is the wrong type; set Glow plug voltage to match it", FaultAlert::BURN, false},
+    {Reason::PLUG_TYPE, "glow plug not recognised: let it cool 10 minutes, or check its wires", FaultAlert::BURN, false},
     {Reason::CO_SENSOR, "the CO sensor reads open or failed its check", FaultAlert::CO_SENSOR, false},
     {Reason::VDDA_HIGH, "the controller's 3.3 V supply is too high", FaultAlert::BURN, false},
     {Reason::VDDA_LOW, "the controller's 3.3 V supply is too low", FaultAlert::BURN, false},

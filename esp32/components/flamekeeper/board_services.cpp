@@ -161,6 +161,14 @@ bool load_api_key(noise::psk_t &out) {
 BoardServices::BoardServices(Controller *controller)
     : controller_(controller), access_([](uint8_t *out, size_t len) { esp_fill_random(out, len); }) {}
 
+Outcome BoardServices::set_ha_room_entity(const char *id, size_t len) {
+  if (!this->ha_room_entity_)
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no Home Assistant room sensor on this board");
+  if (!this->ha_room_entity_(id, len))
+    return Outcome::refuse(Result::OUT_OF_RANGE, "an entity id such as sensor.bedroom_temperature");
+  return Outcome::ok();
+}
+
 void BoardServices::setup() {
   this->keys_pref_ = global_preferences->make_preference<KeysPref>(fnv1_hash("flamekeeper_wifi_keys"), true);
   this->pin_pref_ = global_preferences->make_preference<PinPref>(fnv1_hash("flamekeeper_user_pin"), true);

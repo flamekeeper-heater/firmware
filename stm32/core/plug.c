@@ -59,28 +59,30 @@ uint8_t plug_type_of(const plug_params *p, uint16_t r_mohm) {
   return 0;
 }
 
-uint8_t plug_judge(plug *pl, uint8_t setting_v, uint16_t vin_cv, uint16_t probe_ca) {
+uint8_t plug_judge(plug *pl, uint16_t vin_cv, uint16_t probe_ca) {
   const plug_params *p = &pl->p;
   int supply24 = vin_cv > p->supply_24v_cv;
   uint16_t r = plug_r_mohm(vin_cv, probe_ca);
-  uint8_t type = plug_type_of(p, r);
+  uint8_t type;
 
   if (pl->last_cold) {
+    type = plug_type_of(p, r); /* GLW-10 */
     if (type == 0)
       return PLUG_REFUSE_RANGE;
-    if (type != setting_v)
-      return supply24 ? PLUG_REFUSE_TYPE : PLUG_WARN;
     if (pl->rec.verified_v != type)
       pl->save_pending = 1;
-    pl->rec.verified_v = type; /* the type and the setting it matched, at once */
-    return PLUG_GO;
+    pl->rec.verified_v = type;
+  } else {
+    if (r == 0xFFFFu || r < 50u)
+      return PLUG_REFUSE_RANGE; /* open, or a dead short: no start, warm or cold */
+    type = pl->rec.verified_v;
+    if (type == 0) /* GLW-11: no recorded type */
+      return supply24 ? PLUG_REFUSE_UNVERIFIED : PLUG_WARN;
+    int fits = !((type == 12 && r > p->r12_warm_max_mohm) || (type == 24 && r < p->r24_warm_min_mohm));
+    if (!fits) /* GLW-12 */
+      return supply24 ? PLUG_REFUSE_SANITY : PLUG_WARN;
   }
-  if (r == 0xFFFFu || r < 50u)
-    return PLUG_REFUSE_RANGE; /* open, or a dead short: no start, warm or cold */
-  if (pl->rec.verified_v != setting_v)
-    return supply24 ? PLUG_REFUSE_UNVERIFIED : PLUG_WARN;
-  int insane = (setting_v == 12 && r > p->r12_warm_max_mohm) || (setting_v == 24 && r < p->r24_warm_min_mohm);
-  return !insane ? PLUG_GO : supply24 ? PLUG_REFUSE_SANITY : PLUG_WARN;
+  return type == 24 && !supply24 ? PLUG_WARN : PLUG_GO; /* GLW-13: a 24 V plug on a 12 V supply heats less */
 }
 
 #define MAGIC0 'G'

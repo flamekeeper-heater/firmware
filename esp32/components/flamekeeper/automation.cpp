@@ -18,6 +18,8 @@ namespace {
 // An alert's text goes out in one Bluetooth result (PROTOCOL.md): RESULT_MAX minus the
 // header, the alert bit and the log sequence number.
 const size_t ALERT_TEXT_MAX = 124;
+// A supply below the low battery cut-off for this long stops the heater: a short dip does not.
+const uint32_t BATTERY_LOW_DELAY_MS = 30 * 1000;
 // A refused automatic start's reason, as the disarm alert quotes it.
 const size_t WHY_MAX = 96;
 
@@ -1215,8 +1217,7 @@ void Automation::step_battery_(uint32_t now, const Status &s) {
   }
   if (this->battery_low_since_ms_ == 0)
     this->battery_low_since_ms_ = now == 0 ? 1 : now;
-  const uint32_t delay_ms = uint32_t(this->c_.tuning().extra(B_DELAY)) * 1000;
-  if (uint32_t(now - this->battery_low_since_ms_) < delay_ms || this->stop_asked_)
+  if (uint32_t(now - this->battery_low_since_ms_) < BATTERY_LOW_DELAY_MS || this->stop_asked_)
     return;
   char text[96];
   std::snprintf(text, sizeof(text), "battery low (%.1f V): the heater was stopped", v);
@@ -1232,8 +1233,8 @@ void Automation::step_glow_(uint32_t now, const Status &s) {
   // The heater started with a plug-type warning (a 12 V supply: it could not overheat the plug).
   if (s.answering && s.plug_warning)
     this->set_alert_(alert::GLOW_PLUG_TYPE, true,
-                     "the glow plug may be the wrong type: set Glow plug voltage to match it (12 V or 24 V), then tap New glow "
-                     "plug fitted");
+                     "glow plug: a 24 V plug on a 12 V supply, or a plug not checked since it was fitted: it may heat "
+                     "less; a cold start checks it");
   if (this->c_.tuning().extra(M_GLOW_TRACK) == 0)
     this->set_alert_(alert::GLOW_DRIFT, false, "");  // wear not tracked: no alert
   const bool on = s.answering && s.state == HeaterState::STARTING && std::isfinite(s.glow_v) &&

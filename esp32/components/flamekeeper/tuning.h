@@ -37,8 +37,7 @@ enum TuningId : uint16_t {
   A_OFFSET,
   A_PER_1000,
   A_MAX_REDUCTION,
-  A_MAX_INCREASE,
-  A_SMOOTHING,
+  A_SMOOTHING = 0x125,  // 0x124 is not used
   A_DEADBAND,
   F_PUMP_SIZE = 0x130,  // mL per 1000 strokes, x10
   F_TANK,               // L, x10; 0 = no tank tracking
@@ -51,9 +50,7 @@ enum TuningId : uint16_t {
   O_PROBE = 0x150,      // C x10
   O_HOME_ASSISTANT,
   O_BLUETOOTH,
-  B_CUTOFF = 0x160,  // V x10, 0 = off
-  B_DELAY,           // s
-  B_GLOW_V = 0x163,  // V, 12 or 24: the glow plug fitted (0x162 is not used)
+  B_CUTOFF = 0x160,  // V x10, 0 = off (0x161 to 0x163 are not used)
   M_REMINDER = 0x170,  // "Full after": h under the soot floor for 100 %
   M_LENGTH,            // "Time to burn off": min at the burn-off temperature for a full drain
   M_GLOW_DRIFT = 0x173,  // "Alert when off by", %
@@ -80,7 +77,7 @@ class Tuning {
     StoredValue items[STORE_MAX];
   };
   // The settings kept in extra_ (all but the thermostat, altitude and trims).
-  static const size_t EXTRA = 22;
+  static const size_t EXTRA = 20;
 
   static size_t count();
   static bool info(size_t index, ParamInfo &out);
@@ -115,7 +112,7 @@ class Tuning {
   int fuel_trim_{0};
   int fan_trim_{0};
   int32_t extra_[EXTRA] = {220, 0, 20, 10, 0, 50, 30, 0, 0, 0,  // in EXTRA_IDS order
-                           115, 30, 50, 20, 30, 160, 220, 100, 1, 1, 12, 50};
+                           115, 50, 20, 30, 160, 220, 100, 1, 1, 50};
 };
 
 }  // namespace flamekeeper

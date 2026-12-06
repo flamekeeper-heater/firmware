@@ -80,7 +80,7 @@ high byte first. `seq` (1-255) is echoed in the reply, and result codes are the 
 | `03` DETAIL | | slower measurements: stage temperatures, glow and fan voltage and current, pump current, CO |
 | `20`-`26` | parameters: describe, get, set, apply, discard, defaults, help | |
 | `30` FAULT_RESET | | clears a latched fault once its cause is gone |
-| `31` GLOW_NEW_PLUG | | a new glow plug is fitted: its remembered type check goes (Status flag bit 6 reports a start that ran with a plug-type warning) |
+| `31` GLOW_NEW_PLUG | | a new glow plug is fitted: its recorded type goes (Status flag bit 6 reports a start that ran with a plug-type warning) |
 | `32` FAULT_LOG | the first entry wanted, counted back from the newest (0) | the log's entry count, then up to 4 entries of 14 bytes, newest first |
 | `33` FAULT_LOG_CLEAR | `C` `L` | empties the fault log |
 | `40` UPDATE_PREPARE | | agrees to an update; refuses starts until reset |
@@ -196,13 +196,13 @@ run; a second locks out. The overcurrent cut is the ADC's watchdog, armed from a
 pulse until 10 ms after its last: above 3.3 A on two scans in a row (40 us), its interrupt sets
 PUMP_CMD low and stops the heartbeat itself, then the driver latches the fault.
 
-`stm32/core/plug.*` checks the glow plug's type against its setting before a start heats it (a
-12 V plug on a 24 V supply would overheat), from the resistance the first glow probe measures. On
-a cold plug (no glow for 10 minutes since the last glow or reset, heat exchanger near the board's
-temperature or below 40 C) it tells a 12 V plug from a 24 V one and remembers a match, in a small
-flash record, with the setting it was checked against. A warm start needs that remembered match,
-and a reading that fits it. On a 24 V supply a mismatch or a missing check refuses the start; on a
-12 V supply it is only a warning. A plug outside every range never starts.
+`stm32/core/plug.*` finds the glow plug's type before a start heats it (a 12 V plug on a 24 V
+supply would overheat), from the resistance the first glow probe measures. There is no plug-type
+setting. On a cold plug (no glow for 10 minutes since the last glow or reset, heat exchanger near
+the board's temperature or below 40 C) it tells a 12 V plug from a 24 V one and records the type
+in a small flash record. A warm start needs a recorded type and a reading that fits it: on a 24 V
+supply, no start without them; on a 12 V supply, a warning. A 24 V plug on a 12 V supply heats
+less: a warning. A plug outside every range never starts ("glow plug not recognised").
 
 `stm32/core/faultlog.*` is the safety MCU's fault log, its last 32 entries, which the link reads
 newest first (FAULT_LOG) and Status numbers (the newest entry's number, 1-255, 0 when empty):
@@ -324,9 +324,11 @@ and refuses starts. It is not a certified CO alarm.
 
 The safety core owns it and the board feeds it a reading a second, with the sensor's heater on from
 power-up (off a few seconds once per warm-up, to check it). Whether a sensor is fitted is the
-"CO sensor fitted" parameter alone, on by default and set at the factory: read-only over the link,
-so no app, Home Assistant or the HTTP API can change it, and kept by a parameter reset; only the
-bring-up console writes it (`par 0x52 0`, apply, save, on a board built without the sensor). A
+"CO sensor fitted" parameter alone, on by default and set at the factory. It is a factory value,
+not a setting: the link does not list it (index and count skip the read-only entries), so no app,
+Home Assistant or the HTTP API sees or changes it, and a parameter reset keeps it. The apps show
+it as the CO sensor state (Telemetry byte 30, 0 not fitted). Only the bring-up console writes it
+(`par 0x52 0`, apply, save, on a board built without the sensor). A
 sensor fault (an unplugged or broken sensor on a board that has one) ends a run like the alarm,
 with its own fault code, and is never read as "no sensor". Setting it to "not fitted" is refused
 while the alarm is on. Below -30 C the state reads "too cold" and the alarm still acts. The learnt

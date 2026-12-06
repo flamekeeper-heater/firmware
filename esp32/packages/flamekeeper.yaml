@@ -277,10 +277,10 @@ number:
     type: parameter
     name: Fan trim
     parameter: 0x101
-    min_value: -1000
-    max_value: 1000
-    step: 50
-    unit_of_measurement: "rpm"
+    min_value: -30
+    max_value: 30
+    step: 1
+    unit_of_measurement: "%"
     mode: box
     icon: mdi:fan-plus
   - platform: flamekeeper
@@ -427,16 +427,6 @@ number:
     unit_of_measurement: "%"
     mode: box
     icon: mdi:arrow-collapse-down
-  - platform: flamekeeper
-    type: parameter
-    name: Altitude max fuel increase
-    parameter: 0x124
-    min_value: 0
-    max_value: 30
-    step: 1
-    unit_of_measurement: "%"
-    mode: box
-    icon: mdi:arrow-collapse-up
   - platform: flamekeeper
     type: parameter
     name: Altitude smoothing time

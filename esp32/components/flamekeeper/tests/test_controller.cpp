@@ -632,7 +632,6 @@ static void test_not_set_up_refuses_runs() {
   CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
   fk::ParamValue v;
   CHECK(c.param_get(fk::F_PUMP_SIZE, v) && !v.known);
-  CHECK(c.param_get(fk::B_GLOW_V, v) && !v.known);
   CHECK(c.param_get(fk::T_BAND, v) && v.known);  // not a specification
   CHECK(!c.status().configured);
 }
@@ -654,7 +653,7 @@ static void test_setup_all_or_nothing() {
   c.set_gauge_params({0x80, 0x81, 9, 0x82, 0x83, 0, 0, 0});
   std::vector<std::pair<int, int>> events;  // event, result
   c.on_event([&](fk::Event e, Result r, uint16_t, const char *) { events.push_back({int(e), int(r)}); });
-  fk::Controller::SetupValues v{120, 430, 1450, 4800, 220, 12, 115, 1};
+  fk::Controller::SetupValues v{120, 430, 1450, 4800, 220, 115, 1};
   // Fan high out of the heater's range: refused, nothing written.
   fk::Controller::SetupValues bad = v;
   bad.fan_high_rpm = 5200;
@@ -714,18 +713,51 @@ static void test_cutoff_check() {
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
 }
 
-// Glow plug voltage on a heater with its own plug type parameter: read from it, written to it.
-static void test_glow_plug_voltage_is_the_heaters() {
+// PUMP_SIZE_SET. A different pump: Pump min and Pump max follow (the same fuel per hour, at their
+// step), applied in the heater first; the size is set only when the heater confirms. A refused apply
+// sets nothing. how = 0 only sets the size.
+static void test_pump_size() {
   FakeHeater h;
-  h.params.push_back({{0x32, fk::pflag::NEEDS_OFF, fk::Unit::VOLTS, 0, 12, 24, 12, "Glow plug type"}, {true, false, 24, 0}});
+  auto add = [&h](uint16_t id, int32_t lo, int32_t hi, int32_t step, int32_t v) {
+    h.params.push_back({{id, fk::pflag::NEEDS_OFF, fk::Unit::HERTZ, 2, lo, hi, step, "x"}, {true, false, v, 0}});
+  };
+  add(0x01, 50, 400, 5, 120);   // Pump min 1.20 Hz
+  add(0x02, 100, 600, 5, 430);  // Pump max 4.30 Hz
   fk::Controller c{&h};
-  c.set_glow_param(0x32);
+  c.set_gauge_params({0x01, 0x02, 0, 0, 0, 0, 0, 0});
   fk::ParamValue v;
-  CHECK(c.param_get(fk::B_GLOW_V, v) && v.known && v.value == 24);  // the heater's, not the board's 12
-  CHECK(c.param_set(fk::B_GLOW_V, 12, Source::PHONE).accepted());
-  CHECK_EQ(h.params[0].value.value, 12);
-  CHECK(c.param_get(fk::B_GLOW_V, v) && v.value == 12);
-  CHECK(c.param_set(fk::B_GLOW_V, 18, Source::PHONE).result == Result::OUT_OF_RANGE);
+  CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 220);  // 22.0 mL
+  // 22 mL -> 16 mL: 1.20 x 22 / 16 = 1.65 Hz, 4.30 x 22 / 16 = 5.9125 -> 5.90 Hz.
+  CHECK(c.set_pump_size(160, true, Source::PHONE).accepted());
+  CHECK_EQ(h.params[0].value.value, 165);
+  CHECK_EQ(h.params[1].value.value, 590);
+  CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 160);
+  // A pump of 10 mL puts Pump max out of range: refused, nothing written.
+  fk::Outcome o = c.set_pump_size(100, true, Source::PHONE);
+  CHECK(o.result == Result::OUT_OF_RANGE && std::strstr(o.reason, "pump max") != nullptr);
+  CHECK_EQ(h.params[1].value.value, 590);
+  CHECK(!h.params[0].value.staged && !h.params[1].value.staged);
+  CHECK(c.set_pump_size(5000, true, Source::PHONE).result == Result::OUT_OF_RANGE);
+  // The heater refuses the apply: neither the rates nor the size change.
+  h.refuse_apply = true;
+  CHECK(c.set_pump_size(220, true, Source::PHONE).result == Result::REFUSED);
+  CHECK_EQ(h.params[0].value.value, 165);
+  CHECK_EQ(h.params[1].value.value, 590);
+  CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 160);
+  h.refuse_apply = false;
+  // Not off: refused before anything is staged.
+  h.st.state = HeaterState::HEATING;
+  CHECK(c.set_pump_size(220, true, Source::PHONE).result == Result::NOT_OFF);
+  CHECK(!h.params[0].value.staged);
+  h.st.state = HeaterState::OFF;
+  // how = 0: the size only.
+  CHECK(c.set_pump_size(220, false, Source::PHONE).accepted());
+  CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 220);
+  CHECK_EQ(h.params[0].value.value, 165);
+  // No pump rate settings: not supported.
+  FakeHeater bare;
+  fk::Controller c2{&bare};
+  CHECK(c2.set_pump_size(160, true, Source::PHONE).result == Result::NOT_SUPPORTED);
 }
 
 int main() {
@@ -745,6 +777,6 @@ int main() {
   test_not_set_up_refuses_runs();
   test_setup_all_or_nothing();
   test_cutoff_check();
-  test_glow_plug_voltage_is_the_heaters();
+  test_pump_size();
   return report("controller");
 }

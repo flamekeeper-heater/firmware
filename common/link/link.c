@@ -259,6 +259,7 @@ size_t link_encode_param_desc(const link_param_desc *in, uint8_t *out) {
   link_put32(out + 15, (uint32_t) in->step);
   out[19] = in->group;
   out[20] = in->level;
+  link_put32(out + 21, (uint32_t) in->def);
   return LINK_PARAM_DESC_FIXED + put_text(out + LINK_PARAM_DESC_FIXED, in->name, LINK_PARAM_NAME_MAX);
 }
 
@@ -277,6 +278,7 @@ int link_decode_param_desc(const uint8_t *in, size_t len, link_param_desc *out) 
   out->step = (int32_t) link_get32(in + 15);
   out->group = in[19];
   out->level = in[20];
+  out->def = (int32_t) link_get32(in + 21);
   get_text(in + LINK_PARAM_DESC_FIXED, len - LINK_PARAM_DESC_FIXED, out->name, LINK_PARAM_NAME_MAX);
   return 1;
 }

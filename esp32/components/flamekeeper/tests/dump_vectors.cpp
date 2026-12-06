@@ -442,17 +442,20 @@ static void records() {
       int32_t min, max, step;
       const char *name;
       fk::ParamGroup group;
-      fk::ParamLevel level;  // bit 3 of the flags (advanced) for anything above basic
+      fk::ParamLevel level;
+      int32_t def;  // with flag bit 3 (default known)
     };
     using G = fk::ParamGroup;
     using L = fk::ParamLevel;
     const P ps[] = {
         {0x0105, fk::pflag::NEEDS_OFF, fk::Unit::CELSIUS, 1, -150, 2500, 5, "Start temperature", G::START_UP,
-         L::ADVANCED},
+         L::ADVANCED, 0},
         {0x0201, uint8_t(fk::pflag::READ_ONLY | fk::pflag::BOARD), fk::Unit::CELSIUS_DIFFERENCE, 1, 0, 100, 5,
-         "Thermostat band", G::THERMOSTAT, L::BASIC},
-        {0x0302, fk::pflag::BOARD, fk::Unit::SECONDS, 0, 0, 3600, 10, "Delay", G::SHUT_DOWN, L::EXPERT},
-        {0x0403, fk::pflag::READ_ONLY, fk::Unit::RPM, 0, 0, 6000, 1, "Fan speed", G::FAN, L::ADVANCED},
+         "Thermostat band", G::THERMOSTAT, L::BASIC, 0},
+        {0x0302, fk::pflag::BOARD, fk::Unit::SECONDS, 0, 0, 3600, 10, "Delay", G::SHUT_DOWN, L::EXPERT, 0},
+        {0x0403, fk::pflag::READ_ONLY, fk::Unit::RPM, 0, 0, 6000, 1, "Fan speed", G::FAN, L::ADVANCED, 0},
+        {0x0504, uint8_t(fk::pflag::NEEDS_OFF | fk::pflag::DEFAULT_KNOWN), fk::Unit::PERCENT_90W, 0, 45, 100, 1,
+         "Glow plug power", G::GLOW_PLUG, L::ADVANCED, 100},
     };
     for (const P &p : ps) {
       r.h.params.push_back({});
@@ -467,10 +470,12 @@ static void records() {
       hp.info.name = p.name;
       hp.info.group = p.group;
       hp.info.level = p.level;
+      hp.info.def = p.def;
     }
     r.h.params[0].help = "Shell temperature at which the start counts as done. Higher waits longer.";
-    for (uint8_t i = 0; i < 4; i++) {
+    for (uint8_t i = 0; i < 5; i++) {
       const P &p = ps[i];
+      const bool def = (p.flags & fk::pflag::DEFAULT_KNOWN) != 0;
       Bytes d = r.run({uint8_t(9 + i), ble::op::PARAM_DESCRIBE, i});
       CHECK(d[2] == 0);
       Obj pd;
@@ -480,14 +485,16 @@ static void records() {
           .add("readOnly", (p.flags & fk::pflag::READ_ONLY) ? "true" : "false")
           .add("unit", num(int(p.unit))).add("decimals", num(p.decimals)).add("group", num(int(p.group)))
           .add("level", num(int(p.level))).add("min", num(p.min)).add("max", num(p.max)).add("step", num(p.step))
+          .add("defaultKnown", def ? "true" : "false").add("default", def ? num(p.def) : "null")
           .add("name", q(p.name));
       Obj e2 = result_expect(d);
       e2.add("paramDescription", pd.str());
-      static const char *const names[4] = {
+      static const char *const names[5] = {
           "result, PARAM_DESCRIBE flags 0x01 (needs heater off; start-up, advanced)",
           "result, PARAM_DESCRIBE flags 0x06 (read only, board setting; unit 10, thermostat, basic)",
           "result, PARAM_DESCRIBE flags 0x02 (board setting; shut-down, expert)",
-          "result, PARAM_DESCRIBE flags 0x04 (read only; fan, advanced)"};
+          "result, PARAM_DESCRIBE flags 0x04 (read only; fan, advanced)",
+          "result, PARAM_DESCRIBE flags 0x09 (needs heater off, default known 100; unit 15, glow plug, advanced)"};
       record(names[i], "result", d.data(), d.size(), e2);
     }
 
@@ -501,7 +508,7 @@ static void records() {
           .add("boardSetting", "true").add("readOnly", "false").add("unit", num(int(p.unit)))
           .add("decimals", num(p.decimals)).add("group", num(int(p.group))).add("level", num(int(p.level)))
           .add("min", num(p.min)).add("max", num(p.max)).add("step", num(p.step))
-          .add("name", q(p.name));
+          .add("defaultKnown", "false").add("default", "null").add("name", q(p.name));
       Obj e2 = result_expect(d);
       e2.add("paramDescription", pd.str());
       record("result, PARAM_DESCRIBE_ID 0x0302", "result", d.data(), d.size(), e2);
@@ -822,8 +829,8 @@ static void records() {
       Bytes rf = su.run({55, ble::op::SET_MODE, 1});
       CHECK(rf[2] == uint8_t(fk::Result::NOT_SET_UP));
       record("result, SET_MODE refused: not set up (2D)", "result", rf.data(), rf.size(), result_expect(rf));
-      // 5 kW, 12 V: fuel 1.20-4.30 Hz, fan 1450-4800 rpm, pump 22.0 mL, glow plug 12 V, cut-off 11.5 V, altitude on.
-      Bytes sc = {56, ble::op::SETUP, 120, 0, 0xAE, 0x01, 0xAA, 0x05, 0xC0, 0x12, 220, 0, 12, 115, 0, 1};
+      // 5 kW, 12 V: fuel 1.20-4.30 Hz, fan 1450-4800 rpm, pump 22.0 mL, cut-off 11.5 V, altitude on.
+      Bytes sc = {56, ble::op::SETUP, 120, 0, 0xAE, 0x01, 0xAA, 0x05, 0xC0, 0x12, 220, 0, 115, 0, 1};
       Obj scc;
       scc.add("requestId", num(sc[0])).add("opcode", num(sc[1])).add("args", q(hex(sc.data() + 2, sc.size() - 2)));
       record("command SETUP (5 kW, 12 V)", "command", sc.data(), sc.size(), scc);
@@ -835,6 +842,18 @@ static void records() {
       size_t n = ble::encode_event(fk::Event::SETUP, fk::Result::OK, 0, "", out, sizeof(out));
       Bytes ev(out, out + n);
       record("event 09, setup done", "result", out, n, result_expect(ev));
+    }
+    {  // HA_ROOM_SET and PUMP_SIZE_SET: the commands (their results carry no data)
+      Bytes hr = {58, ble::op::HA_ROOM_SET, 26};
+      const char *entity = "sensor.bedroom_temperature";
+      hr.insert(hr.end(), entity, entity + 26);
+      Obj hc;
+      hc.add("requestId", num(hr[0])).add("opcode", num(hr[1])).add("args", q(hex(hr.data() + 2, hr.size() - 2)));
+      record("command HA_ROOM_SET sensor.bedroom_temperature", "command", hr.data(), hr.size(), hc);
+      Bytes ps = {59, ble::op::PUMP_SIZE_SET, 0xA0, 0x00, 1};  // 16.0 mL, a different pump: the rates follow
+      Obj pc;
+      pc.add("requestId", num(ps[0])).add("opcode", num(ps[1])).add("args", q(hex(ps.data() + 2, ps.size() - 2)));
+      record("command PUMP_SIZE_SET 16.0 mL, a different pump", "command", ps.data(), ps.size(), pc);
     }
     {  // the low battery cut-off (11.5 V, a 12 V system's) against a 24 V supply: a start refused (2E)
       Rig mv;

@@ -662,9 +662,8 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       v.fan_low_rpm = get_u16(arg + 4);
       v.fan_high_rpm = get_u16(arg + 6);
       v.pump_size = get_u16(arg + 8);
-      v.glow_v = arg[10];
-      v.cutoff = get_u16(arg + 11);
-      v.altitude_trim = arg[13];
+      v.cutoff = get_u16(arg + 10);
+      v.altitude_trim = arg[12];
       return outcome(req, opcode, c.setup(v, PHONE), out, cap);
     }
     case op::EXCHANGER_MARKS: {
@@ -798,6 +797,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       put_u32(p + 9, uint32_t(info.min));
       put_u32(p + 13, uint32_t(info.max));
       put_u32(p + 17, uint32_t(info.step));
+      put_u32(p + 21, uint32_t((info.flags & pflag::DEFAULT_KNOWN) ? info.def : 0));
       k += PARAM_DESC_FIXED;
       size_t name = strlen(info.name);
       if (name > PARAM_NAME_MAX)
@@ -1152,6 +1152,20 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       out[k + 3] = uint8_t(len);
       memcpy(out + k + 4, id, len);
       return k + 4 + len;
+    }
+    case op::PUMP_SIZE_SET:
+      if (!need(3))
+        break;
+      if (arg[2] > 1)
+        return result(req, opcode, Result::OUT_OF_RANGE, "how: 0 the rates stay, 1 a different pump", out, cap);
+      return outcome(req, opcode, c.set_pump_size(get_u16(arg), arg[2] == 1, PHONE), out, cap);
+    case op::HA_ROOM_SET: {
+      if (n < 1 || n != size_t(1 + arg[0]))
+        return result(req, opcode, Result::BAD_LENGTH, "wrong argument length", out, cap);
+      const char *id = reinterpret_cast<const char *>(arg + 1);
+      if (!Controller::ha_entity_valid(id, arg[0]))
+        return result(req, opcode, Result::OUT_OF_RANGE, "an entity id such as sensor.bedroom_temperature", out, cap);
+      return outcome(req, opcode, board.set_ha_room_entity(id, arg[0]), out, cap);
     }
     // ---------------------------------------------------------------- AUX wires
     case op::AUX_GET:

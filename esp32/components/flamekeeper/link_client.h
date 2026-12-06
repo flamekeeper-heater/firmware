@@ -82,7 +82,7 @@ class LinkClient : public Heater {
   uint32_t frames_bad() const { return this->parser_.bad; }
 
   // The fuel and fan trims that the ESP32 adds (altitude trim, the user's live trims).
-  void set_trims(int fuel_pct, int fan_rpm) override;
+  void set_trims(int fuel_pct, int fan_pct) override;
   // Whether a PARAM_APPLY reply raises the applied / saved event (default). An emulator that syncs
   // parameters with its heater turns this off. Its sync raises the events when the heater has the values.
   void set_apply_events(bool on) { this->apply_events_ = on; }

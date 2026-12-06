@@ -518,9 +518,9 @@ Outcome LinkClient::stop_prime() {
   return Outcome::ok();
 }
 
-void LinkClient::set_trims(int fuel_pct, int fan_rpm) {
+void LinkClient::set_trims(int fuel_pct, int fan_pct) {
   this->fuel_trim_ = int8_t(fuel_pct < -30 ? -30 : (fuel_pct > 30 ? 30 : fuel_pct));
-  this->fan_trim_ = int16_t(fan_rpm < -1000 ? -1000 : (fan_rpm > 1000 ? 1000 : fan_rpm));
+  this->fan_trim_ = int16_t(fan_pct < -30 ? -30 : (fan_pct > 30 ? 30 : fan_pct));
 }
 
 Outcome LinkClient::queue_(uint8_t op, const uint8_t *payload, size_t len, uint16_t id) {
@@ -705,6 +705,7 @@ bool LinkClient::param_info(size_t index, ParamInfo &out) const {
   out.min = d.min;
   out.max = d.max;
   out.step = d.step;
+  out.def = d.def;  // with flag bit 3 (pflag::DEFAULT_KNOWN, LINK_PARAM_HAS_DEFAULT)
   out.name = d.name;
   out.group = ParamGroup(d.group);
   out.level = d.level > uint8_t(ParamLevel::EXPERT) ? ParamLevel::EXPERT : ParamLevel(d.level);

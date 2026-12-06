@@ -1,17 +1,15 @@
-/* The glow plug type check (DESIGN.md): a 12 V plug on a 24 V supply overheats. Thus, before a
- * start can heat the plug, the check compares the plug type with the setting. It uses the
- * resistance that the first glow probe measures (R = supply / probe current). Plain C99.
- * Host-tested in ../tests/test_plug.c.
+/* The glow plug type (DESIGN.md, GLW-10 to GLW-13). There is no setting: the check finds the type
+ * from the resistance that the first glow probe measures (R = supply / probe current), before a
+ * start can heat the plug. Plain C99. Host-tested in ../tests/test_plug.c.
  *
  * - Cold plug (no glow for cold_ms, counted from 0 after any reset, and the heat exchanger near the
  *   board's temperature or below cold_hx_c10): under r12_max is a 12 V plug, r24_min..r24_max a
- *   24 V plug, any other value no start. The check records a match, with the setting that it
- *   matched, in a record that the hardware layer keeps in flash.
- * - Warm plug: permitted when the recorded check matches the present setting. Then a plausibility
- *   check refuses a 12 V plug that reads above r12_warm_max, or a 24 V plug below r24_warm_min.
- * - On a 24 V supply, a mismatch or no recorded check refuses the start. On a 12 V supply, a
- *   mismatch cannot overheat the plug: it is only a warning. A plug outside every range never
- *   starts.
+ *   24 V plug, any other value no start ("glow plug not recognised"). The check records the type
+ *   in a record that the hardware layer keeps in flash.
+ * - Warm plug: checked against the recorded type. A 12 V plug that reads above r12_warm_max, or a
+ *   24 V plug below r24_warm_min, does not fit it. No recorded type, or no fit: no start on a 24 V
+ *   supply, a warning on a 12 V supply.
+ * - A 24 V plug on a 12 V supply heats less: a warning. A plug outside every range never starts.
  *
  * Every figure is PROVISIONAL until the first boards measure real plugs. */
 #ifndef FLAMEKEEPER_PLUG_H
@@ -41,15 +39,14 @@ void plug_params_default(plug_params *p);
 
 enum {
   PLUG_GO = 0,
-  PLUG_WARN = 1,            /* 12 V supply: a mismatch or no check, only a warning (GLW-13) */
-  PLUG_REFUSE_RANGE = 2,    /* outside every range (open, shorted, between the types) */
-  PLUG_REFUSE_TYPE = 3,     /* cold check: the plug is not the type set */
-  PLUG_REFUSE_UNVERIFIED = 4, /* warm: never checked cold against this setting */
-  PLUG_REFUSE_SANITY = 5,   /* warm: the reading does not fit the remembered type (GLW-12) */
+  PLUG_WARN = 1,            /* a start with a warning (GLW-13) */
+  PLUG_REFUSE_RANGE = 2,    /* not recognised: outside every range (open, shorted, between the types) */
+  PLUG_REFUSE_UNVERIFIED = 4, /* warm, 24 V supply: no recorded type (GLW-11) */
+  PLUG_REFUSE_SANITY = 5,   /* warm, 24 V supply: the reading does not fit the recorded type (GLW-12) */
 };
 
 typedef struct {
-  uint8_t verified_v;       /* the cold-checked type, 12 or 24, equal to the setting then; 0: none */
+  uint8_t verified_v;       /* the type that a cold start found, 12 or 24; 0: none */
 } plug_record;
 
 typedef struct {
@@ -63,13 +60,13 @@ typedef struct {
 void plug_init(plug *pl, const plug_params *p, uint32_t now_ms);
 /* Glow went out to the plug: the cold time starts again. */
 void plug_glow_seen(plug *pl, uint32_t now_ms);
-/* "New glow plug fitted": the recorded check is not valid for the new plug. */
+/* "New glow plug fitted": the recorded type is not valid for the new plug. */
 void plug_new_plug(plug *pl);
 
 /* A start begins: decides now, before any glow, whether the plug is cold. */
 void plug_begin(plug *pl, uint32_t now_ms, int16_t hx_c10, int16_t board_c10);
-/* The verdict for that start, from its first probe. setting_v: 12 or 24. */
-uint8_t plug_judge(plug *pl, uint8_t setting_v, uint16_t vin_cv, uint16_t probe_ca);
+/* The verdict for that start, from its first probe. */
+uint8_t plug_judge(plug *pl, uint16_t vin_cv, uint16_t probe_ca);
 
 /* A probe's resistance (the supply over its current), mOhm: 0xFFFF for no current, or above. */
 uint16_t plug_r_mohm(uint16_t vin_cv, uint16_t probe_ca);

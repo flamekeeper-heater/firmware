@@ -56,9 +56,9 @@ void burn_params_default(burn_params *p) {
   p->pump_start_cHz = 160;
   p->pump_min_cHz = 160;
   p->pump_max_cHz = 550;
-  p->pump_prime_cHz = 500;
+  p->pump_prime_cHz = 800;
   p->prime_s = 60;
-  p->glow_w = 90;
+  p->glow_pct = 100;
   p->preheat_s = 30;
   p->ignition_s = 90;
   p->glow_after_flame_s = 20;
@@ -91,7 +91,6 @@ void burn_params_default(burn_params *p) {
   p->board_stop_ms = 10000;
   p->fuel_up_percent_s = 5;
   p->air_down_percent_s = 5;
-  p->plug_v = 12;
   p->co_fitted = 1; /* the safe side: a board without the sensor shows a sensor fault until set */
 }
 
@@ -700,7 +699,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
   /* Glow: only with measured airflow (GLW-14) and inside both on-time caps (GLW-1). */
   int glow = want_glow && in->fan_rpm >= p->glow_min_fan_rpm &&
              b->glow_attempt_ms < MS(p->glow_attempt_max_s) && glow_window_ms(b) < MS(p->glow_window_max_s);
-  o->glow_w = glow ? p->glow_w : 0;
+  o->glow_w = glow ? (uint16_t) (p->glow_pct * BURN_GLOW_FULL_W / 100u) : 0;
   b->glow_on = (uint8_t) glow;
 }
 
