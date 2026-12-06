@@ -156,7 +156,7 @@ static void test_integral() {
   s.integral_min = 2;  // 120 s
   t.set(s);
   t.enable(0, 19.5f, 20.0f, 0.0f);
-  // Steady offset of 0.5 C -> P = 12.5 %. The integral must lift the output above that over time.
+  // Steady offset of 0.5 C (band 2) -> P = 25 %. The integral must lift the output above that over time.
   uint32_t now = 0;
   float first = t.update(now += 1000, 19.5f, 20.0f, true).demand;
   CHECK_NEAR(first, 25.75, 0.5);
@@ -173,7 +173,7 @@ static void test_integral() {
     t.update(now += 1000, 21.0f, 20.0f, true);
   CHECK_NEAR(t.demand(), 1.0, 1e-3);
 
-  // Anti-windup: long saturation at full power, then the room overshoots by 1 C: must drop promptly.
+  // Anti-windup: long saturation at full power, then the room is 0.5 C over the target: must drop promptly.
   Thermostat w;
   w.set(s);
   w.enable(0, 10.0f, 20.0f, 0.0f);

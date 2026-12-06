@@ -1,5 +1,5 @@
 // The ESP32 side of the link against a simulated safety MCU built on the shared C codec: start-up,
-// the start-number rule from both ends, released, lost replies, the dead-man, parameters.
+// the start-number rule from both ends, resets, lost replies, the dead-man, parameters.
 #include <cmath>
 #include <cstring>
 #include <deque>

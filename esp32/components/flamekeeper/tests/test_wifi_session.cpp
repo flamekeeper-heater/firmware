@@ -223,7 +223,7 @@ static void test_key_sign_in_refused() {
     r.next();
     CHECK(r.feed(Bytes{w::COMMAND, 1, 2, 3}) == fk::WifiSession::Step::CLOSE);
   }
-  // Sign-in methods other than a key (method 1 is not in use) and the unused frames 13-15: closed,
+  // Sign-in methods other than a key (method 1 is not in use) and the unused frames 0x13-0x15: closed,
   // with no answer.
   {
     Rig r;

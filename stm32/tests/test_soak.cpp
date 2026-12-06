@@ -361,8 +361,8 @@ struct Bench : HeaterBench<Bench> {
     check_log(false);
   }
 
-  // The fault log: a fault or stop reason not seen since the burn last had none is its newest entry
-  // at once (the log may repeat one, never miss one).
+  // The fault log: a fault or stop reason not seen since the burn last had none is among its newest
+  // 1 + BURN_CAUSES_MAX entries at once (the log may repeat one, never miss one).
   void check_log(bool pass) {
     uint8_t f = s.burn.fault, w = s.burn.why;
     if (f == 0 && w == 0) {

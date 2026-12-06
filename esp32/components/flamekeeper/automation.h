@@ -259,7 +259,6 @@ class Automation {
   }
   void on_start_at_save(std::function<void(const StartAt &)> &&cb) { this->start_at_cb_ = std::move(cb); }
 
-  // For tests and the log: whether the current run is one this started.
 
  protected:
   struct Restore {

@@ -829,8 +829,8 @@ void Automation::step_burn_(uint32_t now, const Status &s) {
   }
 
   // The flame fades: slowly, with the fuel and the air steady. Needs the pump rate. Each line (the
-  // warning 10 C under the top, the stop 25 C under where the fading began) needs two readings in a
-  // row past it: one odd reading neither warns nor stops the heater.
+  // warning FADE_WARN_C under the top, the stop FADE_STOP_C under where the fading began) needs two
+  // readings in a row past it: one odd reading neither warns nor stops the heater.
   if (!std::isfinite(s.pump_hz) || s.pump_hz <= 0.0f || uint32_t(now - this->steady_since_ms_) < STEADY_MS ||
       this->hx_count_ < N) {
     this->fade_low_ = 0;

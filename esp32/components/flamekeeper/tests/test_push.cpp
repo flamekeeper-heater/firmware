@@ -389,8 +389,8 @@ static void test_fan_only_stop_reason() {
 }
 
 // The board does not push a fan stall that the safety MCU retries. It pushes the lockout after the
-// retries once, as an urgent "heater stopped" (fan only: nothing burns), with the fault (7) and the
-// reason (7).
+// retries once, as an urgent "heater stopped" (fan only: nothing burns). Its text says that the fan
+// stalled.
 static void test_fan_retry_not_pushed() {
   Rig r;
   r.relay_up();

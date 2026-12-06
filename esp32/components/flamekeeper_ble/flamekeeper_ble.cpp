@@ -863,7 +863,8 @@ void FlamekeeperBLE::on_write_(esp_ble_gatts_cb_param_t *param) {
     return;
   }
   if (h == this->handles_[A_UPDATE]) {
-    // Board firmware data: the board takes it in order or ignores it, and never answers it.
+    // Board firmware data: the board takes it in order or ignores it, with no reply of its own. When
+    // the phone asks for a write response, the board sends OK (REQ_NOT_SUPPORTED for a prepared write).
     if (w.is_prep) {
       if (w.need_rsp)
         esp_ble_gatts_send_response(this->gatts_if_, w.conn_id, w.trans_id, ESP_GATT_REQ_NOT_SUPPORTED, nullptr);

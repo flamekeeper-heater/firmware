@@ -102,7 +102,7 @@ const API = '/api/http/v1', KEY = 'fk-token', UNIT = 'fk-unit', SWITCH = 'Settin
 const GAL = 3.785411784;
 const $ = (id) => document.getElementById(id);
 const WORDS = { off: 'Off', starting: 'Starting', heating: 'Heating', cooling: 'Cooling down', fan_only: 'Fan only', priming: 'Priming', error: 'Fault' };
-const BY = { phone: 'a phone', wifi_app: 'a phone on Wi-Fi', relay_app: 'a phone via internet', home_assistant: 'Home Assistant', board: 'the board', frost: 'frost protection', timer: 'a timer', browser: 'a web browser', http_api: 'the web page or API' };
+const BY = { phone: 'a phone', wifi_app: 'a phone on Wi-Fi', relay_app: 'a phone over the internet', home_assistant: 'Home Assistant', board: 'the board', frost: 'frost protection', timer: 'a timer', browser: 'a web browser', http_api: 'the web page or API' };
 let token = null, last = null, timer = null, unit = 'C';
 try { token = localStorage.getItem(KEY); unit = localStorage.getItem(UNIT) || (/-US$/i.test(navigator.language) ? 'F' : 'C'); } catch {}
 const keep = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };

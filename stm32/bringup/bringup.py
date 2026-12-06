@@ -239,7 +239,7 @@ def interactive(session):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("port", help="serial device, e.g. /dev/ttyUSB0 or /dev/cu.usbserial-XXXX")
+    ap.add_argument("port", help="serial device, for example /dev/ttyUSB0 or /dev/cu.usbserial-XXXX")
     ap.add_argument("-c", "--command", action="append", default=[], help="a console command (repeatable)")
     ap.add_argument("--events", type=float, default=0, help="keep printing events this many seconds after")
     ap.add_argument("--dump", nargs=2, metavar=("PAGE", "FILE"), help="save flash page PAGE (0-31) to FILE")

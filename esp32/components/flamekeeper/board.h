@@ -49,7 +49,7 @@ struct BoardIds {
   uint8_t bluetooth_mac[6]{};     // the public (identity) address, as printed
 };
 
-static const size_t HTTP_API_TEXT = 22;  // the token and link code as text: base64url of 16 bytes
+static const size_t HTTP_API_TEXT = 22;  // the token as text: base64url of 16 bytes
 
 // All that Info (1001) reports in addition to the heater's capabilities.
 struct BoardInfo {
@@ -194,10 +194,10 @@ class BoardSettings {
   // The internet relay and push notifications; nullptr when this build has none.
   virtual RelayControl *relay() { return nullptr; }
   virtual PushControl *push() { return nullptr; }
-  // The board's web page and HTTP API (http_api.h): the switch, the token and the one-time link code
-  // of the page, as text of HTTP_API_TEXT characters. A build without them refuses with NOT_SUPPORTED.
+  // The board's web page and HTTP API (http_api.h): the switch and the token, as text of
+  // HTTP_API_TEXT characters. A build without them refuses with NOT_SUPPORTED.
   virtual bool http_api_supported() const { return false; }
-  virtual uint8_t http_api_flags() const { return 0; }  // bit 0 on, bit 1 a token, bit 2 a link code waits
+  virtual uint8_t http_api_flags() const { return 0; }  // bit 0 on, bit 1 a token
   virtual Outcome http_api_set(bool on) {
     (void) on;
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");

@@ -194,8 +194,8 @@ class Step:
 
 class FactoryTest:
     def __init__(self, session, cfg, flasher=None, flash="real", log=print):
-        """flash: "real", "dry" (simulated) or "none". flasher(image_bytes, log) programs the board
-        (program.program_board by default)."""
+        """flash: "real", "dry" (simulated) or "none". flasher(image_bytes, log, keep) programs the
+        board in place of program.program_board. keep is True to keep the saved pages."""
         self.s, self.cfg, self.flash, self.log = session, cfg, flash, log
         self.flasher = flasher
         self.uid = None
@@ -602,7 +602,7 @@ def write_report(directory, test, outcome, cfg_path, cfg_sha, started, finished)
 
 def main(argv=None, port=None, flasher=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("port", help="the USB-UART on J_DEBUG pins 6 / 7, e.g. /dev/cu.usbserial-XXXX")
+    ap.add_argument("port", help="the USB-UART on J_DEBUG pins 6 / 7, for example /dev/cu.usbserial-XXXX")
     ap.add_argument("--config", default=DEFAULT_CONFIG, help="windows (TOML or JSON; default factory.toml)")
     ap.add_argument("--reports", default="factory-reports", help="report directory (default ./factory-reports)")
     g = ap.add_mutually_exclusive_group()

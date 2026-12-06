@@ -2,7 +2,7 @@
  * as CFG-13 specifies, the heartbeat burst as PMP-1 specifies, the watchdog as WDG-2/3/16 specify.
  * Bare registers from the ST device header (g030_fields.h), no vendor HAL.
  *
- * UNVERIFIED: this code comes from RM0444 and the alternate-function table of the datasheet. It
+ * UNVERIFIED: this code comes from RM0454 and the alternate-function table of the datasheet. It
  * compiles, but it did not run yet. Before you trust any of it, check these items on the first
  * board or a NUCLEO-G031K8: the clock tree, every alternate-function number, the DMAMUX request id,
  * the ADC channel order, the flash page programming, and the timer outputs on a scope.

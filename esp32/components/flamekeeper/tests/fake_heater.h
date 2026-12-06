@@ -1,5 +1,5 @@
 // A heater backend for the host tests: records requests and refuses like the real backends do
-// (starts only with control on and from off, priming only from off).
+// (no start while the heater does not answer, priming only from off).
 #pragma once
 
 #include <cstdio>

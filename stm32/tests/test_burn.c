@@ -308,9 +308,9 @@ static void test_overheat_latch(void) {
   CHECK_EQ(start(&r, HEAT, 50), 0);
 }
 
-/* Two latched causes at once: the fault that stopped the run stays the one shown, pass after pass,
- * until a fault reset; the other still blocks the reset. A later stop of another kind (the sensor
- * open during the cooldown) does not replace it either. */
+/* Five latched causes at once: the fault that stopped the run stays the one shown, pass after pass,
+ * until a fault reset; each other cause still blocks the reset. A later stop of another kind (a fan
+ * stall) does not replace it either. */
 static void test_latched_fault_stays(void) {
   rig r;
   rig_init(&r, 0, 10);
