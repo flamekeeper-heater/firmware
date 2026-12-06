@@ -94,6 +94,9 @@ enum {
   BURN_WHY_TICK = 23,           /* GLW-1: the safety loop's tick and the second clock disagree */
 };
 
+/* GLW-2: the most power the glow stage is asked for (P_SET_MAX_W): 100 % of "Glow plug power". */
+#define BURN_GLOW_FULL_W 90u
+
 typedef struct {
   /* Fan, rpm. Power 0..100 % maps linearly onto min..max (heat), fan_only_min..max (fan only). */
   uint16_t fan_start_rpm;     /* self-test, preheat and ignition */
@@ -124,7 +127,7 @@ typedef struct {
   uint16_t prime_s;
 
   /* Glow plug. */
-  uint16_t glow_w;            /* power asked of the glow stage (GLW-2) */
+  uint16_t glow_pct;          /* power asked of the glow stage, % of BURN_GLOW_FULL_W (GLW-2) */
   uint16_t preheat_s;
   uint16_t ignition_s;        /* fuel and glow: the time to wait for the flame */
   uint16_t glow_after_flame_s; /* the glow stays on this long after the sequencer sees the flame */
@@ -163,7 +166,6 @@ typedef struct {
    * and falls at air_down_percent_s. */
   uint8_t fuel_up_percent_s, air_down_percent_s;
 
-  uint8_t plug_v;              /* the glow plug fitted: 12 or 24 (V) */
   uint8_t co_fitted;           /* CO-1: the CO sensor is fitted; the only authority on its presence */
 } burn_params;
 

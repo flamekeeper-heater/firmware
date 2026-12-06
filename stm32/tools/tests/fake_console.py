@@ -116,7 +116,7 @@ class FakeBoard:
                       "powerup %s 0x0000 latch_armed=1" % self.k["powerup"],
                       "burn off fault none why none latched=%d fan_stalls=0" % self.latched,
                       "stages fan none pump %s glow none glow_budget_a2s=0 co %s" % (self.pump_fault, self.k["co_state"]),
-                      "vdda_mv 3300 vrefint_cal=1655 plug_record=0 plug_setting=12 link_bad_frames=0 out_dropped=0"]
+                      "vdda_mv 3300 vrefint_cal=1655 plug_record=0 link_bad_frames=0 out_dropped=0"]
         elif w == ["uid"]:
             lines.append("uid " + " ".join("%08x" % x for x in UID))
         elif w == ["opt"]:

@@ -21,7 +21,7 @@ struct Entry {
 constexpr Entry TABLE[] = {
     {{T_FUEL_TRIM, BOARD, Unit::PERCENT, 0, -30, 30, 1, "Fuel trim", G::FUEL_PUMP, L::BASIC},
      "Adds or removes fuel at every power level, at once. Lower it if the exhaust smokes; raise it if the flame goes out."},
-    {{T_FAN_TRIM, BOARD, Unit::RPM, 0, -1000, 1000, 50, "Fan trim", G::FAN, L::BASIC},
+    {{T_FAN_TRIM, BOARD, Unit::PERCENT, 0, -30, 30, 1, "Fan trim", G::FAN, L::BASIC},
      "Adds or removes fan speed at every power level, at once. More air burns cleaner; less is quieter."},
     {{T_BAND, BOARD, Unit::CELSIUS_DIFFERENCE, 1, 5, 100, 5, "Thermostat band", G::THERMOSTAT, L::BASIC},
      "How far below the target the room must be for full power. Smaller reacts harder; larger is gentler."},
@@ -58,8 +58,6 @@ constexpr Entry TABLE[] = {
      "Fuel taken away for every 1000 m above sea level."},
     {{A_MAX_REDUCTION, BOARD, Unit::PERCENT, 0, 0, 30, 1, "Altitude max fuel reduction", G::ALTITUDE, L::ADVANCED},
      "The most fuel the altitude trim may take away."},
-    {{A_MAX_INCREASE, BOARD, Unit::PERCENT, 0, 0, 30, 1, "Altitude max fuel increase", G::ALTITUDE, L::ADVANCED},
-     "The most fuel the altitude trim may add below sea level. The lowest setting never adds fuel."},
     {{A_SMOOTHING, BOARD, Unit::SECONDS, 0, 0, 3600, 10, "Altitude smoothing time", G::ALTITUDE, L::EXPERT},
      "Averages the altitude over this long, so weather and gusts do not move the fuel. The lowest setting does not average."},
     {{A_DEADBAND, BOARD, Unit::PERCENT, 1, 5, 50, 5, "Altitude trim deadband", G::ALTITUDE, L::EXPERT},
@@ -92,10 +90,6 @@ constexpr Entry TABLE[] = {
      "Added to the Bluetooth thermometer's readings."},
     {{B_CUTOFF, BOARD, Unit::VOLTS, 1, 0, 280, 1, "Low battery cut-off", G::BATTERY, L::BASIC},
      "Below this the heater stops and will not start, to keep the battery able to restart it. The lowest setting is off."},
-    {{B_DELAY, BOARD, Unit::SECONDS, 0, 10, 300, 5, "Low battery delay", G::BATTERY, L::ADVANCED},
-     "How long the battery must stay low before the heater is stopped, so a short dip does not stop it."},
-    {{B_GLOW_V, BOARD, Unit::VOLTS, 0, 12, 24, 12, "Glow plug voltage", G::GLOW_PLUG, L::BASIC},
-     "The glow plug fitted: 12 V or 24 V. It must match the glow plug, or the heater may not light."},
     {{M_SOOT_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track carbon buildup", G::MAINTENANCE, L::BASIC},
      "Counts carbon building up when the heater burns cool, and clearing when it burns hot. Off: no carbon buildup or alert."},
     {{M_REMINDER, BOARD, Unit::HOURS, 0, 5, 500, 5, "Full after", G::MAINTENANCE, L::BASIC},
@@ -110,7 +104,7 @@ constexpr Entry TABLE[] = {
      "Burning with the heat exchanger cooler than this adds to the carbon buildup."},
     {{M_BURNOFF_C, BOARD, Unit::CELSIUS, 0, 180, 250, 5, "Carbon burns off above", G::MAINTENANCE, L::ADVANCED},
      "Burning with the heat exchanger hotter than this takes carbon off, faster the hotter it runs."},
-    {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Flame-out temperature", G::OTHER, L::ADVANCED},
+    {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Flame-out temperature", G::FUEL_PUMP, L::ADVANCED},
      "After a run passes it, the heat exchanger falling under this stops the heater as a flame-out. The lowest setting is off."},
 };
 constexpr bool helps_fit() {
@@ -127,8 +121,8 @@ const size_t TABLE_SIZE = sizeof(TABLE) / sizeof(TABLE[0]);
 const uint16_t EXTRA_IDS[Tuning::EXTRA] = {
     F_PUMP_SIZE, F_TANK,           F_LOW_ALERT, F_STOP_AT, FR_ENABLED, FR_TEMP,
     FR_STOP_ABOVE, O_PROBE,        O_HOME_ASSISTANT, O_BLUETOOTH,
-    B_CUTOFF,    B_DELAY,          M_REMINDER,  M_LENGTH,  M_GLOW_DRIFT, M_SOOT_FLOOR,
-    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK, B_GLOW_V, FR_POWER};
+    B_CUTOFF,    M_REMINDER,       M_LENGTH,    M_GLOW_DRIFT, M_SOOT_FLOOR,
+    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK, FR_POWER};
 int extra_index(uint16_t id) {
   for (size_t i = 0; i < Tuning::EXTRA; i++)
     if (EXTRA_IDS[i] == id)
@@ -156,7 +150,10 @@ size_t Tuning::count() { return TABLE_SIZE; }
 bool Tuning::info(size_t index, ParamInfo &out) {
   if (index >= TABLE_SIZE)
     return false;
+  static const Tuning DEFAULTS;  // every setting at its default
   out = TABLE[index].info;
+  out.flags |= pflag::DEFAULT_KNOWN;
+  out.def = DEFAULTS.value_(out.id);
   return true;
 }
 
@@ -189,7 +186,6 @@ int32_t Tuning::value_(uint16_t id) const {
     case A_OFFSET: return int32_t(std::lround(a.offset_m));
     case A_PER_1000: return int32_t(std::lround(a.pct_per_1000m * 10.0f));
     case A_MAX_REDUCTION: return int32_t(std::lround(a.max_reduction));
-    case A_MAX_INCREASE: return int32_t(std::lround(a.max_increase));
     case A_SMOOTHING: return int32_t(std::lround(a.smoothing_s));
     case A_DEADBAND: return int32_t(std::lround(a.deadband_pct * 10.0f));
     default: {
@@ -221,7 +217,6 @@ void Tuning::put_(uint16_t id, int32_t v) {
     case A_OFFSET: a.offset_m = float(v); break;
     case A_PER_1000: a.pct_per_1000m = v / 10.0f; break;
     case A_MAX_REDUCTION: a.max_reduction = float(v); break;
-    case A_MAX_INCREASE: a.max_increase = float(v); break;
     case A_SMOOTHING: a.smoothing_s = float(v); break;
     case A_DEADBAND: a.deadband_pct = v / 10.0f; break;
     default: {

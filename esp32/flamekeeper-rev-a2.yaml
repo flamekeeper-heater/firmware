@@ -110,8 +110,6 @@ flamekeeper:
     hardware_cutoff: true
   # Its pump and fan settings for the gauges of the apps. The limits are the tops of the Pump max
   # and Fan max ranges (6 Hz, 6000 rpm). Fan only runs over the full range of the fan.
-  # Glow plug voltage (0x163) is the plug type of the safety MCU (0x32). Its start check uses it.
-  glow_plug_param: 0x32
   gauge_marks:
     pump_min: 0x01
     pump_max: 0x02

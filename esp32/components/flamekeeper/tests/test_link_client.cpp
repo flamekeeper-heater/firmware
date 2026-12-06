@@ -604,10 +604,13 @@ static void test_params() {
   CHECK_EQ(l.fault_resets, 1);
   CHECK_EQ(l.defaults, 1);
   // Every poll carries the trims.
-  r.client.set_trims(-40, 300);
+  r.client.set_trims(-40, 12);
   r.run(200);
   CHECK_EQ(r.mcu.last.fuel_trim, -30);  // held to the protocol's range
-  CHECK_EQ(r.mcu.last.fan_trim, 300);
+  CHECK_EQ(r.mcu.last.fan_trim, 12);
+  r.client.set_trims(0, 45);
+  r.run(200);
+  CHECK_EQ(r.mcu.last.fan_trim, 30);
 }
 
 static std::vector<fk::HeaterLogEntry> client_log(const fk::LinkClient &c) {

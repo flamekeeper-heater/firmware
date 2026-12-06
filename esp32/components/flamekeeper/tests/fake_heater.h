@@ -129,7 +129,14 @@ class FakeHeater : public fk::Heater {
       }
     return fk::Outcome::refuse(fk::Result::OUT_OF_RANGE, "no such parameter");
   }
+  bool refuse_apply{false};  // the heater refuses the next applies, as the safety MCU does later
   fk::Outcome param_apply() override {
+    if (refuse_apply) {
+      for (auto &p : params)
+        p.value.staged = false;
+      emit_(fk::Event::PARAMS_APPLIED, fk::Result::REFUSED, 0, "refused");
+      return fk::Outcome::ok();
+    }
     for (auto &p : params)
       if (p.value.staged) {
         p.value.value = p.value.staged_value;

@@ -223,6 +223,13 @@ class BoardSettings {
     (void) len;
     return Outcome::refuse(Result::NOT_SUPPORTED, "the name cannot be set on this board");
   }
+  // HA_ROOM_SET: the Home Assistant room temperature sensor, as the "Room temperature sensor" text
+  // in Home Assistant sets it. id is checked (Controller::ha_entity_valid); len 0 clears it.
+  virtual Outcome set_ha_room_entity(const char *id, size_t len) {
+    (void) id;
+    (void) len;
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no Home Assistant room sensor on this board");
+  }
 };
 
 }  // namespace flamekeeper

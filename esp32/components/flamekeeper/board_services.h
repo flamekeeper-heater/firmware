@@ -114,6 +114,9 @@ class BoardServices : public BoardSettings {
   Outcome http_api_token_new(char out[HTTP_API_TEXT + 1]) override;
   Outcome http_api_token_revoke() override;
   Outcome name_set(const uint8_t *name, size_t len) override;
+  // The hub sets the Home Assistant room sensor (the same path as its text entity).
+  void on_ha_room_entity(std::function<bool(const char *, size_t)> &&set) { this->ha_room_entity_ = std::move(set); }
+  Outcome set_ha_room_entity(const char *id, size_t len) override;
   bool board_ids(BoardIds &out) const override;
   const history::Store *history() const override { return this->history_.get(); }
   // The heater's name in use: the user's name, else the board's default (the name of the build).
@@ -140,6 +143,7 @@ class BoardServices : public BoardSettings {
   void restart_soon_(const char *why);
 
   Controller *controller_;
+  std::function<bool(const char *, size_t)> ha_room_entity_;
   uint8_t board_{2};
   Access access_;
 

@@ -174,8 +174,6 @@ class FlamekeeperHub : public Component {
   void set_failsafe_timeout(uint32_t ms) { this->failsafe_ms_ = ms; }
   // The board's own configuration sets its heater as set up (no SETUP needed). A factory reset keeps it.
   void set_preconfigured(bool on) { this->preconfigured_ = on; }
-  // The heater parameter that holds its glow plug type (Glow plug voltage reads and writes it); 0 none.
-  void set_glow_param(uint16_t id) { this->glow_param_ = id; }
   // The heater parameters with its pump and fan ranges (GAUGE_MARKS), from the YAML.
   void set_gauge_params(uint16_t pump_min, uint16_t pump_max, uint16_t pump_limit, uint16_t fan_min,
                         uint16_t fan_max, uint16_t fan_limit, uint16_t fan_only_min, uint16_t fan_only_max) {
@@ -190,7 +188,11 @@ class FlamekeeperHub : public Component {
   // The Home Assistant room sensor ("Room temperature sensor" in Home Assistant). The YAML gives the
   // entity until one is set in Home Assistant. set_room_entity(): false when the id is not valid.
   void set_room_entity_default(const char *id) { this->room_entity_default_ = id; }
+  // Home Assistant's text and HA_ROOM_SET both set it here; the text shows the entity in use.
   bool set_room_entity(const std::string &id);
+#ifdef USE_TEXT
+  void set_room_text(text::Text *t) { this->room_text_ = t; }
+#endif
 #ifdef USE_SENSOR
   void set_room_probe(sensor::Sensor *s);
   void set_altitude_sensor(sensor::Sensor *s);
@@ -224,7 +226,6 @@ class FlamekeeperHub : public Component {
   ESPPreferenceObject tuning_pref_;
   ESPPreferenceObject setup_pref_;
   bool preconfigured_{false};
-  uint16_t glow_param_{0};
   static const uint32_t SETUP_KEY = 0x464B5355UL;   // "FKSU"
   static const uint32_t SETUP_DONE = 0x53455431UL;  // "SET1"
   ESPPreferenceObject maintenance_pref_;
@@ -243,7 +244,11 @@ class FlamekeeperHub : public Component {
   // The entity that Home Assistant is asked for. The API keeps a pointer to it: it holds the last
   // entity set (also after the setting is cleared, when the readings are ignored).
   char room_subscribed_[Controller::HA_ENTITY_MAX + 1]{};
-  bool room_subscription_{false};  struct ZoneName {
+  bool room_subscription_{false};
+#ifdef USE_TEXT
+  text::Text *room_text_{nullptr};
+#endif
+  struct ZoneName {
     char name[Automation::ZONE_NAME_MAX + 1];
   };
   uint32_t app_clock_ms_{0};

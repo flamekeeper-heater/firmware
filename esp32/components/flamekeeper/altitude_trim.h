@@ -15,7 +15,6 @@ struct AltitudeSettings {
   float offset_m{0.0f};          // added to the board's measured altitude (the controller applies it)
   float pct_per_1000m{10.0f};    // fuel reduction per 1000 m above sea level (0..30)
   float max_reduction{30.0f};    // most fuel removed, percent (0..30)
-  float max_increase{0.0f};      // most fuel added below sea level, percent (0..30)
   float smoothing_s{120.0f};     // time constant of the first-order filter; 0 = none
   float deadband_pct{1.0f};      // the output only changes when the ideal trim is this far from it (0.5..5)
 };
@@ -26,7 +25,6 @@ class AltitudeTrim {
     s_ = in;
     s_.pct_per_1000m = hold(s_.pct_per_1000m, 0.0f, 30.0f);
     s_.max_reduction = hold(s_.max_reduction, 0.0f, 30.0f);
-    s_.max_increase = hold(s_.max_increase, 0.0f, 30.0f);
     s_.smoothing_s = hold(s_.smoothing_s, 0.0f, 3600.0f);
     s_.deadband_pct = hold(s_.deadband_pct, 0.5f, 5.0f);
     if (!std::isfinite(s_.offset_m))
@@ -56,12 +54,12 @@ class AltitudeTrim {
   bool active() const { return s_.enabled && valid_; }  // trim is on and an altitude is known
   float smoothed_m() const { return valid_ ? smoothed_ : NAN; }
 
-  // Unquantised trim in percent (negative = less fuel).
+  // Unquantised trim in percent (negative = less fuel). It never adds fuel below sea level.
   float ideal_trim() const {
     if (!s_.enabled || !valid_)
       return 0.0f;
     float t = -smoothed_ / 1000.0f * s_.pct_per_1000m;  // from sea level
-    return hold(t, -s_.max_reduction, s_.max_increase);
+    return hold(t, -s_.max_reduction, 0.0f);
   }
 
   // Whole percent with hysteresis, so the value sent to the heater does not change on each sample.

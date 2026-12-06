@@ -6,6 +6,27 @@
 /* One "not known" temperature everywhere: the CO module and the link use their own names for it. */
 typedef char unknown_temps_agree[CO_UNKNOWN_TEMP == UNKNOWN_TEMP && LINK_UNKNOWN_I16 == UNKNOWN_TEMP ? 1 : -1];
 
+/* The parameters the link lists: the table without its factory values (read-only, such as CO
+ * sensor fitted, CO-1). The apps see the CO sensor in the telemetry, not as a setting. GET by id
+ * still reads every entry. */
+static size_t listed_count(void) {
+  size_t n = 0;
+  for (size_t i = 0; i < PARAM_COUNT; i++)
+    n += (PARAM_TABLE[i].flags & PARAM_FLAG_READ_ONLY) ? 0 : 1;
+  return n;
+}
+
+/* The table entry of the index-th listed parameter; NULL past the end. */
+static const param_def *listed_at(uint8_t index) {
+  for (size_t i = 0; i < PARAM_COUNT; i++) {
+    if (PARAM_TABLE[i].flags & PARAM_FLAG_READ_ONLY)
+      continue;
+    if (index-- == 0)
+      return &PARAM_TABLE[i];
+  }
+  return NULL;
+}
+
 static void on_info(void *ctx, link_info *out) {
   safety *s = (safety *) ctx;
   out->kind = LINK_KIND_STM32;
@@ -13,7 +34,7 @@ static void on_info(void *ctx, link_info *out) {
   out->version[1] = SAFETY_VERSION_MINOR;
   out->version[2] = SAFETY_VERSION_PATCH;
   out->capabilities = SAFETY_CAPABILITIES;
-  out->param_count = (uint8_t) PARAM_COUNT;
+  out->param_count = (uint8_t) listed_count();
   out->reset_reason = s->reset_reason;
   out->checks = s->checks;
 #ifdef SAFETY_BENCH
@@ -152,18 +173,21 @@ void safety_co_r0_saved(safety *s, uint32_t r0_ohm) {
 
 static int on_param_describe(void *ctx, uint8_t index, link_param_desc *out) {
   (void) ctx;
-  if (index >= PARAM_COUNT)
+  const param_def *d = listed_at(index);
+  if (d == NULL)
     return LINK_OUT_OF_RANGE;
-  const param_def *d = &PARAM_TABLE[index];
+  burn_params defaults;
+  burn_params_default(&defaults);
   out->index = index;
-  out->count = (uint8_t) PARAM_COUNT;
+  out->count = (uint8_t) listed_count();
   out->id = d->id;
-  out->flags = d->flags;
+  out->flags = (uint8_t) (d->flags | LINK_PARAM_HAS_DEFAULT);
   out->unit = d->unit;
   out->decimals = d->decimals;
   out->min = d->min, out->max = d->max, out->step = d->step;
   out->group = d->group;
   out->level = d->level;
+  out->def = params_read_field(&defaults, d);
   strncpy(out->name, d->name, LINK_PARAM_NAME_MAX);
   out->name[LINK_PARAM_NAME_MAX] = 0;
   return LINK_OK;
@@ -540,7 +564,7 @@ glow_cmd safety_glow_period(safety *s, uint32_t now, glow_meas *m) {
   int bench_probe = s->burn.step == BURN_STEP_OFF && s->bench.glow_probe && !checks_busy(&s->chk) &&
                     s->hb_running_ms >= SAFETY_BENCH_GLOW_HB_MS;
   if (bench_probe)
-    power_w = s->burn.p.glow_w; /* the planner's first pulse is always a probe (GLW-5) */
+    power_w = (uint16_t) (s->burn.p.glow_pct * BURN_GLOW_FULL_W / 100u); /* the first pulse is a probe (GLW-5) */
 #endif
   if (monitor_holding(&s->mon))
     power_w = 0; /* PWR-5: GLOW_EN low, no pulse */
@@ -559,7 +583,7 @@ glow_cmd safety_glow_period(safety *s, uint32_t now, glow_meas *m) {
   /* The plug-type check (GLW-10 to GLW-13), once per start, from the first probe's reading. */
   if (s->burn.step == BURN_STEP_PREHEAT && !s->plug_judged && s->glow.have_reading) {
     s->plug_judged = 1;
-    uint8_t v = plug_judge(&s->plug, s->burn.p.plug_v, s->glow.vin_then_cv, s->glow.i_ca);
+    uint8_t v = plug_judge(&s->plug, s->glow.vin_then_cv, s->glow.i_ca);
     if (v >= PLUG_REFUSE_RANGE)
       s->plug_refused = v;
     else if (v == PLUG_WARN)

@@ -193,6 +193,8 @@ void FlamekeeperHub::setup() {
   // The Home Assistant room sensor: the one set in Home Assistant, else the YAML's.
 #ifdef USE_API
   c.set_ha_room(true);
+  // HA_ROOM_SET from an app: the same path as the "Room temperature sensor" text.
+  this->board_->on_ha_room_entity([this](const char *id, size_t len) { return this->set_room_entity(std::string(id, len)); });
 #endif
   this->room_entity_pref_ = global_preferences->make_preference<RoomEntity>(fnv1_hash("flamekeeper_room_entity"), true);
   {
@@ -241,7 +243,6 @@ void FlamekeeperHub::setup() {
   c.set_failsafe_timeout(this->failsafe_ms_);
   c.set_exchanger_params(this->exchanger_);
   c.set_gauge_params(this->gauge_);
-  c.set_glow_param(this->glow_param_);
   c.set_boot_id(uint16_t(esp_random()));
   c.on_request([](Source source, const char *what, const Outcome &o) {
     if (o.result == Result::OK)
@@ -278,8 +279,16 @@ bool FlamekeeperHub::set_room_entity(const std::string &id) {
   Controller &c = *this->controller_;
   if (!c.set_ha_entity(id.data(), id.size())) {
     ESP_LOGW(TAG, "Room temperature sensor refused: an entity id such as sensor.bedroom_temperature");
+#ifdef USE_TEXT
+    if (this->room_text_ != nullptr)
+      this->room_text_->publish_state(c.ha_entity());
+#endif
     return false;
   }
+#ifdef USE_TEXT
+  if (this->room_text_ != nullptr)
+    this->room_text_->publish_state(c.ha_entity());
+#endif
   RoomEntity stored{};
   std::memcpy(stored.id, c.ha_entity(), std::strlen(c.ha_entity()));
   this->room_entity_pref_.save(&stored);
@@ -624,12 +633,13 @@ void NameText::show(const Status &) {
 #endif
 
 #ifdef USE_TEXT
-void RoomEntityText::setup() { this->publish_state(this->hub_->controller().ha_entity()); }
-
-void RoomEntityText::control(const std::string &value) {
-  this->hub_->set_room_entity(value);
+void RoomEntityText::setup() {
+  this->hub_->set_room_text(this);
   this->publish_state(this->hub_->controller().ha_entity());
 }
+
+// The hub publishes the entity in use, set or refused.
+void RoomEntityText::control(const std::string &value) { this->hub_->set_room_entity(value); }
 #endif
 
 #ifdef USE_NUMBER

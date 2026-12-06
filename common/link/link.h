@@ -157,7 +157,7 @@ typedef struct {
   uint8_t mode;    /* LINK_MODE_* */
   uint8_t power;   /* 0..100 % */
   int8_t fuel_trim; /* % */
-  int16_t fan_trim; /* rpm */
+  int16_t fan_trim; /* %, -30..30 */
   uint8_t flags;   /* LINK_WANT_* */
 } link_desired;
 #define LINK_DESIRED_SIZE 7
@@ -202,9 +202,12 @@ typedef struct {
   int32_t min, max, step;
   uint8_t group; /* the parameter group of the app protocol (PROTOCOL.md) */
   uint8_t level; /* 0 basic, 1 advanced, 2 expert */
+  int32_t def;   /* the default value; valid with LINK_PARAM_HAS_DEFAULT in flags */
   char name[LINK_PARAM_NAME_MAX + 1];
 } link_param_desc;
-#define LINK_PARAM_DESC_FIXED 21
+#define LINK_PARAM_DESC_FIXED 25
+/* Descriptor flags: the app protocol's parameter flags (PROTOCOL.md). Bit 3: def is known. */
+#define LINK_PARAM_HAS_DEFAULT (1u << 3)
 
 /* PARAM_HELP: the description of a parameter, in pieces (DESIGN.md). */
 #define LINK_PARAM_HELP_MAX 120

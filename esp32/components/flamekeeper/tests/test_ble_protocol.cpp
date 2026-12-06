@@ -140,6 +140,14 @@ struct FakeBoard : fk::BoardSettings {
     std::memset(out, 0x44, 32);
     return fk::Outcome::ok();
   }
+  fk::Controller *room_c = nullptr;  // HA_ROOM_SET: the hub's path, here straight to the controller
+  int room_sets = 0;
+  fk::Outcome set_ha_room_entity(const char *id, size_t len) override {
+    if (room_c == nullptr)
+      return fk::BoardSettings::set_ha_room_entity(id, len);
+    room_sets++;
+    return room_c->set_ha_entity(id, len) ? fk::Outcome::ok() : fk::Outcome::refuse(Result::OUT_OF_RANGE, "x");
+  }
 };
 
 static uint16_t u16(const uint8_t *p) { return uint16_t(p[0] | (p[1] << 8)); }
@@ -160,6 +168,48 @@ struct Rig {
   Result res() const { return Result(out[2]); }
   std::string text() const { return std::string((const char *) out + 3, n - 3); }
 };
+
+// HA_ROOM_SET: the same as Home Assistant's "Room temperature sensor" text. A bad entity id is
+// refused before the board sees it; n = 0 clears; a board without the sensor refuses.
+static void test_ha_room_set() {
+  Rig r;
+  r.cmd({1, ble::op::HA_ROOM_SET, 0});
+  CHECK(r.res() == Result::NOT_SUPPORTED);
+  r.board.room_c = &r.c;
+  const std::string id = "sensor.bedroom_temperature";
+  std::vector<uint8_t> in = {2, ble::op::HA_ROOM_SET, uint8_t(id.size())};
+  in.insert(in.end(), id.begin(), id.end());
+  r.cmdv(in);
+  CHECK(r.res() == Result::OK && r.n == 3);
+  CHECK(id == r.c.ha_entity());
+  r.cmd({3, ble::op::HA_ROOM_STATUS});
+  CHECK(r.res() == Result::OK && (r.out[3] & 0x02) && r.out[6] == id.size());
+  r.cmd({4, ble::op::HA_ROOM_SET, 7, 'S', 'e', 'n', 's', 'o', 'r', '!'});
+  CHECK(r.res() == Result::OUT_OF_RANGE);
+  CHECK_EQ(r.board.room_sets, 1);
+  CHECK(id == r.c.ha_entity());
+  r.cmd({5, ble::op::HA_ROOM_SET, 3, 'a', '.', 'b', 'c'});
+  CHECK(r.res() == Result::BAD_LENGTH);
+  r.cmd({6, ble::op::HA_ROOM_SET});
+  CHECK(r.res() == Result::BAD_LENGTH);
+  r.cmd({7, ble::op::HA_ROOM_SET, 0});
+  CHECK(r.res() == Result::OK);
+  CHECK(r.c.ha_entity()[0] == '\0');
+}
+
+// PUMP_SIZE_SET: the size and how (the rescale itself: test_controller.cpp).
+static void test_pump_size_set() {
+  Rig r;
+  r.cmd({1, ble::op::PUMP_SIZE_SET, 0xA0, 0x00, 2});
+  CHECK(r.res() == Result::OUT_OF_RANGE);
+  r.cmd({2, ble::op::PUMP_SIZE_SET, 0xA0, 0x00});
+  CHECK(r.res() == Result::BAD_LENGTH);
+  r.cmd({3, ble::op::PUMP_SIZE_SET, 0xA0, 0x00, 0});  // 16.0 mL, the rates stay
+  CHECK(r.res() == Result::OK);
+  CHECK_EQ(r.c.tuning().extra(fk::F_PUMP_SIZE), 160);
+  r.cmd({4, ble::op::PUMP_SIZE_SET, 0xA0, 0x00, 1});  // no pump rate settings on this heater
+  CHECK(r.res() == Result::NOT_SUPPORTED);
+}
 
 static void test_uuid() {
   uint8_t b[16];
@@ -805,8 +855,8 @@ static void test_heater_log() {
 
 static void test_params() {
   Rig r;
-  r.h.params.push_back({{14, fk::pflag::NEEDS_OFF, fk::Unit::SECONDS, 1, 20, 150, 5, "Self-test time",
-                         fk::ParamGroup::START_UP, fk::ParamLevel::EXPERT},
+  r.h.params.push_back({{14, fk::pflag::NEEDS_OFF | fk::pflag::DEFAULT_KNOWN, fk::Unit::SECONDS, 1, 20, 150, 5,
+                         "Self-test time", fk::ParamGroup::START_UP, fk::ParamLevel::EXPERT, 50},
                         {true, false, 50, 0},
                         "How long the fan runs its check at start-up."});
   r.h.params.push_back({{0x0A01, fk::pflag::BOARD, fk::Unit::RPM, 0, -1000, 1000, 50,
@@ -818,7 +868,7 @@ static void test_params() {
   CHECK_EQ(p[0], 0);
   CHECK_EQ(p[1], 2 + fk::Tuning::count());  // the heater's two, then the board's own
   CHECK_EQ(u16(p + 2), 14);
-  CHECK_EQ(p[4], fk::pflag::NEEDS_OFF);
+  CHECK_EQ(p[4], fk::pflag::NEEDS_OFF | 0x08);  // bit 3: the default is known
   CHECK_EQ(p[5], int(fk::Unit::SECONDS));
   CHECK_EQ(p[6], 1);
   CHECK_EQ(p[7], int(fk::ParamGroup::START_UP));
@@ -826,15 +876,18 @@ static void test_params() {
   CHECK_EQ(i32(p + 9), 20);
   CHECK_EQ(i32(p + 13), 150);
   CHECK_EQ(i32(p + 17), 5);
-  CHECK(std::string((const char *) p + 21, r.n - 3 - 21) == "Self-test time");
+  CHECK_EQ(i32(p + 21), 50);  // the default
+  CHECK(std::string((const char *) p + 25, r.n - 3 - 25) == "Self-test time");
   r.cmd({2, ble::op::PARAM_DESCRIBE, 1});
   CHECK_EQ(r.n, 3 + ble::PARAM_DESC_FIXED + ble::PARAM_NAME_MAX);
   CHECK_EQ(r.out[3 + 4], fk::pflag::BOARD);
   CHECK_EQ(r.out[3 + 7], int(fk::ParamGroup::OTHER));
   CHECK_EQ(i32(r.out + 3 + 9), -1000);
+  CHECK_EQ(i32(r.out + 3 + 21), 0);  // no default known
   r.cmd({3, ble::op::PARAM_DESCRIBE, 2});
   CHECK(r.res() == Result::OK);
   CHECK_EQ(u16(r.out + 3 + 2), fk::T_FUEL_TRIM);
+  CHECK_EQ(r.out[3 + 4], fk::pflag::BOARD | fk::pflag::DEFAULT_KNOWN);  // every board setting has one
   r.cmd({3, ble::op::PARAM_DESCRIBE, uint8_t(2 + fk::Tuning::count())});
   CHECK(r.res() == Result::OUT_OF_RANGE);
 
@@ -877,6 +930,8 @@ static void test_params() {
   CHECK(r.res() == Result::OK);
   CHECK_EQ(u16(r.out + 3 + 2), fk::T_MAX_POWER);
   CHECK_EQ(i32(r.out + 3 + 13), 100);
+  r.cmd({3, ble::op::PARAM_DESCRIBE_ID, uint8_t(fk::F_PUMP_SIZE), uint8_t(fk::F_PUMP_SIZE >> 8)});
+  CHECK_EQ(i32(r.out + 3 + 21), 220);  // Pump size's default, 22.0 mL
   r.cmd({3, ble::op::PARAM_DESCRIBE_ID, 99, 0});
   CHECK(r.res() == Result::OUT_OF_RANGE);
   r.cmd({3, ble::op::PARAM_DESCRIBE_ID, 99});
@@ -972,8 +1027,8 @@ static void test_param_groups() {
                         {true, false, 50, 0}});
   r.h.params.push_back({{2, 0, fk::Unit::UNITLESS, 0, 0, 1, 1, "Mystery"}, {true, false, 0, 0}});  // no group
   // In menu order: thermostat, frost protection, room temperature, fuel use, battery, fuel pump (fuel
-  // trim), fan (fan trim), the heater's start-up, glow plug (its voltage), altitude, maintenance, then Other.
-  const uint8_t want_codes[] = {1, 9, 10, 8, 11, 2, 3, 4, 5, 7, 12, 0};
+  // trim), fan (fan trim), the heater's start-up, altitude, maintenance, then Other.
+  const uint8_t want_codes[] = {1, 9, 10, 8, 11, 2, 3, 4, 7, 12, 0};
   const size_t groups = sizeof(want_codes);
   for (size_t i = 0; i < groups; i++) {
     r.cmd({1, ble::op::PARAM_GROUP, uint8_t(i)});
@@ -1104,6 +1159,8 @@ static void test_http_api_commands() {
 }
 
 int main() {
+  test_ha_room_set();
+  test_pump_size_set();
   test_http_api_commands();
   test_uuid();
   test_info();

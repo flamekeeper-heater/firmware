@@ -44,7 +44,7 @@ static const size_t RESULT_MAX = 132;
 // request id, opcode, 1 + 32, 1 + 63 = 99 bytes. handle_command checks the length of each command.
 static const size_t COMMAND_MAX = 128;
 static const size_t PARAM_NAME_MAX = 40;    // parameter names in PARAM_DESCRIBE
-static const size_t PARAM_DESC_FIXED = 21;  // the bytes of PARAM_DESCRIBE before the name
+static const size_t PARAM_DESC_FIXED = 25;  // the bytes of PARAM_DESCRIBE before the name
 static const uint8_t PRIME_CONFIRM = 0xA5;
 static const uint8_t RESET_CONFIRM = 0xA5;  // FACTORY_RESET: "the user confirmed the reset"
 
@@ -119,6 +119,11 @@ static const uint8_t SENSOR_STATUS = 0x83;
 // -> u8 flags (bit 0 Home Assistant connected, bit 1 a sensor set, bit 2 a reading), i16 0.1 C (no
 // offset; 0x8000 none), u8 n, the entity id (n bytes)
 static const uint8_t HA_ROOM_STATUS = 0x8B;
+// u8 n, the entity id (n bytes, 0-100, n = 0 clears it): the same as the "Room temperature sensor"
+// text in Home Assistant.
+static const uint8_t HA_ROOM_SET = 0x8C;
+// u16 Pump size (0x130's raw), u8 how: 0 the rates stay, 1 a different pump (the rates follow).
+static const uint8_t PUMP_SIZE_SET = 0x8D;
 static const uint8_t SENSOR_DETAILS = 0x86;  // the chosen thermometer's advertised name and model
 static const uint8_t AUX_GET = 0x87;     // u8 wire -> u8 wire, u8 wires, the wire's 8-byte record
 static const uint8_t AUX_SET = 0x88;     // u8 wire, the 8-byte record
@@ -154,7 +159,7 @@ static const size_t HEATER_LOG_ENTRY_SIZE = 14;
 static const size_t HEATER_LOG_PAGE = 8;  // entries in one HEATER_LOG result
 static const size_t EXCHANGER_MARKS_SIZE = 15;  // u8 flags, 7 x i16 0.1 C (0x7FFF none)
 static const size_t GAUGE_MARKS_SIZE = 17;  // u8 flags, 8 x u16: pump 0.01 Hz x3, fan rpm x5 (0xFFFF none)
-static const size_t SETUP_SIZE = 14;
+static const size_t SETUP_SIZE = 13;
 static const size_t PUSH_PREFS_SIZE = 4;  // u16 alerts, u8 events, u8 flags
 // Bluetooth: an Update data write is the ATT MTU minus the ATT header (3) and the offset (4).
 static const size_t UPDATE_BLE_OVERHEAD = 7;
