@@ -890,7 +890,9 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       memcpy(out + k, id, KEY_ID_SIZE);
       memcpy(out + k + KEY_ID_SIZE, secret, KEY_SECRET_SIZE);
       memset(secret, 0, sizeof(secret));
-      return k + KEY_ID_SIZE + KEY_SECRET_SIZE;
+      const int slot = link.phone_slot();  // the phone's key slot, as RELAY_SESSION logs it
+      out[k + KEY_ID_SIZE + KEY_SECRET_SIZE] = slot < 0 ? 0xFF : uint8_t(slot);
+      return k + KEY_ID_SIZE + KEY_SECRET_SIZE + 1;
     }
 
     case op::PIN_SET: {
