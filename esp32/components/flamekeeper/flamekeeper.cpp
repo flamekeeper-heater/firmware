@@ -7,6 +7,9 @@
 #include <esp_random.h>
 #include <esp_system.h>
 #include <sys/time.h>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 
 #include <esp_attr.h>
@@ -55,10 +58,6 @@ static const uint32_t REPUBLISH_MS = 60000;
 #ifdef USE_SENSOR
 void FlamekeeperHub::set_room_probe(sensor::Sensor *s) {
   s->add_on_state_callback([this](float v) { this->controller_->room().probe(v, millis()); });
-}
-void FlamekeeperHub::set_room_home_assistant(sensor::Sensor *s) {
-  this->controller_->set_ha_room(true);
-  s->add_on_state_callback([this](float v) { this->controller_->room().home_assistant(v); });
 }
 void FlamekeeperHub::set_altitude_sensor(sensor::Sensor *s) {
   s->add_on_state_callback([this](float v) { this->controller_->set_altitude(v); });
@@ -191,6 +190,23 @@ void FlamekeeperHub::setup() {
       a.load_zone_name(zn.name);
     }
   }
+  // The Home Assistant room sensor: the one set in Home Assistant, else the YAML's.
+#ifdef USE_API
+  c.set_ha_room(true);
+#endif
+  this->room_entity_pref_ = global_preferences->make_preference<RoomEntity>(fnv1_hash("flamekeeper_room_entity"), true);
+  {
+    RoomEntity stored{};
+    const char *id = this->room_entity_default_;
+    if (this->room_entity_pref_.load(&stored)) {
+      stored.id[Controller::HA_ENTITY_MAX] = '\0';
+      id = stored.id;
+    }
+    if (c.set_ha_entity(id, std::strlen(id)) && id[0] != '\0') {
+      std::strcpy(this->room_subscribed_, id);
+      this->subscribe_room_entity_();
+    }
+  }
   a.on_zone_name_save([this](const std::string &name) {
     ZoneName zn{};
     std::strncpy(zn.name, name.c_str(), Automation::ZONE_NAME_MAX);
@@ -256,6 +272,45 @@ void FlamekeeperHub::dump_config() {
                   (unsigned) (this->failsafe_ms_ / 1000));
   ESP_LOGCONFIG(TAG, "  Heater capabilities: 0x%02X", (unsigned) this->status().capabilities);
   this->board_->dump_config();
+}
+
+bool FlamekeeperHub::set_room_entity(const std::string &id) {
+  Controller &c = *this->controller_;
+  if (!c.set_ha_entity(id.data(), id.size())) {
+    ESP_LOGW(TAG, "Room temperature sensor refused: an entity id such as sensor.bedroom_temperature");
+    return false;
+  }
+  RoomEntity stored{};
+  std::memcpy(stored.id, c.ha_entity(), std::strlen(c.ha_entity()));
+  this->room_entity_pref_.save(&stored);
+  ESP_LOGI(TAG, "Room temperature sensor: %s", id.empty() ? "none" : c.ha_entity());
+  if (!id.empty() && std::strcmp(this->room_subscribed_, c.ha_entity()) != 0) {
+    std::strcpy(this->room_subscribed_, c.ha_entity());
+    this->subscribe_room_entity_();
+#ifdef USE_API
+    // Home Assistant learns the entities to send when it connects: it connects again at once.
+    if (api::global_api_server != nullptr)
+      for (auto &client : api::global_api_server->active_clients())
+        client->on_fatal_error();
+#endif
+  }
+  return true;
+}
+
+void FlamekeeperHub::subscribe_room_entity_() {
+#ifdef USE_API
+  if (this->room_subscription_ || this->room_subscribed_[0] == '\0' || api::global_api_server == nullptr)
+    return;
+  this->room_subscription_ = true;
+  api::global_api_server->subscribe_home_assistant_state(this->room_subscribed_, nullptr, [this](StringRef state) {
+    Controller &c = *this->controller_;
+    if (c.ha_entity()[0] == '\0' || std::strcmp(c.ha_entity(), this->room_subscribed_) != 0)
+      return;  // the setting was cleared, or changed and not sent again yet
+    char *end = nullptr;
+    const float v = std::strtof(state.c_str(), &end);
+    c.room().home_assistant(end != state.c_str() && *end == '\0' && std::isfinite(v) ? v : NAN);
+  });
+#endif
 }
 
 bool FlamekeeperHub::ha_connected_() const {
@@ -565,6 +620,15 @@ void NameText::show(const Status &) {
   const char *name = this->hub_->board().name();
   if (!this->has_state() || this->state != name)
     this->publish_state(name);
+}
+#endif
+
+#ifdef USE_TEXT
+void RoomEntityText::setup() { this->publish_state(this->hub_->controller().ha_entity()); }
+
+void RoomEntityText::control(const std::string &value) {
+  this->hub_->set_room_entity(value);
+  this->publish_state(this->hub_->controller().ha_entity());
 }
 #endif
 

@@ -354,7 +354,7 @@ after the previous result:
 | `7F` | LOG_DETAIL | u32 event log sequence number, u8 part (0 the readings, 1 the burn window) | (none), [Snapshots](#snapshots) |
 | `85` | SOOT_RESET | | Reset carbon buildup button, [Carbon buildup](#carbon-buildup) |
 | `84` | TIME_ZONE_SET | u8 n, POSIX time zone (1-63 bytes), u8 m, its IANA name (0-40 bytes) | (none), [Clock](#clock) |
-| `80` | SENSOR_SCAN | u8 seconds, 5-60 | (none), [Bluetooth thermometers](#bluetooth-thermometers) |
+| `80` | SENSOR_SCAN | u8 seconds: 0 stops, or 5-60 | (none), [Bluetooth thermometers](#bluetooth-thermometers) |
 | `81` | SENSOR_FOUND | u8 index | (none) |
 | `82` | SENSOR_USE | u8[6] address, u8 kind | (none) |
 | `83` | SENSOR_STATUS | | (none) |
@@ -363,6 +363,7 @@ after the previous result:
 | `88` | AUX_SET | u8 wire, the wire's record (8 bytes) | (none) |
 | `89` | AUX_STATUS | | (none) |
 | `8A` | AUX_SWITCH | u8 wire, u8 on (0 or 1) | (none) |
+| `8B` | HA_ROOM_STATUS | | (none), [Bluetooth thermometers](#bluetooth-thermometers): the Home Assistant room sensor |
 | `90` | UPDATE_BEGIN | u32 image size, u8[32] SHA-256 of the image (Bluetooth only) | (none), [Board firmware updates](#board-firmware-updates) |
 | `91` | UPDATE_STATUS | | (none) |
 | `92` | UPDATE_FINISH | | (none) |
@@ -1214,6 +1215,15 @@ No reading for 10 minutes: the reading is dropped (alert bit 4) and the room tem
 **Room temperature with three sources:** the chosen one; if it has no value, the first that has
 one of the board probe, Home Assistant, the Bluetooth thermometer (State flags bit 2, "fallback").
 Each source's offset setting is added to its readings.
+
+**The Home Assistant sensor** is set in Home Assistant, on the heater's device page: the text
+setting "Room temperature sensor" takes an entity id such as `sensor.bedroom_temperature` (empty:
+none). The board keeps it; a board's YAML can give one (`room_temperature_entity`) that applies until
+one is set there. On a change, the board drops its Home Assistant connection once, so Home Assistant
+connects again within seconds and sends the new entity's state. `HA_ROOM_STATUS` tells an app what
+to show: u8 flags (bit 0 Home Assistant connected, bit 1 a sensor set, bit 2 a reading in), i16
+temperature 0.1 °C as Home Assistant sends it, with no offset (`8000`: none), u8 n, the entity id
+(n bytes, at most 100; 0: none set). The app cannot set the entity.
 
 ## Maintenance, battery, CO and the event log
 

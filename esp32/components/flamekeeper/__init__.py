@@ -13,6 +13,7 @@ from esphome import pins
 from esphome.components import sensor
 from esphome.components import time as time_
 from esphome.const import CONF_ID
+from esphome.core import CORE
 
 CODEOWNERS = []
 AUTO_LOAD = ["sensor", "text_sensor"]
@@ -21,7 +22,7 @@ MULTI_CONF = False
 CONF_FLAMEKEEPER_ID = "flamekeeper_id"
 CONF_HEATER_ID = "heater_id"
 CONF_ROOM_PROBE = "room_probe"
-CONF_ROOM_HA = "room_home_assistant"
+CONF_ROOM_ENTITY = "room_temperature_entity"
 CONF_ALTITUDE = "altitude"
 CONF_PRESSURE = "pressure"
 CONF_TIME_ID = "time_id"
@@ -100,9 +101,10 @@ CONFIG_SCHEMA = cv.Schema(
         # The heater backend: any component that implements flamekeeper::Heater.
         cv.Required(CONF_HEATER_ID): cv.use_id(Heater),
         # Room temperature: the board's probe and a Home Assistant sensor. "Room temperature
-        # source" selects one. The other is the fallback.
+        # source" selects one. The other is the fallback. The Home Assistant sensor is set in Home
+        # Assistant ("Room temperature sensor"); this entity id applies until then.
         cv.Optional(CONF_ROOM_PROBE): cv.use_id(sensor.Sensor),
-        cv.Optional(CONF_ROOM_HA): cv.use_id(sensor.Sensor),
+        cv.Optional(CONF_ROOM_ENTITY, default=""): cv.Any(cv.one_of(""), cv.entity_id),
         # Board sensors. The board sends them to the heater (altitude fuel trim) and shows them in
         # the status.
         cv.Optional(CONF_ALTITUDE): cv.use_id(sensor.Sensor),
@@ -166,8 +168,10 @@ async def to_code(config):
     cg.add(board.set_ha_mode(config[CONF_HOME_ASSISTANT]))
     if CONF_ROOM_PROBE in config:
         cg.add(var.set_room_probe(await cg.get_variable(config[CONF_ROOM_PROBE])))
-    if CONF_ROOM_HA in config:
-        cg.add(var.set_room_home_assistant(await cg.get_variable(config[CONF_ROOM_HA])))
+    if config[CONF_ROOM_ENTITY]:
+        cg.add(var.set_room_entity_default(config[CONF_ROOM_ENTITY]))
+    if "api" in CORE.config:
+        cg.add_define("USE_API_HOMEASSISTANT_STATES")
     if CONF_ALTITUDE in config:
         cg.add(var.set_altitude_sensor(await cg.get_variable(config[CONF_ALTITUDE])))
     if CONF_PRESSURE in config:

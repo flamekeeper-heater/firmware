@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace esphome {
 namespace flamekeeper {
@@ -594,8 +595,39 @@ void Controller::thermostat_step_(uint32_t now) {
   }
 }
 
+bool Controller::ha_entity_valid(const char *id, size_t len) {
+  if (len == 0)
+    return true;
+  if (len > HA_ENTITY_MAX)
+    return false;
+  size_t dot = 0;
+  for (size_t i = 0; i < len; i++) {
+    const char ch = id[i];
+    if (ch == '.') {
+      if (dot != 0 || i == 0)
+        return false;
+      dot = i;
+    } else if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_')) {
+      return false;
+    }
+  }
+  return dot != 0 && dot + 1 < len;
+}
+
+bool Controller::set_ha_entity(const char *id, size_t len) {
+  if (!ha_entity_valid(id, len))
+    return false;
+  if (std::strlen(this->ha_entity_) == len && std::memcmp(this->ha_entity_, id, len) == 0)
+    return true;
+  std::memcpy(this->ha_entity_, id, len);
+  this->ha_entity_[len] = '\0';
+  this->room_.home_assistant(NAN);  // the old entity's reading
+  return true;
+}
+
 void Controller::tick(uint32_t now, bool ha_connected) {
   this->now_ = now;
+  this->ha_connected_ = ha_connected;
   if (this->setup_pending_ && uint32_t(now - this->setup_since_ms_) >= SETUP_WAIT_MS)
     this->setup_done_(Result::NO_REPLY, "the heater did not confirm its new settings: try again");
   // A Home Assistant value is current only while the API is connected (Home Assistant sends the
