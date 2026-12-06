@@ -78,7 +78,7 @@ static void test_fan_stall_retry_and_lockout() {
   CHECK_EQ(b.st().panel_fault, BURN_WHY_FAN_STALL);
   CHECK(fk::fault_retrying(b.st()));
   CHECK(b.reason() == "The fan stalled: trying again");
-  CHECK(std::string(fk::fault_name(b.st().fault)) == "Fan");  // "Error"
+  CHECK(std::string(fk::fault_name(b.st().fault)) == "Fan problem");
   // The apps: State byte 9 the heater state, byte 11 the fault; Telemetry byte 19 the reason.
   uint8_t rec[64];
   fk::ble::encode_state(b.st(), rec);
@@ -139,7 +139,7 @@ static void test_fan_stall_after_fuel() {
   CHECK(!fk::fault_retrying(b.st()));
   b.run(SEC);
   CHECK_EQ(b.count(2), 1);
-  CHECK(b.alerts.size() > mark && b.alerts.back().second == "heater fault: Fan (the fan stalled)");
+  CHECK(b.alerts.size() > mark && b.alerts.back().second == "heater fault: fan problem (the fan stalled)");
   b.run(3 * SEC);
   b.m.fan_stalled = 0;  // it turns again: the cooldown runs
   CHECK(b.until([&] { return b.st().state == HeaterState::OFF; }, 25 * MIN));
