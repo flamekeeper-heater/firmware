@@ -36,3 +36,20 @@ board after any change to the ESPHome components or YAML.
   those at setup.
 - **Docs stay short.** README.md for people building and installing, DESIGN.md and PROTOCOL.md for
   how it works. The code and its tests carry the details.
+
+## Commit messages and comments
+
+Commit messages and code comments use ASD-STE100 Simplified Technical English: short sentences
+(20 words at most for an instruction, 25 for a description), active voice, simple tenses, one name
+for one thing, no idiom, no contraction, no Latin abbreviation.
+
+- **Header:** `topic: what changed`. One short line (72 characters at most), lowercase topic, verb
+  in the past tense: `bluetooth: added a rate limit to passkey pairing`. Use a topic the log
+  already has (`git log --format=%s | cut -d: -f1 | sort -u`) when one fits.
+- **Body:** optional and short. No pronoun: "Added X", "Changed Y", "Fixed Z". Give the reason only
+  when the change does not show it.
+- **Nothing private or personal:** no person, role, approval or decision, no review, audit or
+  ticket number from outside this repository, no branch name, no commit id.
+- **Comments** tell what the code does now, or why. No history ("now", "no longer", "used to",
+  "previously") and nothing about the change that added the line: that belongs in the commit
+  message. Keep comments short and exact. Requirement ids such as `PMP-7` and `GLW-1` stay.
