@@ -314,6 +314,7 @@ class Automation {
   uint32_t fired_[TIMERS] = {};  // the occurrence (its UTC start) each timer last acted on
 
   // clock
+  static const uint32_t UTC_REBASE_MS = 60 * 60 * 1000;  // step_() moves the clock's base forward this often
   uint32_t utc_base_{0};
   uint32_t utc_base_ms_{0};
   bool trusted_{false};    // set by a real source (not an estimate)

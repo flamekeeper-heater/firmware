@@ -366,7 +366,12 @@ void Automation::restore_estimated(uint32_t utc, uint32_t now) {
 uint32_t Automation::utc(uint32_t now) const {
   if (this->utc_base_ == 0)
     return 0;
-  return this->utc_base_ + uint32_t(now - this->utc_base_ms_) / 1000;
+  // A time before the base (a record stamped with a tick older than a restored clock) counts back.
+  // step_() moves the base forward each hour, so the difference stays well inside the int32 range.
+  const int32_t d = int32_t(now - this->utc_base_ms_);
+  if (d >= 0)
+    return this->utc_base_ + uint32_t(d) / 1000;
+  return this->utc_base_ - uint32_t(-int64_t(d) / 1000);
 }
 
 void Automation::apply_tz_() const {
@@ -1136,6 +1141,13 @@ void Automation::tick(uint32_t now) {
 }
 
 void Automation::step_(uint32_t now) {
+  // Move the clock's base forward in whole seconds, so that utc() never meets the wrap of the
+  // millisecond counter (49.7 days) with no clock source.
+  if (this->utc_base_ != 0 && int32_t(now - this->utc_base_ms_) >= int32_t(UTC_REBASE_MS)) {
+    const uint32_t s = (now - this->utc_base_ms_) / 1000;
+    this->utc_base_ += s;
+    this->utc_base_ms_ += s * 1000;
+  }
   const uint32_t utc = this->utc(now);
   this->apply_tz_();
 

@@ -2155,6 +2155,30 @@ static void test_thermo_listening() {
   CHECK_EQ(r.a.thermo_listen_percent(r.now), 100);
 }
 
+// A restart that keeps the clock: the "board started" record has the time of the start, not a time
+// 49.7 days later. Setup logs it before the controller's first tick. The clock also stays right past
+// 49.7 days of uptime with no clock source, when the millisecond counter wraps.
+static void test_clock_restart_and_long_run() {
+  const uint32_t BASE = MON_0600_CET;
+  Rig r;
+  r.a.restore_clock(BASE, r.now + 2000, true, fk::ClockSource::NTP);  // set in setup, after the last tick
+  r.a.log_board_started(1);
+  fk::LogRecord recs[4];
+  CHECK_EQ(r.a.log().read(0, recs, 4), 1u);
+  CHECK(recs[0].utc <= BASE && recs[0].utc + 5 >= BASE);
+
+  Rig q;
+  q.a.restore_clock(BASE, q.now, true, fk::ClockSource::NTP);
+  uint32_t t = q.now;
+  uint64_t elapsed_ms = 0;
+  for (int h = 0; h < 60 * 24; h++) {  // 60 days, one tick an hour
+    t += 3600u * 1000u;
+    elapsed_ms += 3600u * 1000u;
+    q.a.tick(t);
+  }
+  CHECK_EQ(q.a.utc(t), uint32_t(BASE + elapsed_ms / 1000));
+}
+
 int main() {
   test_estimated_clock();
   test_fuel_meter();
@@ -2165,6 +2189,7 @@ int main() {
   test_disarm_on_doubt();
   test_restored_after_restart();
   test_clock();
+  test_clock_restart_and_long_run();
   test_clock_log_quiet();
   test_quoted_time_zones();
   test_timers();
