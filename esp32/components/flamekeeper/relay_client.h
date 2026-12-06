@@ -59,7 +59,6 @@ class RelayClient : public RelayControl {
   bool set(bool on, const uint8_t *host, size_t host_len);
   // The settings changed (on, host, a new key pair): the glue saves them.
   void on_settings(std::function<void()> &&cb) { this->settings_cb_ = std::move(cb); }
-  // Factory reset: off, default host, no key pair.
 
   // From the glue.
   void loop(uint32_t now, bool wifi_up);

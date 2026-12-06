@@ -69,7 +69,7 @@ static const uint8_t EXCHANGER_MARKS = 0x0F;
 static const uint8_t GAUGE_MARKS = 0x10;
 // "Try again": the board updates the safety MCU at once.
 static const uint8_t HEATER_UPDATE = 0x12;
-// The heater's specifications, all at once: the board setup (15 bytes).
+// The heater's specifications, all at once: the board setup (SETUP_SIZE bytes).
 static const uint8_t SETUP = 0x11;
 // u32 first record wanted, u8 most records (1-11).
 static const uint8_t HISTORY_READ = 0x0E;
@@ -129,7 +129,7 @@ static const uint8_t RELAY_STATUS = 0xA0;
 static const uint8_t RELAY_SET = 0xA1;
 static const uint8_t PUSH_PREFS = 0xA2;
 static const uint8_t PUSH_PREFS_GET = 0xA3;
-static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1 a token, bit 2 a link code waits
+static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1 a token
 static const uint8_t HTTP_API_SET = 0xB1;           // u8 0 off, 1 on (off deletes the token)
 static const uint8_t HTTP_API_TOKEN_NEW = 0xB2;     // answers the token, 22 characters
 static const uint8_t HTTP_API_TOKEN_REVOKE = 0xB3;

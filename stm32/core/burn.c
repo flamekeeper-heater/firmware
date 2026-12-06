@@ -687,8 +687,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
   }
 
-  /* A step change above may have ended the run: outputs follow the new step on the next pass,
-   * except that nothing may start burning in the pass that stopped it. */
+  /* A step change above may have ended the run: nothing may burn in the pass that stopped it. */
   if (b->step == BURN_STEP_OFF || b->step == BURN_STEP_FAN_RETRY)
     o->fan_rpm = 0, o->pump_cHz = 0, want_glow = 0;
   if (b->step == BURN_STEP_BURN_OFF || b->step == BURN_STEP_COOLDOWN) {

@@ -612,7 +612,7 @@ static void test_timers() {
   n.step(5 * SEC);
   fk::TimerSpec after;
   CHECK(n.a.timer_get(3, after) && !after.enabled());
-  // A one-off whose time passed while nobody could run it: disabled too.
+  // A deleted timer leaves its slot empty.
   CHECK(n.a.timer_delete(3).accepted());
   CHECK(n.a.timer_get(3, after) && after.empty());
 }
@@ -795,8 +795,7 @@ static void test_fast_fall() {
     }
     CHECK(at > 12 && at <= 24);
   }
-  // One odd reading 40 C low, then back: no fast-fall alert. (The fading-flame warning still takes
-  // one sample 10 C under its top with the pump steady: unchanged for now.)
+  // One odd reading 40 C low, then back: no fast-fall alert.
   {
     Rig r;
     CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());

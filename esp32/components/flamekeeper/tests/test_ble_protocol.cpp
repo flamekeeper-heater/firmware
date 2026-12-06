@@ -1026,8 +1026,8 @@ static void test_events() {
   CHECK(std::string((const char *) out + 3, n - 3) == "no answer");
 }
 
-// HTTP_API_* (B0-B4): a build without the API says so; with it, the switch, the token and the link
-// code reach the board, from any app's link but never from the API itself (source 9).
+// HTTP_API_* (B0-B3): a build without the API says so; with it, the switch and the token reach the
+// board, from any app's link but never from the API itself (source 9).
 struct ApiBoard : FakeBoard {
   bool on = false, token = false;
   bool http_api_supported() const override { return true; }

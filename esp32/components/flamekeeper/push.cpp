@@ -447,7 +447,7 @@ bool PushEngine::live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const
 }
 
 namespace {
-const uint32_t LIVE_KEEP_MAGIC = 0x4C4B4631;  // "FKL1"
+const uint32_t LIVE_KEEP_MAGIC = 0x4C4B4631;  // "LKF1" read as big-endian
 uint32_t keep_check(const uint32_t *w, size_t n) {
   uint32_t h = 2166136261u;
   for (size_t i = 0; i < n; i++)

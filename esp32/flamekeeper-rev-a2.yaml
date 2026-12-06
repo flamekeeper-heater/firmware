@@ -9,8 +9,8 @@
 # * STM_NRST (IO23) and STM_BOOT (IO14) are inputs with no pull. Only the safety MCU updater drives
 #   them, after UPDATE_PREPARE (safety_link below).
 # * Logs go to the USB Serial/JTAG port; UART0 stays free for the debug header.
-# * The buzzer stays silent unless the safety MCU reports VIN present not
-#   configured until the link exists.
+# * The on-board buzzer must stay silent unless the safety MCU reports VIN present over the link.
+#   This file does not configure the buzzer, so it stays silent.
 #
 # No secrets in this file. Home Assistant sets the API encryption key when it adopts the board. The
 # phone app sets up Wi-Fi over Bluetooth (PROTOCOL.md).

@@ -126,7 +126,7 @@ class FlashRing {
 };
 
 // RAM ring plus flash ring as one store. A read uses RAM if RAM holds the record, else flash.
-// Appends go to RAM. flush() moves full pages to flash.
+// Appends go to RAM. flush() writes to flash each record that flash does not hold yet.
 class Combined : public Store {
  public:
   Combined(RamRing &ram, FlashRing *flash);  // flash may be nullptr

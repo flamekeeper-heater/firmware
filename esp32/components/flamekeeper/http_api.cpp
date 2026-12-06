@@ -70,7 +70,7 @@ bool base64url_decode16(const char *in, size_t len, uint8_t out[16]) {
   return o == 16 && (acc & ((1u << bits) - 1)) == 0;  // the 2 spare bits are 0
 }
 
-// ---------------------------------------------------------------- the switch, token and link code
+// ---------------------------------------------------------------- the switch and the token
 
 void HttpApi::set_on(bool on) {
   if (on == this->on_)

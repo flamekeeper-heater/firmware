@@ -613,8 +613,8 @@ class Programmer:
         if want == before and not sr & SR_OPTVERR:
             return "already " + describe_optr(before)
         if self.rdp_level1:
-            self.log("      WARNING: read-out protection level 1: SWD and the ROM bootloader can no longer read "
-                     "the flash, the app can no longer update this MCU, and level 0 again erases everything")
+            self.log("      WARNING: read-out protection level 1: SWD and the ROM bootloader cannot read "
+                     "the flash, the app cannot update this MCU, and level 0 again erases everything")
         self.wait_idle("before the option bytes")
         self.chip.write32(FLASH_OPTR, want)
         self.chip.write32(FLASH_CR, CR_OPTSTRT)
@@ -682,8 +682,8 @@ def main(argv=None):
     g.add_argument("--wipe-saved", action="store_true", help="mass erase even when pages 30 and 31 hold data")
     ap.add_argument("--skip-options", action="store_true", help="leave FLASH_OPTR as it is (the chip still reloads it)")
     ap.add_argument("--rdp-level1", action="store_true",
-                    help="set read-out protection level 1. NOT for normal use: SWD and the ROM bootloader can then no "
-                         "longer read the flash, the ESP32 can no longer update the MCU, and level 0 again erases all")
+                    help="set read-out protection level 1. NOT for normal use: SWD and the ROM bootloader then cannot "
+                         "read the flash, the ESP32 cannot update the MCU, and level 0 again erases all")
     ap.add_argument("--probe", help="the probe's unique id (pyocd list), when more than one is connected")
     ap.add_argument("--frequency", type=int, help="SWD clock in Hz (pyocd's default otherwise)")
     args = ap.parse_args(argv)
