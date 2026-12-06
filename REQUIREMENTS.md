@@ -34,7 +34,7 @@ board design is final. These words mark the status of a figure:
 | WDG-10 | STM | NOTE | Optional hardening: nRST_STOP = 0 and nRST_STDBY = 0 change an accidental Stop or Standby entry into a reset. |
 | WDG-11 | PROD | REQ | Program the option bytes only when the supply is stable, no watchdog reset is pending and the reset line is clean. |
 | WDG-12 | PROD | NOTE | First programming over the UART: a blank chip starts the bootloader (empty check). Write the option-byte area with nBOOT_SEL = 0 and the watchdog bits, reload the option bytes and program the application. Then end with a bootloader Go (0x08000000), a power cycle or OBL_LAUNCH. Do not use a plain NRST pulse: the EMPTY flag stays incorrect until the next option load. Alternative: SWD on J_DEBUG. |
-| WDG-13 | PROD | FACT | UNVERIFIED: that the ROM bootloader accepts Write Memory to 0x1FFF7800, and whether the complement word must be supplied. Prove the UART procedure on the first board. If it fails, use SWD. |
+| WDG-13 | PROD | FACT | UNVERIFIED (ST AN3155): that the ROM bootloader accepts Write Memory to 0x1FFF7800, and whether the complement word must be supplied. Prove the UART procedure on the first board. If it fails, use SWD. |
 | WDG-14 | PROD | NOTE | Bring-up: read back the option bytes. A test build that stops the IWDG refresh must reset within the timeout, with GLOW_EN low and GLOW_PWM, FAN_PWM and PUMP_CMD idle after the reset. With the timers left on (a program that does not respond), the plug and the pump must be off within the watchdog time. |
 | WDG-15 | STM | FACT | The factory value of FLASH_OPTR is 0xDFFFE1AA: IWDG_STOP and IWDG_STDBY are already 1. Only IWDG_SW and nBOOT_SEL change from the factory values. |
 | WDG-16 | STM | REQ | Refresh the IWDG in one location only: the safety loop, after the same checks that start the next heartbeat burst (PMP-1). Do not refresh it from an interrupt or a timer. The IWDG is the only item that stops a program that does not respond while its timers continue to run. |
@@ -83,7 +83,7 @@ board design is final. These words mark the status of a figure:
 | PWR-3 | STM | REQ | The budget of PWR-1 is the input-current requirement at 12 V and at 24 V. Without it, a 12 V system at brown-out can draw about 17.5 A. |
 | PWR-4 | STM | REQ | Measure VDDA through VREFINT (VDDA = 3.0 V x VREFINT_CAL / VREFINT_DATA) at start and each second. |
 | PWR-5 | STM | REQ | If VDDA is above 3.6 V (V3V3 over-voltage, for example from a shorted switch in the 3.3 V converter) or below 3.0 V: set all enables low, stop the heartbeat, latch a fault and report it over the link. This rule is the only protection against V3V3 over-voltage. |
-| PWR-6 | STM | FACT | VREFINT is ADC channel 13 (1.182-1.232 V). VREFINT_CAL is measured at VDDA = 3.0 V. The reading error at 3.6 V is about 23 mV (calculated). |
+| PWR-6 | STM | FACT | VREFINT is ADC channel 13 (1.182-1.232 V). VREFINT_CAL is measured at VDDA = 3.0 V. The reading error at 3.6 V is about 23 mV (calculated: 22.7 mV). |
 | PWR-7 | both | FACT | On USB power only, V5, VIN and VIN_SENSE stay at 0 V. The gate drivers have no power and all outputs are off. Both processors operate. |
 | PWR-8 | STM | FACT | VIN_SENSE = VIN x 6.8 k / 106.8 k (PB7, ADC IN11). |
 
@@ -192,7 +192,7 @@ second-level stop) is in `esp32/components/flamekeeper/automation.cpp`. The link
 
 | ID | On | Kind | Requirement |
 |---|---|---|---|
-| CO-1 | both | REQ | CO_FITTED is the ONLY setting that tells if the CO sensor is installed. The firmware keeps it as heater parameter 0x52 "CO sensor fitted", default 1 (fitted). It is a factory value: read-only over the link, kept by a parameter reset, and written only by the bring-up console. |
+| CO-1 | both | REQ | CO_FITTED is the ONLY setting that tells if the CO sensor is installed. The firmware keeps it as heater parameter 0x52 "CO sensor fitted", default 1 (fitted). It is a factory value: read-only over the link, kept by a parameter reset, and written only by the bring-up console. It changes only while the heater is off, and a change to "not fitted" is refused while the CO alarm is on. |
 | CO-2 | both | REQ | With CO_FITTED = true, a reading outside the plausible band is a CO sensor FAULT (an alarm in the app and in Home Assistant, an external buzzer if installed, and the safe action of the heater). It is never "not installed". A check at start can only WARN of a difference. It never disables the alarm. |
 | CO-3 | STM | REQ | Plausibility: CO_ADC / V3V3 below CO_OPEN_FRAC_MAX = 0.5 % is a CO sensor FAULT (open sensor or sensor heater, sensor heater off, or CO_HEAT_EN stays low). A reading at the rail reads as very high CO (the alarm). The firmware latches a sensor fault after 5 s below 21 counts. |
 | CO-4 | STM | NOTE | Heater check: turn off the sensor heater for some seconds one time in each warm-up. The reading of a serviceable sensor decreases clearly. A broken sensor heater shows no change. The firmware turns the heater off for 5 s, and the reading must decrease by 30 % (ASSUMED). |
