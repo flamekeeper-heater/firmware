@@ -1168,8 +1168,9 @@ Meter, Meter Plus, Outdoor Meter and Meter Pro, RuuviTag (the RuuviTag and Ruuvi
 mode, data formats 5 and 3, and in the older tags' "weather station" mode, formats 2 and 4; also
 format 6), Qingping (CGG1, CGDK2, CGP1W and others), and Xiaomi models on their own firmware that
 send their readings unencrypted (Mi Temperature and Humidity Monitor LYWSDCGQ; the LYWSD03MMC on its
-own firmware encrypts them and needs the pvvx/ATC firmware). Listening is passive, its share of the
-radio's time set by the board's state: all of it while `SENSOR_SCAN` runs; with a thermometer
+own firmware encrypts them and needs the pvvx/ATC firmware). Listening is active: each thermometer's scan response (its
+name, and for some makes the reading) comes with its advert. Its share of the radio's time is set
+by the board's state: all of it while `SENSOR_SCAN` runs; with a thermometer
 chosen 20 %, 50 % while its reading steers a heat run (heat by temperature, room source 2), and all
 of it once the chosen one has been silent for 2 minutes (1 while it steers) until it is heard again
 or lost; none with no thermometer chosen. The scan's period (156.875 ms) is no near divisor of the
@@ -1195,8 +1196,7 @@ needs the scan to run a minute.
   none chosen), u8 kind, u8 model (SwitchBot's model byte from its service data, bit 7 masked off:
   `0x54` 'T' Meter, `0x69` 'i' Meter Plus, `0x77` 'w' Outdoor Meter, `0x34` '4' Meter Pro, `0x35` '5'
   Meter Pro CO2, each also seen with bit 5 flipped; `0xFF` for every other make), u8 n, then the name it advertises (n bytes, UTF-8, at most 20; 0 until an
-  advert carrying it is heard: the board listens passively, so a make that sends its name only in a
-  scan response has none). A board without it answers `10`; the app then names the make from the
+  advert or scan response carrying it is heard). A board without it answers `10`; the app then names the make from the
   kind alone.
 
 No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature falls back.
