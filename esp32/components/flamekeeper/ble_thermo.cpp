@@ -201,10 +201,14 @@ bool parse_govee(uint16_t company, const uint8_t *d, size_t len, ThermoReading &
   // Lengths are the whole entry, company id included.
   if (company == COMPANY_GOVEE && len == 8)  // H5072/H5075: 88 EC 00 [t t t] batt 00
     return govee_packed(d + 3, d[6], out);
-  if (company == COMPANY_GOVEE && len == 9)  // H5074: 88 EC 00 [tL tH hL hH] batt 02
-    return govee_le(d + 3, out);
-  if (company == COMPANY_GOVEE_H5179 && len == 11)  // H5179: 01 88 EC 00 01 01 [tL tH hL hH] batt
-    return govee_le(d + 6, out);
+  if (company == COMPANY_GOVEE && len == 9 && govee_le(d + 3, out)) {  // H5074: 88 EC 00 [tL tH hL hH] batt 02
+    out.product = 5074;
+    return true;
+  }
+  if (company == COMPANY_GOVEE_H5179 && len == 11 && govee_le(d + 6, out)) {  // H5179: 01 88 EC 00 01 01 [tL tH hL hH] batt
+    out.product = 5179;
+    return true;
+  }
   // H5101/H5102/H5104/H5174/H5177 (and the newer GV5179): 01 00 01 01 [t t t] batt. Company 0x0001
   // is not Govee's own id, and other makers use it. Thus the decoder also requires the 01 01 that
   // every known Govee advert carries. The caller can also check the name ("GVH5...").
@@ -329,11 +333,14 @@ bool parse_mibeacon(const uint8_t *d, size_t n, ThermoReading &out) {
     return false;
   // Temperature and humidity come together (0x100D) or one per frame (0x1004, 0x1006, 0x100A):
   // a frame without a temperature is no reading here.
+  bool ok = false;
   if (id == 0x100D && len == 4)
-    return accept(ThermoKind::XIAOMI, s16_le(v) * 0.1f, get_u16(v + 2) * 0.1f, -1, out);
-  if (id == 0x1004 && len == 2)
-    return accept(ThermoKind::XIAOMI, s16_le(v) * 0.1f, NAN, -1, out);
-  return false;
+    ok = accept(ThermoKind::XIAOMI, s16_le(v) * 0.1f, get_u16(v + 2) * 0.1f, -1, out);
+  else if (id == 0x1004 && len == 2)
+    ok = accept(ThermoKind::XIAOMI, s16_le(v) * 0.1f, NAN, -1, out);
+  if (ok)
+    out.product = get_u16(d + 2);
+  return ok;
 }
 
 }  // namespace
@@ -466,6 +473,81 @@ bool parse_thermo_advert(const uint8_t *ad, size_t len, ThermoReading &out, char
   if (ok)
     out = reading;
   return ok;
+}
+
+namespace {
+
+void put_model(const char *text, size_t len, char *out, size_t size) {
+  const size_t k = len < size - 1 ? len : size - 1;
+  std::memcpy(out, text, k);
+  out[k] = '\0';
+}
+
+// A Govee model in the advertised name: "GVH5075_1A2B" or "Govee_H5074_9D56" give "H5075" and "H5074".
+bool govee_model_from_name(const char *name, char *out, size_t size) {
+  const char *p = nullptr;
+  if (std::strncmp(name, "GVH", 3) == 0)
+    p = name + 2;
+  else if (std::strncmp(name, "Govee_H", 7) == 0)
+    p = name + 6;
+  if (p == nullptr)
+    return false;
+  size_t len = 1;
+  while (p[len] >= '0' && p[len] <= '9')
+    len++;
+  if (len < 5)  // "H" and four digits at least
+    return false;
+  put_model(p, len, out, size);
+  return true;
+}
+
+}  // namespace
+
+void thermo_model(const ThermoReading &r, const char *name, char *out, size_t size) {
+  out[0] = '\0';
+  if (name == nullptr)
+    name = "";
+  const char *m = nullptr;
+  switch (r.kind) {
+    case ThermoKind::GOVEE:
+      if (govee_model_from_name(name, out, size))
+        return;
+      if (r.product == 5074)
+        m = "H5074";
+      else if (r.product == 5179)
+        m = "H5179";
+      break;
+    case ThermoKind::SWITCHBOT:
+      if (r.model == 0xFF)
+        break;
+      switch (r.model & 0x5F) {  // the meters also send their model letter with bit 5 flipped
+        case 0x54: m = "Meter"; break;
+        case 0x49: m = "Meter Plus"; break;
+        case 0x57: m = "Outdoor Meter"; break;
+        case 0x14: m = "Meter Pro"; break;
+        case 0x15: m = "Meter Pro CO2"; break;
+        default: break;
+      }
+      break;
+    case ThermoKind::XIAOMI:
+      switch (r.product) {  // MiBeacon product ids (ble_monitor, Theengs)
+        case 0x01AA: m = "LYWSDCGQ"; break;
+        case 0x045B: m = "LYWSD02"; break;
+        case 0x055B: m = "LYWSD03MMC"; break;
+        case 0x0347: m = "CGG1"; break;
+        case 0x0387: m = "MHO-C401"; break;
+        default: break;
+      }
+      break;
+    case ThermoKind::BTHOME:
+      if (std::strncmp(name, "SBHT-", 5) == 0)  // Shelly BLU H&T
+        m = "BLU H&T";
+      break;
+    default:
+      break;
+  }
+  if (m != nullptr)
+    put_model(m, std::strlen(m), out, size);
 }
 
 const char *thermo_kind_name(ThermoKind k) {

@@ -732,9 +732,10 @@ static void records() {
     record("result, SENSOR_STATUS", "result", ss.data(), ss.size(), e4);
     {  // SENSOR_DETAILS: the chosen Xiaomi (custom firmware) has a name and no model code
       Bytes sd = r.run({46, ble::op::SENSOR_DETAILS});
-      CHECK(sd[2] == 0 && sd.size() == 3 + 9 + 10);
+      CHECK(sd[2] == 0 && sd.size() == 3 + 9 + 10 + 1);
       Obj sdo;
-      sdo.add("address", q("C0:FF:EE:12:34:56")).add("kind", "2").add("model", "null").add("name", q("ATC_123456"));
+      sdo.add("address", q("C0:FF:EE:12:34:56")).add("kind", "2").add("model", "null").add("name", q("ATC_123456"))
+          .add("modelName", q(""));
       Obj e6 = result_expect(sd);
       e6.add("sensorDetails", sdo.str());
       record("result, SENSOR_DETAILS (a Xiaomi, no model code)", "result", sd.data(), sd.size(), e6);
@@ -750,10 +751,10 @@ static void records() {
       sw.a.sensors().advert(swa, -58, "WoIOSensor", swr, 1000);
       sw.a.sensor_use(swa, fk::ThermoKind::SWITCHBOT);
       Bytes sd = sw.run({47, ble::op::SENSOR_DETAILS});
-      CHECK(sd[2] == 0 && sd[3 + 7] == 0x77);
+      CHECK(sd[2] == 0 && sd[3 + 7] == 0x77 && sd.size() == 3 + 9 + 10 + 1 + 13);
       Obj sdo;
       sdo.add("address", q("D4:12:34:56:78:9A")).add("kind", num(int(fk::ThermoKind::SWITCHBOT))).add("model", "119")
-          .add("name", q("WoIOSensor"));
+          .add("name", q("WoIOSensor")).add("modelName", q("Outdoor Meter"));
       Obj e7 = result_expect(sd);
       e7.add("sensorDetails", sdo.str());
       record("result, SENSOR_DETAILS (a SwitchBot Outdoor Meter)", "result", sd.data(), sd.size(), e7);

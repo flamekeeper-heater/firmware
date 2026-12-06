@@ -39,6 +39,7 @@ struct ThermoReading {
   float humidity_pct{NAN};
   int battery_pct{-1};  // -1 = not in this advert
   uint8_t model{0xFF};  // the maker's model code where the advert has one (SwitchBot's); 0xFF none
+  uint16_t product{0};  // the Xiaomi MiBeacon product id, or a Govee model that only one advert form has; 0 none
 };
 
 // Service UUIDs and company ids the decoders know.
@@ -76,6 +77,10 @@ bool parse_switchbot_meter(const uint8_t *service, size_t service_len, const uin
 // then in the manufacturer data, or a SwitchBot meter from both. name gets the local name (the
 // complete name before a short name), cut to name_size - 1 characters. It is "" when there is none.
 bool parse_thermo_advert(const uint8_t *ad, size_t len, ThermoReading &out, char *name, size_t name_size);
+
+// The model, as its maker names it ("H5074", "Meter Plus", "LYWSDCGQ", "BLU H&T"), from the reading and the
+// advertised name. out gets "" when the advert does not tell the model. size is at least 1.
+void thermo_model(const ThermoReading &r, const char *name, char *out, size_t size);
 
 // "BTHome", "Xiaomi (custom firmware)", "Govee", "SwitchBot", "RuuviTag", "Qingping", "Xiaomi";
 // "none" for NONE.

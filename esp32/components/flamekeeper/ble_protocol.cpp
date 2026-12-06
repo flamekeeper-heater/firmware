@@ -268,8 +268,12 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
     case op::SENSOR_SCAN:
       if (n != 1)
         return bad();
+      if (arg[0] == 0) {
+        a.sensors().stop_scan();
+        return result(req, opcode, Result::OK, nullptr, out, cap);
+      }
       if (arg[0] < 5 || arg[0] > 60)
-        return result(req, opcode, Result::OUT_OF_RANGE, "5 to 60 seconds", out, cap);
+        return result(req, opcode, Result::OUT_OF_RANGE, "0 to stop, or 5 to 60 seconds", out, cap);
       a.sensors().scan(arg[0], now);
       return result(req, opcode, Result::OK, nullptr, out, cap);
     case op::SENSOR_FOUND: {
@@ -387,7 +391,11 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
       const size_t len = strnlen(f.name, SENSOR_NAME_MAX);
       out[k + 8] = uint8_t(len);
       memcpy(out + k + 9, f.name, len);
-      return k + 9 + len;
+      k += 9 + len;
+      const size_t mlen = strnlen(f.model_name, SENSOR_MODEL_MAX);
+      out[k] = uint8_t(mlen);
+      memcpy(out + k + 1, f.model_name, mlen);
+      return k + 1 + mlen;
     }
     case op::SENSOR_STATUS: {
       if (n != 0)

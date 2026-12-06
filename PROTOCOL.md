@@ -1178,16 +1178,20 @@ usual advertising periods, so no thermometer stays unheard for long. A thermomet
 every second or few shows up within seconds of a scan; one that sends once a minute (Shelly BLU H&T)
 needs the scan to run a minute.
 
-- `SENSOR_SCAN(seconds)`: starts looking for that long (5-60 s; the list is emptied). `00` at
-  once; the app then reads the list with `SENSOR_FOUND` as it fills.
+- `SENSOR_SCAN(seconds)`: 5-60 s: with no search running, starts looking for that long, with an
+  empty list; during a search, moves its end to that long from now and keeps the list. 0 stops the
+  search at once; the list stays. `00` at once; the app then reads the list with `SENSOR_FOUND` as
+  it fills. An app that searches while its page is open sends `SENSOR_SCAN(30)` when the page opens
+  and every 20 s, and `SENSOR_SCAN(0)` when it closes; a lost link ends the search within 30 s.
 - `SENSOR_FOUND(index)`: u8 index, u8 count, u8 flags (bit 0 still scanning, bit 1 the chosen
   one), u8[6] address (as printed: `A4:C1:38:…` is `A4` first), u8 kind (1 BTHome, 2 Xiaomi with
   custom firmware, 3 Govee, 4 SwitchBot, 5 RuuviTag, 6 Qingping, 7 Xiaomi), i8 RSSI dBm, i16
   temperature 0.1 °C, u8 humidity %, u8 battery % (`0xFF` not in its adverts), then its name
   (UTF-8, at most 20 bytes; may be empty). With nothing found, index 0 returns just index, count 0
   and flags. Up to 16 are listed.
-- `SENSOR_USE(address, kind)`: chooses it (kept over restarts); all-zero address forgets it. It
-  does not change the room source: `SET_ROOM_SOURCE(2)` does.
+- `SENSOR_USE(address, kind)`: chooses it (kept over restarts) and stops a search (the list
+  stays); all-zero address forgets it. It does not change the room source: `SET_ROOM_SOURCE(2)`
+  does.
 - `SENSOR_STATUS`: the chosen one, as in `SENSOR_FOUND` without the first three bytes and the
   name: u8[6] address (zero: none chosen), u8 kind, i8 RSSI, i16 temperature 0.1 °C (as the sensor
   sends it, no offset), u8 humidity, u8 battery; then u16 seconds since it was last heard (`0xFFFF`
@@ -1196,8 +1200,14 @@ needs the scan to run a minute.
   none chosen), u8 kind, u8 model (SwitchBot's model byte from its service data, bit 7 masked off:
   `0x54` 'T' Meter, `0x69` 'i' Meter Plus, `0x77` 'w' Outdoor Meter, `0x34` '4' Meter Pro, `0x35` '5'
   Meter Pro CO2, each also seen with bit 5 flipped; `0xFF` for every other make), u8 n, then the name it advertises (n bytes, UTF-8, at most 20; 0 until an
-  advert or scan response carrying it is heard). A board without it answers `10`; the app then names the make from the
-  kind alone.
+  advert or scan response carrying it is heard), then u8 m and the model as its maker names it (m
+  bytes, UTF-8, at most 16; 0 when the board cannot tell it, and the app then shows no model):
+  Govee from the advertised name (`Govee_H5074_9D56`, `GVH5075_1A2B`) or from the advert's form
+  when only one model sends it (H5074, H5179); SwitchBot from the model byte (`Meter`, `Meter
+  Plus`, `Outdoor Meter`, `Meter Pro`, `Meter Pro CO2`); Xiaomi on its own firmware from the
+  MiBeacon product id (`LYWSDCGQ`, `LYWSD02`, `LYWSD03MMC`, `CGG1`, `MHO-C401`); a Shelly BLU H&T
+  from its name (`SBHT-…`). A RuuviTag, a Qingping and a Xiaomi on custom firmware give none. A
+  board without it answers `10`; the app then names the make from the kind alone.
 
 No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature falls back.
 
