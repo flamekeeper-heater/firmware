@@ -157,6 +157,7 @@ static const size_t PUSH_PREFS_SIZE = 4;  // u16 alerts, u8 events, u8 flags
 static const size_t UPDATE_BLE_OVERHEAD = 7;
 static const size_t TIMER_RECORD_SIZE = 15;
 static const size_t SENSOR_NAME_MAX = 20;
+static const size_t SENSOR_MODEL_MAX = 16;
 
 // Event 05: a Wi-Fi change finished.
 static const uint8_t EVENT_WIFI_CHANGED = 0x05;

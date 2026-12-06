@@ -22,6 +22,7 @@ struct FoundSensor {
   int battery_pct{-1};
   char name[21]{};
   uint8_t model{0xFF};  // the maker's model code (SwitchBot's), 0xFF none
+  char model_name[17]{};  // thermo_model(), "" unknown
   uint32_t heard_ms{0};
 };
 
@@ -30,12 +31,16 @@ class RoomSensors {
   static const size_t MAX_FOUND = 16;
   static const uint32_t STALE_MS = 10 * 60 * 1000;
 
-  // Look for thermometers for this long (5-60 s); the list starts empty.
+  // Look for thermometers for this long (5-60 s). A new search starts with an empty list; during a
+  // search, the call moves its end and keeps the list.
   void scan(uint8_t seconds, uint32_t now) {
-    this->found_count_ = 0;
+    if (!this->scanning(now))
+      this->found_count_ = 0;
     this->scan_until_ms_ = now + uint32_t(seconds) * 1000;
     this->scanning_ = true;
   }
+  // End the search at once. The list stays.
+  void stop_scan() { this->scanning_ = false; }
   bool scanning(uint32_t now) {
     if (this->scanning_ && int32_t(now - this->scan_until_ms_) >= 0)
       this->scanning_ = false;
@@ -66,8 +71,9 @@ class RoomSensors {
   size_t found_count() const { return this->found_count_; }
   const FoundSensor &found(size_t i) const { return this->found_[i]; }
 
-  // Choose one (an all-zero address forgets it).
+  // Choose one (an all-zero address forgets it). This also ends a search.
   void use(const uint8_t address[6], ThermoKind kind) {
+    this->scanning_ = false;
     this->chosen_ = FoundSensor{};
     std::memcpy(this->chosen_.address, address, 6);
     this->chosen_.kind = this->has_chosen() ? kind : ThermoKind::NONE;
@@ -110,6 +116,10 @@ class RoomSensors {
       f.battery_pct = r.battery_pct;
     if (r.model != 0xFF)
       f.model = r.model;
+    char model[sizeof(f.model_name)];
+    thermo_model(r, name, model, sizeof(model));
+    if (model[0] != '\0')
+      std::memcpy(f.model_name, model, sizeof(model));
     if (name != nullptr && name[0] != '\0') {
       std::strncpy(f.name, name, sizeof(f.name) - 1);
       f.name[sizeof(f.name) - 1] = '\0';

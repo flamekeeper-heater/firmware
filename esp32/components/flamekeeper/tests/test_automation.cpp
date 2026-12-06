@@ -2084,16 +2084,17 @@ static void test_co_fault_alerts() {
   }
 }
 
-// SENSOR_DETAILS gives the chosen thermometer's advertised name and the SwitchBot model byte. An app
-// uses them to show the make and model. With no thermometer chosen, all bytes are zero.
+// SENSOR_DETAILS gives the chosen thermometer's advertised name, the SwitchBot model byte and the
+// model as text. An app uses them to show the make and model. With no thermometer chosen, all bytes
+// are zero.
 static void test_sensor_details() {
   Rig r;
   NoLink link;
   NoBoard board;
   uint8_t out[ble::RESULT_MAX];
   const uint8_t ask[2] = {1, ble::op::SENSOR_DETAILS};
-  CHECK_EQ(ble::handle_command(ask, 2, r.c, link, board, out, sizeof(out)), 3 + 9);
-  CHECK(out[2] == 0 && out[3 + 6] == 0 && out[3 + 8] == 0);
+  CHECK_EQ(ble::handle_command(ask, 2, r.c, link, board, out, sizeof(out)), 3 + 9 + 1);
+  CHECK(out[2] == 0 && out[3 + 6] == 0 && out[3 + 8] == 0 && out[3 + 9] == 0);
   // A SwitchBot Outdoor Meter (model 'w'), heard in a scan and chosen.
   const uint8_t service[] = {0x77, 0x00, 0x64};
   const uint8_t maker[] = {0x69, 0x09, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x8b, 0x03, 0x05, 0x99, 0x32, 0x00};
@@ -2104,11 +2105,60 @@ static void test_sensor_details() {
   r.a.sensors().advert(addr, -60, "WoIOSensor", reading, r.now);
   r.a.sensor_use(addr, fk::ThermoKind::SWITCHBOT);
   const size_t n = ble::handle_command(ask, 2, r.c, link, board, out, sizeof(out));
-  CHECK_EQ(n, 3 + 9 + 10);
+  CHECK_EQ(n, 3 + 9 + 10 + 1 + 13);
   CHECK(std::memcmp(out + 3, addr, 6) == 0);
   CHECK_EQ(out[3 + 6], uint8_t(fk::ThermoKind::SWITCHBOT));
   CHECK_EQ(out[3 + 7], 0x77);
   CHECK(out[3 + 8] == 10 && std::memcmp(out + 3 + 9, "WoIOSensor", 10) == 0);
+  CHECK(out[3 + 19] == 13 && std::memcmp(out + 3 + 20, "Outdoor Meter", 13) == 0);
+  // A Govee H5074: the model from its name, and from its advert form when the name is not heard.
+  const uint8_t govee[] = {0x88, 0xEC, 0x00, 0xFE, 0x06, 0x40, 0x10, 0x64, 0x02};
+  fk::ThermoReading g;
+  CHECK(fk::parse_thermo_manufacturer_data(govee, sizeof(govee), g));
+  char model[17];
+  fk::thermo_model(g, "Govee_H5074_9D56", model, sizeof(model));
+  CHECK(std::strcmp(model, "H5074") == 0);
+  fk::thermo_model(g, "", model, sizeof(model));
+  CHECK(std::strcmp(model, "H5074") == 0);
+  fk::ThermoReading ruuvi;
+  ruuvi.kind = fk::ThermoKind::RUUVI;
+  fk::thermo_model(ruuvi, "Ruuvi 5F9F", model, sizeof(model));
+  CHECK(model[0] == '\0');  // the advert does not tell the model
+}
+
+// The app searches while its thermometer page is open: SENSOR_SCAN again during a search moves the end
+// and keeps the list, SENSOR_SCAN(0) stops it, and choosing a thermometer stops it too.
+static void test_sensor_search_page() {
+  Rig r;
+  NoLink link;
+  NoBoard board;
+  uint8_t out[ble::RESULT_MAX];
+  auto cmd = [&](std::initializer_list<uint8_t> b) {
+    std::vector<uint8_t> v(b);
+    return ble::handle_command(v.data(), v.size(), r.c, link, board, out, sizeof(out)) >= 3 && out[2] == 0;
+  };
+  fk::ThermoReading reading;
+  reading.kind = fk::ThermoKind::RUUVI;
+  reading.temperature_c = 7.6f;
+  const uint8_t a1[6] = {0xC1, 0x99, 0x65, 0x7F, 0x5F, 0x9F};
+  const uint8_t a2[6] = {0xC1, 0x99, 0x65, 0x7F, 0xE4, 0x51};
+  CHECK(cmd({1, ble::op::SENSOR_SCAN, 30}));
+  r.a.sensors().advert(a1, -70, "Ruuvi 5F9F", reading, r.now);
+  r.step(20 * SEC);
+  CHECK(cmd({2, ble::op::SENSOR_SCAN, 30}));  // the page is still open
+  r.step(20 * SEC);                           // past the first end
+  CHECK(r.a.sensors().scanning(r.now));
+  r.a.sensors().advert(a2, -72, "Ruuvi E451", reading, r.now);
+  CHECK_EQ(r.a.sensors().found_count(), 2u);  // the list was kept
+  CHECK(cmd({3, ble::op::SENSOR_SCAN, 0}));   // the page closes
+  CHECK(!r.a.sensors().scanning(r.now));
+  CHECK_EQ(r.a.sensors().found_count(), 2u);
+  CHECK(cmd({4, ble::op::SENSOR_SCAN, 30}));  // opened again: a new list
+  CHECK_EQ(r.a.sensors().found_count(), 0u);
+  r.a.sensors().advert(a1, -70, "Ruuvi 5F9F", reading, r.now);
+  CHECK(cmd({5, ble::op::SENSOR_USE, 0xC1, 0x99, 0x65, 0x7F, 0x5F, 0x9F, uint8_t(fk::ThermoKind::RUUVI)}));
+  CHECK(!r.a.sensors().scanning(r.now));  // chosen: the search stops
+  CHECK_EQ(r.a.sensors().found_count(), 1u);
 }
 
 // How much the board listens for thermometers, by state. 100 % while an app searches, 0 % with no
@@ -2208,6 +2258,7 @@ int main() {
   test_glow_tracking();
   test_soot_meter();
   test_sensor_details();
+  test_sensor_search_page();
   test_thermo_listening();
   test_soot_tracking_and_reset();
   test_flame_out();
