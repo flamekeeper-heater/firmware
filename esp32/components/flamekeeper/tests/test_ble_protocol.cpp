@@ -516,7 +516,8 @@ static void test_board_commands() {
   r.cmd({4, ble::op::WIFI_KEY});
   CHECK(r.res() == Result::BLUETOOTH_ONLY);
   r.link.t = fk::Transport::BLUETOOTH;
-  CHECK_EQ(r.cmd({4, ble::op::WIFI_KEY}), 3 + 48);
+  CHECK_EQ(r.cmd({4, ble::op::WIFI_KEY}), 3 + 49);
+  CHECK_EQ(r.out[3 + 48], 0xFF);  // the fake link has no slot
   CHECK(r.res() == Result::OK);
   CHECK_EQ(r.out[3], 0x11);
   CHECK_EQ(r.out[3 + 16], 0x22);

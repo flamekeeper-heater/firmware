@@ -532,10 +532,11 @@ static void records() {
              hb.data(), hb.size(), e5);
     }
 
+    r.link.slot = 2;  // the phone's key slot
     Bytes k = r.run({4, ble::op::WIFI_KEY});
-    CHECK(k.size() == 3 + 48 && k[2] == 0);
+    CHECK(k.size() == 3 + 49 && k[2] == 0 && k[3 + 48] == 2);
     Obj kk;
-    kk.add("id", q(hex(k.data() + 3, 16))).add("secret", q(hex(k.data() + 19, 32)));
+    kk.add("id", q(hex(k.data() + 3, 16))).add("secret", q(hex(k.data() + 19, 32))).add("slot", "2");
     Obj e3 = result_expect(k);
     e3.add("wifiKey", kk.str());
     record("result, WIFI_KEY", "result", k.data(), k.size(), e3);
@@ -1611,7 +1612,7 @@ static std::string sign_in() {
   CHECK(board.signed_in());
   CHECK(to_app.size() == 2);
   Bytes signed_in = to_app[1];
-  CHECK(signed_in.size() == 34 && signed_in[0] == w::SIGNED_IN && signed_in[1] == 0);
+  CHECK(signed_in.size() == 35 && signed_in[0] == w::SIGNED_IN && signed_in[1] == 0);
 
   // The app's keys, as the protocol derives them (app -> board: first key and third salt).
   Bytes salt = board_nonce;

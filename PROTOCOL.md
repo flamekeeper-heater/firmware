@@ -327,7 +327,7 @@ after the previous result:
 | `27` | PARAM_DESCRIBE_ID | u16 id | (none): `PARAM_DESCRIBE` for one parameter by id |
 | `30` | FORGET_ME | | (this phone removes the board: its app keys are deleted (Wi-Fi, relay and push all hang on them), over any transport; its Bluetooth bond stays, see [Pairing again](#mechanism). Over Wi-Fi or the relay the result goes out first, then the board closes the connection; over Bluetooth the app closes the link) |
 | `31` | FACTORY_RESET | u8 `A5` = "the user confirmed the reset" | (Bluetooth only: the [factory reset](#factory-reset), as from the button; the result goes out before the restart) |
-| `32` | WIFI_KEY | | (Bluetooth only: issues this phone's Wi-Fi key, see [Wi-Fi keys](#wi-fi-keys)) |
+| `32` | WIFI_KEY | | (Bluetooth only: issues this phone's Wi-Fi key: u8[16] id, u8[32] secret, u8 slot; see [Wi-Fi keys](#wi-fi-keys)) |
 | `40` | PIN_SET | u32 new PIN, 0-999999 | (none) |
 | `50` | WIFI_STATUS | | (Wi-Fi signal sensor) |
 | `51` | WIFI_SET | u8 SSID length, SSID, u8 password length, password | (none) |
@@ -597,7 +597,10 @@ Over Wi-Fi a phone app signs in with a **Wi-Fi key**: a 16-byte id and a 32-byte
 board's hardware RNG, kept in NVS. The board keeps a table of 8, one per bonded phone:
 
 - **Obtained** over Bluetooth, from a bonded phone (`WIFI_KEY`). The user enters nothing more: the
-  PIN was entered once, for Bluetooth pairing.
+  PIN was entered once, for Bluetooth pairing. The answer is u8[16] id, u8[32] secret, then u8
+  slot: the key's place in the table, 0-7 (`FF` unknown). A new key for the same phone keeps its
+  slot. The event log names a relay session's phone by this slot (kind 14), so an app knows its
+  own sessions.
 - **Kept by the app** in the iOS Keychain or Android Keystore.
 - **When the table is full**, keys of phones no longer bonded are dropped first; a bonded phone is
   not refused.
@@ -616,7 +619,7 @@ network: the Bluetooth link is encrypted with the bond.
 |---|---|---|
 | 1 | `10` board → app | the board's nonce Nb (16 bytes) |
 | 2 | `11` app → board | u8 method 0 ‖ key id (16) ‖ the app's nonce Na (16) ‖ HMAC-SHA256(secret, `"fk1 app"` ‖ Nb ‖ Na) |
-| 3 | `12` board → app | u8 result (`00`, or `24` key unknown) ‖ on `00`: HMAC-SHA256(secret, `"fk1 board"` ‖ Nb ‖ Na) |
+| 3 | `12` board → app | u8 result (`00`, or `24` key unknown) ‖ on `00`: HMAC-SHA256(secret, `"fk1 board"` ‖ Nb ‖ Na) ‖ u8 the key's slot (0-7, as `WIFI_KEY` gives it; read it after the HMAC matched) |
 
 The app checks the board's answer, so it knows it reached the board that issued its key and not
 something else on the network. Both sides then derive the session keys: HKDF-SHA256(key = secret,

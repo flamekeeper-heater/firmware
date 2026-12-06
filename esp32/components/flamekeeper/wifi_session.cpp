@@ -108,7 +108,10 @@ WifiSession::Step WifiSession::sign_in_key_(const uint8_t *p, size_t n, const Se
     return this->close_("unknown Wi-Fi key");
   }
 
-  uint8_t reply[2 + crypto::SHA256_SIZE] = {wire::SIGNED_IN, uint8_t(Result::OK)};
+  // The HMAC, then the key's slot (as RELAY_SESSION logs it), so the app knows its own records.
+  uint8_t reply[2 + crypto::SHA256_SIZE + 1] = {wire::SIGNED_IN, uint8_t(Result::OK)};
+  const int slot = this->access_.app_slot(id);
+  reply[2 + crypto::SHA256_SIZE] = slot < 0 ? 0xFF : uint8_t(slot);
   uint8_t salt[2 * wire::NONCE_SIZE];
   memcpy(salt, this->board_nonce_, wire::NONCE_SIZE);
   memcpy(salt + wire::NONCE_SIZE, app_nonce, wire::NONCE_SIZE);

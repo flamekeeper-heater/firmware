@@ -29,6 +29,7 @@ struct Client {
   uint8_t k_out[16]{}, k_in[16]{}, s_out[4]{}, s_in[4]{};
   uint64_t c_out = 0, c_in = 0;
   Bytes key_id, key_secret;
+  int slot = -1;  // the key slot from the sign-in reply
 
   void hello(const Bytes &f) {
     CHECK(f.size() == 17 && f[0] == w::HELLO);
@@ -48,8 +49,9 @@ struct Client {
     return f;
   }
   bool signed_in(const Bytes &f) {
-    if (f.size() != 34 || f[0] != w::SIGNED_IN || f[1] != 0)
+    if (f.size() != 35 || f[0] != w::SIGNED_IN || f[1] != 0)
       return false;
+    slot = f[34];
     uint8_t mac[32];
     const uint8_t label[] = {'f', 'k', '1', ' ', 'b', 'o', 'a', 'r', 'd'};
     cr::hmac_sha256(key_secret.data(), 32, {{label, 9}, {board_nonce.data(), 16}, {app_nonce.data(), 16}}, mac);
@@ -138,6 +140,19 @@ static void test_relay_channel() {
     c.hello(r.next());  // Hello comes first: no Info in the clear
     CHECK(r.feed(c.sign_in_key(ida, sa)) == fk::WifiSession::Step::CONTINUE);
     CHECK(c.signed_in(r.next()) && r.board.signed_in());
+    CHECK_EQ(c.slot, 0);  // the reply tells the phone its key slot
+  }
+  {
+    // The second phone's key: slot 1, also over Wi-Fi.
+    Rig r;
+    r.access.issue_app_key(phone_a);
+    const fk::WifiKey *b = r.access.issue_app_key(phone_b);
+    Bytes idb(b->id, b->id + 16), sb(b->secret, b->secret + 32);
+    Client c;
+    c.hello(r.next());
+    CHECK(r.feed(c.sign_in_key(idb, sb)) == fk::WifiSession::Step::CONTINUE);
+    CHECK(c.signed_in(r.next()));
+    CHECK_EQ(c.slot, 1);
   }
   {
     // Another phone's valid key on this slot's channel: refused like an unknown key.
