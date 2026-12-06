@@ -39,6 +39,7 @@ safety MCU (the link protocol between the two, and the CO alarm).
 | `common/` | C99 shared with the safety MCU: the link codec (`link/`), the CO alarm (`co/`), the STM32G030's flash map and option bits (`g030/`), and the host tests' checks (`test/`). |
 | [PROTOCOL.md](PROTOCOL.md) | The app protocol, over Bluetooth LE and Wi-Fi. |
 | [DESIGN.md](DESIGN.md) | How the firmware is put together, and the link to the safety MCU. |
+| [REQUIREMENTS.md](REQUIREMENTS.md) | The requirements that the board puts on the firmware. The ids in code comments (`PMP-7`, `GLW-1`) refer to it. |
 
 ## Build
 

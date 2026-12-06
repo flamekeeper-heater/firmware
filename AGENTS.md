@@ -2,7 +2,8 @@
 
 Firmware for the Flamekeeper heater ECU. Read [README.md](README.md) for the layout and build,
 [DESIGN.md](DESIGN.md) for the architecture and the safety MCU link, [PROTOCOL.md](PROTOCOL.md) for
-the app protocol.
+the app protocol, [REQUIREMENTS.md](REQUIREMENTS.md) for the requirements that the board puts on the
+firmware.
 
 ## Commands
 
@@ -52,4 +53,5 @@ for one thing, no idiom, no contraction, no Latin abbreviation.
   ticket number from outside this repository, no branch name, no commit id.
 - **Comments** tell what the code does now, or why. No history ("now", "no longer", "used to",
   "previously") and nothing about the change that added the line: that belongs in the commit
-  message. Keep comments short and exact. Requirement ids such as `PMP-7` and `GLW-1` stay.
+  message. Keep comments short and exact. Requirement ids such as `PMP-7` and `GLW-1` stay: they refer to
+  [REQUIREMENTS.md](REQUIREMENTS.md).
