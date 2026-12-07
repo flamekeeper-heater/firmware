@@ -1765,7 +1765,8 @@ it.
 
 **Turning it on.** Only a paired phone does it: `SUPPORT_SET` with 24 or 168 hours over Bluetooth,
 or with a phone key over Wi-Fi or the relay. The HTTP API and the support tool get `30` for every
-`SUPPORT_SET`, on or off; Home Assistant has no path to it. The relay must be on (`RELAY_SET`), otherwise `2F`. It is one key at
+`SUPPORT_SET`, on or off; Home Assistant has no path to it. The relay must be on (`RELAY_SET`) with the default host (the code
+holds no host), otherwise `2F`. It is one key at
 a time: while it is on, `SUPPORT_SET` with hours is refused (`22`), so nothing extends it; off, then
 on, gives a new code and a new time. The key takes a free phone key slot while it is on (`27` when
 all 8 are in use) and is never saved with the phone keys.
