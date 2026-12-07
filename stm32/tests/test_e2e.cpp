@@ -187,7 +187,7 @@ static void test_parameters() {
   esphome::flamekeeper::ParamInfo info;
   CHECK(b.client.param_info(0, info));
   CHECK(std::strcmp(info.name, "Pump min") == 0);
-  CHECK(info.id == 0x01 && info.decimals == 2 && info.max == 400);
+  CHECK(info.id == 0x01 && info.decimals == 2 && info.max == 600);
   burn_params defaults;
   burn_params_default(&defaults);
   for (size_t i = 0; i < b.client.param_count(); i++) {
