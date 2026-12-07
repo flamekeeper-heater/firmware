@@ -106,6 +106,37 @@ int Access::app_slot_of_owner(const uint8_t owner[6]) const {
   return -1;
 }
 
+int Access::install_support(const uint8_t id[KEY_ID_SIZE], const uint8_t secret[KEY_SECRET_SIZE]) {
+  if (this->support_slot() >= 0)
+    return -1;
+  for (size_t i = 0; i < APP_KEYS; i++) {
+    WifiKey &k = this->keys_[i];
+    if (k.kind != KeyKind::FREE)
+      continue;
+    k = WifiKey{};
+    k.kind = KeyKind::SUPPORT;
+    memcpy(k.id, id, KEY_ID_SIZE);
+    memcpy(k.secret, secret, KEY_SECRET_SIZE);
+    return int(i);
+  }
+  return -1;
+}
+
+bool Access::remove_support() {
+  const int slot = this->support_slot();
+  if (slot < 0)
+    return false;
+  this->keys_[slot] = WifiKey{};
+  return true;
+}
+
+int Access::support_slot() const {
+  for (size_t i = 0; i < APP_KEYS; i++)
+    if (this->keys_[i].kind == KeyKind::SUPPORT)
+      return int(i);
+  return -1;
+}
+
 uint8_t Access::count(KeyKind kind) const {
   uint8_t n = 0;
   for (const WifiKey &k : this->keys_)

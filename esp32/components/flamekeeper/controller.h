@@ -96,6 +96,7 @@ struct Status : HeaterStatus {
   bool board_updating{false};    // a board firmware update runs: the board refuses every start
   bool configured{false};        // the heater is set up (SETUP): the board permits runs
   uint8_t relay_phones{0};       // phones signed in through the internet relay (State flag bit 5)
+  bool support_on{false};        // remote support access is on (State flag bit 7)
 };
 
 class Automation;

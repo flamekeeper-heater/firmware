@@ -247,6 +247,7 @@ const char *source_word(Source s) {
     case Source::RELAY_APP: return "relay_app";
     case Source::HTTP_API: return "http_api";
     case Source::WIRED: return "wired_input";
+    case Source::SUPPORT: return "remote_support";
     default: return nullptr;
   }
 }

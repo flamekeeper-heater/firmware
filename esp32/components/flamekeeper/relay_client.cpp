@@ -254,7 +254,7 @@ bool RelayClient::send_control(const uint8_t *msg, size_t len) {
 
 bool RelayClient::roster_changed_() const {
   for (size_t s = 0; s < relay::SLOTS; s++) {
-    const WifiKey *k = this->access_.app_key(s);
+    const WifiKey *k = this->access_.relay_key(s);
     static const uint8_t NONE[KEY_ID_SIZE] = {};
     if (std::memcmp(this->sent_roster_[s], k != nullptr ? k->id : NONE, KEY_ID_SIZE) != 0)
       return true;
@@ -266,7 +266,7 @@ void RelayClient::send_roster_() {
   relay::RosterEntry e[relay::SLOTS];
   size_t n = 0;
   for (size_t s = 0; s < relay::SLOTS; s++) {
-    const WifiKey *k = this->access_.app_key(s);
+    const WifiKey *k = this->access_.relay_key(s);
     if (k == nullptr) {
       std::memset(this->sent_roster_[s], 0, KEY_ID_SIZE);
       continue;
@@ -284,7 +284,7 @@ void RelayClient::send_roster_() {
   // A phone with a key that left the roster: its session ends (the relay closes its socket).
   for (uint8_t ch = 1; ch <= relay::CHANNELS; ch++) {
     const int8_t slot = this->channel_slot_[ch];
-    if (slot >= 0 && this->access_.app_key(size_t(slot)) == nullptr) {
+    if (slot >= 0 && this->access_.relay_key(size_t(slot)) == nullptr) {
       this->channel_slot_[ch] = -1;
       if (this->ch_.close)
         this->ch_.close(ch, relay::CLOSE_KEY_REMOVED);

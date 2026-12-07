@@ -16,6 +16,7 @@
 #include "board_update.h"
 #include "push.h"
 #include "relay_client.h"
+#include "support.h"
 #include "controller.h"
 #include "history.h"
 #include "http_api.h"
@@ -52,7 +53,7 @@ class EspUpdateFlash : public UpdateFlash {
 };
 #endif
 
-class BoardServices : public BoardSettings {
+class BoardServices : public BoardSettings, public SupportControl {
  public:
   explicit BoardServices(Controller *controller);
 
@@ -106,6 +107,12 @@ class BoardServices : public BoardSettings {
   BoardUpdater *updater() override { return this->board_update(); }
   RelayControl *relay() override { return this->relay_.get(); }
   PushControl *push() override { return this->push_.get(); }
+  SupportControl *support() override { return this->support_ ? this : nullptr; }
+  // SupportControl
+  void support_status(SupportStatus &out) const override;
+  Outcome support_set(uint8_t hours, Source who) override;
+  // The Wi-Fi transport: a support session signed in (true) or ended (false).
+  void support_session(bool open);
   // The board's web page and HTTP API (flamekeeper_net serves them; http_api.h makes the answers).
   HttpApi *web_api() { return this->http_api_.get(); }
   bool http_api_supported() const override { return this->http_api_ != nullptr; }
@@ -188,6 +195,9 @@ class BoardServices : public BoardSettings {
   ESPPreferenceObject relay_pref_;
   std::unique_ptr<PushEngine> push_;
   ESPPreferenceObject push_pref_;
+  std::unique_ptr<SupportAccess> support_;
+  ESPPreferenceObject support_pref_;
+  uint8_t support_sessions_{0};
   std::unique_ptr<HttpApi> http_api_;
   ESPPreferenceObject http_api_pref_;
   char name_[HEATER_NAME_MAX + 1]{};  // the user's name, empty for the default

@@ -17,6 +17,7 @@
 #include "../crypto.h"
 #include "../push.h"
 #include "../relay.h"
+#include "../support.h"
 #include "../wifi_session.h"
 #include "fake_heater.h"
 #include "../history.h"
@@ -1398,6 +1399,23 @@ static void update_records() {
   record("state flags, board firmware update running", "stateFlags", st, 1, e);
 }
 
+// Remote support access (PROTOCOL.md): a code, and the key and relay token that the support tool
+// derives from it.
+static std::string support_vectors() {
+  uint8_t board_id[16], seed[16], id[16], secret[32], t[32], th[32];
+  for (int i = 0; i < 16; i++)
+    board_id[i] = uint8_t(0x10 + i), seed[i] = uint8_t(0xA0 + i);
+  char code[fk::SupportAccess::CODE_TEXT + 1];
+  CHECK(fk::SupportAccess::encode_code(board_id, seed, code));
+  CHECK(fk::SupportAccess::derive(seed, id, secret));
+  CHECK(fk::relay::relay_token(secret, 32, t) && fk::crypto::sha256({{t, 32}}, th));
+  Obj o;
+  o.add("boardIdHex", q(hex(board_id, 16))).add("seed", q(hex(seed, 16))).add("code", q(code))
+      .add("keyId", q(hex(id, 16))).add("keySecret", q(hex(secret, 32))).add("relayToken", q(hex(t, 32)))
+      .add("relayTokenHash", q(hex(th, 32)));
+  return o.str();
+}
+
 // The internet relay and push notifications (PROTOCOL.md).
 static std::string relay_vectors() {
   namespace rl = fk::relay;
@@ -1708,7 +1726,8 @@ int main(int argc, char **argv) {
   std::string json = "{\n  \"records\": [\n";
   for (size_t i = 0; i < g_records.size(); i++)
     json += g_records[i] + (i + 1 < g_records.size() ? ",\n" : "\n");
-  json += "  ],\n  \"signIn\": " + signin + ",\n  \"relay\": " + relay_vectors() + "\n}\n";
+  json += "  ],\n  \"signIn\": " + signin + ",\n  \"relay\": " + relay_vectors() + ",\n  \"support\": " +
+          support_vectors() + "\n}\n";
   FILE *f = std::fopen(argv[1], "w");
   if (!f) {
     std::perror(argv[1]);

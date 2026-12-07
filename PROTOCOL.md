@@ -175,7 +175,8 @@ control and the matching command is refused with `13`):
 | 10 | a Home Assistant room temperature sensor is set up in this build (room source 1 can have a value) |
 | 11 | the heater keeps a fault log: `HEATER_LOG`, State byte 32 |
 | 12 | the board has its web page and HTTP API (`HTTP_API_*`, [HTTP API and the board's page](#http-api-and-the-boards-page)) |
-| 12-15 | unused (0) |
+| 13 | remote support access (`SUPPORT_*`, [Remote support access](#remote-support-access)) |
+| 14-15 | unused (0) |
 
 Over Bluetooth Info is a plain read, never notified; over Wi-Fi the board sends it again whenever
 it changes.
@@ -187,7 +188,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 room temperature from a fallback source; bit 3 carbon is burning off now (the heat exchanger above "Carbon burns off above" while the [carbon buildup](#carbon-buildup) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise |
+| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 room temperature from a fallback source; bit 3 carbon is burning off now (the heat exchanger above "Carbon burns off above" while the [carbon buildup](#carbon-buildup) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise; bit 7 [remote support access](#remote-support-access) is on |
 | 1 | u8 | requested mode: 0 off, 1 heat, 2 fan only, 3 priming |
 | 2 | u8 | heat mode: 0 power level, 1 temperature |
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
@@ -374,6 +375,8 @@ after the previous result:
 | `A1` | RELAY_SET | u8 0 off, 1 on, u8 n, host (n bytes, at most 63; n = 0 the default) | (none) |
 | `A2` | PUSH_PREFS | u16 alert mask, u8 event mask, u8 flags | (none), [Push notifications](#push-notifications) |
 | `A3` | PUSH_PREFS_GET | | (none) |
+| `A4` | SUPPORT_STATUS | | (none), [Remote support access](#remote-support-access) |
+| `A5` | SUPPORT_SET | u8 hours: 0 off, 24 or 168 on | (none) |
 | `B0` | HTTP_API_STATUS | | (none); answers u8 flags: bit 0 on, bit 1 a token exists; bits 2-7 0 |
 | `B1` | HTTP_API_SET | u8 0 off, 1 on (off deletes the token) | (none) |
 | `B2` | HTTP_API_TOKEN_NEW | | (none); answers the token, 22 ASCII characters; refused with `2F` while off |
@@ -405,6 +408,7 @@ must ask the user first. The controller's own checks are the same as for the Hom
 | `2D` | refused: the heater was never set up ("set up needed: finish the heater's setup in the app"), [Setup](#setup) |
 | `2E` | refused: a setting does not match the heater; the text names it and the reading ("Low battery cut-off is 11.5 V but the supply reads 25.1 V: correct it in Settings"), [Setup](#setup) |
 | `2F` | refused, other reason (see the text) |
+| `30` | refused: remote support access may not send this command ([Remote support access](#remote-support-access)) |
 
 Apps treat any result code they don't know as a refusal and show the text.
 
@@ -1350,7 +1354,7 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 0 | u32 | sequence number |
 | 4 | u32 | UTC Unix seconds (0: the board did not know the time) |
 | 8 | u8 | kind, below |
-| 9 | u8 | source (the State byte 12 codes; 0 the board itself) |
+| 9 | u8 | source (the State byte 12 codes, and 11 the support tool; 0 the board itself) |
 | 10 | u16 | a |
 | 12 | u32 | b |
 
@@ -1372,6 +1376,7 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 14 | relay session | phone key slot | 0 opened, 1 closed |
 | 15 | timer skipped: the clock was not trusted | timer slot | the start it missed, UTC |
 | 16 | carbon buildup cleared (it reached 0) | 0 burnt off, 1 reset (`SOOT_RESET`) | |
+| 17 | [remote support access](#remote-support-access) | 0 turned on, 1 turned off, 2 ended by itself (its time is over), 3 a support session opened, 4 it closed | the hours (turned on) |
 
 An app shows unknown kinds as "event n".
 
@@ -1732,7 +1737,8 @@ certificates (and most other public sites), compiled into the firmware.
   ECDSA P-256 SHA-256 signature over `"fk1 relay board"` ‖ the challenge ‖ u8 host length ‖ the
   host as the board dialled it, with `:port` if any).
 - **Roster:** right after AUTH, and again whenever a phone key is issued or revoked (`WIFI_KEY`,
-  `FORGET_ME`, a factory reset), the board sends ROSTER: each phone key's slot and `SHA-256(T)`. An
+  `FORGET_ME`, a factory reset) or the support key comes or goes ([Remote support
+  access](#remote-support-access)), the board sends ROSTER: each key's slot and `SHA-256(T)`. An
   empty roster is sent too.
 - **Keepalive:** a text `ping` every 45 s, which the relay answers with `pong`; two unanswered
   close and reconnect.
@@ -1749,6 +1755,61 @@ then State and Telemetry as usual. Everything else is the same: the same command
 checks (run source 7), the same limits, and no firmware updates (`28`). Up to 3 channels; a close
 from either side ends that session (the board sends 1000 for a normal end, 1008 for a protocol
 error, 4100 when the phone's key was removed).
+
+## Remote support access
+
+A paired phone can let a support person reach the board through the relay for a limited time, so
+that support can read the heater's state, history and settings. **A support session reads and
+never writes.** It is **off by default**, and the board holds every rule below; the apps only show
+it.
+
+**Turning it on.** Only a paired phone does it: `SUPPORT_SET` with 24 or 168 hours over Bluetooth,
+or with a phone key over Wi-Fi or the relay. The HTTP API and the support tool get `30` for every
+`SUPPORT_SET`, on or off; Home Assistant has no path to it. The relay must be on (`RELAY_SET`), otherwise `2F`. It is one key at
+a time: while it is on, `SUPPORT_SET` with hours is refused (`22`), so nothing extends it; off, then
+on, gives a new code and a new time. The key takes a free phone key slot while it is on (`27` when
+all 8 are in use) and is never saved with the phone keys.
+
+**The code.** The board makes 16 random bytes, the seed `s`, and shows the user a code to send to
+support: 35 bytes, `01` (version) ‖ the board id (16 bytes, raw) ‖ `s` ‖ the first 2 bytes of
+SHA-256 of the 33 bytes before, written as 56 Crockford base32 characters (alphabet
+`0123456789ABCDEFGHJKMNPQRSTVWXYZ`, most significant bit first) in 14 groups of 4 joined by `-`. A
+reader drops `-` and spaces, takes any case, reads `O` as `0` and `I` or `L` as `1`, and refuses a
+code with another length, version or check. From `s`, the board and the support tool both derive:
+
+- key id = HKDF-SHA256(key = `s`, salt = empty, info = `"fk1 support id"`), 16 bytes;
+- secret = HKDF-SHA256(key = `s`, salt = empty, info = `"fk1 support secret"`), 32 bytes.
+
+From there the support tool is a phone key on the relay: relay token from the secret, a channel on
+the board id, and the sign-in of [Sign-in with a key](#sign-in-with-a-key) (the slot byte of the
+reply is `FF`). The board refuses the support key on its own network (`24`): relay only. The
+support key never gets pushes or live cards. `vectors.json` (`support`) has a worked example.
+
+**What the support tool may send: reads only.** The board keeps a list of the commands that only
+read, and refuses every other command from the support key with `30` before it runs, also a command
+added later until it is put on the list: `0A`, `0D`, `0E`, `0F`, `10`, `20`, `21`, `25`, `26`,
+`27`, `50`, `60`, `71`, `72`, `76`, `79`, `7A`, `7F`, `81`, `83`, `86`, `87`, `89`, `8B`, `91`,
+`A0`, `A4`, `B0`. Info, State and Telemetry come as to a phone. Thus the support tool never starts
+or stops the heater (the fan and priming included), and changes no setting, run setting, timer,
+clock, tank level, name, key, network, Home Assistant, relay, push or HTTP API setting; it clears
+no log or alert, sets nothing up, resets nothing, updates no firmware, and cannot turn support
+access on or off. Its sessions have source 11 in the event log.
+
+**The end.** The board counts the time down and ends it by itself: the key is deleted at once and an
+open support session closes (relay close 4100). Off from a phone ends it the same way, and so does a
+factory reset. The count survives restarts and power cuts and never grows: the board saves the time
+left each 10 minutes as 10 minutes less than it is, and while its clock is trusted
+([Clock](#clock)) the time the board was off counts too (the end time is then fixed).
+
+| Op | Result data (`00`) |
+|---|---|
+| `A4` SUPPORT_STATUS | u8 flags (bit 0 on, bit 1 a support session is signed in now, bit 2 the end time is known), u8 hours (24 or 168; 0 off), u32 seconds left, u32 end, UTC (0 while the clock is not trusted), u8 n, the code (n = 69 ASCII characters to a phone while it is on; n = 0 when it is off, and always to the support tool and the HTTP API) |
+| `A5` SUPPORT_SET (u8 hours) | as `A4`; on answers the new code. Off answers `00` also when it is off. Phones only |
+
+**What the user sees.** State flag bit 7 while it is on; the event log (kind 17): turned on, turned
+off (and by whom), ended by itself, and each support session's start and end (no relay session
+record, kind 14, for it); and a push to the phones when a support session signs in (event 7, class
+1). Relay counts of phones (State bit 5, `RELAY_STATUS`) leave the support session out.
 
 ## Push notifications
 
@@ -1769,7 +1830,9 @@ kept on the board with the key and deleted with it; a new key starts with the de
 - Event mask: bit 0 frost protection started the heater, 1 frost protection's run ended, 2 a timer
   started the heater, 3 a timer's run ended, 4 someone else started the heater (another phone, Home
   Assistant, the heater's own controls), 5 someone else stopped it (or Home Assistant's failsafe),
-  6 the board restarted; bit 7 is ignored. Default none.
+  6 the board restarted; bit 7 is ignored. Default none. Event 7, a support session signed in
+  ([Remote support access](#remote-support-access)), goes to every phone with notifications on,
+  whatever its event mask.
 - Flags: bit 0 notifications on (off: nothing at all); bit 1 the live card on; bit 2
   live cards for the board's own runs (timer, frost protection); bit 3 live cards for
   others' runs (another phone, Home Assistant, the heater's own controls). Default `0x07`. Bits 4-7
@@ -1790,7 +1853,7 @@ kept on the board with the key and deleted with it; a new key starts with the de
   phones that have no push registration.
 
 Class (the urgency the relay sees and maps to the phone's interruption levels): 3 alarm (bit 10),
-2 urgent (bits 11, 7, 1, 2, 3, 6, 13, 14), 1 notice (bits 0, 5), 0 quiet (bits 8, 9, 12, 4 and every
+2 urgent (bits 11, 7, 1, 2, 3, 6, 13, 14), 1 notice (bits 0, 5, and event 7), 0 quiet (bits 8, 9, 12, 4 and every other
 event). A push's class is its most urgent item's.
 
 ### The blob
@@ -1905,6 +1968,8 @@ frames for slot 2 (`liveStart`, `liveUpdate`, `liveEnd`).
   is wanted; the server is checked against `flamekeeper_net/relay_roots.pem` through ESP-IDF's
   bundle verifier; mbedTLS buffers are dynamic. Relay channels are sessions of the Wi-Fi transport,
   so every command and record path is the same code.
+- **Remote support access:** `flamekeeper/support.*`, plain C++, host-tested: the code, the key and
+  the countdown; the rights are `support_allowed()` in `ble_protocol.cpp`.
 - **Push notifications and the live card:** `flamekeeper/push.*`, plain C++, host-tested: it reads
   the event log (alerts, runs started and stopped, board started), so every trigger has the log
   record's sequence number and time; preferences are bound to the key id they were set for.

@@ -168,6 +168,29 @@ static void test_relay_channel() {
     CHECK(no.size() == 2 && no[0] == w::SIGNED_IN && no[1] == uint8_t(fk::Result::KEY_UNKNOWN));
   }
   {
+    // The support key: over the relay, as a phone key in its slot (the reply's slot 0xFF); refused
+    // over the local network.
+    Rig r;
+    uint8_t sid[16], ssec[32];
+    std::memset(sid, 0x5A, 16);
+    std::memset(ssec, 0xA5, 32);
+    CHECK(r.access.install_support(sid, ssec) == 0);
+    Bytes id(sid, sid + 16), sec(ssec, ssec + 32);
+    Client lan;
+    lan.hello(r.next());
+    CHECK(r.feed(lan.sign_in_key(id, sec)) == fk::WifiSession::Step::CLOSE);
+    Bytes no = r.next();
+    CHECK(no.size() == 2 && no[1] == uint8_t(fk::Result::KEY_UNKNOWN));
+    Rig rr(true);
+    CHECK(rr.access.install_support(sid, ssec) == 0);
+    rr.board.start_relay(sid, rr.send);
+    Client c;
+    c.hello(rr.next());
+    CHECK(rr.feed(c.sign_in_key(id, sec)) == fk::WifiSession::Step::CONTINUE);
+    CHECK(c.signed_in(rr.next()) && rr.board.signed_in());
+    CHECK_EQ(c.slot, 0xFF);
+  }
+  {
     // Any sign-in method but a key: closed.
     Rig r(true);
     const fk::WifiKey *a = r.access.issue_app_key(phone_a);

@@ -784,6 +784,7 @@ const char *source_name(Source s) {
     case Source::FROST: return "Frost protection";
     case Source::TIMER: return "Timer";
     case Source::WIRED: return "A wired input";
+    case Source::SUPPORT: return "Remote support";
     default: return "None";
   }
 }

@@ -34,6 +34,9 @@ static const uint8_t EV_TIMER_ENDED = 3;
 static const uint8_t EV_STARTED_BY_OTHER = 4;
 static const uint8_t EV_STOPPED_BY_OTHER = 5;
 static const uint8_t EV_BOARD_RESTARTED = 6;
+// A support session signed in: every phone with notifications on gets it, whatever its event mask.
+static const uint8_t EV_SUPPORT_CONNECTED = 7;
+static const uint8_t SUPPORT_CLASS = 1;  // notice
 
 static const size_t PAYLOAD_FIXED = 27;  // up to and including the text length byte
 static const size_t TEXT_MAX = 48;

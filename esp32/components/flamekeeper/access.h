@@ -13,8 +13,9 @@
 namespace esphome {
 namespace flamekeeper {
 
-// Kind 2 is not used. Older records use it for a browser's key.
-enum class KeyKind : uint8_t { FREE = 0, APP = 1 };
+// Kind 2 is not used. Older records use it for a browser's key. SUPPORT: the temporary support key
+// (support.h): relay only, never saved in this table's record.
+enum class KeyKind : uint8_t { FREE = 0, APP = 1, SUPPORT = 3 };
 
 struct WifiKey {
   KeyKind kind{KeyKind::FREE};
@@ -63,6 +64,22 @@ class Access {
   // The slot of the app key with this id, or of the key of this bonded phone. -1 if there is none.
   int app_slot(const uint8_t id[KEY_ID_SIZE]) const;
   int app_slot_of_owner(const uint8_t owner[6]) const;
+
+  // --- the support key (support.h) ---
+  // Puts the support key in a free slot. Returns the slot, or -1 when the table is full or a support
+  // key is already in it. Changes nothing that serialize() writes.
+  int install_support(const uint8_t id[KEY_ID_SIZE], const uint8_t secret[KEY_SECRET_SIZE]);
+  // Deletes the support key; false when there is none.
+  bool remove_support();
+  int support_slot() const;
+  // The key of a relay roster slot: a phone app key or the support key.
+  const WifiKey *relay_key(size_t slot) const {
+    return slot < APP_KEYS && this->keys_[slot].kind != KeyKind::FREE ? &this->keys_[slot] : nullptr;
+  }
+  bool is_support(const uint8_t id[KEY_ID_SIZE]) const {
+    const WifiKey *k = this->find_key(id);
+    return k != nullptr && k->kind == KeyKind::SUPPORT;
+  }
 
   // --- persistence ---
   size_t serialize(uint8_t *out, size_t cap) const;

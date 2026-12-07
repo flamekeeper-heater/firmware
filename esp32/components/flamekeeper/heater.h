@@ -33,6 +33,7 @@ enum class Source : uint8_t {
   // 8 is reserved (a browser sign-in with a web password): do not use it.
   HTTP_API = 9,   // the HTTP API, the board's own web page included
   WIRED = 10,     // an AUX input (aux_io.h): a person's switch or a thermostat's contact
+  SUPPORT = 11,   // the support tool, with the temporary support key (support.h)
 };
 inline bool is_automatic(Source s) { return s == Source::FROST || s == Source::TIMER; }
 
@@ -148,6 +149,7 @@ enum class Result : uint8_t {
   NOT_SET_UP = 0x2D,       // a run on a board whose heater was never set up (SETUP)
   MISMATCH = 0x2E,         // a setting does not match the heater (the text names it): correct it
   REFUSED = 0x2F,
+  NOT_ALLOWED = 0x30,      // a command that remote support access may not send
 };
 
 struct Outcome {
