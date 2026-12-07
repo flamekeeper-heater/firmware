@@ -1,0 +1,760 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["esptool==5.4.0", "bitstring<5"]
+# ///
+"""Board provisioning: the serial number and the board key of an ESP32-C6 board (PROTOCOL.md, The PIN).
+
+For each board, production writes the serial into the eFuse user-data block (BLOCK3) and burns
+board key = HMAC-SHA256(master key, serial) into eFuse key block 5 with purpose HMAC_UP. The label
+PIN and its QR code come from the same key. The master key is in the macOS keychain, never in a file
+of this repository.
+
+  provision.py plan --serial S|auto [--port P] [--key test|keychain] [--log-seconds N]
+      The dry run: reads the board, checks that it can take the serial and the key, runs the burn
+      commands on virtual eFuses and gives the label. Writes nothing to the board, the keychain or
+      the register.
+  provision.py read [--port P] [--log-seconds N]
+      Reads the board back: chip, MAC addresses, eFuse state, firmware in flash, boot log.
+  provision.py label --serial S [--key keychain|test]
+      The PIN, the QR text and the name for a serial, with no board (a lost label).
+  provision.py next-serial
+      The next free serial from the register.
+  provision.py ports
+      The connected ESP32-C6 USB ports and their MAC addresses (no port is opened).
+  provision.py master-key status|create|backup FILE
+  provision.py burn --serial S --confirm-mac MAC [--port P] [--yes]
+      Locked (BURN_ENABLED): exits 5 before it opens a port.
+  provision.py selftest
+      Checks the PIN computation and the burn commands on virtual eFuses. No board.
+
+Each command takes --json: one JSON object on stdout ("format": 1), for every exit code, with
+"result" and "problems" [{"code", "text"}]. Progress goes to stderr; it never holds the PIN, the QR
+text or a boot log line.
+Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error, 4 master key
+missing or keychain refused, 5 burn locked, 6 simulation or internal error.
+
+The board key is never shown and never written to a file: espefuse reads it from a pipe. The PIN is
+in the output for the label only. The test master key is public: SHA-256("flamekeeper test master
+key"); its PINs are not real ones, and the burn refuses it.
+
+Local files (FLAMEKEEPER_PROVISION_DIR, default ~/Library/Application Support/Flamekeeper/provision):
+register.jsonl, one line for each burned board; never-burn, one MAC address on each line (the
+development boards).
+
+Opening the USB port of an ESP32-C6 restarts the board. "read" and "plan" use this: esptool reads in
+download mode, then the board restarts and the tool reads its boot log.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zlib
+from pathlib import Path
+
+FORMAT = 1
+CHIP = "esp32c6"
+# The burn stays off until boards exist that production must provision. To enable it is a change
+# to this file.
+BURN_ENABLED = False
+
+KEY_BLOCK = "BLOCK_KEY5"  # flamekeeper-rev-a2.yaml pin_efuse_key: 5
+KEY_PURPOSE = "KEY_PURPOSE_5"
+SERIAL_BLOCK = "BLOCK_USR_DATA"  # BLOCK3, read by the firmware (board_services.cpp, board_ids)
+SERIAL_MAX = 24  # bytes 25-30 of BLOCK3 are the CUSTOM_MAC field: they stay 0
+SERIAL_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{3,23}$")
+# The serial that "auto" gives: board, ISO year and week, number in that week.
+SERIAL_PREFIX = "FKA2"
+ESPRESSIF_USB = (0x303A, 0x1001)  # the native USB-Serial-JTAG port of the ESP32-C6
+BT_OFFSET = 2  # ESP-IDF, four universal MAC addresses: Bluetooth = base MAC, last byte + 2
+
+KEYCHAIN_SERVICE = "Flamekeeper PIN master key"
+KEYCHAIN_ACCOUNT = "production"
+TEST_MASTER_KEY = hashlib.sha256(b"flamekeeper test master key").digest()
+PASSKEY_LIMIT = 1_000_000
+
+
+class Stop(Exception):
+    """Ends a command with an exit code and a problem; extra goes into the output."""
+
+    def __init__(self, code: int, problem: str, text: str, **extra):
+        super().__init__(text)
+        self.code = code
+        self.problem = {"code": problem, "text": text}
+        self.extra = extra
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise Stop(2, "usage", message)
+
+
+def note(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+# --- Keys, PIN, label ---------------------------------------------------------------------------
+
+
+def board_key(master: bytes, serial: str) -> bytes:
+    return hmac.new(master, serial.encode("ascii"), hashlib.sha256).digest()
+
+
+def label_pin(key: bytes) -> str:
+    """HMAC(board key, "fk1 pin" || counter), as pairing.cpp label_pin computes it."""
+    limit = 0xFFFFFFFF - (0xFFFFFFFF % PASSKEY_LIMIT)
+    for counter in range(256):
+        r = int.from_bytes(hmac.new(key, b"fk1 pin" + bytes([counter]), hashlib.sha256).digest()[:4], "big")
+        if r < limit:
+            return f"{r % PASSKEY_LIMIT:06d}"
+    raise Stop(6, "no-pin", "256 rejections in a row")
+
+
+def key_check(key: bytes) -> str:
+    """The value the board logs as "Board key check" (pairing.cpp key_check)."""
+    return hmac.new(key, b"fk1 key check", hashlib.sha256).digest()[:4].hex()
+
+
+def master_id(master: bytes) -> str:
+    return hmac.new(master, b"fk1 key id", hashlib.sha256).digest()[:4].hex()
+
+
+def label(master: bytes, serial: str, bluetooth: str | None) -> dict:
+    key = board_key(master, serial)
+    pin = label_pin(key)
+    out = {"serial": serial, "pin": pin, "qr": f"flamekeeper://pair?s={serial}&k={pin}", "name": None,
+           "key_check": key_check(key)}
+    if bluetooth:
+        b = bytes.fromhex(bluetooth.replace(":", ""))
+        out["name"] = f"Flamekeeper {b[4]:02X}{b[5]:02X}"  # board_services.cpp name()
+    return out
+
+
+def check_serial(serial: str) -> None:
+    if not SERIAL_RE.match(serial):
+        raise Stop(2, "bad-serial", f"a serial is A-Z, 0-9 and '-', 4 to {SERIAL_MAX} characters: {serial!r}")
+
+
+def serial_bytes(serial: str) -> bytes:
+    return serial.encode("ascii").ljust(32, b"\0")
+
+
+# --- Master key ---------------------------------------------------------------------------------
+
+
+def keychain_key() -> bytes | None:
+    r = subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"],
+                       capture_output=True, text=True)
+    if r.returncode == 44:  # not found
+        return None
+    if r.returncode != 0:
+        raise Stop(4, "keychain", "the keychain refused to give the master key")
+    key = base64.b64decode(r.stdout.strip())
+    if len(key) != 32:
+        raise Stop(4, "keychain", "the master key in the keychain is not 32 bytes")
+    return key
+
+
+def master_key(source: str) -> tuple[bytes, dict]:
+    if source == "test":
+        return TEST_MASTER_KEY, {"source": "test", "id": master_id(TEST_MASTER_KEY)}
+    key = keychain_key()
+    if key is None:
+        raise Stop(4, "no-master-key", "no master key in the keychain (provision.py master-key create)")
+    return key, {"source": "keychain", "id": master_id(key)}
+
+
+def cmd_master_key(args) -> dict:
+    if args.action == "status":
+        key = keychain_key()
+        return {"present": key is not None, "id": master_id(key) if key else None}
+    if args.action == "create":
+        if keychain_key() is not None:
+            raise Stop(1, "exists", "a master key is already in the keychain: never replace it")
+        key = secrets.token_bytes(32)
+        # -w as an argument: the security tool has no other way to take it. It is visible to this
+        # user's processes for the time of the call only.
+        r = subprocess.run(["security", "add-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT,
+                            "-w", base64.b64encode(key).decode()], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Stop(4, "keychain", "the keychain refused the new key")
+        return {"present": True, "id": master_id(key), "text": "made a new master key: back it up offline"}
+    if args.action == "backup":
+        key = keychain_key()
+        if key is None:
+            raise Stop(4, "no-master-key", "no master key in the keychain")
+        path = Path(args.file)
+        if path.exists():
+            raise Stop(2, "exists", f"{path} exists")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(f"Flamekeeper PIN master key, id {master_id(key)}\n{base64.b64encode(key).decode()}\n")
+        return {"present": True, "id": master_id(key), "file": str(path)}
+    raise Stop(2, "usage", "master-key status|create|backup FILE")
+
+
+# --- Local files --------------------------------------------------------------------------------
+
+
+def local_dir() -> Path:
+    d = os.environ.get("FLAMEKEEPER_PROVISION_DIR")
+    return Path(d) if d else Path.home() / "Library/Application Support/Flamekeeper/provision"
+
+
+def register() -> list[dict]:
+    path = local_dir() / "register.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def never_burn() -> set[str]:
+    path = local_dir() / "never-burn"
+    if not path.exists():
+        return set()
+    return {line.split("#")[0].strip().lower() for line in path.read_text().splitlines() if line.split("#")[0].strip()}
+
+
+def next_serial(today: dt.date | None = None) -> str:
+    y, w, _ = (today or dt.date.today()).isocalendar()
+    head = f"{SERIAL_PREFIX}-{y % 100:02d}{w:02d}-"
+    used = [int(e["serial"][len(head):]) for e in register()
+            if e.get("serial", "").startswith(head) and e["serial"][len(head):].isdigit()]
+    return f"{head}{max(used, default=0) + 1:04d}"
+
+
+# --- esptool and espefuse -----------------------------------------------------------------------
+
+
+def run_tool(module: str, args: list[str], check: bool = True) -> subprocess.CompletedProcess:
+    r = subprocess.run([sys.executable, "-m", module, *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise Stop(3, "tool", f"{module} {' '.join(args[:6])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
+    return r
+
+
+def efuse_json(text: str) -> dict:
+    return json.loads(text[text.index("{"):])
+
+
+def find_port() -> str:
+    ports = usb_ports()
+    if len(ports) != 1:
+        raise Stop(3, "port", f"{len(ports)} ESP32-C6 USB ports found: connect one board, or give --port",
+                   ports=ports)
+    return ports[0]["port"]
+
+
+def usb_ports() -> list[dict]:
+    """The ESP32-C6 native USB ports. Their USB serial number is the chip's MAC: no port is opened."""
+    from serial.tools import list_ports
+
+    out = []
+    for p in list_ports.comports():
+        if (p.vid, p.pid) == ESPRESSIF_USB:
+            sn = (p.serial_number or "").lower()
+            out.append({"port": p.device, "mac": sn if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", sn) else None})
+    return sorted(out, key=lambda x: x["port"])
+
+
+def efuse_state(fields: dict) -> dict:
+    block3 = bytes(int(x, 16) for x in fields[SERIAL_BLOCK]["value"].split())
+    n = 0
+    while n < 32 and 0x21 <= block3[n] <= 0x7E:
+        n += 1
+    serial = block3[:n].decode() if n and not any(block3[n:]) else None
+    key5 = fields[KEY_BLOCK]
+    key5_value = key5["value"]
+    return {
+        "serial": serial,
+        "block3_empty": not any(block3),
+        "serial_locked": not fields[SERIAL_BLOCK]["writeable"],
+        "key5_purpose": str(fields[KEY_PURPOSE]["value"]),
+        "key5_empty": None if "?" in str(key5_value) else not any(int(x, 16) for x in key5_value.split()),
+        "key5_protected": not key5["readable"] or not key5["writeable"] or not fields[KEY_PURPOSE]["writeable"],
+        "secure_boot": bool(fields["SECURE_BOOT_EN"]["value"]),
+        "flash_encryption": bin(int(fields["SPI_BOOT_CRYPT_CNT"]["raw_value"], 16)).count("1") % 2 == 1,
+    }
+
+
+def mac_text(fields: dict) -> str:
+    return str(fields["MAC"]["value"]).split()[0].lower()
+
+
+def bluetooth_of(mac: str) -> str:
+    b = bytearray(bytes.fromhex(mac.replace(":", "")))
+    b[5] = (b[5] + BT_OFFSET) & 0xFF
+    return ":".join(f"{x:02x}" for x in b)
+
+
+# --- Firmware in flash --------------------------------------------------------------------------
+
+
+def parse_partitions(table: bytes) -> list[dict]:
+    out = []
+    for i in range(0, len(table) - 31, 32):
+        magic, ptype, sub, offset, size = struct.unpack_from("<HBBII", table, i)
+        if magic != 0x50AA:
+            break
+        out.append({"type": ptype, "subtype": sub, "offset": offset, "size": size,
+                    "label": table[i + 12:i + 28].split(b"\0")[0].decode(errors="replace")})
+    return out
+
+
+def boot_slot(otadata: bytes, n_ota: int) -> int | None:
+    """The OTA slot that boots (ESP-IDF bootloader): the valid entry with the highest sequence."""
+    best = None
+    for base in (0, 0x1000):
+        seq, = struct.unpack_from("<I", otadata, base)
+        crc, = struct.unpack_from("<I", otadata, base + 28)
+        if seq not in (0, 0xFFFFFFFF) and zlib.crc32(otadata[base:base + 4], 0xFFFFFFFF) == crc:
+            best = seq if best is None else max(best, seq)
+    return None if best is None or n_ota == 0 else (best - 1) % n_ota
+
+
+def parse_app(header: bytes) -> dict | None:
+    if len(header) < 256 or header[0] != 0xE9:
+        return None
+    magic, = struct.unpack_from("<I", header, 32)
+    if magic != 0xABCD5432:
+        return None
+
+    def text(off: int, n: int) -> str:
+        return header[off:off + n].split(b"\0")[0].decode(errors="replace")
+
+    # ESPHome puts its own version in the descriptor; the firmware's version is in the boot log.
+    date = f"{text(128, 16)} {text(112, 16)}".strip()
+    return {"project": text(80, 32), "esphome": text(48, 32), "idf": text(144, 32), "date": date or None}
+
+
+def read_flash(port: str, offset: int, size: int, work: Path, last: bool) -> bytes:
+    out = work / f"flash_{offset:x}.bin"
+    run_tool("esptool", ["--chip", CHIP, "--port", port, "--before", "no-reset",
+                         "--after", "hard-reset" if last else "no-reset",
+                         "read-flash", hex(offset), hex(size), str(out)])
+    return out.read_bytes()
+
+
+def firmware(port: str, work: Path) -> dict | None:
+    parts = parse_partitions(read_flash(port, 0x8000, 0xC00, work, last=False))
+    apps = [p for p in parts if p["type"] == 0]
+    ota = [p for p in apps if 0x10 <= p["subtype"] < 0x20]
+    otadata = next((p for p in parts if p["type"] == 1 and p["subtype"] == 0), None)
+    slot = None
+    if otadata and ota:
+        slot = boot_slot(read_flash(port, otadata["offset"], 0x2000, work, last=False), len(ota))
+    chosen = next((p for p in ota if p["subtype"] == 0x10 + slot), None) if slot is not None else None
+    chosen = chosen or (apps[0] if apps else None)
+    if chosen is None:
+        read_flash(port, 0, 16, work, last=True)
+        return None
+    app = parse_app(read_flash(port, chosen["offset"], 0x100, work, last=True))
+    return None if app is None else {"slot": chosen["label"], **app}
+
+
+# --- Boot log -----------------------------------------------------------------------------------
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def parse_log(lines: list[str]) -> dict:
+    out = {"project_version": None, "pin_source": None, "key_check": None, "safety_mcu": None}
+    in_link = False
+    for line in lines:
+        if m := re.search(r"Project \S+ version (\S+)", line):
+            out["project_version"] = m.group(1)
+        if "Development PIN" in line or "holds no board key" in line:
+            out["pin_source"] = "development"
+        elif "PIN: from the eFuse board key" in line and out["pin_source"] is None:
+            out["pin_source"] = "efuse"
+        elif "PIN: from the configuration" in line:
+            out["pin_source"] = "fixed"
+        elif "PIN: random, kept on the board" in line:
+            out["pin_source"] = "random"
+        if m := re.search(r"Board key check: ([0-9a-f]{8})", line):
+            out["key_check"] = m.group(1)
+        if "Safety MCU link" in line:
+            in_link = True
+        elif in_link and (m := re.search(r"MCU: (.+)$", line)):
+            out["safety_mcu"] = m.group(1).strip()
+            in_link = False
+    return out
+
+
+def boot_log(port: str, seconds: float) -> dict:
+    """Opens the port after the restart and reads the log. The lines stay here: a development board
+    logs its PIN."""
+    import serial
+
+    lines: list[str] = []
+    end = time.monotonic() + seconds
+    conn = None
+    while conn is None and time.monotonic() < end:
+        try:
+            conn = serial.Serial(port, 115200, timeout=0.2)
+        except (serial.SerialException, OSError):
+            time.sleep(0.3)  # the USB port comes back after the restart
+    if conn is None:
+        return {"seconds": seconds, **parse_log([])}
+    buf = b""
+    with conn:
+        while time.monotonic() < end:
+            try:
+                buf += conn.read(4096)
+            except (serial.SerialException, OSError):
+                break
+            *done, buf = buf.split(b"\n")
+            lines += [ANSI.sub("", x.decode(errors="replace")) for x in done]
+    return {"seconds": seconds, **parse_log(lines)}
+
+
+# --- Read -------------------------------------------------------------------------------------
+
+
+def read_board(port: str | None, log_seconds: float) -> dict:
+    port = port or find_port()
+    note(f"reading the board on {port} (it restarts)")
+    r = run_tool("esptool", ["--port", port, "--after", "no-reset", "chip-id"], check=False)
+    text = r.stdout + r.stderr
+    m = re.search(r"(ESP32-[A-Z0-9]+)", text)
+    if r.returncode != 0 and not m:
+        raise Stop(3, "no-board", f"no answer on {port}: {text.strip()[-300:]}")
+    chip = m.group(1) if m else None
+    board = {"port": port, "chip": chip, "chip_revision": None, "mac": None, "bluetooth": None,
+             "default_name": None, "efuse": None, "firmware": None, "log": None, "never_burn": False}
+    if chip != "ESP32-C6":
+        run_tool("esptool", ["--port", port, "--before", "no-reset", "--after", "hard-reset", "chip-id"], check=False)
+        return board
+    if m := re.search(r"revision (v[0-9.]+)", text):
+        board["chip_revision"] = m.group(1)
+    fields = efuse_json(run_tool("espefuse", ["--chip", CHIP, "--port", port, "--before", "no-reset",
+                                              "summary", "--format", "json"]).stdout)
+    board["mac"] = mac_text(fields)
+    board["bluetooth"] = bluetooth_of(board["mac"])
+    b = bytes.fromhex(board["bluetooth"].replace(":", ""))
+    board["default_name"] = f"Flamekeeper {b[4]:02X}{b[5]:02X}"
+    board["efuse"] = efuse_state(fields)
+    board["never_burn"] = board["mac"] in never_burn()
+    with tempfile.TemporaryDirectory() as work:
+        board["firmware"] = firmware(port, Path(work))
+    board["log"] = boot_log(port, log_seconds)
+    return board
+
+
+def board_problems(board: dict, serial: str) -> list[dict]:
+    p = []
+
+    def add(code: str, text: str) -> None:
+        p.append({"code": code, "text": text})
+
+    if board["chip"] != "ESP32-C6":
+        add("not-c6", f"the chip is {board['chip'] or 'unknown'}, not an ESP32-C6")
+        return p
+    e = board["efuse"]
+    if not e["block3_empty"]:
+        add("block3-not-empty", f"the user-data block already holds {('the serial ' + e['serial']) if e['serial'] else 'data'}")
+    if e["serial_locked"]:
+        add("block3-locked", "the user-data block is write-protected")
+    if e["key5_purpose"] != "USER" or e["key5_empty"] is False or e["key5_protected"]:
+        add("key5-used", f"key block 5 is in use (purpose {e['key5_purpose']})")
+    if board["never_burn"]:
+        add("never-burn", "this board is on the never-burn list (a development board)")
+    if any(x.get("serial") == serial for x in register()):
+        add("serial-used", f"the serial {serial} is already in the register")
+    if any(x.get("mac") == board["mac"] for x in register()):
+        add("board-in-register", "this board is already in the register")
+    return p
+
+
+# --- Burn commands ------------------------------------------------------------------------------
+
+
+def burn_steps(serial: str) -> list[dict]:
+    return [
+        {"step": 1, "what": "serial", "efuse": SERIAL_BLOCK, "bytes_hex": serial_bytes(serial).hex(" "),
+         "args": ["burn-block-data", SERIAL_BLOCK, "{serial_file}"]},
+        {"step": 2, "what": "board key", "efuse": KEY_BLOCK, "purpose": "HMAC_UP",
+         "value": "secret: HMAC-SHA256(master key, serial), never shown", "read_protect": True, "write_protect": True,
+         "args": ["burn-key", KEY_BLOCK, "{key_pipe}", "HMAC_UP"]},
+        {"step": 3, "what": "lock the serial", "efuse": f"WR_DIS ({SERIAL_BLOCK})",
+         "args": ["write-protect-efuse", SERIAL_BLOCK]},
+    ]
+
+
+def run_steps(serial: str, key: bytes, target: list[str], yes: bool) -> None:
+    """Runs the burn steps with espefuse. target is ["--virt", "--path-efuse-file", F] for the
+    simulation; only cmd_burn gives a port. The key goes through a pipe, never into a file."""
+    with tempfile.TemporaryDirectory() as work:
+        os.chmod(work, 0o700)
+        serial_file = Path(work) / "serial.bin"
+        serial_file.write_bytes(serial_bytes(serial))
+        pipe = Path(work) / "key"
+        os.mkfifo(pipe, 0o600)
+        for step in burn_steps(serial):
+            args = [a.format(serial_file=serial_file, key_pipe=pipe) for a in step["args"]]
+            writer = None
+            if step["what"] == "board key":
+                def feed() -> None:
+                    with open(pipe, "wb") as f:
+                        f.write(key)
+                writer = threading.Thread(target=feed, daemon=True)
+                writer.start()
+            cmd = [sys.executable, "-m", "espefuse", "--chip", CHIP, *target, *(["--do-not-confirm"] if yes else []), *args]
+            r = subprocess.run(cmd, capture_output=yes, text=True)
+            if writer:
+                writer.join(timeout=5)
+            if r.returncode != 0:
+                why = (r.stderr or r.stdout or "").strip()[-300:]
+                raise Stop(6, "burn-step", f"step {step['step']} ({step['what']}) failed: {why}")
+
+
+def simulate(serial: str) -> dict:
+    """The burn steps on a blank virtual ESP32-C6, with a throwaway key: proves the commands and
+    the state after them."""
+    with tempfile.TemporaryDirectory() as work:
+        path = str(Path(work) / "efuse.bin")
+        try:
+            run_steps(serial, secrets.token_bytes(32), ["--virt", "--path-efuse-file", path], yes=True)
+            fields = efuse_json(run_tool("espefuse", ["--chip", CHIP, "--virt", "--path-efuse-file", path,
+                                                      "summary", "--format", "json"]).stdout)
+        except Stop as e:
+            return {"result": "failed", "text": str(e), "after": None}
+    e = efuse_state(fields)
+    after = {"serial": e["serial"], "key5_purpose": e["key5_purpose"], "key5_readable": fields[KEY_BLOCK]["readable"],
+             "serial_locked": e["serial_locked"]}
+    ok = (after["serial"] == serial and after["key5_purpose"] == "HMAC_UP" and not after["key5_readable"]
+          and after["serial_locked"])
+    return {"result": "ok" if ok else "failed", "text": "the virtual eFuses hold the serial and a protected key"
+            if ok else "the virtual eFuses do not hold what the steps write", "after": after}
+
+
+def shown_steps(serial: str) -> list[dict]:
+    out = []
+    for s in burn_steps(serial):
+        s = dict(s)
+        s["command"] = "espefuse --chip esp32c6 --port PORT " + " ".join(s.pop("args")).format(
+            serial_file="<32-byte serial file>", key_pipe="<key pipe>")
+        out.append(s)
+    return out
+
+
+# --- Commands -----------------------------------------------------------------------------------
+
+
+def resolve_serial(arg: str) -> tuple[str, bool]:
+    if arg == "auto":
+        return next_serial(), True
+    check_serial(arg)
+    return arg, False
+
+
+def cmd_plan(args) -> dict:
+    serial, assigned = resolve_serial(args.serial)
+    master, key_info = master_key(args.key)
+    board = read_board(args.port, args.log_seconds)
+    problems = board_problems(board, serial)
+    sim = simulate(serial)
+    if sim["result"] != "ok":
+        problems.append({"code": "simulation", "text": sim["text"]})
+    return {"mode": "dry-run", "result": "refused" if problems else "ok", "problems": problems,
+            "serial": serial, "serial_assigned": assigned, "key": key_info, "board": board,
+            "writes": shown_steps(serial), "simulation": sim, "label": label(master, serial, board["bluetooth"])}
+
+
+def cmd_read(args) -> dict:
+    return {"result": "ok", "board": read_board(args.port, args.log_seconds)}
+
+
+def cmd_label(args) -> dict:
+    check_serial(args.serial)
+    master, key_info = master_key(args.key)
+    return {"result": "ok", "key": key_info, "label": label(master, args.serial, args.bluetooth)}
+
+
+def cmd_ports(args) -> dict:
+    return {"result": "ok", "ports": usb_ports()}
+
+
+def cmd_next_serial(args) -> dict:
+    return {"result": "ok", "serial": next_serial()}
+
+
+def cmd_burn(args) -> dict:
+    if not BURN_ENABLED:
+        raise Stop(5, "burn-locked", "the burn is locked in this build (BURN_ENABLED): use plan")
+    check_serial(args.serial)
+    master, key_info = master_key("keychain")
+    board = read_board(args.port, 0)
+    if board["mac"] != args.confirm_mac.lower():
+        raise Stop(1, "wrong-board", f"--confirm-mac {args.confirm_mac} is not this board ({board['mac']})")
+    problems = board_problems(board, args.serial)
+    if problems:
+        return {"mode": "burn", "result": "refused", "problems": problems, "board": board}
+    sim = simulate(args.serial)
+    if sim["result"] != "ok":
+        raise Stop(6, "simulation", sim["text"])
+    run_steps(args.serial, board_key(master, args.serial), ["--port", board["port"]], yes=args.yes)
+    after = read_board(board["port"], args.log_seconds)
+    lab = label(master, args.serial, after["bluetooth"])
+    e = after["efuse"]
+    problems = []
+    if e["serial"] != args.serial or not e["serial_locked"]:
+        problems.append({"code": "serial-not-burned", "text": "the board does not read back the serial"})
+    if e["key5_purpose"] != "HMAC_UP" or not e["key5_protected"]:
+        problems.append({"code": "key-not-burned", "text": "key block 5 is not a protected HMAC key"})
+    if after["log"]["key_check"] != lab["key_check"]:
+        problems.append({"code": "key-check", "text": f"the board's key check is {after['log']['key_check']}, "
+                                                      f"not {lab['key_check']}"})
+    entry = {"serial": args.serial, "mac": after["mac"], "date": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+             "firmware": after["log"]["project_version"], "key_id": key_info["id"], "verified": not problems}
+    local_dir().mkdir(parents=True, exist_ok=True)
+    with open(local_dir() / "register.jsonl", "a") as f:
+        f.write(json.dumps(entry) + "\n")
+    if problems:
+        raise Stop(6, problems[0]["code"], "the board was burned but does not read back as expected: " +
+                   "; ".join(p["text"] for p in problems))
+    return {"mode": "burn", "result": "ok", "problems": [], "serial": args.serial, "key": key_info, "board": after,
+            "label": lab}
+
+
+def cmd_selftest(args) -> dict:
+    # The same values as tests/test_provision.cpp.
+    lab = label(TEST_MASTER_KEY, "FKA2-2650-0001", "aa:bb:cc:dd:1a:2b")
+    problems = []
+    if (lab["pin"], lab["key_check"], lab["name"]) != ("743717", "e8252f62", "Flamekeeper 1A2B"):
+        problems.append({"code": "pin", "text": f"the PIN computation differs from the firmware's: {lab}"})
+    if next_serial(dt.date(2026, 12, 7))[:10] != "FKA2-2650-":
+        problems.append({"code": "auto-serial", "text": "the auto serial has the wrong week"})
+    for bad in ("fk-1", "FK_0001", "F" * 25):
+        try:
+            check_serial(bad)
+            problems.append({"code": "serial-check", "text": f"{bad!r} was accepted"})
+        except Stop:
+            pass
+    sim = simulate("FKA2-2650-0001")
+    if sim["result"] != "ok":
+        problems.append({"code": "simulation", "text": sim["text"]})
+    try:
+        cmd_burn(argparse.Namespace())
+        problems.append({"code": "burn-unlocked", "text": "the burn is not locked"})
+    except Stop as e:
+        if e.code != 5:
+            problems.append({"code": "burn-unlocked", "text": str(e)})
+    return {"result": "refused" if problems else "ok", "problems": problems, "simulation": sim}
+
+
+# --- Output -------------------------------------------------------------------------------------
+
+
+def text_report(out: dict) -> str:
+    lines = []
+    if out.get("mode") == "dry-run":
+        lines.append(f"DRY RUN: nothing written. Result: {out['result']}")
+    elif "result" in out:
+        lines.append(f"Result: {out['result']}")
+    for p in out.get("problems", []):
+        lines.append(f"  problem [{p['code']}]: {p['text']}")
+    if b := out.get("board"):
+        lines.append(f"Board on {b['port']}: {b['chip']} {b['chip_revision'] or ''}, MAC {b['mac']}, "
+                     f"Bluetooth {b['bluetooth']}, {b['default_name']}")
+        if e := b.get("efuse"):
+            lines.append(f"  eFuses: serial {e['serial'] or '(none)'}, user block {'empty' if e['block3_empty'] else 'used'}"
+                         f"{', locked' if e['serial_locked'] else ''}; key 5 {e['key5_purpose']}"
+                         f"{', protected' if e['key5_protected'] else ''}; secure boot {'on' if e['secure_boot'] else 'off'}, "
+                         f"flash encryption {'on' if e['flash_encryption'] else 'off'}")
+        if f := b.get("firmware"):
+            lines.append(f"  Firmware in flash ({f['slot']}): {f['project']}, ESPHome {f['esphome']}, IDF {f['idf']}")
+        if lg := b.get("log"):
+            lines.append(f"  Boot log ({lg['seconds']} s): version {lg['project_version']}, PIN {lg['pin_source']}, "
+                         f"key check {lg['key_check']}, safety MCU {lg['safety_mcu']}")
+        if b.get("never_burn"):
+            lines.append("  On the never-burn list.")
+    for w in out.get("writes", []):
+        lines.append(f"Would write {w['step']}: {w['what']} -> {w['efuse']}: {w.get('bytes_hex') or w.get('value')}")
+        lines.append(f"    {w['command']}")
+    if s := out.get("simulation"):
+        lines.append(f"Simulation on virtual eFuses: {s['result']}: {s['text']}")
+    if k := out.get("key"):
+        lines.append(f"Master key: {k['source']} ({k['id']}){'  TEST KEY: not a real PIN' if k['source'] == 'test' else ''}")
+    if lab := out.get("label"):
+        lines.append(f"Label: serial {lab['serial']}, PIN {lab['pin']}, name {lab['name']}, key check {lab['key_check']}")
+        lines.append(f"  QR: {lab['qr']}")
+    if "serial" in out and "label" not in out:
+        lines.append(f"Serial: {out['serial']}")
+    for port in out.get("ports", []):
+        lines.append(f"  {port['port']}  MAC {port['mac'] or 'unknown'}")
+    for k in ("present", "id", "file", "text"):
+        if k in out:
+            lines.append(f"{k}: {out[k]}")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = Parser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--json", action="store_true", help="one JSON object on stdout")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    def board_opts(p):
+        p.add_argument("--port")
+        p.add_argument("--log-seconds", type=float, default=15)
+
+    p = sub.add_parser("plan")
+    p.add_argument("--serial", required=True)
+    p.add_argument("--key", choices=["test", "keychain"], default="test")
+    board_opts(p)
+    board_opts(sub.add_parser("read"))
+    p = sub.add_parser("label")
+    p.add_argument("--serial", required=True)
+    p.add_argument("--key", choices=["test", "keychain"], default="keychain")
+    p.add_argument("--bluetooth", help="the board's Bluetooth address, for the name")
+    sub.add_parser("next-serial")
+    sub.add_parser("ports")
+    p = sub.add_parser("master-key")
+    p.add_argument("action", choices=["status", "create", "backup"])
+    p.add_argument("file", nargs="?")
+    p = sub.add_parser("burn")
+    p.add_argument("--serial", required=True)
+    p.add_argument("--confirm-mac", required=True)
+    p.add_argument("--yes", action="store_true", help="no espefuse prompt (the caller asked first)")
+    board_opts(p)
+    sub.add_parser("selftest")
+    if "--json" in sys.argv[1:]:  # accepted before or after the command
+        sys.argv.remove("--json")
+        sys.argv.insert(1, "--json")
+    as_json = "--json" in sys.argv[1:2]
+    handlers = {"plan": cmd_plan, "read": cmd_read, "label": cmd_label, "next-serial": cmd_next_serial,
+                "ports": cmd_ports, "master-key": cmd_master_key, "burn": cmd_burn, "selftest": cmd_selftest}
+    command = next((a for a in sys.argv[1:] if a in handlers), None)
+    code = 0
+    try:
+        args = ap.parse_args()
+        command = args.command
+        out = handlers[command](args)
+        if out.get("result") == "refused":
+            code = 1
+    except Stop as e:
+        out = {"result": "error" if e.code in (3, 4, 6) else "refused", "problems": [e.problem], **e.extra}
+        code = e.code
+    except Exception as e:  # noqa: BLE001 - reported as exit 6
+        out, code = {"result": "error", "problems": [{"code": "internal", "text": f"{type(e).__name__}: {e}"}]}, 6
+    out = {"format": FORMAT, "command": command, **out}
+    print(json.dumps(out, indent=1) if as_json else text_report(out))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -106,6 +106,9 @@ $cxx -I"$MBEDTLS_DIR/include" "$here/test_relay.cpp" "$src/relay.cpp" "$src/rela
 $cxx -I"$MBEDTLS_DIR/include" "$here/test_support.cpp" "$src/support.cpp" "$src/relay.cpp" "$src/relay_client.cpp" \
   "$src/access.cpp" "$src/crypto.cpp" "$lib" -o "$out/test_support"
 "$out/test_support"
+$cxx -I"$MBEDTLS_DIR/include" "$here/test_provision.cpp" "$src/pairing.cpp" "$src/crypto.cpp" "$src/controller.cpp" \
+  "$src/tuning.cpp" "$src/thermostat.cpp" "$lib" -o "$out/test_provision"
+"$out/test_provision"
 $cxx -I"$MBEDTLS_DIR/include" "$here/test_push.cpp" "$src/push.cpp" "$src/relay.cpp" "$src/relay_client.cpp" \
   "$src/access.cpp" "$src/crypto.cpp" "$src/automation.cpp" "$src/ble_protocol.cpp" "$src/aux_io.cpp" "$src/history.cpp" "$src/ble_thermo.cpp" "$src/controller.cpp" \
   "$src/tuning.cpp" "$src/thermostat.cpp" "$lib" -o "$out/test_push"

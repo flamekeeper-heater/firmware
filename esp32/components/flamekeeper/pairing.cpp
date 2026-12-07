@@ -151,5 +151,14 @@ bool label_pin(const PinHmac &hmac, uint32_t *pin) {
   return false;  // 256 rejections in a row: practically impossible
 }
 
+bool key_check(const PinHmac &hmac, uint32_t *out) {
+  static const char MSG[] = "fk1 key check";
+  uint8_t mac[32];
+  if (!hmac(reinterpret_cast<const uint8_t *>(MSG), sizeof(MSG) - 1, mac))
+    return false;
+  *out = (uint32_t(mac[0]) << 24) | (uint32_t(mac[1]) << 16) | (uint32_t(mac[2]) << 8) | mac[3];
+  return true;
+}
+
 }  // namespace flamekeeper
 }  // namespace esphome
