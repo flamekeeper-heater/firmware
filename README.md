@@ -163,6 +163,29 @@ python3 -I -B -m unittest discover -s stm32/tools/tests                      # t
   and the option bytes read back), `.txt` (the same for people) and `.log` (the console
   transcript).
 
+The ESP32-C6 gets its serial number and board key (PROTOCOL.md, The PIN) from
+`esp32/tools/provision.py`, a uv script that brings its own esptool. Not tried on a board yet:
+
+```bash
+esp32/tools/provision.py selftest                  # the PIN and the burn commands on virtual eFuses
+esp32/tools/provision.py plan --serial auto        # the dry run on the connected board
+esp32/tools/provision.py read                      # read a board back
+esp32/tools/provision.py label --serial FKA2-2650-0001   # a lost label (needs the master key)
+```
+
+- **`plan`** reads the board (chip, MAC addresses, eFuses, the firmware in flash, its boot log),
+  checks that the user-data block and key block 5 are free, runs the burn commands on a blank
+  virtual ESP32-C6 and gives the label: PIN, QR text and name. It writes nothing. It uses a public
+  test master key unless told `--key keychain`; the test key's PINs are not real ones.
+- **The burn** writes the serial into the user-data block, burns the board key into key block 5
+  (purpose `HMAC_UP`, read- and write-protected) and write-protects the serial. It is locked in the
+  tool (`BURN_ENABLED`). Unlocked, it takes the master key from the keychain only, the board's MAC
+  in `--confirm-mac`, every check of `plan`, and a board that is not on the local never-burn list.
+  It reads the board back and compares its logged key check with the master key's.
+- **`--json`** gives one object on stdout for other programs; the exit codes are in the file's
+  header. The master key stays in the macOS keychain (`master-key create`, then `master-key backup`
+  to an offline copy).
+
 ## On a dev board, without the safety MCU
 
 `esp32/flamekeeper-c6-dev.yaml` is the rev A2 build for an ESP32-C6 dev board (DevKitC-1 pinout,

@@ -5,6 +5,7 @@
 #include <esp_random.h>
 #include <soc/soc_caps.h>
 
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 
@@ -369,11 +370,13 @@ void BoardServices::load_pin_() {
       esp_efuse_block_t block = esp_efuse_block_t(EFUSE_BLK_KEY0 + this->efuse_key_);
       if (esp_efuse_get_key_purpose(block) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP) {
         hmac_key_id_t key = hmac_key_id_t(HMAC_KEY0 + this->efuse_key_);
+        const PinHmac hmac = [key](const uint8_t *msg, size_t len, uint8_t out[32]) {
+          return esp_hmac_calculate(key, msg, len, out) == ESP_OK;
+        };
         uint32_t pin = 0;
-        if (label_pin([key](const uint8_t *msg, size_t len, uint8_t out[32]) {
-              return esp_hmac_calculate(key, msg, len, out) == ESP_OK;
-            }, &pin)) {
+        if (label_pin(hmac, &pin)) {
           this->label_pin_ = pin;
+          this->key_check_valid_ = key_check(hmac, &this->key_check_);
           break;
         }
         ESP_LOGE(TAG, "The HMAC peripheral failed: falling back to a random PIN");
@@ -415,6 +418,8 @@ void BoardServices::dump_config() {
                 : this->pin_source_ == PinSource::PIN_FIXED ? "from the configuration"
                                                              : "random, kept on the board",
                 this->user_pin_valid_ ? " (changed by the user)" : "");
+  if (this->key_check_valid_)
+    ESP_LOGCONFIG(TAG, "  Board key check: %08" PRIx32, this->key_check_);  // tools/provision.py
   ESP_LOGCONFIG(TAG, "  Wi-Fi keys: %u phone apps", this->access_.count(KeyKind::APP));
   if (this->relay_) {
     char id[relay::ID_TEXT_SIZE + 1] = "(none yet)";

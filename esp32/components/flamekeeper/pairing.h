@@ -123,6 +123,10 @@ void format_passkey(uint32_t key, char *out);
 // the HMAC fails.
 using PinHmac = std::function<bool(const uint8_t *message, size_t len, uint8_t out[32])>;
 bool label_pin(const PinHmac &hmac, uint32_t *pin);
+// The board key's check value: the first four bytes of HMAC(board key, "fk1 key check"),
+// big-endian. The board logs it; production computes it from the master key and the serial
+// (tools/provision.py) to prove the burned key. It tells nothing about the PIN.
+bool key_check(const PinHmac &hmac, uint32_t *out);
 
 }  // namespace flamekeeper
 }  // namespace esphome

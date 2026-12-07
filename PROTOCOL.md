@@ -824,6 +824,9 @@ a function of the serial alone. Instead:
    production computes the same value from the master key and the serial, and prints it on the
    label with a QR code (`flamekeeper://pair?s=<serial>&k=<PIN>`).
 4. A lost label can be recomputed by whoever holds the master key, from the serial.
+5. The board logs a **key check**, the first four bytes of HMAC(board key, `"fk1 key check"`), in
+   hex. Production computes the same value and compares, which proves the burned key without a
+   pairing. It tells nothing about the PIN. `esp32/tools/provision.py` does these steps.
 
 **Changing it:** `PIN_SET` from any app that is in. The new PIN is kept in NVS and used for new
 pairings from then on; Info byte 2 bit 1 says it was changed. A factory reset deletes it, so the

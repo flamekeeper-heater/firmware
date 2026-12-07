@@ -158,6 +158,8 @@ class BoardServices : public BoardSettings, public SupportControl {
   uint32_t configured_pin_{0};
   uint8_t efuse_key_{0};
   uint32_t label_pin_{0};
+  uint32_t key_check_{0};
+  bool key_check_valid_{false};
   uint32_t user_pin_{0};
   bool user_pin_valid_{false};
 
