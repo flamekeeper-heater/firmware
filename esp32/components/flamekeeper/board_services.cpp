@@ -652,6 +652,9 @@ Outcome BoardServices::support_set(uint8_t hours, Source who) {
     return Outcome::refuse(Result::OUT_OF_RANGE, "support access lasts 24 or 168 hours");
   if (!this->relay_->on() || !this->relay_->identity().valid())
     return Outcome::refuse(Result::REFUSED, "turn on internet access first");
+  // The code holds no host: a support tool dials the default relay.
+  if (this->relay_->custom_host()[0] != 0)
+    return Outcome::refuse(Result::REFUSED, "support access needs the default internet relay");
   const uint32_t now = millis();
   const Outcome o =
       this->support_->turn_on(hours, a != nullptr && a->clock_trusted() ? a->utc(now) : 0, now);
