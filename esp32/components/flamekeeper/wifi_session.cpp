@@ -89,6 +89,9 @@ WifiSession::Step WifiSession::sign_in_key_(const uint8_t *p, size_t n, const Se
   // Over the relay: only the phone key the relay matched (its slot).
   if (this->relay_ && (key == nullptr || !equal_ct(id, KEY_ID_SIZE, this->relay_key_id_, KEY_ID_SIZE)))
     key = nullptr;
+  // The support key works only through the relay.
+  if (!this->relay_ && key != nullptr && key->kind == KeyKind::SUPPORT)
+    key = nullptr;
   uint8_t secret[KEY_SECRET_SIZE];
   uint8_t mac[crypto::SHA256_SIZE];
   bool good = false;

@@ -114,7 +114,7 @@ Outcome PushEngine::prefs_set(int slot, const PushPrefs &p) {
 // ---------------------------------------------------------------- what to push
 
 void PushEngine::add_(const Item &it, uint32_t now) {
-  uint8_t cls = 0;
+  uint8_t cls = it.what == 1 && it.code == push::EV_SUPPORT_CONNECTED ? push::SUPPORT_CLASS : 0;
   if (it.what == 0) {
     cls = push::alert_class(it.code);
     // Hold-off against flapping (never for the CO alarm or a CO sensor fault).
@@ -163,6 +163,11 @@ void PushEngine::read_log_(uint32_t now) {
       case LogKind::BOARD_STARTED:
         it.code = push::EV_BOARD_RESTARTED;
         break;
+      case LogKind::SUPPORT:
+        if (r.a != uint16_t(SupportLog::OPENED))
+          continue;
+        it.code = push::EV_SUPPORT_CONNECTED;
+        break;
       default:
         continue;
     }
@@ -177,7 +182,8 @@ bool PushEngine::wants_(int slot, const std::vector<Pending> &items) const {
     if (it.what == 0) {
       if ((p.flags & push::FLAG_ON) && (p.alerts & (1u << it.code)))
         return true;  // the CO alarm too: a phone can switch it off (the alarm still stops the heater)
-    } else if ((p.flags & push::FLAG_ON) && (p.events & (1u << it.code))) {
+    } else if ((p.flags & push::FLAG_ON) &&
+               ((p.events & (1u << it.code)) || it.code == push::EV_SUPPORT_CONNECTED)) {
       return true;
     }
   }
@@ -191,7 +197,9 @@ size_t PushEngine::encode_payload(const Item &lead, uint8_t flags, const Status 
     return 0;
   put_u32(out + 0, lead.seq);
   put_u32(out + 4, lead.utc);
-  out[8] = lead.what == 0 ? push::alert_class(lead.code) : 0;
+  out[8] = lead.what == 0                               ? push::alert_class(lead.code)
+           : lead.code == push::EV_SUPPORT_CONNECTED ? push::SUPPORT_CLASS
+                                                     : 0;
   out[9] = lead.what;
   out[10] = lead.code;
   out[11] = lead.source;

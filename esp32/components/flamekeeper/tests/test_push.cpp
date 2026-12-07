@@ -339,6 +339,37 @@ static void test_events() {
   CHECK(ps.empty() || ps[0][3] == 1);
 }
 
+// A support session signed in: every phone with notifications on gets it (class 1), whatever its
+// event mask; the support key's slot gets nothing.
+static void test_support_connected() {
+  Rig r;
+  r.relay_up();
+  uint8_t sid[16], ssec[32];
+  std::memset(sid, 0x5A, 16);
+  std::memset(ssec, 0xA5, 32);
+  CHECK(r.access.install_support(sid, ssec) == 2);
+  fk::PushPrefs off;
+  off.flags = 0;
+  CHECK(r.push.prefs_set(1, off).accepted());  // phone 1: notifications off
+  r.step(SEC);
+  size_t mark = r.sent.size();
+  r.a.log_event(fk::LogKind::SUPPORT, Source::SUPPORT, uint16_t(fk::SupportLog::OPENED), 0);
+  r.step(5 * SEC);
+  auto ps = r.pushes(mark);
+  CHECK(ps.size() == 1);
+  if (!ps.empty()) {
+    CHECK(ps[0][2] == 1 && ps[0][3] == 1 && ps[0][4] == 0);  // class 1, phone 0 only
+    auto pl = r.open(ps[0], 0, r.k0);
+    CHECK(!pl.empty() && pl[8] == 1 && pl[9] == 1 && pl[10] == fk::push::EV_SUPPORT_CONNECTED &&
+          pl[11] == uint8_t(Source::SUPPORT));
+  }
+  // Turned on, turned off and the session's end are not pushed.
+  mark = r.sent.size();
+  r.a.log_event(fk::LogKind::SUPPORT, Source::SUPPORT, uint16_t(fk::SupportLog::CLOSED), 0);
+  r.step(5 * SEC);
+  CHECK(r.pushes(mark).empty());
+}
+
 static void test_payload_layout() {
   fk::Status s;
   s.alerts = 0x0401;
@@ -749,6 +780,7 @@ int main() {
   test_co_repeats();
   test_held_while_relay_down();
   test_events();
+  test_support_connected();
   test_fan_only_stop_reason();
   test_fan_retry_not_pushed();
   test_live_card();

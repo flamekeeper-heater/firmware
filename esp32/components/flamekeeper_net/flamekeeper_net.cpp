@@ -338,7 +338,7 @@ void FlamekeeperNet::setup() {
     c.on_refresh([this](fk::Status &s) {
       uint8_t n = 0;
       for (const Client &x : this->clients_)
-        n += x.fd < 0 && !x.closing && x.session->signed_in() ? 1 : 0;
+        n += x.fd < 0 && !x.closing && !x.support && x.session->signed_in() ? 1 : 0;  // phones only
       s.relay_phones = n;
     });
   }
@@ -382,7 +382,7 @@ void FlamekeeperNet::relay_loop_(uint32_t now, bool online) {
 void FlamekeeperNet::relay_open_(uint8_t channel, uint8_t slot, uint32_t now) {
   fk::RelayClient *rc = this->hub_->board().relay_client();
   this->drop_(-int(channel));
-  const fk::WifiKey *key = this->hub_->board().access().app_key(slot);
+  const fk::WifiKey *key = this->hub_->board().access().relay_key(slot);
   if (key == nullptr) {
     rc->close_channel(channel, fk::relay::CLOSE_KEY_REMOVED);
     return;
@@ -390,6 +390,7 @@ void FlamekeeperNet::relay_open_(uint8_t channel, uint8_t slot, uint32_t now) {
   Client c{};
   c.fd = -int(channel);
   c.slot = int8_t(slot);
+  c.support = key->kind == fk::KeyKind::SUPPORT;
   c.since_ms = now;
   c.ping_ms = now;
   c.session.reset(new fk::WifiSession(this->hub_->board().access()));
@@ -398,7 +399,8 @@ void FlamekeeperNet::relay_open_(uint8_t channel, uint8_t slot, uint32_t now) {
   int fd = added.fd;
   // Hello at once: no Info in the clear over the relay.
   added.session->start_relay(key->id, [this, fd](const uint8_t *p, size_t n) { this->send_(fd, p, n); });
-  ESP_LOGI(TAG, "A phone (key slot %u) on relay channel %u", unsigned(slot), unsigned(channel));
+  ESP_LOGI(TAG, "%s (key slot %u) on relay channel %u", added.support ? "The support tool" : "A phone", unsigned(slot),
+           unsigned(channel));
 }
 
 void FlamekeeperNet::dump_config() {
@@ -624,8 +626,12 @@ void FlamekeeperNet::drop_(int fd) {
   Client *c = this->client_(fd);
   if (c == nullptr)
     return;
-  if (c->fd < 0 && c->session->signed_in())
-    this->hub_->automation().log_event(fk::LogKind::RELAY_SESSION, fk::Source::RELAY_APP, uint16_t(c->slot), 1);
+  if (c->fd < 0 && c->session->signed_in()) {
+    if (c->support)
+      this->hub_->board().support_session(false);
+    else
+      this->hub_->automation().log_event(fk::LogKind::RELAY_SESSION, fk::Source::RELAY_APP, uint16_t(c->slot), 1);
+  }
   this->clients_.erase(std::remove_if(this->clients_.begin(), this->clients_.end(),
                                       [fd](const Client &x) { return x.fd == fd; }),
                        this->clients_.end());
@@ -638,6 +644,7 @@ class WsLink : public fk::Link {
       : board_(board), key_id_(key_id), forget_(forget), relay_(relay) {}
   fk::Transport transport() const override { return this->relay_ ? fk::Transport::RELAY : fk::Transport::WIFI; }
   int phone_slot() const override { return this->board_.access().app_slot(this->key_id_); }
+  bool support() const override { return this->relay_ && this->board_.access().is_support(this->key_id_); }
   fk::Outcome forget_me() override {
     // The board revokes the phone app's keys (Wi-Fi, relay and push all use them). Its Bluetooth bond
     // stays, so the phone can come back with or without its own copy of the bond (PROTOCOL.md,
@@ -716,7 +723,8 @@ void FlamekeeperNet::handle_(Inbox &in, uint32_t now) {
         return;
       }
       if (!was_signed_in && c->session->signed_in()) {
-        if (this->hub_->board().push_engine() != nullptr)
+        // A person at the heater's phone saw it (the CO repeats stop); the support tool is not one.
+        if (this->hub_->board().push_engine() != nullptr && !c->support)
           this->hub_->board().push_engine()->app_seen();
         if (c->fd < 0)
           ESP_LOGI(TAG, "Signed in over the internet relay (phone app, channel %d)", -c->fd);
@@ -724,7 +732,10 @@ void FlamekeeperNet::handle_(Inbox &in, uint32_t now) {
           ESP_LOGI(TAG, "Signed in over Wi-Fi (phone app)");
         if (c->fd < 0) {
           // Over the relay Info comes now, sealed (PROTOCOL.md).
-          this->hub_->automation().log_event(fk::LogKind::RELAY_SESSION, fk::Source::RELAY_APP, uint16_t(c->slot), 0);
+          if (c->support)
+            this->hub_->board().support_session(true);
+          else
+            this->hub_->automation().log_event(fk::LogKind::RELAY_SESSION, fk::Source::RELAY_APP, uint16_t(c->slot), 0);
           memset(c->last_info, 0, sizeof(c->last_info));
           c->info_ms = 0;
         }

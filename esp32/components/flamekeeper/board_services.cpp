@@ -319,6 +319,19 @@ void BoardServices::setup() {
   crypto::wipe(&keys, sizeof(keys));
   this->load_pin_();
 
+  // Remote support access, after the key table: its key goes into a free slot.
+  this->support_ = std::make_unique<SupportAccess>(this->access_, [](uint8_t *out, size_t n) { esp_fill_random(out, n); });
+  this->support_pref_ = global_preferences->make_preference<SupportAccess::Saved>(fnv1_hash("flamekeeper_support"), true);
+  {
+    SupportAccess::Saved sp{};
+    if (this->support_pref_.load(&sp))
+      this->support_->load(sp, millis());
+    crypto::wipe(&sp, sizeof(sp));
+    if (this->support_->on())
+      ESP_LOGI(TAG, "Remote support access is on: %u s left", unsigned(this->support_->left_s()));
+  }
+  this->controller_->on_refresh([this](Status &s) { s.support_on = this->support_->on(); });
+
   // Wi-Fi: as configured (a network in the YAML), the app's network, or off.
   uint8_t mode = 0;
   if (this->wifi_pref_.load(&mode) && mode <= 2)
@@ -450,6 +463,24 @@ void BoardServices::loop(uint32_t now) {
 #endif
   if (this->access_.dirty())
     this->save_access_();
+  if (this->support_) {
+    Automation *a = this->controller_->automation();
+    const uint8_t end = this->support_->loop(now, a != nullptr && a->clock_trusted() ? a->utc(now) : 0);
+    if (end != 0) {
+      const bool over = end == uint8_t(SupportAccess::End::TIME_OVER);
+      ESP_LOGI(TAG, "Remote support access ended: %s", over ? "its time is over" : "its key was removed");
+      if (a != nullptr)
+        a->log_event(LogKind::SUPPORT, Source::NONE,
+                     uint16_t(over ? SupportLog::TIME_OVER : SupportLog::TURNED_OFF), 0);
+    }
+    if (this->support_->dirty()) {
+      SupportAccess::Saved sp = this->support_->saved();
+      this->support_pref_.save(&sp);
+      settings::write();
+      crypto::wipe(&sp, sizeof(sp));
+      this->support_->clean();
+    }
+  }
   if (this->http_api_ && this->http_api_->dirty()) {
     HttpApiPref hp{};
     this->http_api_->serialize(hp.data);
@@ -591,8 +622,55 @@ void BoardServices::info(BoardInfo &out) const {
   out.build_utc = uint32_t(App.get_build_time());
   out.has_relay = this->relay_ != nullptr;
   out.has_http_api = this->http_api_ != nullptr;
+  out.has_support = this->support_ != nullptr;
   strncpy(out.name, this->name(), HEATER_NAME_MAX);
   out.name[HEATER_NAME_MAX] = 0;
+}
+
+void BoardServices::support_status(SupportStatus &out) const {
+  out = SupportStatus{};
+  out.on = this->support_->on();
+  out.connected = this->support_sessions_ != 0;
+  out.hours = this->support_->hours();
+  out.left_s = out.on ? this->support_->left_s() : 0;
+  out.end_utc = this->support_->end_utc();
+  if (out.on && this->relay_->identity().valid())
+    this->support_->code(this->relay_->identity().id(), out.code);
+}
+
+Outcome BoardServices::support_set(uint8_t hours, Source who) {
+  Automation *a = this->controller_->automation();
+  if (hours == 0) {
+    if (this->support_->turn_off()) {
+      ESP_LOGI(TAG, "Remote support access turned off (%s)", source_name(who));
+      if (a != nullptr)
+        a->log_event(LogKind::SUPPORT, who, uint16_t(SupportLog::TURNED_OFF), 0);
+    }
+    return Outcome::ok();
+  }
+  if (!SupportAccess::hours_ok(hours))
+    return Outcome::refuse(Result::OUT_OF_RANGE, "support access lasts 24 or 168 hours");
+  if (!this->relay_->on() || !this->relay_->identity().valid())
+    return Outcome::refuse(Result::REFUSED, "turn on internet access first");
+  const uint32_t now = millis();
+  const Outcome o =
+      this->support_->turn_on(hours, a != nullptr && a->clock_trusted() ? a->utc(now) : 0, now);
+  if (o.accepted()) {
+    ESP_LOGI(TAG, "Remote support access turned on for %u hours (%s)", unsigned(hours), source_name(who));
+    if (a != nullptr)
+      a->log_event(LogKind::SUPPORT, who, uint16_t(SupportLog::TURNED_ON), hours);
+  }
+  return o;
+}
+
+void BoardServices::support_session(bool open) {
+  if (open)
+    this->support_sessions_++;
+  else if (this->support_sessions_ != 0)
+    this->support_sessions_--;
+  Automation *a = this->controller_->automation();
+  if (a != nullptr)
+    a->log_event(LogKind::SUPPORT, Source::SUPPORT, uint16_t(open ? SupportLog::OPENED : SupportLog::CLOSED), 0);
 }
 
 bool BoardServices::board_ids(BoardIds &out) const {

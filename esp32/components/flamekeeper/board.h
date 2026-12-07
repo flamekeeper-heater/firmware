@@ -64,6 +64,7 @@ struct BoardInfo {
   bool can_update{false};     // capability bit 8: board firmware updates from the app
   bool has_relay{false};      // capability bit 9: the internet relay
   bool has_http_api{false};   // capability bit 12: the board's web page and HTTP API
+  bool has_support{false};    // capability bit 13: remote support access
   uint8_t version[3]{};       // this build: major, minor, patch
   uint32_t build_utc{0};      // the time of this build
   char name[HEATER_NAME_MAX + 1]{};  // the heater's name in use: the user's name, else the board's default
@@ -111,6 +112,25 @@ class Link {
   // The phone key slot of this app: the key that it signed in with, or the key issued to this bonded
   // phone. -1 if it has none.
   virtual int phone_slot() const { return -1; }
+  // The support tool signed in with the support key (support.h): only the commands it may send.
+  virtual bool support() const { return false; }
+};
+
+// Remote support access as the commands see it (PROTOCOL.md).
+struct SupportStatus {
+  bool on{false};
+  bool connected{false};  // a support session is signed in now
+  uint8_t hours{0};       // 24 or 168 while on
+  uint32_t left_s{0};
+  uint32_t end_utc{0};    // 0: not known
+  char code[70]{};        // the code for the user ("" when off)
+};
+class SupportControl {
+ public:
+  virtual ~SupportControl() = default;
+  virtual void support_status(SupportStatus &out) const = 0;
+  // hours 0: off; 24 or 168: on. `who` is logged.
+  virtual Outcome support_set(uint8_t hours, Source who) = 0;
 };
 
 // The internet relay as the commands see it (PROTOCOL.md).
@@ -194,6 +214,7 @@ class BoardSettings {
   // The internet relay and push notifications; nullptr when this build has none.
   virtual RelayControl *relay() { return nullptr; }
   virtual PushControl *push() { return nullptr; }
+  virtual SupportControl *support() { return nullptr; }
   // The board's web page and HTTP API (http_api.h): the switch and the token, as text of
   // HTTP_API_TEXT characters. A build without them refuses with NOT_SUPPORTED.
   virtual bool http_api_supported() const { return false; }

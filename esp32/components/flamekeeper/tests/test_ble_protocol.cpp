@@ -1,4 +1,6 @@
 // BLE records and the command handler, byte for byte against PROTOCOL.md.
+#include <algorithm>
+
 #include "fake_heater.h"
 
 #include "../ble_protocol.h"
@@ -11,7 +13,9 @@ using fk::Source;
 struct FakeLink : fk::Link {
   fk::Transport t = fk::Transport::BLUETOOTH;
   int me = 0, keys = 0;
+  bool sup = false;  // the support tool's session
   fk::Transport transport() const override { return t; }
+  bool support() const override { return sup; }
   uint16_t update_chunk_max() const override { return 240; }  // a Bluetooth link at ATT MTU 247
   fk::Outcome forget_me() override {
     me++;
@@ -73,7 +77,30 @@ struct FakeRelay : fk::RelayControl {
   }
 };
 
+struct FakeSupport : fk::SupportControl {
+  bool on = false;
+  int sets = 0;
+  Source who = Source::NONE;
+  void support_status(fk::SupportStatus &st) const override {
+    st = fk::SupportStatus{};
+    st.on = on;
+    st.hours = on ? 24 : 0;
+    st.left_s = on ? 86400 : 0;
+    st.end_utc = on ? 1800000000u : 0;
+    if (on)
+      std::strcpy(st.code, "0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB-CDEF-GHJK-MNPQ");
+  }
+  fk::Outcome support_set(uint8_t hours, Source w) override {
+    sets++;
+    who = w;
+    on = hours != 0;
+    return fk::Outcome::ok();
+  }
+};
+
 struct FakeBoard : fk::BoardSettings {
+  fk::SupportControl *sup = nullptr;
+  fk::SupportControl *support() override { return sup; }
   fk::BoardUpdater *upd = nullptr;
   fk::BoardUpdater *updater() override { return upd; }
   fk::RelayControl *rel = nullptr;
@@ -1158,7 +1185,97 @@ static void test_http_api_commands() {
   CHECK_EQ(u16(info + 3), 0x1000);
 }
 
+// Remote support access: only a phone turns it on, and the code goes only to a phone.
+static void test_support_commands() {
+  Rig r;
+  r.cmd({1, ble::op::SUPPORT_STATUS});
+  CHECK(r.res() == Result::NOT_SUPPORTED);
+  FakeSupport fs;
+  r.board.sup = &fs;
+  CHECK_EQ(r.cmd({2, ble::op::SUPPORT_STATUS}), 3u + 11);
+  CHECK(r.out[3] == 0 && r.out[13] == 0);
+  // On from a phone over Bluetooth: the answer has the code.
+  CHECK_EQ(r.cmd({3, ble::op::SUPPORT_SET, 24}), 3u + 11 + 69);
+  CHECK(r.res() == Result::OK && fs.on && fs.who == Source::PHONE);
+  CHECK(r.out[3] == 0x05 && r.out[4] == 24 && i32(r.out + 5) == 86400 && r.out[13] == 69);
+  // The HTTP API cannot turn it on, and gets no code.
+  r.link.t = fk::Transport::HTTP_API;
+  r.cmd({4, ble::op::SUPPORT_SET, 168});
+  CHECK(r.res() == Result::NOT_ALLOWED && fs.sets == 1);
+  CHECK_EQ(r.cmd({5, ble::op::SUPPORT_STATUS}), 3u + 11);
+  // The support tool reads the status without the code, and cannot turn it on or off.
+  r.link.t = fk::Transport::RELAY;
+  r.link.sup = true;
+  CHECK_EQ(r.cmd({6, ble::op::SUPPORT_STATUS}), 3u + 11);
+  CHECK(r.out[3] == 0x05 && r.out[13] == 0);
+  r.cmd({7, ble::op::SUPPORT_SET, 24});
+  CHECK(r.res() == Result::NOT_ALLOWED && fs.sets == 1);
+  r.cmd({8, ble::op::SUPPORT_SET, 0});
+  CHECK(r.res() == Result::NOT_ALLOWED && fs.on && fs.sets == 1);
+  // A phone over the relay turns it off.
+  r.link.sup = false;
+  r.cmd({9, ble::op::SUPPORT_SET, 0});
+  CHECK(r.res() == Result::OK && !fs.on && fs.who == Source::RELAY_APP);
+  // Capability bit 13 and State flag bit 7.
+  fk::BoardInfo p;
+  p.has_support = true;
+  uint8_t info[ble::INFO_MAX];
+  ble::encode_info(ble::Board(1), 0, p, info);
+  CHECK(u16(info + 3) == 0x2000);
+  fk::Status st;
+  st.support_on = true;
+  uint8_t rec[ble::STATE_SIZE];
+  ble::encode_state(st, rec);
+  CHECK(rec[0] & 0x80);
+}
+
+// A support session reads and never writes: only the read commands below pass. Every other opcode
+// is refused with 30 before it runs, whatever its data, also an opcode that does not exist yet.
+static void test_support_rights() {
+  const std::vector<uint8_t> reads = {
+      ble::op::HEATER_LOG,     ble::op::BOARD_IDS,         ble::op::HISTORY_READ,   ble::op::EXCHANGER_MARKS,
+      ble::op::GAUGE_MARKS,    ble::op::PARAM_DESCRIBE,    ble::op::PARAM_GET,      ble::op::PARAM_GROUP,
+      ble::op::PARAM_HELP,     ble::op::PARAM_DESCRIBE_ID, ble::op::WIFI_STATUS,    ble::op::HA_STATUS,
+      ble::op::CLOCK_GET,      ble::op::METERS,            ble::op::TIMER_GET,      ble::op::LOG_READ,
+      ble::op::GLOW_HEALTH,    ble::op::LOG_DETAIL,        ble::op::SENSOR_FOUND,   ble::op::SENSOR_STATUS,
+      ble::op::SENSOR_DETAILS, ble::op::AUX_GET,           ble::op::AUX_STATUS,     ble::op::HA_ROOM_STATUS,
+      ble::op::UPDATE_STATUS,  ble::op::RELAY_STATUS,      ble::op::SUPPORT_STATUS, ble::op::HTTP_API_STATUS};
+  Rig r;
+  FakeSupport fs;
+  fs.on = true;
+  r.board.sup = &fs;
+  r.link.t = fk::Transport::RELAY;
+  r.link.sup = true;
+  for (int op = 1; op < 256; op++) {
+    const bool read = std::find(reads.begin(), reads.end(), uint8_t(op)) != reads.end();
+    for (uint8_t data : {0, 1, 24, 0xA5}) {
+      r.cmdv({1, uint8_t(op), data});
+      if (read != (r.res() != Result::NOT_ALLOWED))
+        std::printf("support rights: opcode %02X data %02X\n", op, data);
+      CHECK(read == (r.res() != Result::NOT_ALLOWED));
+    }
+  }
+  CHECK_EQ(r.link.me, 0);  // FORGET_ME never ran
+  CHECK(fs.on && fs.sets == 0);
+  CHECK(r.h.calls.empty());  // nothing reached the heater
+  // The run: no start and no stop, the fan and priming included.
+  r.link.sup = false;
+  r.cmd({2, ble::op::SET_MODE, 2});
+  CHECK(r.res() == Result::OK && r.h.st.mode == Mode::FAN);
+  r.link.sup = true;
+  for (uint8_t mode : {0, 1, 2}) {
+    r.cmd({3, ble::op::SET_MODE, mode});
+    CHECK(r.res() == Result::NOT_ALLOWED && r.h.st.mode == Mode::FAN);
+  }
+  r.cmd({4, ble::op::SET_POWER, 50});
+  CHECK(r.res() == Result::NOT_ALLOWED);
+  r.cmd({5, ble::op::PRIME_STOP});
+  CHECK(r.res() == Result::NOT_ALLOWED && r.h.st.mode == Mode::FAN);
+}
+
 int main() {
+  test_support_commands();
+  test_support_rights();
   test_ha_room_set();
   test_pump_size_set();
   test_http_api_commands();

@@ -435,6 +435,7 @@ size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo 
   put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | (info.ha_switchable ? CAP_HA_SWITCH : 0) |
                             ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
                             (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) | (info.has_http_api ? CAP_HTTP_API : 0) |
+                            (info.has_support ? CAP_SUPPORT : 0) |
                             ((heater_capabilities & cap::HA_ROOM) ? CAP_HA_ROOM : 0) |
                             ((heater_capabilities & cap::FAULT_LOG) ? CAP_HEATER_LOG : 0)));
   out[5] = uint8_t(info.wifi);
@@ -477,7 +478,7 @@ bool valid_name(const uint8_t *s, size_t len) {
 size_t encode_state(const Status &s, uint8_t *out) {
   out[0] = (s.answering ? 0x01 : 0) | (s.failsafe_stopped ? 0x02 : 0) | (s.room_fallback ? 0x04 : 0) |
            (s.board_updating ? 0x10 : 0) | (s.relay_phones != 0 ? 0x20 : 0) |
-           (s.soot_draining ? 0x08 : 0) | (s.thermo_paused ? 0x40 : 0);
+           (s.soot_draining ? 0x08 : 0) | (s.thermo_paused ? 0x40 : 0) | (s.support_on ? 0x80 : 0);
   out[1] = uint8_t(s.mode);
   out[2] = uint8_t(s.heat_mode);
   out[3] = s.power;
@@ -580,6 +581,44 @@ size_t encode_wifi_event(const WifiStatus *connected, const char *failure, uint8
   return n + len;
 }
 
+bool support_allowed(uint8_t opcode) {
+  // A support session reads and never writes. A command that is not in this list is refused,
+  // also a command added later.
+  switch (opcode) {
+    case op::HEATER_LOG:
+    case op::BOARD_IDS:
+    case op::HISTORY_READ:
+    case op::EXCHANGER_MARKS:
+    case op::GAUGE_MARKS:
+    case op::PARAM_DESCRIBE:
+    case op::PARAM_GET:
+    case op::PARAM_GROUP:
+    case op::PARAM_HELP:
+    case op::PARAM_DESCRIBE_ID:
+    case op::WIFI_STATUS:
+    case op::HA_STATUS:
+    case op::CLOCK_GET:
+    case op::METERS:
+    case op::TIMER_GET:
+    case op::LOG_READ:
+    case op::GLOW_HEALTH:
+    case op::LOG_DETAIL:
+    case op::SENSOR_FOUND:
+    case op::SENSOR_STATUS:
+    case op::SENSOR_DETAILS:
+    case op::AUX_GET:
+    case op::AUX_STATUS:
+    case op::HA_ROOM_STATUS:
+    case op::UPDATE_STATUS:
+    case op::RELAY_STATUS:
+    case op::SUPPORT_STATUS:
+    case op::HTTP_API_STATUS:
+      return true;
+    default:
+      return false;
+  }
+}
+
 size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, BoardSettings &board, uint8_t *out,
                       size_t cap) {
   if (len == 0 || in[0] == 0)
@@ -591,7 +630,10 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
   const uint8_t *arg = in + 2;
   size_t n = len - 2;
   auto need = [&](size_t want) { return n == want; };
-  const Source PHONE = link.transport() == Transport::BLUETOOTH ? Source::PHONE
+  if (link.support() && !support_allowed(opcode))
+    return result(req, opcode, Result::NOT_ALLOWED, "remote support access may not do this", out, cap);
+  const Source PHONE = link.support()                             ? Source::SUPPORT
+                       : link.transport() == Transport::BLUETOOTH ? Source::PHONE
                        : link.transport() == Transport::RELAY   ? Source::RELAY_APP
                        : link.transport() == Transport::HTTP_API ? Source::HTTP_API
                                                                 : Source::WIFI_APP;
@@ -1040,6 +1082,41 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       out[k++] = uint8_t(hl);
       memcpy(out + k, st.host, hl);
       return k + hl;
+    }
+
+    // ---------------------------------------------------------------- remote support access
+    case op::SUPPORT_STATUS:
+    case op::SUPPORT_SET: {
+      SupportControl *sc = board.support();
+      if (sc == nullptr)
+        return result(req, opcode, Result::NOT_SUPPORTED, "this build has no remote support access", out, cap);
+      if (opcode == op::SUPPORT_SET) {
+        if (!need(1))
+          break;
+        if (link.transport() == Transport::HTTP_API)
+          return result(req, opcode, Result::NOT_ALLOWED, "only a paired phone can change support access", out,
+                        cap);
+        const Outcome o = sc->support_set(arg[0], PHONE);
+        if (!o.accepted())
+          return outcome(req, opcode, o, out, cap);
+      } else if (!need(0)) {
+        break;
+      }
+      SupportStatus st;
+      sc->support_status(st);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      out[k++] = uint8_t((st.on ? 0x01 : 0) | (st.connected ? 0x02 : 0) | (st.end_utc != 0 ? 0x04 : 0));
+      out[k++] = st.hours;
+      put_u32(out + k, st.left_s);
+      k += 4;
+      put_u32(out + k, st.end_utc);
+      k += 4;
+      // The code goes only to a phone: never back to the support tool, nor to the HTTP API.
+      const bool phone = !link.support() && link.transport() != Transport::HTTP_API;
+      const size_t cl = phone ? strnlen(st.code, sizeof(st.code)) : 0;
+      out[k++] = uint8_t(cl);
+      memcpy(out + k, st.code, cl);
+      return k + cl;
     }
 
     // ---------------------------------------------------------------- push notifications

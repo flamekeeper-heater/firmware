@@ -141,7 +141,14 @@ static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1
 static const uint8_t HTTP_API_SET = 0xB1;           // u8 0 off, 1 on (off deletes the token)
 static const uint8_t HTTP_API_TOKEN_NEW = 0xB2;     // answers the token, 22 characters
 static const uint8_t HTTP_API_TOKEN_REVOKE = 0xB3;
+// -> u8 flags (bit 0 on, bit 1 a support session, bit 2 the end UTC known), u8 hours, u32 seconds
+// left, u32 end UTC, u8 n, the code (phones only)
+static const uint8_t SUPPORT_STATUS = 0xA4;
+static const uint8_t SUPPORT_SET = 0xA5;  // u8 hours: 0 off, 24 or 168 on -> as SUPPORT_STATUS
 }  // namespace op
+
+// Remote support access: may the support tool send this command? Reads only (PROTOCOL.md).
+bool support_allowed(uint8_t opcode);
 
 // Capability bit 6 (Info): the app can switch Home Assistant on and off.
 static const uint32_t CAP_HA_SWITCH = 1u << 6;
@@ -155,6 +162,7 @@ static const uint32_t CAP_HA_ROOM = 1u << 10;  // a Home Assistant room temperat
 // The heater keeps a fault log (HEATER_LOG, State byte 32).
 static const uint32_t CAP_HEATER_LOG = 1u << 11;
 static const uint32_t CAP_HTTP_API = 1u << 12;  // the board's web page and HTTP API (HTTP_API_* opcodes)
+static const uint32_t CAP_SUPPORT = 1u << 13;   // remote support access (SUPPORT_* opcodes)
 static const size_t HEATER_LOG_ENTRY_SIZE = 14;
 static const size_t HEATER_LOG_PAGE = 8;  // entries in one HEATER_LOG result
 static const size_t EXCHANGER_MARKS_SIZE = 15;  // u8 flags, 7 x i16 0.1 C (0x7FFF none)

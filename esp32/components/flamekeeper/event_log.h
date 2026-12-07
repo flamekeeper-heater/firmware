@@ -26,7 +26,10 @@ enum class LogKind : uint8_t {
   RELAY_SESSION = 14,    // a = phone key slot, b = 0 opened, 1 closed
   TIMER_SKIPPED = 15,    // a = timer slot, b = the start it missed (UTC): the clock was not trusted then
   SOOT_CLEARED = 16,     // the soot buildup went to 0: a = 0 burnt off, 1 reset (SOOT_RESET)
+  SUPPORT = 17,          // support access: a = SupportLog, b = the hours when turned on
 };
+// LogKind::SUPPORT's a.
+enum class SupportLog : uint16_t { TURNED_ON = 0, TURNED_OFF = 1, TIME_OVER = 2, OPENED = 3, CLOSED = 4 };
 
 struct LogRecord {
   uint32_t seq;

@@ -60,6 +60,7 @@ class FlamekeeperNet : public Component {
   struct Client {
     int fd;
     int8_t slot{-1};  // relay: the phone key slot the relay matched
+    bool support{false};  // relay: the slot holds the support key
     uint32_t since_ms;
     std::unique_ptr<fk::WifiSession> session;
     uint8_t last_state[fk::ble::STATE_SIZE]{};
