@@ -9,10 +9,12 @@
 #define OFF PARAM_FLAG_HEATER_OFF
 
 /* id, name, unit, decimals, group, level, flags, min, max, step, field (offset, size), signed, help */
+/* Pump min and max take any rate up to the PMP-4 limit. Fan min and max take any speed from the glow
+ * airflow minimum (GLW-14) up; the 10 V cap (FAN-1) sets the speed that the fan really gets to. */
 const param_def PARAM_TABLE[] = {
-    {0x01, "Pump min", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 50, 400, 5, F(pump_min_cHz), 0,
+    {0x01, "Pump min", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, 600, 5, F(pump_min_cHz), 0,
      "Fuel pump rate at the lowest power"},
-    {0x02, "Pump max", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 100, 600, 5, F(pump_max_cHz), 0,
+    {0x02, "Pump max", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, 600, 5, F(pump_max_cHz), 0,
      "Fuel pump rate at the highest power"},
     {0x03, "Pump start", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 50, 400, 5,
      F(pump_start_cHz), 0, "Fuel pump rate while it lights. Too much fuel smokes; too little does not light."},
@@ -20,9 +22,9 @@ const param_def PARAM_TABLE[] = {
      F(pump_prime_cHz), 0, "Fuel pump rate when priming an empty fuel line, at most 10 Hz."},
     {0x05, "Prime time", PARAM_UNIT_S, 0, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 10, 180, 5, F(prime_s), 0,
      "How long one priming runs."},
-    {0x10, "Fan min", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1000, 4000, 50, F(fan_min_rpm), 0,
+    {0x10, "Fan min", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1000, 6000, 50, F(fan_min_rpm), 0,
      "Fan speed at the lowest power"},
-    {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 2000, 6000, 50, F(fan_max_rpm), 0,
+    {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1000, 6000, 50, F(fan_max_rpm), 0,
      "Fan speed at the highest power"},
     {0x12, "Fan start", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_ADVANCED, OFF, 1200, 3000, 50,
      F(fan_start_rpm), 0, "Fan speed while it lights. The glow plug only heats with the fan turning."},
