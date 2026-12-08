@@ -72,9 +72,13 @@ struct Status : HeaterStatus {
   float room_bt_c{NAN};
   bool room_fallback{false};
   float intake_c{NAN};
-  Source run_source{Source::NONE};  // who started the current run (NONE while off)
-  uint32_t run_id{0};               // this run: boot id << 16 | run number this boot (0 while off)
-  uint32_t run_s{0};                // seconds this run has run, up to its stop (0 while off; Telemetry)
+  // The session: from a start out of off until off again, in any mode. The automations use it.
+  Source run_source{Source::NONE};  // who started the session (NONE while off)
+  // The run: a heat run only, from the start of heat (out of off, fan only or priming) to its stop or
+  // to a switch to fan only. Fan only and priming are not runs. The apps show it.
+  Source heat_source{Source::NONE};  // who started the run (NONE outside one; State byte 12)
+  uint32_t run_id{0};               // this run: boot id << 16 | run number this boot (0 with no run)
+  uint32_t run_s{0};                // seconds this run has run, up to its stop (0 with no run; Telemetry)
   Source ending_source{Source::NONE};  // who started the run that stops or cools down now (State byte 12)
   bool failsafe_stopped{false};     // the last stop came from the failsafe
   bool thermo_paused{false};        // a heat run the thermostat holds off: warm enough (State flag bit 6)
@@ -252,8 +256,14 @@ class Controller : public HeaterListener {
   void on_request(std::function<void(Source, const char *, const Outcome &)> &&cb) {
     this->request_cbs_.push_back(std::move(cb));
   }
-  // An accepted request to turn the heater off (set_mode(OFF)), after its log entry.
-  void on_stop_asked(std::function<void(Source)> &&cb) { this->stop_cbs_.push_back(std::move(cb)); }
+  // An accepted request to turn the heater off (set_mode(OFF)), after its log entry: who, and the
+  // mode it stops (OFF when it was off already).
+  void on_stop_asked(std::function<void(Source, Mode)> &&cb) { this->stop_cbs_.push_back(std::move(cb)); }
+  // An accepted request that changes the mode to one other than off (a stop is on_stop_asked): who,
+  // the mode before and after. A change of heat mode while the heater heats comes as HEAT to HEAT.
+  void on_mode_changed(std::function<void(Source, Mode, Mode, HeatMode)> &&cb) {
+    this->mode_cbs_.push_back(std::move(cb));
+  }
   // Events from the backend and the failsafe.
   void on_event(std::function<void(Event, Result, uint16_t, const char *)> &&cb) {
     this->event_cbs_.push_back(std::move(cb));
@@ -280,14 +290,15 @@ class Controller : public HeaterListener {
   uint32_t now_{0};
   uint32_t failsafe_ms_{DEFAULT_FAILSAFE_MS};
   uint16_t boot_id_{0};
-  uint16_t run_number_{0};  // runs started since boot
+  uint16_t run_number_{0};  // heat runs started since boot
   uint32_t run_start_ms_{0};
   // State's run (id, seconds, source) lasts until the heater is off: through the stop and the
-  // cooldown, after run_source_ goes back to NONE.
+  // cooldown, after heat_source_ goes back to NONE. A switch to fan only ends it at once.
   bool run_shown_{false};
   Source run_shown_source_{Source::NONE};
   uint32_t run_stop_ms_{0};  // when the stop was asked (0: the run continues); the run time stops there
-  Source run_source_{Source::NONE};
+  Source run_source_{Source::NONE};   // the session's
+  Source heat_source_{Source::NONE};  // the heat run's
   int start_slot_{-1};  // the phone key slot asking for the next start (set_start_slot)
   int run_slot_{-1};    // ...and the one that started this run
   bool failsafe_stopped_{false};
@@ -337,7 +348,8 @@ class Controller : public HeaterListener {
   AuxIo *aux_{nullptr};
   std::vector<std::function<void(const Tuning &)>> tuning_cbs_;
   std::vector<std::function<void(Source, const char *, const Outcome &)>> request_cbs_;
-  std::vector<std::function<void(Source)>> stop_cbs_;
+  std::vector<std::function<void(Source, Mode)>> stop_cbs_;
+  std::vector<std::function<void(Source, Mode, Mode, HeatMode)>> mode_cbs_;
   std::vector<std::function<void(Event, Result, uint16_t, const char *)>> event_cbs_;
 };
 

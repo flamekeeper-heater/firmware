@@ -198,7 +198,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
-| 12 | u8 | the run was started from, kept while it stops and cools down: 0 no run, 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API, 10 a wired input (AUX1 or AUX2; [AUX wires](#aux-wires)) (8 is not used) |
+| 12 | u8 | the run (a heat run) was started from, kept while it stops and cools down: 0 no run (also fan only and priming), 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API, 10 a wired input (AUX1 or AUX2; [AUX wires](#aux-wires)) (8 is not used) |
 | 13 | u8 | heater parameter changes staged and not applied yet; board settings apply at once and never count |
 | 14 | u16 | priming seconds left (0 when not priming) |
 | 16 | u16 | failsafe seconds left before it stops the heater; `0xFFFF` while Home Assistant is connected, the heater is off, or the run was not started from Home Assistant |
@@ -208,7 +208,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 22 | u8 | 0 (was the removed carbon burn-off run's minutes left) |
 | 23 | u8 | the timer slot whose run this is, `0xFF` when the run is not a timer's |
 | 24 | u32 | when the current run stops by itself, UTC Unix seconds: its timer's end, or the end `RUN_UNTIL` set (0: no end) |
-| 28 | u32 | this run's identity, 0 while off: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. A run lasts from its start until the heater is really off: through stopping and cooling down, whatever changes on the way. A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
+| 28 | u32 | this run's identity, 0 with no run: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. **A run is a heat run**: it starts when the heater goes into heat (out of off, fan only or priming) and lasts until the heater is really off, through stopping and cooling down, whatever changes on the way (power, target, heat mode, thermostat cycles). A switch to fan only ends it at once; heat after that is a new run. Fan only and priming are not runs (the id is 0). A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
 | 32 | u8 | the heater's fault log: its newest entry's number (0 empty); read it again when this changes |
 | 33 | u32 | `START_AT`'s start to come, UTC Unix seconds (0: none) |
 | 37 | u16 | its run's minutes (0 with none) |
@@ -1363,8 +1363,8 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 
 | Kind | Event | a | b |
 |---|---|---|---|
-| 1 | run started | mode (1 heat, 2 fan only, 3 priming) | |
-| 2 | stop asked | | |
+| 1 | run started: the heater goes into heat, out of off, fan only or priming | mode (1 heat) | heat mode (0 at power, 1 to temperature) |
+| 2 | stop asked | the mode it stops (1 heat, 2 fan only, 3 priming; 0 it was off) | |
 | 3 | the heater stopped by itself | fault (0 none) | |
 | 4 | heater fault | fault | the heater's own code |
 | 5 | alert | alert bit | the reason it was raised ([Snapshots](#snapshots)) |
@@ -1380,6 +1380,11 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 15 | timer skipped: the clock was not trusted | timer slot | the start it missed, UTC |
 | 16 | carbon buildup cleared (it reached 0) | 0 burnt off, 1 reset (`SOOT_RESET`) | |
 | 17 | [remote support access](#remote-support-access) | 0 turned on, 1 turned off, 2 ended by itself (its time is over), 3 a support session opened, 4 it closed | the hours (turned on) |
+| 18 | mode changed: off to fan only or priming, heat to fan only, or the heat mode while heating | the new mode (1 heat, 2 fan only, 3 priming) | heat mode when a is 1 (0 at power, 1 to temperature), else 0 |
+
+Each accepted change of mode makes one entry, with who asked: kind 1 (heat starts), 18 (any other
+change) or 2 (off); a stop the heater makes itself is kind 3. Power, target and thermostat cycles
+make none.
 
 An app shows unknown kinds as "event n".
 
@@ -1497,9 +1502,11 @@ the marker's time, then one every interval exactly. Why:
 | 5 | The slow rate starts: the hour after a run is over, or the heater answers again while off |
 
 **Runs.** A run is everything from one why 0 marker to the next, whatever the markers between
-(1-4): the same run as State's run id and the live card. A run begins when a start is accepted
-while the heater's own mode is off, so a start while it is stopping or cooling down is a new run,
-and a switch between heat and fan-only is not. A run's id is new after every board restart, but a
+(1-4), up to the first sample in fan only or priming: the same run as State's run id and the live
+card. A run is a heat run: it begins when heat is accepted while the heater is not heating (off,
+stopping, cooling down, fan only or priming), and a switch to fan only ends it with no marker (the
+samples' heater state shows it). Fan only and priming are sampled at 15 s like a run, but belong to
+no run and get no why 0 marker; a start of fan only out of off gets a why 3 marker. A run's id is new after every board restart, but a
 run under way when the board restarted has no id until it ends (State's run id is 0), so it carries
 on after its why 2 marker with no why 0. A start the heater never acted on leaves no records and no
 marker.
@@ -1834,7 +1841,8 @@ kept on the board with the key and deleted with it; a new key starts with the de
 - Event mask: bit 0 frost protection started the heater, 1 frost protection's run ended, 2 a timer
   started the heater, 3 a timer's run ended, 4 someone else started the heater (another phone, Home
   Assistant, the heater's own controls), 5 someone else stopped it (or Home Assistant's failsafe),
-  6 the board restarted; bit 7 is ignored. Default none. Event 7, a support session signed in
+  6 the board restarted; bit 7 is ignored. Default none. Events 0-5 are about runs, heat runs
+  only: fan only and priming push nothing and get no live card. Event 7, a support session signed in
   ([Remote support access](#remote-support-access)), goes to every phone with notifications on,
   whatever its event mask.
 - Flags: bit 0 notifications on (off: nothing at all); bit 1 the live card on; bit 2

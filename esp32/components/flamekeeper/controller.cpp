@@ -73,10 +73,13 @@ static Outcome start_refusal(const HeaterStatus &hs) {
 }
 
 Outcome Controller::set_mode(Mode mode, Source source) {
+  HeaterStatus before;
+  this->heater_->read_status(before);
+  const Mode was = this->user_mode_(before);
   const Outcome o = this->set_mode_(mode, source);
   if (mode == Mode::OFF && o.accepted())
     for (auto &cb : this->stop_cbs_)
-      cb(source);
+      cb(source, was);
   return o;
 }
 
@@ -157,35 +160,54 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   }
   HeaterStatus after;
   this->heater_->read_status(after);
-  // A run starts when the heater goes from off to anything else. The controller keeps its source
+  const Mode now_mode = this->user_mode_(after);
+  // A session starts when the heater goes from off to anything else. The controller keeps its source
   // until the heater is off again, whatever changes on the way (power, target, heat <-> fan,
   // thermostat cycles).
-  if (outcome.accepted() && was == Mode::OFF && this->user_mode_(after) != Mode::OFF) {
+  if (outcome.accepted() && was == Mode::OFF && now_mode != Mode::OFF) {
     this->run_source_ = source;
+    this->failsafe_stopped_ = false;
+    this->ha_lost_ms_ = 0;
+  }
+  // A run starts with heat, out of any other mode, and a switch to fan only ends it.
+  if (outcome.accepted() && was != Mode::HEAT && now_mode == Mode::HEAT) {
+    this->heat_source_ = source;
     this->run_slot_ = this->start_slot_;
     if (++this->run_number_ == 0)
-      this->run_number_ = 1;  // never 0: State's run id is 0 only while off
+      this->run_number_ = 1;  // never 0: State's run id is 0 only with no run
     this->run_start_ms_ = this->now_;
     this->run_shown_ = true;
     this->run_shown_source_ = source;
     this->run_stop_ms_ = 0;
-    this->failsafe_stopped_ = false;
-    this->ha_lost_ms_ = 0;
+  } else if (outcome.accepted() && was == Mode::HEAT && now_mode != Mode::HEAT && now_mode != Mode::OFF) {
+    this->heat_source_ = Source::NONE;
+    this->run_shown_ = false;
   }
-  return this->finish_(WHAT[m], source, outcome);
+  const Outcome done = this->finish_(WHAT[m], source, outcome);
+  if (outcome.accepted() && now_mode != was && now_mode != Mode::OFF)
+    for (auto &cb : this->mode_cbs_)
+      cb(source, was, now_mode, this->heat_mode_);
+  return done;
 }
 
 Outcome Controller::set_heat_mode(HeatMode mode, Source source) {
   if (uint8_t(mode) > uint8_t(HeatMode::TEMPERATURE))
     return this->finish_("heat mode", source, Outcome::refuse(Result::OUT_OF_RANGE, "unknown heat mode"));
   // The controller runs the thermostat; the heater always gets a power demand.
+  const bool changed = mode != this->heat_mode_;
   this->heat_mode_ = mode;
   this->demand_sent_ = -1;
   if (mode == HeatMode::POWER) {
     this->thermostat_.disable();
     this->heater_->set_power_demand(this->power_);
   }
-  return this->finish_("heat mode", source, Outcome::ok());
+  const Outcome done = this->finish_("heat mode", source, Outcome::ok());
+  HeaterStatus hs;
+  this->heater_->read_status(hs);
+  if (changed && this->user_mode_(hs) == Mode::HEAT)
+    for (auto &cb : this->mode_cbs_)
+      cb(source, Mode::HEAT, Mode::HEAT, mode);
+  return done;
 }
 
 Outcome Controller::set_power(int percent, Source source) {
@@ -228,7 +250,7 @@ Outcome Controller::stop_prime(Source source) {
   Outcome o = this->heater_->stop_prime();
   if (o.accepted())
     for (auto &cb : this->stop_cbs_)  // a stop someone asked for, like off
-      cb(source);
+      cb(source, Mode::PRIME);
   return this->finish_("stop priming", source, o);
 }
 
@@ -684,9 +706,10 @@ void Controller::tick(uint32_t now, bool ha_connected) {
 
   HeaterStatus hs;
   this->heater_->read_status(hs);
-  const bool was_running = this->run_source_ != Source::NONE;
+  const bool was_heating = this->heat_source_ != Source::NONE;
   if (this->user_mode_(hs) == Mode::OFF) {
     this->run_source_ = Source::NONE;
+    this->heat_source_ = Source::NONE;
     this->ha_lost_ms_ = 0;
   } else if (this->run_source_ == Source::HOME_ASSISTANT && this->failsafe_ms_ != 0) {
     // Only a run started from Home Assistant stops when Home Assistant goes away.
@@ -700,6 +723,7 @@ void Controller::tick(uint32_t now, bool ha_connected) {
       this->thermostat_.disable();
       this->heater_->set_mode(Mode::OFF);
       this->run_source_ = Source::NONE;
+      this->heat_source_ = Source::NONE;
       this->ha_lost_ms_ = 0;
       this->failsafe_stopped_ = true;
       for (auto &cb : this->event_cbs_)
@@ -709,9 +733,9 @@ void Controller::tick(uint32_t now, bool ha_connected) {
     this->ha_lost_ms_ = 0;
   }
   // The run time stops at the stop request. The status shows the run until the heater is really off.
-  if (was_running && this->run_source_ == Source::NONE)
+  if (was_heating && this->heat_source_ == Source::NONE)
     this->run_stop_ms_ = now == 0 ? 1 : now;
-  if (this->run_shown_ && this->run_source_ == Source::NONE &&
+  if (this->run_shown_ && this->heat_source_ == Source::NONE &&
       (!hs.answering || hs.state == HeaterState::OFF || hs.state == HeaterState::UNKNOWN))
     this->run_shown_ = false;
   this->refresh_();
@@ -744,11 +768,12 @@ void Controller::refresh_() {
   s.fuel_trim_pct = int8_t(this->fuel_trim_());
   s.altitude_smoothed_m = this->altitude_.smoothed_m();
   s.run_source = this->run_source_;
+  s.heat_source = this->heat_source_;
   const bool shown = this->run_shown_;
   s.run_id = shown ? (uint32_t(this->boot_id_) << 16) | this->run_number_ : 0;
   const uint32_t until = this->run_stop_ms_ != 0 ? this->run_stop_ms_ : this->now_;
   s.run_s = shown ? uint32_t(until - this->run_start_ms_) / 1000 : 0;
-  s.ending_source = shown && this->run_source_ == Source::NONE ? this->run_shown_source_ : Source::NONE;
+  s.ending_source = shown && this->heat_source_ == Source::NONE ? this->run_shown_source_ : Source::NONE;
   s.starter_slot = shown && this->run_slot_ >= 0 ? uint8_t(this->run_slot_) : 0xFF;
   s.board_updating = this->board_updating_;
   s.configured = this->configured_;

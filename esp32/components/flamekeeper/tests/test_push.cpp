@@ -324,9 +324,16 @@ static void test_events() {
   p.events = (1u << fk::push::EV_STARTED_BY_OTHER) | (1u << fk::push::EV_STOPPED_BY_OTHER);
   CHECK(r.push.prefs_set(0, p).accepted());
   r.step(SEC);
+  // Fan only is not a run: no push.
   size_t mark = r.sent.size();
   CHECK(r.c.set_mode(Mode::FAN, Source::HOME_ASSISTANT).accepted());
   r.h.st.state = HeaterState::FAN_ONLY;
+  r.step(5 * SEC);
+  CHECK(r.pushes(mark).empty());
+  // Heat out of fan only starts a run: a push.
+  mark = r.sent.size();
+  CHECK(r.c.set_mode(Mode::HEAT, Source::HOME_ASSISTANT).accepted());
+  r.h.st.state = HeaterState::HEATING;
   r.step(5 * SEC);
   auto ps = r.pushes(mark);
   CHECK(ps.size() == 1);
@@ -724,7 +731,7 @@ static void test_live_card_restart() {
     CHECK(r.lives().empty());
     r.relay_up();
     r.step(6 * SEC);
-    r.phone_start(0, Mode::FAN);
+    r.phone_start(0);
     r.step(30 * SEC);
     auto ls = r.lives();
     CHECK(!ls.empty() && ls[0][2] == fk::push::LIVE_START);
@@ -743,7 +750,7 @@ static void test_live_card_restart() {
       CHECK(ls[0][2] == fk::push::LIVE_END && u32(ls[0].data() + 4) == card);
       CHECK(Rig::live_slots(ls[0]) == std::vector<int>({0}));  // the phone that started it
       auto rec = Rig::live_record(ls[0], 0);
-      CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 2 && rec[6] == uint8_t(Source::PHONE));
+      CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 1 && rec[6] == uint8_t(Source::PHONE));
     }
     r.step(300 * SEC);
     CHECK_EQ(r.lives().size(), 1);  // once
@@ -756,7 +763,7 @@ static void test_live_card_restart() {
   }
   // Back with the heater still running (a board whose heater runs on): the same card, updated at once.
   {
-    Rig r(keep2.data(), HeaterState::FAN_ONLY);
+    Rig r(keep2.data(), HeaterState::HEATING);
     r.relay_up();
     r.step(SEC);
     auto ls = r.lives();

@@ -414,7 +414,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
         t = (s.capabilities & cap::PARAMETERS) ? h->param_status_text() : "This heater has no parameters";
         break;
       case TextKey::FIRMWARE_UPDATE_STATUS: t = firmware_update_status(s, *h); break;
-      case TextKey::RUN_STARTED_BY: t = s.mode == Mode::OFF ? "Not running" : source_name(s.run_source); break;
+      case TextKey::RUN_STARTED_BY: t = s.heat_source == Source::NONE ? "Not running" : source_name(s.heat_source); break;
       case TextKey::RELAY:
         t = this->board_->relay_client() != nullptr ? relay_state_name(this->board_->relay_client()->state()) : "Not available";
         break;

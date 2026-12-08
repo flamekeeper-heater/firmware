@@ -137,7 +137,8 @@ static void test_run_source_kept_until_off() {
   CHECK_EQ(c.status().failsafe_left_s, UINT32_MAX);
 }
 
-// State's run identity: one id per run (boot id, run number), and the seconds it has lasted.
+// State's run identity: one id per heat run (boot id, run number), and the seconds it has lasted.
+// Fan only is not a run: a switch to it ends the run, and heat after it starts a new one.
 static void test_run_identity() {
   FakeHeater h;
   fk::Controller c(&h);
@@ -152,11 +153,19 @@ static void test_run_identity() {
   c.tick(t += 90 * 1000, false);
   CHECK_EQ(c.status().run_s, 90u);
   // Changes during the run keep its id and its clock.
-  c.set_mode(Mode::FAN, Source::HOME_ASSISTANT);
   c.set_power(30, Source::HOME_ASSISTANT);
+  c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::HOME_ASSISTANT);
   c.tick(t += 30 * 1000, false);
   CHECK_EQ(c.status().run_id, first);
   CHECK_EQ(c.status().run_s, 120u);
+  // Fan only: the run ends at once; the session (the controller's own rules) continues.
+  c.set_mode(Mode::FAN, Source::HOME_ASSISTANT);
+  c.tick(t += 1000, false);
+  CHECK(c.status().run_id == 0 && c.status().run_s == 0 && c.status().heat_source == Source::NONE);
+  CHECK(c.status().run_source == Source::PHONE && c.status().ending_source == Source::NONE);
+  // Heat again: a new run, started by who asked for heat.
+  c.set_mode(Mode::HEAT, Source::HOME_ASSISTANT);
+  CHECK(c.status().run_id == 0xBEEF0002u && c.status().heat_source == Source::HOME_ASSISTANT);
   // Off: no run. The next run, started the same way, is a new one.
   c.set_mode(Mode::OFF, Source::PHONE);
   c.tick(t += 1000, false);
@@ -164,7 +173,7 @@ static void test_run_identity() {
   CHECK_EQ(c.status().run_s, 0u);
   c.set_mode(Mode::HEAT, Source::PHONE);
   c.tick(t += 1000, false);
-  CHECK_EQ(c.status().run_id, 0xBEEF0002u);
+  CHECK_EQ(c.status().run_id, 0xBEEF0003u);
   CHECK_EQ(c.status().run_s, 1u);
   // The stop and the cooldown are part of this run: the id and the source stay, the clock stops.
   h.st.state = fk::HeaterState::HEATING;
@@ -203,7 +212,7 @@ static void test_run_identity() {
   CHECK_EQ(c.status().run_id, 0u);
   h.st.answering = true;
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-  CHECK_EQ(c.status().run_id, 0xBEEF0004u);  // the refused start used no number
+  CHECK_EQ(c.status().run_id, 0xBEEF0005u);  // the refused start used no number
 }
 
 static void test_failsafe_wraps_and_disabled() {
