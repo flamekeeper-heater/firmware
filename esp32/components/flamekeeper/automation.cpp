@@ -77,7 +77,7 @@ const char *alert_name(uint8_t bit) {
                                       "CO alarm",
                                       "CO sensor fault",
                                       "Glow plug may be the wrong type",
-                                      "Fan-only or priming run stopped",
+                                      "Fan-only or priming fault",
                                       "Safety chip update failed"};
   return bit < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[bit] : nullptr;
 }
@@ -651,7 +651,8 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     this->save_meter_();
     // Priming ends on its own when its time is up: only a fault makes that a problem.
     if (!this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
-      // Nothing burns in fan only or priming: such a stop is "Fan-only or priming run stopped", not a burn problem.
+      // Nothing burns in fan only or priming: a stop there with a fault or a reason (a lost link) is
+      // "Fan-only or priming fault", not a burn problem. A plain stop there raises no alert.
       const bool no_burn = this->no_burn_run_(s);
       const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming" : "fan only";
       char text[ALERT_TEXT_MAX + 1];
@@ -666,7 +667,8 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
       this->snap_last_run_ = true;
       this->log_(LogKind::STOPPED_BY_ITSELF, Source::NONE, uint16_t(s.fault), 0);
       // A fault that already raised its own alert (step_fault_) does not raise a second one.
-      if (s.fault == Fault::NONE || !this->fault_alerted_)
+      const bool plain = s.fault == Fault::NONE && why != nullptr && why[0] == '\0';
+      if ((s.fault == Fault::NONE || !this->fault_alerted_) && !(no_burn && plain))
         this->raise_(no_burn ? alert::HEATER_STOPPED : alert::BURN, text, this->stop_snap_);
       this->snap_last_run_ = false;
       if (this->auto_run_ != Source::NONE)
