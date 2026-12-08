@@ -49,7 +49,7 @@ namespace snap {
 static const uint8_t HEATER_FAULT = 1, STOPPED_BY_ITSELF = 2, FAST_FALL = 3, FADE_WARNING = 4, FADE_STOP = 5;
 // 6-19: the other alerts, one rule each: 6 + bit for bits 0-1, 5 + bit for bits 3-14.
 constexpr uint8_t of_alert(uint8_t bit) { return bit < 2 ? uint8_t(6 + bit) : uint8_t(5 + bit); }
-// A fan-only or priming run that stopped by itself (alert bit 13).
+// Fan only or priming stopped by itself with a fault or a reason (alert bit 13).
 static const uint8_t HEATER_STOPPED = of_alert(13);
 }  // namespace snap
 
@@ -67,7 +67,7 @@ static const uint16_t BURNOFF_DUE = 1u << 9;
 static const uint16_t CO_ALARM = 1u << 10;
 static const uint16_t CO_SENSOR = 1u << 11;
 static const uint16_t GLOW_PLUG_TYPE = 1u << 12;  // a run started with a plug-type warning
-static const uint16_t HEATER_STOPPED = 1u << 13;  // a fan-only or priming run stopped by itself
+static const uint16_t HEATER_STOPPED = 1u << 13;  // fan only or priming stopped with a fault or a reason
 static const uint16_t HEATER_UPDATE = 1u << 14;   // the board's own update of the heater's safety chip gave up
 }  // namespace alert
 // An alert bit's name, as Home Assistant's "Alerts" lists it; nullptr past the last bit.

@@ -1156,7 +1156,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 10 | CO alarm: the heater was stopped | the heater's fault reset, once the air is clean |
 | 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started with a plug warning, on a 12 V supply: a 24 V plug (it heats less), or a plug not checked cold since it was fitted (on 24 V such a start is refused) | `GLOW_NEW_PLUG` |
-| 13 | heater stopped: a fan-only run stopped by itself, or a priming run with a heater fault (nothing burns in either, so no burn problem); the text "fan-only run stopped by itself (reason)" or "priming run stopped by itself (fault)", or a heater fault's text | `ALERTS_CLEAR` |
+| 13 | fan-only or priming fault: fan only or priming stopped by itself with a heater fault or a reason, such as a lost link to the heater (nothing burns in either, so no burn problem); the text "fan only stopped by itself (reason)" or "priming stopped by itself (fault)", or a heater fault's text. A stop by itself with no fault and no reason raises no alert (the log has it) | `ALERTS_CLEAR` |
 | 14 | safety chip update failed: the board's own update of the heater's safety chip, the safety MCU (below), failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
 
 `ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their
@@ -1408,7 +1408,7 @@ restarts, written to flash only on those events; a factory reset clears them.
 | 6 | fuel low (bit 0) | 15 | CO alarm (bit 10) |
 | 7 | fuel too low to run (bit 1) | 16 | CO sensor fault (bit 11) |
 | 8 | automatic starts disarmed (bit 3) | 17 | glow plug type (bit 12) |
-| 9 | the Bluetooth thermometer not heard (bit 4) | 18 | a fan-only or priming run stopped by itself (bit 13) |
+| 9 | the Bluetooth thermometer not heard (bit 4) | 18 | fan only or priming stopped with a fault (bit 13) |
 | | | 19 | safety chip update failed (bit 14) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no

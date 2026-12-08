@@ -401,8 +401,8 @@ static void test_payload_layout() {
         fk::push::alert_class(8) == 0 && fk::push::alert_class(4) == 0);
 }
 
-// A fan-only run the heater ends by itself, with no fault: the push carries only the bracketed reason
-// (the title says "Fan-only or priming run stopped" already).
+// Fan only that the heater ends by itself with a reason (a lost link): the push carries only the reason
+// (the title says "Fan-only or priming fault" already).
 static void test_fan_only_stop_reason() {
   Rig r;
   r.relay_up();

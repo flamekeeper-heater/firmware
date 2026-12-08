@@ -224,7 +224,7 @@ static void test_priming_no_burn_alert() {
     CHECK(!(r.c.status().alerts & al::BURN));
   }
   {
-    Rig r;  // ...but a fault during priming raises "heater stopped", because nothing burns
+    Rig r;  // ...but a fault during priming raises "fan-only or priming fault", because nothing burns
     r.h.st.answering = true;
     CHECK(r.c.set_mode(Mode::PRIME, Source::PHONE).accepted());
     r.step(5 * SEC);
@@ -1986,8 +1986,8 @@ static void test_fan_stall_retry() {
   }
 }
 
-// A fan-only run that stops by itself raises "heater stopped" (bit 13), never "burn problem". The
-// text gives the reason. The snapshot (reason 18) holds the last readings of the run, not those of
+// Fan only that stops by itself with a reason raises "fan-only or priming fault" (bit 13), never
+// "burn problem"; with no fault and no reason it raises nothing. The text gives the reason. The snapshot (reason 18) holds the last readings of the run, not those of
 // the stopped heater.
 static void test_fan_only_stopped() {
   using fk::Fault;
@@ -2028,15 +2028,18 @@ static void test_fan_only_stopped() {
     CHECK(!(r.c.status().alerts & al::HEATER_STOPPED));
   }
   {
-    // No reason known: the bare text. A heating run keeps "burn problem".
+    // No fault and no reason: no alert, only the log entry. A heating run keeps "burn problem".
     Rig r;
     CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
     r.heater_follows();
     r.step(MIN);
+    const size_t mark = r.alerts.size();
+    const uint32_t log_mark = r.a.log().newest();
     r.h.st.state = HeaterState::OFF;
     r.h.st.mode = Mode::OFF;
     r.step(3 * SEC);
-    CHECK(r.alerts.back().second == "fan only stopped by itself");
+    CHECK(r.alerts.size() == mark && !(r.c.status().alerts & al::HEATER_STOPPED));
+    CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, log_mark), 1);
     Rig h;
     CHECK(h.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
     h.heater_follows();
@@ -2096,7 +2099,7 @@ static void test_co_fault_alerts() {
   CHECK(std::string(fk::alert_name(10)) == "CO alarm");
   CHECK(std::string(fk::alert_name(11)) == "CO sensor fault");
   CHECK(fk::alert_name(12) != nullptr);
-  CHECK(std::string(fk::alert_name(13)) == "Fan-only or priming run stopped");
+  CHECK(std::string(fk::alert_name(13)) == "Fan-only or priming fault");
   CHECK(std::string(fk::alert_name(14)) == "Safety chip update failed");
   CHECK(fk::alert_name(15) == nullptr);
   {
