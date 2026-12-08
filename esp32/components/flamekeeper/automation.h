@@ -334,6 +334,7 @@ class Automation {
   uint32_t last_ms_{0};
   bool started_{false};
   Source prev_run_{Source::NONE};
+  uint32_t prev_run_id_{0};  // the heat run seen last (State's run id)
   Source auto_run_{Source::NONE};
   int timer_slot_{-1};
   uint32_t run_end_utc_{0};  // the current run stops then: its timer's end, or RUN_UNTIL (0 none)

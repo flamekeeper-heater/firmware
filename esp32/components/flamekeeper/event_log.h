@@ -10,8 +10,8 @@ namespace esphome {
 namespace flamekeeper {
 
 enum class LogKind : uint8_t {
-  RUN_STARTED = 1,     // a = mode
-  STOP_ASKED = 2,
+  RUN_STARTED = 1,     // a heat run starts (out of off, fan only or priming): a = mode (1), b = heat mode
+  STOP_ASKED = 2,      // a = the mode it stops (0: it was off)
   STOPPED_BY_ITSELF = 3,  // a = fault
   FAULT = 4,           // a = fault, b = the heater's own code
   ALERT = 5,           // a = alert bit, b = the reason (snap:: in automation.h)
@@ -27,6 +27,7 @@ enum class LogKind : uint8_t {
   TIMER_SKIPPED = 15,    // a = timer slot, b = the start it missed (UTC): the clock was not trusted then
   SOOT_CLEARED = 16,     // the soot buildup went to 0: a = 0 burnt off, 1 reset (SOOT_RESET)
   SUPPORT = 17,          // support access: a = SupportLog, b = the hours when turned on
+  MODE_CHANGED = 18,     // a mode change that is not a heat start or a stop: a = the new mode, b = heat mode (heat)
 };
 // LogKind::SUPPORT's a.
 enum class SupportLog : uint16_t { TURNED_ON = 0, TURNED_OFF = 1, TIME_OVER = 2, OPENED = 3, CLOSED = 4 };

@@ -282,7 +282,7 @@ std::string HttpApi::status_json() const {
   j.maybe_int("co_ppm", s.co_ppm);
   j.str("co_sensor", co_word(s.co_state));
   j.maybe_int("altitude_m", s.altitude_m);
-  Source run = s.run_source != Source::NONE ? s.run_source : s.ending_source;
+  Source run = s.heat_source != Source::NONE ? s.heat_source : s.ending_source;
   const char *by = source_word(run);
   if (by == nullptr)
     j.null("run_started_by");

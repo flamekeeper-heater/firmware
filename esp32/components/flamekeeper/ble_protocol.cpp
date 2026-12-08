@@ -488,7 +488,7 @@ size_t encode_state(const Status &s, uint8_t *out) {
   out[9] = uint8_t(s.state);
   out[10] = uint8_t(s.control);
   out[11] = uint8_t(s.fault);
-  out[12] = uint8_t(s.run_source != Source::NONE ? s.run_source : s.ending_source);
+  out[12] = uint8_t(s.heat_source != Source::NONE ? s.heat_source : s.ending_source);
   out[13] = s.params_pending;
   put_u16(out + 14, s.prime_left_s);
   put_u16(out + 16, s.failsafe_left_s >= 0xFFFF ? 0xFFFF : uint16_t(s.failsafe_left_s));

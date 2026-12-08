@@ -1591,6 +1591,37 @@ static void test_event_log() {
   CHECK(recs[2].utc >= MON_0600_CET);
   CHECK_EQ(recs[3].kind, uint8_t(fk::LogKind::STOP_ASKED));
   CHECK_EQ(recs[3].source, uint8_t(Source::WIFI_APP));
+  CHECK_EQ(recs[3].a, uint8_t(Mode::HEAT));
+
+  // Each mode change has one entry; heat out of fan only starts a run. Power changes do not count.
+  Rig m;
+  const uint32_t mark = m.a.log().newest();
+  CHECK(m.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+  m.heater_follows();
+  m.step(2 * SEC);
+  CHECK(m.c.set_power(40, Source::PHONE).accepted());
+  CHECK(m.c.set_mode(Mode::HEAT, Source::HOME_ASSISTANT).accepted());
+  m.step(2 * SEC);
+  CHECK(m.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
+  CHECK(m.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+  CHECK(m.c.set_mode(Mode::OFF, Source::WIFI_APP).accepted());
+  m.heater_follows();
+  m.step(2 * SEC);
+  fk::LogRecord e[8];
+  CHECK_EQ(m.a.log().read(mark + 1, e, 8), 5);
+  const struct {
+    fk::LogKind kind;
+    Source source;
+    uint16_t a;
+    uint32_t b;
+  } want[] = {{fk::LogKind::MODE_CHANGED, Source::PHONE, 2, 0},
+              {fk::LogKind::RUN_STARTED, Source::HOME_ASSISTANT, 1, 0},
+              {fk::LogKind::MODE_CHANGED, Source::PHONE, 1, 1},
+              {fk::LogKind::MODE_CHANGED, Source::PHONE, 2, 0},
+              {fk::LogKind::STOP_ASKED, Source::WIFI_APP, 2, 0}};
+  for (int i = 0; i < 5; i++)
+    CHECK(e[i].kind == uint8_t(want[i].kind) && e[i].source == uint8_t(want[i].source) && e[i].a == want[i].a &&
+          e[i].b == want[i].b);
 }
 
 // START_AT: one future start. It is a heat run with the settings of that time, and it ends after its minutes.
@@ -1981,7 +2012,7 @@ static void test_fan_only_stopped() {
     CHECK(!(r.c.status().alerts & al::BURN));
     CHECK_EQ(r.count(13, mark), 1);
     CHECK_EQ(r.count(2, mark), 0);
-    CHECK(r.alerts.back().second == "fan-only run stopped by itself (the board lost contact with the heater)");
+    CHECK(r.alerts.back().second == "fan only stopped by itself (the board lost contact with the heater)");
     CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, log_mark), 1);
     const uint32_t seq = r.a.log().newest();
     fk::LogRecord rec;
@@ -2005,7 +2036,7 @@ static void test_fan_only_stopped() {
     r.h.st.state = HeaterState::OFF;
     r.h.st.mode = Mode::OFF;
     r.step(3 * SEC);
-    CHECK(r.alerts.back().second == "fan-only run stopped by itself");
+    CHECK(r.alerts.back().second == "fan only stopped by itself");
     Rig h;
     CHECK(h.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
     h.heater_follows();

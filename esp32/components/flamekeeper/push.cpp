@@ -40,7 +40,7 @@ PushEngine::PushEngine(Controller &c, Automation &a, Access &access, RelayClient
       return;
     // Fan-only or priming run stopped (13): the title of the notification tells this. Thus the text is
     // only the reason or the fault: the part after the first ": " ("heater fault: ..."), else the part
-    // in the brackets ("fan-only run stopped by itself (...)"). A long text stops at its last fit space.
+    // in the brackets ("fan only stopped by itself (...)"). A long text stops at its last fit space.
     size_t n = std::strlen(text);
     if (id == 13) {
       const char *after = std::strstr(text, ": ");
@@ -154,8 +154,8 @@ void PushEngine::read_log_(uint32_t now) {
                                          : push::EV_STARTED_BY_OTHER;
         break;
       case LogKind::STOP_ASKED:
-        if (src == Source::NONE)
-          continue;  // the board's own stop (low fuel, low battery): an alert gives the reason
+        if (src == Source::NONE || r.a != uint16_t(Mode::HEAT))
+          continue;  // the board's own stop (an alert gives the reason), or no run (fan only, priming)
         it.code = src == Source::FROST   ? push::EV_FROST_ENDED
                   : src == Source::TIMER ? push::EV_TIMER_ENDED
                                          : push::EV_STOPPED_BY_OTHER;
@@ -403,7 +403,7 @@ PushEngine::LiveContent PushEngine::live_content_(uint32_t now, const Status &s)
     c.kind = s.heat_mode == HeatMode::TEMPERATURE ? 0 : 1;
   else
     c.kind = this->live_last_.kind;  // stopping: the previous kind
-  c.source = uint8_t(s.run_source != Source::NONE ? s.run_source : s.ending_source);
+  c.source = uint8_t(s.heat_source != Source::NONE ? s.heat_source : s.ending_source);
   if (c.source == 0)
     c.source = this->live_last_.source;  // off: the source that started it
   c.fault = uint8_t(s.fault);

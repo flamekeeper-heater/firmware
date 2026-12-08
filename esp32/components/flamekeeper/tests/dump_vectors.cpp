@@ -330,7 +330,7 @@ static void records() {
     s.fault = odd ? fk::Fault::FLAME_OUT : fk::Fault::NONE;
     s.prime_left_s = odd ? 25 : 0;
     s.failsafe_left_s = odd ? 600 : UINT32_MAX;
-    s.run_source = odd ? fk::Source::WIFI_APP : fk::Source::BOARD;
+    s.heat_source = odd ? fk::Source::WIFI_APP : fk::Source::BOARD;
     s.alerts = odd ? 0x0555 : 0x0AAA;
     s.automatic = odd ? 0x05 : 0x0A;
     s.fuel_left = odd ? 37 : 0xFF;
@@ -352,7 +352,7 @@ static void records() {
         .add("roomC", odd ? "-3.2" : "null").add("roomSource", num(int(s.room_source)))
         .add("heaterState", num(int(s.state))).add("controllerStatus", num(int(s.control)))
         .add("fault", num(int(s.fault))).add("primeSecondsLeft", num(s.prime_left_s))
-        .add("failsafeSecondsLeft", odd ? "600" : "null").add("runSource", num(int(s.run_source)))
+        .add("failsafeSecondsLeft", odd ? "600" : "null").add("runSource", num(int(s.heat_source)))
         .add("stagedChanges", num(s.params_pending)).add("alerts", num(s.alerts))
         .add("automatic", num(s.automatic)).add("fuelLeft", odd ? "37" : "null")
         .add("burnoffMinutesLeft", "0").add("timerSlot", odd ? "3" : "null")
@@ -814,6 +814,32 @@ static void records() {
     Obj e = result_expect(lg);
     e.add("log", lo.str());
     record("result, LOG_READ from 2", "result", lg.data(), lg.size(), e);
+
+    // Mode changes: fan only (18), heat out of it (a run starts, heat to temperature), fan off (2).
+    Rig mr;
+    mr.a.log().add(fk::LogKind::MODE_CHANGED, uint8_t(fk::Source::PHONE), 2, 0, utc);
+    mr.a.log().add(fk::LogKind::RUN_STARTED, uint8_t(fk::Source::HOME_ASSISTANT), 1, 1, utc + 60);
+    mr.a.log().add(fk::LogKind::MODE_CHANGED, uint8_t(fk::Source::PHONE), 2, 0, utc + 600);
+    mr.a.log().add(fk::LogKind::STOP_ASKED, uint8_t(fk::Source::WIFI_APP), 2, 0, utc + 900);
+    Bytes ml = mr.run({51, ble::op::LOG_READ, 1, 0, 0, 0});
+    CHECK(ml[2] == 0 && ml.size() == 3 + 5 + 4 * 16);
+    std::string mrecs = "[";
+    const struct {
+      int kind, source, a, b;
+      uint32_t utc;
+    } mc[] = {{18, 2, 2, 0, utc}, {1, 1, 1, 1, utc + 60}, {18, 2, 2, 0, utc + 600}, {2, 4, 2, 0, utc + 900}};
+    for (int i = 0; i < 4; i++) {
+      Obj o;
+      o.add("seq", num(i + 1)).add("utc", num(mc[i].utc)).add("kind", num(mc[i].kind)).add("source", num(mc[i].source))
+          .add("a", num(mc[i].a)).add("b", num(mc[i].b));
+      mrecs += (i ? ", " : "") + o.str();
+    }
+    mrecs += "]";
+    Obj mo;
+    mo.add("newest", "4").add("records", mrecs);
+    Obj me = result_expect(ml);
+    me.add("log", mo.str());
+    record("result, LOG_READ of mode changes (kinds 18, 1, 2)", "result", ml.data(), ml.size(), me);
 
     // --- setup: a run refused on a board not set up (2D), SETUP (stored, then event 09) ---
     {

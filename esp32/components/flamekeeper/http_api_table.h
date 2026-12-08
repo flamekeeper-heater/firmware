@@ -151,9 +151,10 @@ static const Field STATUS_FIELDS[] = {
      FK_DOC("not_fitted, warming_up, learning, ok, alarm, fault, too_cold")},
     {"altitude_m", Type::INTEGER, "m", true, FK_DOC("Altitude")},
     {"run_started_by", Type::STRING, "", true,
-     FK_DOC("Who started the current run: home_assistant, phone, board, wifi_app, frost, timer, relay_app, "
-            "http_api, wired_input; null with no run")},
-    {"run_s", Type::INTEGER, "s", false, FK_DOC("How long the current run has run (0 with no run)")},
+     FK_DOC("Who started the current run (a heat run): home_assistant, phone, board, wifi_app, frost, timer, "
+            "relay_app, http_api, wired_input; null with no run (also in fan only and priming)")},
+    {"run_s", Type::INTEGER, "s", false,
+     FK_DOC("How long the current run (a heat run) has run (0 with no run, also in fan only and priming)")},
     {"run_ends_at", Type::STRING, "", true,
      FK_DOC("When the current run stops by itself, UTC (ISO 8601): a timer's end or the end its minutes set")},
     {"fault", Type::OBJECT, "", true,

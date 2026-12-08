@@ -86,11 +86,19 @@ Automation::Automation(Controller &controller) : c_(controller) {
   this->c_.set_automation(this);
   // Low fuel refuses every start, from every source.
   this->c_.add_start_check([this](Source, Mode) { return this->start_check_(); });
-  this->c_.on_stop_asked([this](Source source) {
+  this->c_.on_stop_asked([this](Source source, Mode was) {
     this->stop_asked_ = true;
     if (!is_automatic(source) && !this->own_stop_)
       this->person_off_ = true;
-    this->log_(LogKind::STOP_ASKED, source, 0, 0);  // the board's own stops carry theirs (timer, frost, board)
+    // a: the mode it stops. The board's own stops carry their source (timer, frost, board).
+    this->log_(LogKind::STOP_ASKED, source, uint16_t(was), 0);
+  });
+  // Each change of mode has one log entry: a heat start is RUN_STARTED, the other changes are
+  // MODE_CHANGED (a stop is STOP_ASKED or STOPPED_BY_ITSELF).
+  this->c_.on_mode_changed([this](Source source, Mode from, Mode to, HeatMode heat) {
+    const uint32_t b = to == Mode::HEAT ? uint32_t(heat) : 0;
+    this->log_(to == Mode::HEAT && from != Mode::HEAT ? LogKind::RUN_STARTED : LogKind::MODE_CHANGED, source,
+               uint16_t(to), b);
   });
   this->c_.on_event([this](Event e, Result, uint16_t, const char *) {
     if (e == Event::FAILSAFE_STOP)
@@ -619,9 +627,11 @@ void Automation::restore_() {
 
 void Automation::step_runs_(uint32_t now, const Status &s) {
   const Source run = s.run_source;
-  if (this->prev_run_ == Source::NONE && run != Source::NONE) {
+  // The run's meters start again with each heat run (fan only and priming are not runs).
+  if (s.run_id != 0 && s.run_id != this->prev_run_id_)
     this->meter_.new_run();
-    this->log_(LogKind::RUN_STARTED, run, uint16_t(s.mode), 0);
+  this->prev_run_id_ = s.run_id;
+  if (this->prev_run_ == Source::NONE && run != Source::NONE) {
     this->glow_read_this_run_ = false;
     this->glow_on_since_ms_ = 0;
     this->glow_window_n_ = 0;
@@ -643,7 +653,7 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     if (!this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
       // Nothing burns in fan only or priming: such a stop is "Fan-only or priming run stopped", not a burn problem.
       const bool no_burn = this->no_burn_run_(s);
-      const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming run" : "fan-only run";
+      const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming" : "fan only";
       char text[ALERT_TEXT_MAX + 1];
       const char *why = reason_text(s.panel_fault);
       if (s.fault != Fault::NONE)

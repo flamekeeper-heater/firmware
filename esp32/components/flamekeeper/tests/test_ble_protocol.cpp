@@ -378,7 +378,7 @@ static void test_state_and_telemetry() {
   s.fault = fk::Fault::FLAME_OUT;
   s.prime_left_s = 12;
   s.failsafe_left_s = 600;
-  s.run_source = Source::HOME_ASSISTANT;
+  s.heat_source = Source::HOME_ASSISTANT;
   ble::encode_state(s, out);
   CHECK_EQ(out[0], 0x07);  // bit 3 stays 0: heater state 8 shows an update
   s.thermo_paused = true;
