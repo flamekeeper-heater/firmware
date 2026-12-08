@@ -397,12 +397,11 @@ PushEngine::LiveContent PushEngine::live_content_(uint32_t now, const Status &s)
   LiveContent c;
   const uint32_t utc = this->a_.utc(now);
   c.state = uint8_t(s.state);
-  if (s.mode == Mode::FAN)
-    c.kind = 2;
-  else if (s.mode == Mode::HEAT)
+  // A card follows a heat run: a stop or a switch to fan only (which ends the run) keeps its kind.
+  if (s.mode == Mode::HEAT)
     c.kind = s.heat_mode == HeatMode::TEMPERATURE ? 0 : 1;
   else
-    c.kind = this->live_last_.kind;  // stopping: the previous kind
+    c.kind = this->live_last_.kind;
   c.source = uint8_t(s.heat_source != Source::NONE ? s.heat_source : s.ending_source);
   if (c.source == 0)
     c.source = this->live_last_.source;  // off: the source that started it
@@ -577,7 +576,7 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
   }
 
   if (this->live_card_ == 0) {
-    // A run for the card starts when the heater goes from off to starting, heating or fan only.
+    // A card starts with a heat run (State's run id), when the heater is starting or heating.
     if (s.run_id == 0 || !card_state(s.state))
       return;
     this->live_card_ = this->live_run_ = s.run_id;

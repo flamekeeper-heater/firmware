@@ -1937,7 +1937,7 @@ bit 3. The relay drops the slots that have no card.
 |---|---|---|
 | 0 | u32 | UTC Unix seconds of the content (0: the board does not know the time) |
 | 4 | u8 | heater state (State byte 9) |
-| 5 | u8 | run kind: 0 heat by temperature, 1 heat by power, 2 fan only (3 was the removed carbon burn-off: never sent) |
+| 5 | u8 | run kind: 0 heat by temperature, 1 heat by power (a card follows a heat run only; 2, fan only, and 3, the removed carbon burn-off, are never sent) |
 | 6 | u8 | run source (State byte 12) |
 | 7 | u8 | fault (State byte 11) |
 | 8 | u16 | alerts (State 18) |

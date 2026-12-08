@@ -611,6 +611,25 @@ static void test_live_card_rules() {
   r.h.st.state = HeaterState::PRIMING;
   r.step(30 * SEC);
   CHECK(r.lives(mark).empty());
+  // A switch to fan only ends the card at once, with the heat run's kind (1, by power); fan only
+  // gets no card of its own.
+  r.h.st.state = HeaterState::OFF;
+  r.step(SEC);
+  r.phone_start(0);
+  r.step(30 * SEC);
+  mark = r.sent.size();
+  CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+  r.h.st.state = HeaterState::FAN_ONLY;
+  r.step(5 * SEC);
+  ls = r.lives(mark);
+  CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_END);
+  if (ls.size() == 1) {
+    auto rec = Rig::live_record(ls[0], 0);
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[5] == 1);
+  }
+  mark = r.sent.size();
+  r.step(300 * SEC);
+  CHECK(r.lives(mark).empty());
 }
 
 // A thermostat pause keeps the card (heater off, asked bit 1); off asked sets bit 0 until the end.
