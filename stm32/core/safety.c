@@ -87,6 +87,9 @@ static void on_poll(void *ctx, const link_desired *want, link_status *out) {
   safety *s = (safety *) ctx;
   burn *b = &s->burn;
   uint8_t step = b->step;
+  /* Only an accepted POLL is a sign of life (the dead-man). A client that does not get the replies
+   * sends only HELLO, and HELLO must not keep a run that the client cannot stop. */
+  link_deadman_feed(&s->deadman, s->now);
   s->esp_updating = (want->flags & LINK_WANT_UPDATING) != 0;
 
   if (link_start_gate_check(&s->gate, want->start, want->mode)) {
@@ -438,8 +441,6 @@ void safety_init(safety *s, uint32_t now, const burn_inputs *in, uint8_t reset_r
 size_t safety_receive(safety *s, uint8_t byte, uint32_t now, uint8_t *reply) {
   if (!link_parser_feed(&s->parser, byte))
     return 0;
-  /* Any valid frame is a sign of life (the dead-man), whatever it asks. */
-  link_deadman_feed(&s->deadman, now);
   s->now = now;
   return link_server_handle(&s->mcu, s->parser.buf, reply);
 }

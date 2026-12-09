@@ -72,7 +72,7 @@ struct SimMcu {
   void poll(const link_desired *w, link_status *o) {
     polls++;
     last = *w;
-    link_deadman_feed(&deadman, now);
+    link_deadman_feed(&deadman, now);  // as safety.c: only an accepted POLL feeds the dead-man
     bool off_wanted = w->mode == LINK_MODE_OFF;
     bool start = link_start_gate_check(&gate, w->start, w->mode);
     ack = gate.last;  // the last number it acted on, also the one it records after a reset

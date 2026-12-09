@@ -474,6 +474,10 @@ void LinkClient::read_status(HeaterStatus &out) const {
 Outcome LinkClient::set_mode(Mode mode) {
   if (mode == Mode::OFF) {
     this->mode_ = LINK_MODE_OFF;
+    // A heater that does not answer gets the stop in the first POLL when it answers again. Until
+    // then the stop is not done: the MCU's dead-man stops a run when the POLLs stop.
+    if ((!this->up_ || !this->have_status_) && !this->mcu_running_())
+      return Outcome::stored("the heater does not answer: it gets the stop when it answers");
     return Outcome::ok();
   }
   if (this->mcu_running_())

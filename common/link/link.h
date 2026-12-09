@@ -318,7 +318,8 @@ typedef struct {
 } link_deadman;
 
 static inline void link_deadman_init(link_deadman *d) { d->last_ms = 0, d->heard = 0; }
-/* Call with any valid frame from the ESP32. */
+/* Call with each POLL that the MCU accepts. Other requests do not count: HELLO comes also from a
+ * client whose link is down. */
 static inline void link_deadman_feed(link_deadman *d, uint32_t now) { d->last_ms = now, d->heard = 1; }
 /* Returns 1 when the link is silent for LINK_DEADMAN_MS (or never spoke) and the heater burns.
  * Then the MCU must burn off and cool down on its own. A frame fed after the read of `now` counts

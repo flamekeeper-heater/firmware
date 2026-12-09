@@ -94,8 +94,11 @@ starts only on a number it has not acted on, while it is off. A repeated poll ne
 heater twice, a heater that stopped by itself stays off, and after an MCU reset the first number it
 sees counts as already acted on.
 
-**Dead-man.** If the MCU hears no valid frame for 2 s while the heater runs, it burns off and cools
-down on its own, then stays off until a new start number arrives.
+**Dead-man.** If the MCU accepts no POLL for 2 s while the heater runs, it burns off and cools down
+on its own, then stays off until a new start number arrives. HELLO and the other requests do not
+count: an ESP32 that gets no replies sends only HELLO, so a link that is down in one direction also
+ends the run. A stop asked while the MCU does not answer is answered "stored": the ESP32 sends it in
+the first POLL when the MCU answers again.
 
 **Versioning.** HELLO carries the link major. Either side refuses to run with a major it does not
 know.
@@ -342,7 +345,8 @@ erased. DETAIL carries the state and a rough ppm reading.
   ROM bootloader (NACKs, page erase, option bytes, lost bytes, a power loss mid-write).
 - `stm32/tests/run.sh`: the safety core (`stm32/core/`): the burn sequencer against a heater model
   (whole cycles, every way a run ends, the glow caps and the airflow rule), and end to end with the
-  ESP32's real link client over a byte wire (dead-man, an MCU reset mid-run).
+  ESP32's real link client over a byte wire (dead-man, a link down in one direction, an MCU reset
+  mid-run).
 - Stress, also in `stm32/tests/run.sh` with fixed seeds: `fuzz_link.cpp` fuzzes both ends of the
   link (the parser, the server dispatch and the safety core behind it, the link client and the
   record decoders), and `test_soak.cpp` runs the whole safety MCU for hours of simulated time per

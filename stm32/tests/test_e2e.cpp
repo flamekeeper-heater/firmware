@@ -1,7 +1,8 @@
 // End to end: the real ESP32 link client (esp32/components/flamekeeper/link_client.*) talks over a
 // byte wire to this safety core. The core runs the heater model on a healthy board (core_rig.h).
-// The tests cover a whole heat cycle, the dead-man when the ESP32 stops its polls, an MCU reset in
-// the middle of a run, the CO alarm, and the glow derate of the input-current budget.
+// The tests cover a whole heat cycle, the dead-man when the ESP32 stops its polls or loses the
+// replies, an MCU reset in the middle of a run, the CO alarm, and the glow derate of the
+// input-current budget.
 #include <cstdio>
 #include <cstring>
 
@@ -33,6 +34,14 @@ struct Bench : HeaterBench<Bench> {
     if (m.fan_rpm >= 1000)
       fm.isense_ma = uint16_t(fm.isense_ma + fan_extra_ma);
     return fm;
+  }
+  bool replies_lost = false;  // the wire loses every reply of the MCU (one way down)
+  int read() override {
+    if (replies_lost) {
+      to_esp.clear();
+      return -1;
+    }
+    return Loopback::read();
   }
   bool run_until_state(uint8_t state, uint32_t ms) {
     for (uint32_t t = 0; t < ms; t += TICK) {
@@ -152,6 +161,30 @@ static void test_dead_man() {
   CHECK_EQ(b.client.fault_log(0, e, 4), 1);
   CHECK(e[0].kind == LINK_LOG_FAULT && e[0].code == 0 && e[0].why == BURN_WHY_DEADMAN);
   CHECK(e[0].step == BURN_STEP_RUNNING && e[0].hx_c10 > 300 && e[0].uptime_s > 125);
+}
+
+static void test_dead_man_one_way() {
+  Bench b;
+  b.run(125 * SEC);
+  b.client.set_power_demand(50);
+  CHECK(b.client.set_mode(Mode::HEAT).accepted());
+  CHECK(b.run_until_state(BURN_STATE_HEATING, 5 * MIN));
+  // The MCU hears the ESP32 but its replies are lost. The client sends only HELLO, which must not
+  // keep the run: the MCU stops the burn within about 2 s of the last POLL.
+  b.replies_lost = true;
+  b.run(500);
+  CHECK(!b.client.up());
+  // A stop while the heater does not answer is stored, not done.
+  CHECK(b.client.set_mode(Mode::OFF).result == esphome::flamekeeper::Result::STORED);
+  b.run(2 * SEC);
+  CHECK(b.s.burn.step == BURN_STEP_BURN_OFF);
+  CHECK(safety_outputs(&b.s)->pump_cHz == 0);
+  // The replies come back: the client asks for off and the heater stays off.
+  b.replies_lost = false;
+  CHECK(b.run_until_state(BURN_STATE_OFF, 25 * MIN));
+  CHECK(b.client.raw_status().flags & LINK_STATUS_DEADMAN_STOP);
+  b.run(1 * MIN);
+  CHECK(b.client.raw_status().state == BURN_STATE_OFF && !b.m.lit);
 }
 
 static void test_mcu_reset_mid_run() {
@@ -447,6 +480,7 @@ int main() {
   test_glow_waits_after_reset();
   test_heat_cycle();
   test_dead_man();
+  test_dead_man_one_way();
   test_mcu_reset_mid_run();
   test_co_alarm_stops_and_latches();
   test_co_sensor_fault();
