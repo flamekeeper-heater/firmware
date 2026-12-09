@@ -279,6 +279,8 @@ class Controller : public HeaterListener {
   void send_trims_();
   Mode user_mode_(const HeaterStatus &hs) const { return this->thermo_stopped_ ? Mode::HEAT : hs.mode; }
   Outcome set_mode_(Mode mode, Source source);
+  Outcome start_check_(const HeaterStatus &before, Mode mode, Source source);
+  void thermostat_restart_(const HeaterStatus &hs, const char *what);
   void note_(const char *what, const Outcome &o);
 
   Heater *heater_;

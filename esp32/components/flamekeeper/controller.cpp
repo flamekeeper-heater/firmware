@@ -72,6 +72,34 @@ static Outcome start_refusal(const HeaterStatus &hs) {
   return Outcome::ok();
 }
 
+// The checks before the heater starts: every start passes them, also a thermostat restart in a run.
+Outcome Controller::start_check_(const HeaterStatus &before, Mode mode, Source source) {
+  if (this->board_updating_)
+    return Outcome::refuse(Result::BUSY, "the board is installing a firmware update");
+  if (!this->configured_)
+    return Outcome::refuse(Result::NOT_SET_UP, "set up needed: finish the heater's setup in the app");
+  // Check the low battery cut-off against the measured supply. A cut-off for the other system never
+  // trips, or never lets the heater start. A supply above 18 V is a 24 V system, and a cut-off of
+  // 18 V or more is for 24 V. No check when the cut-off is off or with no supply reading.
+  const int cutoff = this->tuning_.extra(B_CUTOFF);  // 0.1 V
+  if (cutoff != 0 && std::isfinite(before.supply_v) && before.supply_v > 1.0f) {
+    const bool supply24 = before.supply_v > SUPPLY_24V_ABOVE;
+    const bool cutoff24 = cutoff >= int(SUPPLY_24V_ABOVE * 10.0f);
+    if (supply24 != cutoff24) {
+      std::snprintf(this->mismatch_text_, sizeof(this->mismatch_text_),
+                    "Low battery cut-off is %.1f V but the supply reads %.1f V: correct it in Settings",
+                    cutoff / 10.0, double(before.supply_v));
+      return Outcome::refuse(Result::MISMATCH, this->mismatch_text_);
+    }
+  }
+  for (auto &check : this->start_checks_) {
+    Outcome refused = check(source, mode);
+    if (!refused.accepted())
+      return refused;
+  }
+  return Outcome::ok();
+}
+
 Outcome Controller::set_mode(Mode mode, Source source) {
   HeaterStatus before;
   this->heater_->read_status(before);
@@ -97,34 +125,10 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   HeaterStatus before;
   this->heater_->read_status(before);
   const Mode was = this->user_mode_(before);
-  if (was == Mode::OFF && mode != Mode::OFF && this->board_updating_)
-    return this->finish_(WHAT[m], source,
-                         Outcome::refuse(Result::BUSY, "the board is installing a firmware update"));
-  if (was == Mode::OFF && mode != Mode::OFF && !this->configured_)
-    return this->finish_(WHAT[m], source,
-                         Outcome::refuse(Result::NOT_SET_UP, "set up needed: finish the heater's setup in the app"));
   if (was == Mode::OFF && mode != Mode::OFF) {
-    // Check the low battery cut-off against the measured supply. A cut-off for the other system
-    // never trips, or never lets the heater start. A supply above 18 V is a 24 V system, and a
-    // cut-off of 18 V or more is for 24 V. No check when the cut-off is off or with no supply reading.
-    const int cutoff = this->tuning_.extra(B_CUTOFF);  // 0.1 V
-    if (cutoff != 0 && std::isfinite(before.supply_v) && before.supply_v > 1.0f) {
-      const bool supply24 = before.supply_v > SUPPLY_24V_ABOVE;
-      const bool cutoff24 = cutoff >= int(SUPPLY_24V_ABOVE * 10.0f);
-      if (supply24 != cutoff24) {
-        std::snprintf(this->mismatch_text_, sizeof(this->mismatch_text_),
-                      "Low battery cut-off is %.1f V but the supply reads %.1f V: correct it in Settings",
-                      cutoff / 10.0, double(before.supply_v));
-        return this->finish_(WHAT[m], source, Outcome::refuse(Result::MISMATCH, this->mismatch_text_));
-      }
-    }
-  }
-  if (was == Mode::OFF && mode != Mode::OFF) {
-    for (auto &check : this->start_checks_) {
-      Outcome refused = check(source, mode);
-      if (!refused.accepted())
-        return this->finish_(WHAT[m], source, refused);
-    }
+    const Outcome refused = this->start_check_(before, mode, source);
+    if (!refused.accepted())
+      return this->finish_(WHAT[m], source, refused);
   }
   Outcome outcome = Outcome::ok();
   if (mode == Mode::OFF) {
@@ -619,10 +623,7 @@ void Controller::thermostat_step_(uint32_t now) {
     if (heat_run && this->thermo_stopped_ && hs.state == HeaterState::OFF) {
       // The heat mode changed to power while the thermostat held the heater off: a heat run heats.
       this->heater_->set_power_demand(this->power_);
-      Outcome o = this->heater_->set_mode(Mode::HEAT);
-      this->note_("restart at the power setting", o);
-      if (o.accepted())
-        this->thermo_stopped_ = false;
+      this->thermostat_restart_(hs, "restart at the power setting");
     }
     return;
   }
@@ -646,11 +647,24 @@ void Controller::thermostat_step_(uint32_t now) {
     this->thermostat_.disable();
     this->note_("thermostat: the heater reports a fault, run ended", Outcome::refuse(Result::REFUSED, "fault"));
   } else if (out.want_heat && this->thermo_stopped_ && hs.state == HeaterState::OFF) {
-    Outcome o = this->heater_->set_mode(Mode::HEAT);
-    this->note_("thermostat: room below the start point, heater on", o);
-    if (o.accepted())
-      this->thermo_stopped_ = false;
+    this->thermostat_restart_(hs, "thermostat: room below the start point, heater on");
   }
+}
+
+// A restart in a run the thermostat holds off passes the start checks, as every start does. A
+// refused restart ends the run (for example a battery below the cut-off): the heater stays off.
+void Controller::thermostat_restart_(const HeaterStatus &hs, const char *what) {
+  Outcome o = this->start_check_(hs, Mode::HEAT, this->heat_source_);
+  if (!o.accepted()) {
+    this->thermo_stopped_ = false;
+    this->thermostat_.disable();
+    this->note_("thermostat: restart refused, run ended", o);
+    return;
+  }
+  o = this->heater_->set_mode(Mode::HEAT);
+  this->note_(what, o);
+  if (o.accepted())
+    this->thermo_stopped_ = false;
 }
 
 bool Controller::ha_entity_valid(const char *id, size_t len) {

@@ -433,6 +433,22 @@ static void test_thermostat_safety() {
     CHECK(h.st.mode == Mode::OFF);
     CHECK(c.status().mode == Mode::OFF);
   }
+  // A restart in a held run passes the start checks (here a battery below the cut-off): refused, the
+  // heater stays off and the run ends. The same for the restart at the power setting.
+  for (int power = 0; power < 2; power++) {
+    FakeHeater h;
+    fk::Controller c(&h);
+    uint32_t t = 1000;
+    held_run(h, c, t);
+    c.add_start_check([](Source, Mode) { return fk::Outcome::refuse(Result::REFUSED, "battery low"); });
+    if (power)
+      c.set_heat_mode(fk::HeatMode::POWER, Source::BOARD);
+    c.room().home_assistant(10.0f);
+    for (int i = 0; i < 20 * 60; i++)
+      c.tick(t += 1000, true);
+    CHECK(h.st.mode == Mode::OFF);
+    CHECK(c.status().mode == Mode::OFF);
+  }
 }
 
 static void test_tuning_params() {
