@@ -228,7 +228,9 @@ void FlashRing::flush_from(const Store &ram) {
         this->any_ = true;
       }
     }
-    if (!this->f_.write(this->write_page_ * PAGE + 4 + this->write_slot_ * RECORD, rec, RECORD))
+    // Bytes 2-9 first, then bytes 0-1: a record that a power cut cuts short has no valid head.
+    const size_t at = this->write_page_ * PAGE + 4 + this->write_slot_ * RECORD;
+    if (!this->f_.write(at + 2, rec + 2, RECORD - 2) || !this->f_.write(at, rec, 2))
       return;
     this->next_++;
     if (++this->write_slot_ == PER_PAGE) {
@@ -246,7 +248,13 @@ bool FlashRing::read(uint32_t seq, uint8_t out[RECORD]) const {
   uint32_t first;
   if (!this->page_seq_(page, &first) || first != this->oldest_ + k * PER_PAGE)
     return false;
-  return this->f_.read(page * PAGE + 4 + ((seq - this->oldest_) % PER_PAGE) * RECORD, out, RECORD);
+  if (!this->f_.read(page * PAGE + 4 + ((seq - this->oldest_) % PER_PAGE) * RECORD, out, RECORD))
+    return false;
+  // The head (bytes 0-1) is written last. A head that is not a sample's or a marker's is a record that
+  // a power cut cut short: it is lost, and the read answer skips it.
+  const uint16_t head = get_u16(out);
+  const uint8_t kind = uint8_t(head >> 12);
+  return kind == MARKER ? (head & 0x0FFF) == 0 : kind <= uint8_t(HeaterState::UPDATING);
 }
 
 // ---------------------------------------------------------------- Combined

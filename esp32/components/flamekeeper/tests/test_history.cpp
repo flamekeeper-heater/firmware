@@ -20,9 +20,14 @@ struct FakeFlash : h::Flash {
     std::memcpy(out, mem.data() + o, n);
     return true;
   }
+  size_t budget = SIZE_MAX;  // the bytes written before a power cut
   bool write(size_t o, const uint8_t *d, size_t n) override {
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 0; i < n; i++) {
+      if (budget == 0)
+        return false;
+      budget--;
       mem[o + i] &= d[i];  // flash only clears bits
+    }
     return true;
   }
   bool erase_sector(size_t s) override {
@@ -365,6 +370,38 @@ static void test_flash_ring() {
   h::Combined store3(ram3, &fr3);
   store3.flush();
   CHECK(ram3.kept() && store3.next_seq() == 2012 && store3.read(2011, r) && val(r) == 2011 && fr3.next_seq() == 2012);
+
+  // A power cut in the write of a record, at each byte: the record is lost and the read answer skips
+  // it, the numbers continue exactly, and no part of it is served.
+  const std::vector<uint8_t> before = flash.mem;
+  const std::vector<uint32_t> kept = words;
+  for (size_t cut = 0; cut < h::RECORD; cut++) {
+    flash.mem = before;
+    words = kept;
+    flash.budget = cut;
+    h::RamRing ram4(words.data(), words.size(), 0);
+    h::FlashRing fr4(flash);
+    CHECK(fr4.begin());
+    h::Combined store4(ram4, &fr4);
+    rec_of(2012, r);
+    r[0] = 0x2A, r[1] = 0x31;  // a sample's head: heating, 25.8 C
+    store4.append(r);
+    store4.flush();
+    flash.budget = SIZE_MAX;
+    std::fill(words.begin(), words.end(), 0x12345678u);
+    h::RamRing ram5(words.data(), words.size(), 0);
+    h::FlashRing fr5(flash);
+    CHECK(fr5.begin());
+    h::Combined store5(ram5, &fr5);
+    CHECK_EQ(store5.next_seq(), (cut == 0 ? 2012u : 2013u));
+    CHECK(!store5.read(2012, r));
+    rec_of(2013, r);
+    store5.append(r);
+    store5.flush();
+    uint8_t out[132];
+    h::encode_read(store5, 2012, 11, out, sizeof(out));
+    CHECK(fk::get_u32(out) == (cut == 0 ? 2012u : 2013u) && out[9] == 1 && val(out + 10) == 2013);
+  }
 }
 
 static void test_read_answer() {

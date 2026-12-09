@@ -90,8 +90,9 @@ class Flash {
 };
 
 // The long ring in flash: pages of 256 bytes. Each page holds a u32 sequence number and up to 25
-// records in order. The ring writes each record when it comes from the RAM ring. Thus a power
-// cut loses only the record in progress, and the numbers continue exactly. The ring erases a sector
+// records in order. The ring writes each record when it comes from the RAM ring, its head (bytes
+// 0-1) last. Thus a power cut loses only the record in progress (a read of it fails), and the
+// numbers continue exactly. The ring erases a sector
 // just before it starts the first page of the sector. This drops the oldest 400 records. An
 // unwritten record slot reads all 0xFF, and no record has that value.
 class FlashRing {

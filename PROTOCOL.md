@@ -1445,7 +1445,8 @@ stopping, cooling down, priming) and for an hour after each run, so the chart sh
 exchanger, the room and the supply settling (those samples have state 1, off), and every 300 s
 while it is off otherwise; nothing while the heater does not answer or updates. It keeps the records in a ring a restart does not clear: an
 update or a crash keeps it, a power cut empties it. Boards with a `history` flash partition (rev
-A2) also keep it in flash, writing each record as it comes, which a power cut does not clear.
+A2) also keep it in flash, writing each record as it comes, which a power cut does not clear. A
+record that a power cut catches half written is lost: the board keeps its number and never sends it.
 Every record has the next number, and **a number never means two records**: over a restart the
 numbering goes on; over a power cut it goes on from the flash (rev A2), or jumps ahead of the last
 number the board kept (every 10 minutes) on boards without flash, so the records the cut lost leave
