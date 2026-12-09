@@ -55,6 +55,30 @@ static inline int hal_ecc_saved_page(uint32_t eccr) {
   return page - HAL_SAVED_PAGE_FIRST < HAL_SAVED_PAGES ? (int) (page - HAL_SAVED_PAGE_FIRST) : -1;
 }
 
+/* GLW-14: the Hall speed (host-tested). TIM16 captures each edge in ticks of 10 us. PERIOD is the
+ * time between the last two edges, SINCE_EDGE the time since the last edge (0 PERIOD: no speed
+ * yet). The edges have stopped, and the speed is 0, when no edge comes within
+ * HAL_HALL_STOP_PERIODS times the last period, but at least HAL_HALL_STOP_MIN_MS and at most
+ * HAL_HALL_STOP_MAX_MS. Three periods let one missed edge pass. The maximum keeps speeds down to
+ * 200 rpm (the stall speed), and it is less than the 655 ms wrap of the 16-bit timer. One Hall pulse
+ * per turn: PROVISIONAL. */
+#define HAL_HALL_TICK_HZ 100000u
+#define HAL_HALL_STOP_PERIODS 3u
+#define HAL_HALL_STOP_MIN_MS 20u
+#define HAL_HALL_STOP_MAX_MS 300u
+static inline uint16_t hal_hall_rpm_of(uint32_t period, uint32_t since_edge) {
+  const uint32_t ticks_ms = HAL_HALL_TICK_HZ / 1000u;
+  uint32_t limit = period * HAL_HALL_STOP_PERIODS, rpm;
+  if (limit < HAL_HALL_STOP_MIN_MS * ticks_ms)
+    limit = HAL_HALL_STOP_MIN_MS * ticks_ms;
+  if (limit > HAL_HALL_STOP_MAX_MS * ticks_ms)
+    limit = HAL_HALL_STOP_MAX_MS * ticks_ms;
+  if (period == 0 || since_edge > limit)
+    return 0;
+  rpm = 60u * HAL_HALL_TICK_HZ / period;
+  return (uint16_t) (rpm > 0xFFFFu ? 0xFFFFu : rpm);
+}
+
 /* WDG-1, WDG-4: the option bytes as the ESP32 updater writes them (its optr_required): the
  * hardware starts the IWDG (IWDG_SW 0), and the IWDG runs in stop and standby (IWDG_STOP,
  * IWDG_STDBY 1); boot from the BOOT0 pin (nBOOT_SEL 0), main flash while the pin is low and the ROM

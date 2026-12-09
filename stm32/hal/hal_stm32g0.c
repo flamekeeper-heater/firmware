@@ -215,7 +215,7 @@ static void timers_init(void) {
   TIM3->CR1 = TIM_CR1_CEN | TIM_CR1_ARPE;
   NVIC->ISER[0] = NVIC_ISER_SETENA(TIM3_IRQn);
   /* TIM16, 100 kHz: input capture of the Hall on CH1. */
-  TIM16->PSC = SYSCLK_HZ / 100000u - 1u;
+  TIM16->PSC = SYSCLK_HZ / HAL_HALL_TICK_HZ - 1u;
   TIM16->ARR = 0xFFFF;
   TIM16->CCMR1 = TIM_CCMR1_CC1S_0;
   TIM16->CCER = TIM_CCER_CC1E;
@@ -259,18 +259,25 @@ void hal_pump_duty(uint16_t permille) { TIM17->CCR1 = (TIM17->ARR + 1u) * permil
 void hal_glow_next_pulse_us(uint16_t us) { TIM3->CCR1 = us; }
 
 static uint32_t hall_last, hall_period, hall_seen_ms;
+static uint8_t hall_recent; /* hall_last is an edge within HAL_HALL_STOP_MAX_MS */
 static uint32_t ms_count;
 
+/* GLW-14: the speed from the edge times (hal_hall_rpm_of). The time since the last edge comes from
+ * the timer, not from the call times. The millisecond check keeps it shorter than the timer's wrap. */
 uint16_t hal_hall_rpm(void) {
+  if (ms_count - hall_seen_ms > HAL_HALL_STOP_MAX_MS)
+    hall_recent = 0;
   if (TIM16->SR & TIM_SR_CC1IF) {
     uint32_t cap = TIM16->CCR1;
-    hall_period = (cap - hall_last) & 0xFFFFu;
+    /* The first edge after a stop gives no period: the time since the edge before is not a turn. */
+    hall_period = hall_recent ? (cap - hall_last) & 0xFFFFu : 0u;
     hall_last = cap;
     hall_seen_ms = ms_count;
+    hall_recent = 1;
   }
-  if (ms_count - hall_seen_ms > 300u || hall_period == 0)
+  if (!hall_recent)
     return 0;
-  return (uint16_t) (60u * 100000u / hall_period); /* one Hall pulse per turn: PROVISIONAL */
+  return hal_hall_rpm_of(hall_period, (TIM16->CNT - hall_last) & 0xFFFFu);
 }
 
 /* ---------------------------------------------------------------- ADC */

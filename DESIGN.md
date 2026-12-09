@@ -164,7 +164,9 @@ current read in the last pulse scaled by the supply since:
   start waits until half of it is free). It starts empty after an MCU reset only (a fault reset
   keeps it): the longer fan run before the first glow stands in for it.
 - Current between pulses (the low side stuck on) or repeated high-side trips: glow off at once
-  and a fault that needs a reset. No airflow or a hot board: no glow.
+  and a fault that needs a reset. No airflow or a hot board: no glow. The Hall speed reads 0 when
+  no edge comes within three of its last periods (20 ms to 300 ms), so a fan that stops at once
+  stops the glow in the next pass (GLW-14).
 
 `stm32/core/fan.*` drives the fan's low-side switch (25 kHz) from the speed the sequencer wants:
 

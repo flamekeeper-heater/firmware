@@ -51,7 +51,7 @@ uint8_t hal_glow_period(hal_glow_sample *s);
  * last pulse. */
 void hal_pump_oc_arm(uint8_t on, uint16_t threshold_raw, uint16_t hold_us);
 uint8_t hal_pump_overcurrent(void); /* the watchdog cut a stroke since the last call */
-uint16_t hal_hall_rpm(void);        /* 0 when no edge for a while */
+uint16_t hal_hall_rpm(void);        /* 0 when the edges stop (GLW-14) */
 
 uint8_t hal_overheat_n(void);    /* OVERHEAT_N_MCU (PC14): 1 = the latch is armed */
 uint8_t hal_pump_hs_flt_n(void); /* PUMP_HS_FLT_N (PC15): 0 = fault */

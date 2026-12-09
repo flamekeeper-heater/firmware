@@ -1,5 +1,6 @@
 // The STM32 driver's host-testable decisions (hal/hal_stm32g0.h): the option-byte check (WDG-1)
-// against the ESP32 updater's own rule for the option bytes it writes (stm32_boot.h).
+// against the ESP32 updater's own rule for the option bytes it writes (stm32_boot.h), and the Hall
+// speed (GLW-14).
 #include <cstdio>
 
 // The ESP32's header first: the register macros in ST's device header would shadow its names.
@@ -58,7 +59,24 @@ static void test_optr_examples() {
   CHECK(hal_optr_wdg1_ok(ok, FLASH_SR_EOP));  // other FLASH_SR flags do not matter
 }
 
+// GLW-14: the edges stop. The speed holds for three periods (one missed edge passes), then reads 0,
+// at least 20 ms and at most 300 ms after the last edge. Ticks of 10 us.
+static void test_hall_stop() {
+  CHECK(hal_hall_rpm_of(2000, 0) == 3000);
+  CHECK(hal_hall_rpm_of(2000, 6000) == 3000);  // 60 ms: three periods
+  CHECK(hal_hall_rpm_of(2000, 6001) == 0);
+  CHECK(hal_hall_rpm_of(4000, 12000) == 1500);  // the fan speed of the glow, 120 ms
+  CHECK(hal_hall_rpm_of(4000, 12001) == 0);
+  CHECK(hal_hall_rpm_of(500, 2000) == 12000);  // the minimum, 20 ms
+  CHECK(hal_hall_rpm_of(500, 2001) == 0);
+  CHECK(hal_hall_rpm_of(30000, 30000) == 200);  // the maximum, 300 ms: the stall speed still reads
+  CHECK(hal_hall_rpm_of(30000, 30001) == 0);
+  CHECK(hal_hall_rpm_of(0, 0) == 0);              // no period yet
+  CHECK(hal_hall_rpm_of(50, 0) == 0xFFFF);        // no wrap of a short period
+}
+
 int main() {
+  test_hall_stop();
   test_optr_bits();
   test_optr_matches_updater();
   test_optr_examples();
