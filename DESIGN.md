@@ -92,7 +92,9 @@ ESP32 reports "no reply from the heater".
 ESP32 increments a start number for each new start a user or the thermostat asks for. The MCU
 starts only on a number it has not acted on, while it is off. A repeated poll never starts the
 heater twice, a heater that stopped by itself stays off, and after an MCU reset the first number it
-sees counts as already acted on.
+sees counts as already acted on. The MCU reports a run from the reply that acts on its number, so
+the ESP32 takes "off" with its own number acknowledged as the end of the run it asked for (a
+refusal, a run that ended, or an MCU reset that took the number without a start).
 
 **Dead-man.** If the MCU accepts no POLL for 2 s while the heater runs, it burns off and cools down
 on its own, then stays off until a new start number arrives. HELLO and the other requests do not
@@ -346,7 +348,7 @@ erased. DETAIL carries the state and a rough ppm reading.
 - `stm32/tests/run.sh`: the safety core (`stm32/core/`): the burn sequencer against a heater model
   (whole cycles, every way a run ends, the glow caps and the airflow rule), and end to end with the
   ESP32's real link client over a byte wire (dead-man, a link down in one direction, an MCU reset
-  mid-run).
+  mid-run or with a start in flight).
 - Stress, also in `stm32/tests/run.sh` with fixed seeds: `fuzz_link.cpp` fuzzes both ends of the
   link (the parser, the server dispatch and the safety core behind it, the link client and the
   record decoders), and `test_soak.cpp` runs the whole safety MCU for hours of simulated time per

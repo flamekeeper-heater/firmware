@@ -239,13 +239,15 @@ void LinkClient::on_reply_(const uint8_t *f) {
         this->start_ = st.start_ack;
         this->need_baseline_ = false;
       }
-      // The start from this client, as the MCU handled it. If the MCU refused it, or ran it and went
-      // back to off (fault, flame-out, dead-man, priming done), the requested mode also goes to off.
-      // Thus the user sees the heater as off.
+      // The start from this client, as the MCU handled it. The MCU reports a run from the reply that
+      // acts on its number, so off with this number acknowledged means that no run goes on: the MCU
+      // refused the start, ran it and went back to off (fault, flame-out, dead-man, priming done), or
+      // reset and took the number as acted on. Then the requested mode also goes to off, and the
+      // user sees the heater as off.
       if (this->mode_ != LINK_MODE_OFF && st.start_ack == this->start_) {
         if (st.state != uint8_t(HeaterState::OFF))
           this->seen_running_ = true;
-        if (st.start_result != LINK_OK || (this->seen_running_ && st.state == uint8_t(HeaterState::OFF)))
+        if (st.start_result != LINK_OK || st.state == uint8_t(HeaterState::OFF))
           this->mode_ = LINK_MODE_OFF;
       }
       break;
