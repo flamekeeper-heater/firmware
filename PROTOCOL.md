@@ -205,7 +205,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 18 | u16 | alerts active, [below](#alerts) |
 | 20 | u8 | automatic starts: bit 0 frost protection on; bit 1 disarmed after a problem (`AUTO_REARM` arms them again); bit 2 the board knows the time from a real source (not an estimate after a power cut: timers can run); bit 3 at least one timer enabled |
 | 21 | u8 | fuel left, % of the tank; `0xFF` with no tank size set |
-| 22 | u8 | 0 (was the removed carbon burn-off run's minutes left) |
+| 22 | u8 | flags: bit 0 a stop waits for the heater: it was asked while the heater did not answer (`SET_MODE` off answered `01`), and the heater gets it when it answers again. The bit clears in the same State as the heater state leaves 0 (unknown). Bits 1-7 0 |
 | 23 | u8 | the timer slot whose run this is, `0xFF` when the run is not a timer's |
 | 24 | u32 | when the current run stops by itself, UTC Unix seconds: its timer's end, or the end `RUN_UNTIL` set (0: no end) |
 | 28 | u32 | this run's identity, 0 with no run: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. **A run is a heat run**: it starts when the heater goes into heat (out of off, fan only or priming) and lasts until the heater is really off, through stopping and cooling down, whatever changes on the way (power, target, heat mode, thermostat cycles). A switch to fan only ends it at once; heat after that is a new run. Fan only and priming are not runs (the id is 0). A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
@@ -390,7 +390,7 @@ must ask the user first. The controller's own checks are the same as for the Hom
 | Code | Meaning |
 |---|---|
 | `00` | OK: done, or accepted and under way |
-| `01` | stored, not acting yet, as the same entity change from Home Assistant |
+| `01` | stored, not acting yet, as the same entity change from Home Assistant. A stop while the heater does not answer gets `01` with the text "the heater does not answer: it gets the stop when it answers": State byte 22 bit 0 shows it until the heater answers |
 | `10` | unknown opcode |
 | `11` | wrong argument length |
 | `12` | argument out of range |

@@ -495,7 +495,7 @@ size_t encode_state(const Status &s, uint8_t *out) {
   put_u16(out + 18, s.alerts);
   out[20] = s.automatic;
   out[21] = s.fuel_left;
-  out[22] = 0;  // always 0: the board has no carbon burn-off run
+  out[22] = s.stop_waiting ? 0x01 : 0x00;  // flags: bit 0 a stop waits for the heater
   out[23] = s.timer_slot;
   put_u32(out + 24, s.run_end_utc);  // the end of any run: from its timer, or from RUN_UNTIL
   put_u32(out + 28, s.run_id);

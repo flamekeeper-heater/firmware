@@ -296,7 +296,7 @@ static void records() {
         .add("controllerStatus", num(int(s.control))).add("fault", "0").add("primeSecondsLeft", "0")
         .add("failsafeSecondsLeft", "null").add("runSource", num(int(fk::Source::PHONE)))
         .add("stagedChanges", "0").add("alerts", "0").add("automatic", "0").add("fuelLeft", "null")
-        .add("burnoffMinutesLeft", "0").add("timerSlot", "null").add("runEndUtc", "null")
+        .add("stopWaiting", "false").add("timerSlot", "null").add("runEndUtc", "null")
         .add("runId", num(s.run_id)).add("heaterLogSeq", "7").add("startAtUtc", "null").add("startAtMinutes", "0")
         .add("sootPercent", "0");  // the meter is on (reminder 50 h) and empty
     CHECK(s.run_id == 1);
@@ -355,7 +355,7 @@ static void records() {
         .add("failsafeSecondsLeft", odd ? "600" : "null").add("runSource", num(int(s.heat_source)))
         .add("stagedChanges", num(s.params_pending)).add("alerts", num(s.alerts))
         .add("automatic", num(s.automatic)).add("fuelLeft", odd ? "37" : "null")
-        .add("burnoffMinutesLeft", "0").add("timerSlot", odd ? "3" : "null")
+        .add("stopWaiting", "false").add("timerSlot", odd ? "3" : "null")
         .add("runEndUtc", odd ? "1768199400" : "null")
         .add("runId", num(s.run_id)).add("heaterLogSeq", odd ? "201" : "0")
         .add("startAtUtc", odd ? "1768195800" : "null").add("startAtMinutes", odd ? "45" : "0")
@@ -363,6 +363,32 @@ static void records() {
     char name[48];
     std::snprintf(name, sizeof(name), "state, flags 0x%02x", m);
     record(name, "state", out, n, e);
+  }
+
+  // --- State: a stop asked while the heater does not answer (SET_MODE off answered 01) ---
+  {
+    fk::Status s;
+    s.answering = false;
+    s.stop_waiting = true;
+    s.mode = fk::Mode::OFF;
+    s.state = fk::HeaterState::UNKNOWN;
+    s.control = fk::ControlStatus::NO_REPLY;
+    s.power = 45;
+    s.target_c = 21.5f;
+    uint8_t out[ble::STATE_SIZE];
+    size_t n = ble::encode_state(s, out);
+    CHECK(out[22] == 0x01 && out[0] == 0x00 && out[1] == 0 && out[9] == 0 && out[10] == 5);
+    Obj e;
+    e.add("heaterAnswering", "false").add("failsafeStopped", "false").add("roomFallback", "false")
+        .add("thermostatPaused", "false").add("sootDraining", "false").add("requestedMode", "0")
+        .add("heatMode", "0").add("power", "45").add("targetC", "21.5").add("roomC", "null")
+        .add("roomSource", num(int(s.room_source))).add("heaterState", "0").add("controllerStatus", "5")
+        .add("fault", "0").add("primeSecondsLeft", "0").add("failsafeSecondsLeft", "null").add("runSource", "0")
+        .add("stagedChanges", "0").add("alerts", "0").add("automatic", num(s.automatic)).add("fuelLeft", "null")
+        .add("stopWaiting", "true").add("timerSlot", "null").add("runEndUtc", "null").add("runId", "0")
+        .add("heaterLogSeq", "0").add("startAtUtc", "null").add("startAtMinutes", "0")
+        .add("sootPercent", "null");
+    record("state, a stop waits for the heater", "state", out, n, e);
   }
 
   // --- Telemetry ---
@@ -1314,7 +1340,7 @@ static void records() {
           .add("heaterState", num(int(fk::HeaterState::HEATING))).add("controllerStatus", num(int(st.control)))
           .add("fault", "0").add("primeSecondsLeft", "0").add("failsafeSecondsLeft", "null")
           .add("runSource", num(int(fk::Source::PHONE))).add("stagedChanges", "0").add("alerts", num(st.alerts))
-          .add("automatic", num(st.automatic)).add("fuelLeft", "null").add("burnoffMinutesLeft", "0")
+          .add("automatic", num(st.automatic)).add("fuelLeft", "null").add("stopWaiting", "false")
           .add("timerSlot", "null").add("runEndUtc", num(end)).add("runId", num(st.run_id))
           .add("heaterLogSeq", "0");
       CHECK(st.failsafe_left_s == UINT32_MAX && st.fuel_left == 0xFF && st.timer_slot == 0xFF && rec[0] == 0x01);

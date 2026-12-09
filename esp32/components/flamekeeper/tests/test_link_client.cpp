@@ -472,16 +472,33 @@ static void test_lost_link() {
   CHECK(s.control == fk::ControlStatus::NO_REPLY);
   CHECK(s.state == HeaterState::UNKNOWN);
   CHECK(r.client.set_mode(Mode::FAN).result == Result::NOT_OFF || !r.client.up());
+  // A stop now is stored, not done: the status shows it waiting for the heater.
+  CHECK(r.client.set_mode(Mode::OFF).result == Result::STORED);
+  CHECK(r.st().stop_waiting && r.st().mode == Mode::OFF);
   // ... and the MCU's dead-man burns off on its own after 2 s.
   r.run(2000);
   CHECK_EQ(r.mcu.deadman_stops, 1);
   CHECK(r.mcu.state == 6 || r.mcu.state == 1);
-  // Back: HELLO again, and the client does not start the stopped heater again.
+  CHECK(r.st().stop_waiting);
+  // Back: HELLO again, and the client does not start the stopped heater again. The stop has
+  // reached the heater: no longer waiting.
   r.mcu.silent = false;
   r.run(1500);
   CHECK(r.client.up());
   CHECK(r.mcu.state == 1);
   CHECK(r.st().mode == Mode::OFF);
+  CHECK(!r.st().stop_waiting);
+  CHECK(r.client.set_mode(Mode::OFF).result == Result::OK);
+  // The MCU answers but the heater behind it does not (state unknown, as a board that runs the heater
+  // over its own wire reports it): no reply, and a stop waits the same way.
+  r.mcu.state = 0;
+  r.run(300);
+  CHECK(r.st().answering && r.st().state == HeaterState::UNKNOWN);
+  CHECK(r.st().control == fk::ControlStatus::NO_REPLY);
+  CHECK(r.client.set_mode(Mode::OFF).result == Result::STORED && r.st().stop_waiting);
+  r.mcu.state = 1;
+  r.run(300);
+  CHECK(!r.st().stop_waiting);
 }
 
 // The MCU restarts and refuses POLL until it hears HELLO again: the client sends HELLO at once,

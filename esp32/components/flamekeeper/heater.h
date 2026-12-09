@@ -196,6 +196,7 @@ struct HeaterStatus {
   bool plug_warning{false};  // the run started although the glow plug may not be the type set
   float update_progress{NAN};  // %, heater firmware update
   bool update_failed{false};   // the board's own update of the heater's firmware gave up (alert bit 14)
+  bool stop_waiting{false};    // a stop asked while the heater did not answer: it gets it when it answers
 
   // measurements
   float heat_exchanger_c{NAN};

@@ -234,6 +234,8 @@ void LinkClient::on_reply_(const uint8_t *f) {
         return;
       this->status_ = st;
       this->have_status_ = true;
+      if (st.state != uint8_t(HeaterState::UNKNOWN))
+        this->stop_waiting_ = false;  // this POLL carried the stop, and the heater answers
       if (this->need_baseline_) {
         // Continue from the last number that the MCU acted on. Thus the next start from this client
         // is a new one, and an unchanged number never starts anything (DESIGN.md).
@@ -420,7 +422,8 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.target_c = this->target_c_;
   out.answering = this->up_ && this->have_status_;
   out.state = out.answering && s.state <= uint8_t(HeaterState::UPDATING) ? HeaterState(s.state) : HeaterState::UNKNOWN;
-  if (!out.answering)
+  out.stop_waiting = this->stop_waiting_;
+  if (out.state == HeaterState::UNKNOWN)
     out.control = ControlStatus::NO_REPLY;
   else {
     switch (out.state) {
@@ -477,9 +480,12 @@ void LinkClient::read_status(HeaterStatus &out) const {
 Outcome LinkClient::set_mode(Mode mode) {
   if (mode == Mode::OFF) {
     this->mode_ = LINK_MODE_OFF;
-    // A heater that does not answer gets the stop in the first POLL when it answers again. Until
-    // then the stop is not done: the MCU's dead-man stops a run when the POLLs stop.
-    if ((!this->up_ || !this->have_status_) && !this->mcu_running_())
+    // A heater that does not answer (the link is down, or the MCU reports the heater state unknown)
+    // gets the stop in the first POLL when it answers again. Until then the stop is not done: the
+    // status shows it waiting, and the MCU's dead-man stops a run when the POLLs stop.
+    const bool answers = this->up_ && this->have_status_ && this->status_.state != uint8_t(HeaterState::UNKNOWN);
+    this->stop_waiting_ = !answers && !this->mcu_running_();
+    if (this->stop_waiting_)
       return Outcome::stored("the heater does not answer: it gets the stop when it answers");
     return Outcome::ok();
   }

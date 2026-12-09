@@ -317,7 +317,7 @@ static void test_state_and_telemetry() {
   CHECK_EQ(u16(out + 18), 0);  // no alerts, nothing automatic, no tank
   CHECK_EQ(out[20], 0);
   CHECK_EQ(out[21], 0xFF);
-  CHECK_EQ(out[22], 0);       // no burn-off run
+  CHECK_EQ(out[22], 0);       // no stop waits for the heater
   CHECK_EQ(out[23], 0xFF);    // no timer run
   CHECK_EQ(i32(out + 24), 0);
   CHECK_EQ(i32(out + 28), 0);  // no run
