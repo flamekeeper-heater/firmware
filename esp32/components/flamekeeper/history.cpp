@@ -346,9 +346,11 @@ void Recorder::tick(uint32_t now_ms, uint32_t utc, bool trusted, const Status &s
     return;
   }
   const uint32_t interval = running || this->after_run_ ? INTERVAL_S : IDLE_INTERVAL_S;
-  // A new run gets a marker when the heater leaves off (or in the hour after a run). A start that
-  // the heater did not act on gets no marker.
-  const bool mark_run = this->new_run_ && interval == INTERVAL_S;
+  // A new run gets a marker when the heater leaves off (or in the hour after a run), and not before
+  // it leaves fan only or priming: a run's first sample is never one of those. A start that the
+  // heater did not act on gets no marker.
+  const bool fan = s.state == HeaterState::FAN_ONLY || s.state == HeaterState::PRIMING;
+  const bool mark_run = this->new_run_ && interval == INTERVAL_S && !fan;
   if (!this->in_segment_ || mark_run) {
     // When records start again without a new run (the heater answers again), it is not a new run.
     const Mark why = mark_run ? Mark::RUN

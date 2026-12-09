@@ -1188,7 +1188,7 @@ static void records() {
     fk::history::Recorder rec(ring);
     fk::Status st;
     st.answering = true;
-    st.state = fk::HeaterState::FAN_ONLY;
+    st.state = fk::HeaterState::HEATING;
     st.run_id = 0x00010001;
     st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
     rec.tick(1000, 1768190001u, false, st);   // 2000 marker (estimated), 2001 sample
@@ -1199,10 +1199,10 @@ static void records() {
     e.add("history",
           "{\"first\": 2000, \"next\": 2004, \"intervalS\": 15, \"records\": ["
           "{\"marker\": true, \"utc\": 1768190001, \"why\": 0, \"estimated\": true}, "
-          "{\"state\": 4, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
+          "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
           "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}, "
           "{\"marker\": true, \"utc\": 1768194000, \"why\": 1, \"estimated\": false}, "
-          "{\"state\": 4, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
+          "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
           "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}]}");
     record("result, HISTORY_READ an estimated marker, then the clock set", "result", out.data(), out.size(), e);
   }
@@ -1216,7 +1216,7 @@ static void records() {
     fk::history::Recorder rec(ring);
     fk::Status st;
     st.answering = true;
-    st.state = fk::HeaterState::FAN_ONLY;
+    st.state = fk::HeaterState::HEATING;
     st.run_id = 0x00010001;
     st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
     // 3000 marker, 3001-3200 samples, 3201 checkpoint, 3202-3207 samples.
@@ -1226,7 +1226,7 @@ static void records() {
     CHECK(out[2] == 0 && out[12] == 6 && out[13 + 30] == 0x00 && out[13 + 30 + 1] == 0xF0 && out[13 + 30 + 6] == 4);
     Obj e = result_expect(out);
     const char *sample =
-        "{\"state\": 4, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
+        "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
         "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}";
     std::string h = std::string("{\"first\": 3198, \"next\": 3208, \"intervalS\": 15, \"records\": [") + sample +
                     ", " + sample + ", " + sample +
@@ -1246,7 +1246,7 @@ static void records() {
     fk::history::Recorder rec(ring);
     fk::Status st;
     st.answering = true;
-    st.state = fk::HeaterState::FAN_ONLY;
+    st.state = fk::HeaterState::HEATING;
     st.run_id = 0x00010001;
     st.fan_rpm = 2100, st.supply_v = 12.5f, st.power_pct = 20, st.room_c = 19.0f;
     rec.tick(0, 1768194000u, true, st);  // 4000 marker, 4001 sample

@@ -278,10 +278,13 @@ static void test_markers() {
   run(rec, 60000, 90000, U, stopping);  // stopping, the same run
   CHECK_EQ(ring.next_seq(), 1 + 6);
   fk::Status again = fan;
-  again.run_id = 0x00010002;           // started again while the heater stops: a new run
-  run(rec, 90000, 120000, U, again);
-  CHECK_EQ(why_at(ring, 7, r), int(h::Mark::RUN));
-  CHECK_EQ(fk::get_u32(r + 2), U + 90);
+  again.run_id = 0x00010002;           // heat asked in fan only: no marker while still in fan only
+  run(rec, 90000, 105000, U, again);
+  CHECK_EQ(ring.next_seq(), 1 + 7);
+  again.state = fk::HeaterState::STARTING;  // the heater leaves fan only: the new run's marker
+  run(rec, 105000, 120000, U, again);
+  CHECK_EQ(why_at(ring, 8, r), int(h::Mark::RUN));
+  CHECK_EQ(fk::get_u32(r + 2), U + 105);
   run(rec, 120000, 240000, U, off);    // off: the hour after the run, the same segment
   fk::Status third = s;
   third.run_id = 0x00010003;           // a new run within that hour

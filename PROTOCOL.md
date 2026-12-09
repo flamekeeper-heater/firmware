@@ -1515,7 +1515,8 @@ The hour after a run belongs to the run's segment, at the same 15 s; a new run t
 gets its why 0 marker there, and a restart within it (an update) carries on to the hour's end after
 a why 2 marker when the board's clock is trusted. **Samples at the slow rate (300 s) belong to no
 run**: the run before ends where they start. A start the heater has not acted on yet adds no marker;
-its why 0 comes when the heater leaves off. A segment whose
+its why 0 comes when the heater leaves off, and a heat run asked in fan only or priming gets its why 0
+when the heater leaves fan only or priming. Thus a run's first sample is never in fan only or priming. A segment whose
 marker has UTC 0 (the board did not know the time) is placed from the next marker: when the clock is
 set during the run, that marker (why 1) comes 0-15 s after the segment's last sample.
 
