@@ -62,6 +62,7 @@ enum {
   BURN_FAULT_SENSOR = 9,
   BURN_FAULT_START = 10,
   BURN_FAULT_CO = 11,
+  BURN_FAULT_INTAKE_SENSOR = 12, /* TS-1: BOARD_NTC (the intake air) reads outside -40..125 C */
   BURN_FAULT_CO_SENSOR = 14, /* CO-2: the CO sensor's reading is not plausible */
   BURN_FAULT_MCU = 15,       /* the safety MCU's own supply or clock (PWR-5, GLW-1): the board needs a check */
 };

@@ -134,6 +134,8 @@ off -> fan only -> off          off -> pre-check -> priming -> off
   the count forgets after 10 minutes of normal turning.
 - Overheat (firmware limit or the hardware latch), CO, an open sensor or the supply out of range
   end the run with a fault. The latch and CO faults need a fault reset once their cause is gone.
+- The board thermistor out of range (no reading) refuses every start and stops a run, as an open
+  heat exchanger sensor does; a burn still burns off and cools down (TS-1).
 - After a reset with a hot heat exchanger, it cools down first; nothing restarts by itself. A fault
   reset that finds it hot (after a fan lockout) cools it down too; a fan still jammed locks out
   again. The first heat start within 4 minutes of a reset runs the fan 30 s longer before the
@@ -164,9 +166,9 @@ current read in the last pulse scaled by the supply since:
   start waits until half of it is free). It starts empty after an MCU reset only (a fault reset
   keeps it): the longer fan run before the first glow stands in for it.
 - Current between pulses (the low side stuck on) or repeated high-side trips: glow off at once
-  and a fault that needs a reset. No airflow or a hot board: no glow. The Hall speed reads 0 when
-  no edge comes within three of its last periods (20 ms to 300 ms), so a fan that stops at once
-  stops the glow in the next pass (GLW-14).
+  and a fault that needs a reset. No airflow, a hot board or no board reading: no glow. The
+  Hall speed reads 0 when no edge comes within three of its last periods (20 ms to 300 ms), so a
+  fan that stops at once stops the glow in the next pass (GLW-14).
 
 `stm32/core/fan.*` drives the fan's low-side switch (25 kHz) from the speed the sequencer wants:
 

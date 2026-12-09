@@ -240,6 +240,11 @@ static void test_airflow_and_board(void) {
   r.board_c10 = 900;
   period(&r, 90);
   CHECK(r.last_width == 0);
+  r.board_c10 = 300;
+  run(&r, 1000, 90);
+  r.board_c10 = UNKNOWN_TEMP; /* TS-1: no board reading is no glow */
+  period(&r, 90);
+  CHECK(r.last_width == 0);
 }
 
 static void test_heat_budget(void) {

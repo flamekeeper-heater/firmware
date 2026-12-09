@@ -121,8 +121,9 @@ glow_cmd glow_period(glow *g, uint32_t now_ms, uint16_t power_w, const glow_meas
     return off(g);
   }
 
-  /* No glow without measured airflow (GLW-14) or on a hot board (GLW-15). */
-  if (!m->airflow_ok || m->board_c10 > p->board_max_c10) {
+  /* No glow without measured airflow (GLW-14), on a hot board (GLW-15), or with no board reading
+   * (TS-1). */
+  if (!m->airflow_ok || !temp_known(m->board_c10) || m->board_c10 > p->board_max_c10) {
     g->on = 0;
     g->have_reading = 0;
     return off(g);

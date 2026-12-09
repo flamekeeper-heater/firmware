@@ -181,7 +181,7 @@ voltage reading.
 
 | ID | On | Kind | Requirement |
 |---|---|---|---|
-| TS-1 | STM | REQ | BOARD_NTC (PB2, RT_BOARD in the intake air) is the intake temperature and the only temperature of the board. A reading outside -40 to 125 C is a sensor fault: no start. Above 85 C: no glow, and decrease the fan duty (GLW-15, FAN-4). |
+| TS-1 | STM | REQ | BOARD_NTC (PB2, RT_BOARD in the intake air) is the intake temperature and the only temperature of the board. A reading outside -40 to 125 C is a sensor fault (fault 12, intake air sensor): no start of any kind (heat, fan only or priming), and no glow. During a run, the run stops as for an open heat-exchanger sensor (OVH-6): a burn goes through its burn-off and cooldown, and these continue. Above 85 C: no glow, and decrease the fan duty (GLW-15, FAN-4). |
 | TS-2 | STM | FACT | Divider: 10 k to V3V3, NCP18XH103F03RB (10 k NTC) to GND. |
 | TS-3 | STM | FACT | There is no temperature reading of the glow or fan switch stages, in hardware or firmware. The current rules (GLW-4, GLW-5, FAN-3) and the hardware cuts protect them. |
 

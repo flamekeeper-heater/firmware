@@ -817,6 +817,40 @@ static void test_sensor_open(void) {
   CHECK(run_until_step(&r, BURN_STEP_OFF, 21 * MIN));
 }
 
+/* TS-1: the board thermistor out of range refuses every start and stops a run. A burn still gets
+ * its burn-off and cooldown. */
+static void test_board_sensor(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  r.board_c10 = BURN_UNKNOWN_TEMP;
+  CHECK_EQ(start(&r, HEAT, 50), 0x2F);
+  CHECK_EQ(r.b.fault, BURN_FAULT_INTAKE_SENSOR);
+  CHECK_EQ(start(&r, FAN, 50), 0x2F);
+  CHECK_EQ(start(&r, PRIME, 0), 0x2F);
+  r.board_c10 = 400;
+  CHECK_EQ(start(&r, HEAT, 50), 0);
+  CHECK_EQ(r.b.fault, BURN_FAULT_NONE);
+  CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
+  r.board_c10 = BURN_UNKNOWN_TEMP;
+  run(&r, TICK);
+  CHECK_EQ(r.b.step, BURN_STEP_BURN_OFF);
+  CHECK_EQ(r.b.fault, BURN_FAULT_INTAKE_SENSOR);
+  CHECK_EQ(r.b.out.pump_cHz, 0);
+  CHECK_EQ(r.b.out.glow_w, 0);
+  CHECK(r.b.out.fan_rpm > 0);
+  CHECK(run_until_step(&r, BURN_STEP_COOLDOWN, 40 * SEC));
+  CHECK(r.b.out.fan_rpm > 0);
+  CHECK(run_until_step(&r, BURN_STEP_OFF, 5 * MIN));
+  /* Fan only stops too. */
+  r.board_c10 = 400;
+  CHECK_EQ(start(&r, FAN, 50), 0);
+  run(&r, 5 * SEC);
+  r.board_c10 = BURN_UNKNOWN_TEMP;
+  run(&r, TICK);
+  CHECK_EQ(r.b.step, BURN_STEP_OFF);
+  CHECK_EQ(r.b.fault, BURN_FAULT_INTAKE_SENSOR);
+}
+
 static void test_reset_while_hot(void) {
   rig r;
   rig_init(&r, 0, 10);
@@ -934,6 +968,7 @@ int main(void) {
   test_fan_stall_frees();
   test_reset_fan();
   test_sensor_open();
+  test_board_sensor();
   test_reset_while_hot();
   test_fan_only_and_priming();
   test_supply();

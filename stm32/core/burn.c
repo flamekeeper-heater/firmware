@@ -246,6 +246,12 @@ static int start_blocked(burn *b, const burn_inputs *in) {
     b->fault = BURN_FAULT_SUPPLY_HIGH, b->why = BURN_WHY_SUPPLY;
     return 1;
   }
+  /* TS-1: no start of any kind. BOARD_NTC is the only temperature of the board (TS-3), and the
+   * fan derate and the glow limit need it (FAN-4, GLW-15). */
+  if (!temp_known(in->board_c10)) {
+    b->fault = BURN_FAULT_INTAKE_SENSOR, b->why = BURN_WHY_NONE;
+    return 1;
+  }
   return 0;
 }
 
@@ -470,6 +476,12 @@ static void checks(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
   }
   if (burning && in->hx_c10 >= p->overheat_stop_c10) {
     fault_stop(b, BURN_FAULT_OVERHEAT, BURN_WHY_OVERHEAT_LIMIT, now);
+    return;
+  }
+  /* TS-1: the board thermistor reads out of range during a run. The run stops as for an open heat
+   * exchanger sensor (OVH-6). A burn continues to its burn-off and cooldown, which do not stop. */
+  if (burn_active(b) && !temp_known(in->board_c10)) {
+    fault_stop(b, BURN_FAULT_INTAKE_SENSOR, BURN_WHY_NONE, now);
     return;
   }
 
