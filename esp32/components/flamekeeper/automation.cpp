@@ -1221,9 +1221,12 @@ void Automation::step_battery_(uint32_t now, const Status &s) {
     this->set_alert_(alert::BATTERY_LOW, false, "");
   const bool running = s.state == HeaterState::HEATING || s.state == HeaterState::FAN_ONLY;
   const bool starting = s.state == HeaterState::STARTING;
+  // A heat run the thermostat holds off, whose restart the start check refuses (below the cut-off
+  // + 0.2 V): it ends as a running heater stops.
+  const bool held = this->c_.restart_refused();
   // The glow plug pulls any battery down while the heater starts. Only a failing one goes 1 V lower.
-  const float limit = starting ? cutoff - 1.0f : cutoff;
-  if (!(running || starting) || s.mode == Mode::OFF || v >= limit) {
+  const float limit = held ? cutoff + 0.2f : starting ? cutoff - 1.0f : cutoff;
+  if (!(running || starting || held) || s.mode == Mode::OFF || v >= limit) {
     this->battery_low_since_ms_ = 0;
     return;
   }
@@ -1232,7 +1235,8 @@ void Automation::step_battery_(uint32_t now, const Status &s) {
   if (uint32_t(now - this->battery_low_since_ms_) < BATTERY_LOW_DELAY_MS || this->stop_asked_)
     return;
   char text[96];
-  std::snprintf(text, sizeof(text), "battery low (%.1f V): the heater was stopped", v);
+  std::snprintf(text, sizeof(text), held ? "battery low (%.1f V): the heater was not started again"
+                                         : "battery low (%.1f V): the heater was stopped", v);
   this->log_(LogKind::LOW_BATTERY_STOP, Source::NONE, 0, uint32_t(std::lround(v * 1000.0f)));
   this->stop_(Source::BOARD, "battery low");
   this->raise_(alert::BATTERY_LOW, text);

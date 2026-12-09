@@ -146,7 +146,7 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
       // if the heater can start now.
       outcome = start_refusal(before);
       if (outcome.accepted())
-        this->thermo_stopped_ = true;
+        this->thermo_stopped_ = true, this->restart_refused_ = false;
       else
         this->thermostat_.disable();
     } else {
@@ -639,7 +639,7 @@ void Controller::thermostat_step_(uint32_t now) {
   }
   if (!out.want_heat && !this->thermo_stopped_ && hs.mode == Mode::HEAT &&
       (hs.state == HeaterState::STARTING || hs.state == HeaterState::HEATING)) {
-    this->thermo_stopped_ = true;
+    this->thermo_stopped_ = true, this->restart_refused_ = false;
     this->note_("thermostat: room above the stop point, heater off", this->heater_->set_mode(Mode::OFF));
   } else if (out.want_heat && this->thermo_stopped_ && hs.state == HeaterState::OFF && hs.fault != Fault::NONE) {
     // A fault during the off period (for example, an overheat in the cooldown): the run ends, no restart.
@@ -652,15 +652,18 @@ void Controller::thermostat_step_(uint32_t now) {
 }
 
 // A restart in a run the thermostat holds off passes the start checks, as every start does. A
-// refused restart ends the run (for example a battery below the cut-off): the heater stays off.
+// refused restart keeps the run held off and tries again each second. The step that makes the check
+// ends the run as it stops a running heater, with its log entry and alert: the fuel stop, the AUX
+// inputs, CO, and the battery after 30 s below the start limit.
 void Controller::thermostat_restart_(const HeaterStatus &hs, const char *what) {
   Outcome o = this->start_check_(hs, Mode::HEAT, this->heat_source_);
   if (!o.accepted()) {
-    this->thermo_stopped_ = false;
-    this->thermostat_.disable();
-    this->note_("thermostat: restart refused, run ended", o);
+    if (!this->restart_refused_)
+      this->note_("thermostat: restart refused, the heater stays off", o);
+    this->restart_refused_ = true;
     return;
   }
+  this->restart_refused_ = false;
   o = this->heater_->set_mode(Mode::HEAT);
   this->note_(what, o);
   if (o.accepted())

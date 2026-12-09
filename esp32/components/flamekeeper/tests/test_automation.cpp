@@ -1242,6 +1242,33 @@ static void test_low_battery() {
   r.set(fk::B_CUTOFF, 0);
   r.h.st.supply_v = 9.0f;
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+
+  // A heat run that the thermostat holds off: the room cools with the battery below the start limit.
+  // The restart is refused and the run stays held for 30 s, then it ends as a battery stop: the log
+  // entry and alert 7. The heater never starts.
+  Rig t;
+  t.set(fk::B_CUTOFF, 115);
+  t.set(fk::T_CYCLE, 1);
+  t.h.st.supply_v = 12.6f;
+  t.probe = 25.0f;
+  CHECK(t.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
+  CHECK(t.c.set_target(20.0f, Source::PHONE).accepted());
+  t.step(2 * SEC);
+  CHECK(t.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  CHECK(t.h.st.mode == Mode::OFF && t.c.status().mode == Mode::HEAT);  // held: the room is warm
+  const uint32_t mark = t.a.log().newest();
+  t.h.st.supply_v = 11.6f;
+  t.probe = 10.0f;
+  bool started = false, held = false;
+  for (int i = 0; i < 20 * 60 && t.c.status().mode == Mode::HEAT; i++) {
+    t.step(SEC);
+    started = started || t.h.st.mode == Mode::HEAT;
+    held = held || t.c.restart_refused();
+  }
+  CHECK(held && !started);
+  CHECK(t.c.status().mode == Mode::OFF);
+  CHECK_EQ(t.logged(fk::LogKind::LOW_BATTERY_STOP, mark), 1);
+  CHECK(t.alerted(7));
 }
 
 // One start with the glow plug at a given hot resistance.

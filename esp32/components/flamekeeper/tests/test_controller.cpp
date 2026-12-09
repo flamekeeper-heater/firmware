@@ -434,7 +434,8 @@ static void test_thermostat_safety() {
     CHECK(c.status().mode == Mode::OFF);
   }
   // A restart in a held run passes the start checks (here a battery below the cut-off): refused, the
-  // heater stays off and the run ends. The same for the restart at the power setting.
+  // heater stays off and the run stays held (the step that makes the check ends it). The same for the
+  // restart at the power setting.
   for (int power = 0; power < 2; power++) {
     FakeHeater h;
     fk::Controller c(&h);
@@ -447,7 +448,7 @@ static void test_thermostat_safety() {
     for (int i = 0; i < 20 * 60; i++)
       c.tick(t += 1000, true);
     CHECK(h.st.mode == Mode::OFF);
-    CHECK(c.status().mode == Mode::OFF);
+    CHECK(c.status().mode == Mode::HEAT && c.restart_refused());
   }
 }
 

@@ -248,6 +248,8 @@ class Controller : public HeaterListener {
 
   // tick() and every request refresh it.
   const Status &status() const { return this->status_; }
+  // The thermostat wants the held heat run to restart, and a start check refuses it.
+  bool restart_refused() const { return this->thermo_stopped_ && this->restart_refused_; }
   uint32_t now() const { return this->now_; }  // the last tick's time
   void refresh() { this->refresh_(); }
 
@@ -311,6 +313,7 @@ class Controller : public HeaterListener {
   uint8_t power_{1};          // the user's power setting, 1..100 %
   Thermostat thermostat_;
   bool thermo_stopped_{false};  // the thermostat has the heater off between cycles: still a heat run
+  bool restart_refused_{false};  // the start checks refused the thermostat's restart of the held run
   uint32_t last_thermo_ms_{0};
   int demand_sent_{-1};       // the last power demand handed to the heater in temperature mode
   Tuning tuning_;
