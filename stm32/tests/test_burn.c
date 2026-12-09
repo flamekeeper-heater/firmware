@@ -19,6 +19,8 @@ typedef struct {
   uint8_t latch, co, co_fault, glow_fault, fan_fault, pump_fault, plug_refused, mcu_fault;
   uint8_t precheck; /* what the pre-start self-test reports (passes by default) */
   int16_t board_c10; /* the board thermistor */
+  int hx_stuck;      /* 1: the heat exchanger sensor reads hx_stuck_c10, whatever the heater does */
+  int16_t hx_stuck_c10;
   int air_below_fuel; /* passes where the fan's level fell below the fuel's */
   /* What the run did. */
   uint32_t glow_ms, glow_no_air_ms, pump_ms, max_glow_attempt_ms;
@@ -27,7 +29,7 @@ typedef struct {
 
 static burn_inputs inputs(const rig *r) {
   burn_inputs in;
-  in.hx_c10 = heater_model_hx(&r->m);
+  in.hx_c10 = r->hx_stuck ? r->hx_stuck_c10 : heater_model_hx(&r->m);
   in.fan_rpm = (uint16_t) (r->m.fan_rpm + 0.5);
   in.supply_cv = r->m.supply_cv;
   in.overheat_latch = r->latch;
@@ -180,10 +182,12 @@ static void test_glow_needs_airflow(void) {
   CHECK_EQ(r.pump_ms, 0);
 }
 
+/* The flame never catches: the reading rises (the sensor works, OVH-7), but less than the flame
+ * rise. */
 static void test_no_ignition(void) {
   rig r;
   rig_init(&r, 0, 10);
-  r.m.no_ignition = 1;
+  r.m.heat_gain = 0.0075;
   CHECK_EQ(start(&r, HEAT, 50), 0);
   CHECK(run_until_step(&r, BURN_STEP_PURGE, 3 * MIN));
   CHECK_EQ(r.b.out.pump_cHz, 0);
@@ -203,6 +207,28 @@ static void test_no_ignition(void) {
   run(&r, 10 * MIN);
   CHECK_EQ(start(&r, HEAT, 50), 0);
   CHECK_EQ(r.b.fault, BURN_FAULT_NONE);
+}
+
+/* OVH-7: a sensor that does not see the chamber. The flame lights, the reading stays the same.
+ * Both attempts run (a dry first attempt looks the same), then it is a sensor fault. */
+static void test_no_temp_rise(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  r.hx_stuck = 1;
+  r.hx_stuck_c10 = 100;
+  CHECK_EQ(start(&r, HEAT, 50), 0);
+  CHECK(run_until_step(&r, BURN_STEP_PURGE, 3 * MIN));
+  CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
+  CHECK_EQ(r.b.attempt, 2);
+  run(&r, 30 * SEC);
+  CHECK(r.m.lit); /* a flame that the sensor does not see */
+  CHECK_EQ(r.b.step, BURN_STEP_IGNITION);
+  CHECK(run_until_step(&r, BURN_STEP_BURN_OFF, 2 * MIN));
+  CHECK_EQ(r.b.fault, BURN_FAULT_SENSOR);
+  CHECK_EQ(r.b.why, BURN_WHY_NO_TEMP_RISE);
+  CHECK_EQ(r.b.out.pump_cHz, 0);
+  CHECK(run_until_step(&r, BURN_STEP_OFF, 5 * MIN));
+  CHECK_EQ(r.b.fault, BURN_FAULT_SENSOR);
 }
 
 static void test_flame_out(void) {
@@ -946,6 +972,7 @@ int main(void) {
   test_full_cycle(0xFFFF0000u); /* across the 49-day wrap of the millisecond clock */
   test_glow_needs_airflow();
   test_no_ignition();
+  test_no_temp_rise();
   test_flame_out();
   test_flame_out_after_cut();
   test_overheat_derate_holds();

@@ -12,6 +12,10 @@ enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3 };
 #define BUCKET_MS 60000u
 #define BUCKETS 11u
 
+/* OVH-7: the smallest rise that shows a working heat exchanger sensor in an ignition attempt, as a
+ * divisor of the flame rise (a third: 5 C with the default 15 C). */
+#define OVH7_RISE_DIVISOR 3
+
 /* The properties of each step (indexed by BURN_STEP_*). A fan retry (step 12) is all 0 here. For
  * the state and the ACTIVE flag, it uses the step that it continues with (effective_step). */
 enum {
@@ -279,6 +283,7 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
   b->mode = mode;
   b->power = power > 100 ? 100 : power;
   b->attempt = 1;
+  b->rise_seen = 0;
   b->fan_low.on = 0;
   b->supply_bad.on = 0;
   b->glow_attempt_ms = 0;
@@ -608,14 +613,23 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       o->fan_rpm = p->fan_start_rpm;
       o->pump_cHz = p->pump_start_cHz;
       want_glow = 1;
+      /* OVH-7: the reading must rise by a share of the flame rise in some attempt of the start. */
+      if (in->hx_c10 > b->peak_c10)
+        b->peak_c10 = in->hx_c10;
+      if (b->peak_c10 - b->start_c10 >= p->flame_rise_c10 / OVH7_RISE_DIVISOR)
+        b->rise_seen = 1;
       if (in->hx_c10 >= b->start_c10 + p->flame_rise_c10) {
         b->flame_ms = now;
         b->peak_c10 = in->hx_c10;
         b->fuel_cut_ms = 0, b->follow_acc = 0;
         enter(b, BURN_STEP_WARM_UP, now);
       } else if (in_step >= MS(p->ignition_s)) {
+        /* A dry first attempt (air in the fuel line) also shows no rise: it gets its retry. After
+         * the last attempt, no rise in the whole start is a sensor that does not see the chamber. */
         if (b->attempt < p->attempts)
           enter(b, BURN_STEP_PURGE, now);
+        else if (!b->rise_seen)
+          fault_stop(b, BURN_FAULT_SENSOR, BURN_WHY_NO_TEMP_RISE, now);
         else
           fault_stop(b, BURN_FAULT_START, BURN_WHY_NO_FLAME, now);
       }

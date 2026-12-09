@@ -116,7 +116,8 @@ should do, one pass of the safety loop at a time:
 ```
 off -> pre-check -> fan check -> preheat -> ignition -> warm-up -> running -> burn-off -> cooldown -> off
                                    ^            | no flame
-                                   +-- purge <--+  (one retry, then a start fault)
+                                   +-- purge <--+  (one retry, then a start fault, or a sensor
+                                                    fault when no attempt raised the reading)
 off -> fan only -> off          off -> pre-check -> priming -> off
 ```
 
@@ -132,6 +133,9 @@ off -> fan only -> off          off -> pre-check -> priming -> off
 - A stalled fan tries again after 5 s: a run that had fuel cools down, an earlier start or a
   fan-only run carries on. After two retries the next stall locks the fan out until a fault reset;
   the count forgets after 10 minutes of normal turning.
+- A heat exchanger sensor that does not see the chamber reads as no flame. Thus each ignition
+  attempt must raise the reading by a third of the flame rise. When no attempt of the start does,
+  the start ends with a sensor fault, not a start failure (OVH-7).
 - Overheat (firmware limit or the hardware latch), CO, an open sensor or the supply out of range
   end the run with a fault. The latch and CO faults need a fault reset once their cause is gone.
 - The board thermistor out of range (no reading) refuses every start and stops a run, as an open
