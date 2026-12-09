@@ -74,7 +74,7 @@ typedef struct {
   uint8_t checks;        /* LINK_CHECK_*: start-up checks that failed (any: no starts) */
   uint8_t start_result;
   uint8_t no_starts;     /* UPDATE_PREPARE agreed: no starts until the MCU resets */
-  uint8_t esp_updating;  /* the ESP32 reports an update in progress: no starts */
+  uint8_t esp_updating;  /* a board firmware update runs (LINK_WANT_UPDATING): no starts */
   burn_inputs in;        /* the latest measurements */
   link_detail detail;    /* the latest slow measurements (the hardware layer fills it) */
   uint32_t now;

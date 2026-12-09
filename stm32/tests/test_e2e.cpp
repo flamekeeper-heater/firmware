@@ -1,8 +1,8 @@
 // End to end: the real ESP32 link client (esp32/components/flamekeeper/link_client.*) talks over a
 // byte wire to this safety core. The core runs the heater model on a healthy board (core_rig.h).
 // The tests cover a whole heat cycle, the dead-man when the ESP32 stops its polls or loses the
-// replies, an MCU reset in the middle of a run or with a start in flight, the CO alarm, and the glow
-// derate of the input-current budget.
+// replies, an MCU reset in the middle of a run or with a start in flight, the board update flag, the
+// CO alarm, and the glow derate of the input-current budget.
 #include <cstdio>
 #include <cstring>
 
@@ -201,6 +201,19 @@ static void test_mcu_reset_before_start() {
   b.client.read_status(hs);
   CHECK(hs.mode == Mode::OFF);
   CHECK(hs.control == esphome::flamekeeper::ControlStatus::IDLE);
+}
+
+// A board firmware update holds starts on the MCU too.
+static void test_board_update_holds_starts() {
+  Bench b;
+  b.run(125 * SEC);
+  CHECK(!(b.client.raw_status().flags & LINK_STATUS_NO_STARTS));
+  b.client.set_board_updating(true);
+  b.run(1 * SEC);
+  CHECK(b.client.raw_status().flags & LINK_STATUS_NO_STARTS);
+  b.client.set_board_updating(false);
+  b.run(1 * SEC);
+  CHECK(!(b.client.raw_status().flags & LINK_STATUS_NO_STARTS));
 }
 
 static void test_mcu_reset_mid_run() {
@@ -498,6 +511,7 @@ int main() {
   test_dead_man();
   test_dead_man_one_way();
   test_mcu_reset_before_start();
+  test_board_update_holds_starts();
   test_mcu_reset_mid_run();
   test_co_alarm_stops_and_latches();
   test_co_sensor_fault();

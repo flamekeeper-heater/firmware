@@ -76,7 +76,7 @@ high byte first. `seq` (1-255) is echoed in the reply, and result codes are the 
 | Op | Request | Reply |
 |---|---|---|
 | `01` HELLO | the ESP32's link version | Info: version, MCU kind, firmware version, capabilities, parameter count, reset reason, start-up check results |
-| `02` POLL | the desired state: start number, mode, power, fuel and fan trims | Status: heater state, fault, flags, start number acted on, measurements, the fault log's newest entry number |
+| `02` POLL | the desired state: start number, mode, power, fuel and fan trims, flags (a board firmware update holds starts) | Status: heater state, fault, flags, start number acted on, measurements, the fault log's newest entry number |
 | `03` DETAIL | | slower measurements: stage temperatures, glow and fan voltage and current, pump current, CO |
 | `20`-`26` | parameters: describe, get, set, apply, discard, defaults, help | |
 | `30` FAULT_RESET | | clears a latched fault once its cause is gone |
@@ -101,6 +101,9 @@ on its own, then stays off until a new start number arrives. HELLO and the other
 count: an ESP32 that gets no replies sends only HELLO, so a link that is down in one direction also
 ends the run. A stop asked while the MCU does not answer is answered "stored": the ESP32 sends it in
 the first POLL when the MCU answers again.
+
+**Board firmware update.** While the board receives and installs its own update, the POLL flag tells
+the MCU, and the MCU refuses starts too (Status flag "refusing starts").
 
 **Versioning.** HELLO carries the link major. Either side refuses to run with a major it does not
 know.

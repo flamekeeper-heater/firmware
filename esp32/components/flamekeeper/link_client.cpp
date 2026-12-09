@@ -105,7 +105,8 @@ void LinkClient::send_next_(uint32_t now) {
     want.power = power_to_level(this->power_);
     want.fuel_trim = this->fuel_trim_;
     want.fan_trim = this->fan_trim_;
-    want.flags = uint8_t(this->room_known_ ? LINK_WANT_ROOM_KNOWN : 0);
+    want.flags = uint8_t((this->room_known_ ? LINK_WANT_ROOM_KNOWN : 0) |
+                         (this->board_updating_ ? LINK_WANT_UPDATING : 0));  // the MCU also refuses starts
     uint8_t p[LINK_DESIRED_SIZE];
     link_encode_desired(&want, p);
     this->send_(LINK_OP_POLL, p, sizeof(p), 0, now);
