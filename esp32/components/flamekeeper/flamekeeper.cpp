@@ -16,6 +16,9 @@
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_NETWORK
+#include "esphome/components/network/util.h"
+#endif
 #ifdef USE_API
 #include "esphome/components/api/api_server.h"
 #endif
@@ -76,6 +79,12 @@ void FlamekeeperHub::time_synced_(time::RealTimeClock *rtc, ClockSource source) 
   ESPTime t = rtc->now();
   if (!t.is_valid())
     return;
+#ifdef USE_NETWORK
+  // The SNTP platform also reports a sync when the system time it finds is valid: the time the board
+  // kept over a restart. With no network that is not NTP, and it must not take NTP's rank.
+  if (source == ClockSource::NTP && !network::is_connected())
+    return;
+#endif
   Automation &a = *this->automation_;
   const uint32_t now = millis();
   a.set_clock(uint32_t(t.timestamp), source, now);
