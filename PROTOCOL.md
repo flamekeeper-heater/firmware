@@ -994,7 +994,8 @@ Home Assistant never sets it.
 **The time** comes from NTP while Wi-Fi is up (asked at start and every hour), Home Assistant while
 it is connected, and every app connection (`CLOCK_SET`), ranked in that order: a source sets the
 clock unless the clock is trusted and a higher-ranked one set it within the last 24 hours. All three
-give UTC. The clock survives a board restart (an update, a crash). Over a power cut, the board keeps
+give UTC. The clock survives a board restart (an update, a crash), but the time kept over a restart
+holds no rank: any source corrects it at once. Over a power cut, the board keeps
 the last trusted time (saved every 10 minutes) and restores it as an **estimate**: it keeps the event
 log and the history in order, but timers, `START_AT` and `RUN_UNTIL` do not run on it (alert bit 5
 while timers are on) until a real source sets the clock. Timer starts missed meanwhile are logged

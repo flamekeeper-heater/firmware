@@ -2320,6 +2320,17 @@ static void test_clock_restart_and_long_run() {
     q.a.tick(t);
   }
   CHECK_EQ(q.a.utc(t), uint32_t(BASE + elapsed_ms / 1000));
+
+  // A time kept over a restart, last set by NTP, has drifted: a phone's time corrects it at once.
+  Rig d;
+  d.a.restore_clock(BASE + 6 * 3600, d.now, true, fk::ClockSource::NTP);
+  CHECK(d.a.set_clock(BASE, fk::ClockSource::APP, d.now).accepted());
+  CHECK_EQ(d.a.utc(d.now), BASE);
+  CHECK(d.a.clock_source() == fk::ClockSource::APP);
+  // NTP that sets it after that still ranks above the phone for a day.
+  CHECK(d.a.set_clock(BASE + 10, fk::ClockSource::NTP, d.now).accepted());
+  CHECK(d.a.set_clock(BASE + 500, fk::ClockSource::APP, d.now).accepted());
+  CHECK_EQ(d.a.utc(d.now), BASE + 10);
 }
 
 // The Home Assistant room sensor is set in Home Assistant ("Room temperature sensor"). The board takes

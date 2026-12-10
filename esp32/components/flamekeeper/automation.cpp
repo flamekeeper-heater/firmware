@@ -355,8 +355,9 @@ void Automation::restore_clock(uint32_t utc, uint32_t now, bool trusted, ClockSo
   this->trusted_ = trusted;
   this->clock_source_ = trusted ? source : ClockSource::SAVED;
   if (trusted) {
-    this->best_source_ = source;
-    this->best_ms_ = now;
+    // The kept time holds no rank: the board's own clock drifts over a restart, so any source of
+    // the time corrects it at once, also a phone where the kept time came from NTP.
+    this->best_source_ = ClockSource::NONE;
     // The board does not resume an occurrence that began before the restart.
     this->sched_from_utc_ = utc - now / 1000;
   }
