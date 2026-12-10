@@ -296,7 +296,7 @@ number:
     icon: mdi:arrow-expand-horizontal
   - platform: flamekeeper
     type: parameter
-    name: Thermostat integral time
+    name: Thermostat catch-up time
     parameter: 0x111
     min_value: 0
     max_value: 120
