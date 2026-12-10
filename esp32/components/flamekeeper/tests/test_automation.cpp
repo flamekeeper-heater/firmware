@@ -162,6 +162,28 @@ static void test_fuel_meter() {
   CHECK(!m2.load(bad));
 }
 
+// Tank tracking turned on after the heater burned fuel: the tank counts as full, not as the size
+// less that fuel. A later size change keeps the fuel used.
+static void test_tank_tracking_starts_full() {
+  Rig r;
+  r.step(2 * SEC);
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.heater_follows();
+  r.h.st.pump_hz = 5.0f;
+  r.step(3600 * SEC);  // about 400 mL, no tank set
+  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  r.heater_follows();
+  r.h.st.pump_hz = 0.0f;
+  r.step(2 * SEC);
+  r.set(fk::F_TANK, 10);  // 1.0 L
+  r.step(2 * SEC);
+  CHECK_EQ(r.c.status().fuel_left, 100);
+  CHECK(r.a.tank_set(50, Source::PHONE).accepted());
+  r.set(fk::F_TANK, 20);  // 2.0 L: 500 mL used stays used
+  r.step(2 * SEC);
+  CHECK_EQ(r.c.status().fuel_left, 75);
+}
+
 static void test_tank_and_low_fuel() {
   Rig r;
   // No tank size: no estimate, TANK_SET refused.
@@ -2406,6 +2428,7 @@ int main() {
   test_fade_dips();
   test_run_until();
   test_start_at();
+  test_tank_tracking_starts_full();
   test_bluetooth_room();
   test_protocol();
   test_low_battery();

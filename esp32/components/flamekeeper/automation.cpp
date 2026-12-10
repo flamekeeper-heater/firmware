@@ -86,6 +86,16 @@ Automation::Automation(Controller &controller) : c_(controller) {
   this->c_.set_automation(this);
   // Low fuel refuses every start, from every source.
   this->c_.add_start_check([this](Source, Mode) { return this->start_check_(); });
+  // Tank tracking turned on (the tank size from 0 to a value): the tank counts as full then, not as
+  // the size less all the fuel burned before.
+  this->c_.on_tuning_changed([this](const Tuning &t) {
+    const float tank = t.tank_ml();
+    if (this->tank_seen_ml_ == 0.0f && tank > 0.0f) {
+      this->meter_.set_tank(0.0f);
+      this->save_meter_();
+    }
+    this->tank_seen_ml_ = tank;
+  });
   this->c_.on_stop_asked([this](Source source, Mode was) {
     this->stop_asked_ = true;
     if (!is_automatic(source) && !this->own_stop_)
@@ -1155,6 +1165,7 @@ void Automation::save_maintenance_now_() {
 void Automation::tick(uint32_t now) {
   if (!this->started_) {
     this->started_ = true;
+    this->tank_seen_ml_ = this->c_.tuning().tank_ml();
     this->last_ms_ = now;
     this->meter_saved_ms_ = now;
     if (this->sensor_chosen_ms_ == 0)

@@ -356,6 +356,7 @@ class Automation {
   uint32_t run_end_utc_{0};  // the current run stops then: its timer's end, or RUN_UNTIL (0 none)
   uint32_t start_at_utc_{0};  // START_AT's start to come (0 none)
   RunSpec start_at_{};
+  float tank_seen_ml_{-1.0f};  // the tank size last seen (-1 until the first tick)
   bool start_at_seen_{false};  // ...seen ahead, the clock known, since the board started
   bool stop_asked_{false};    // someone (or this) asked for off during the current run
   bool person_off_{false};    // a person did
