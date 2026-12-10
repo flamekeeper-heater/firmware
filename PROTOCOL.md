@@ -1141,8 +1141,11 @@ until the run's end (with no end: up to an hour after `start`).
 Frost protection and timers stay armed across a board restart and start fresh when due. When an
 automatic start is refused or fails, or the heater stops by itself during an automatic run (a
 fault, a flame-out), **both are disarmed** (State byte 20 bit 1, alert bit 3) until someone sends
-`AUTO_REARM` (an app, or the Home Assistant button). The disarmed state survives restarts. They
-never retry by themselves. A start that only waits for the cooldown is not a failure.
+`AUTO_REARM` (an app, or the Home Assistant button), or until a run a person started heats for 5
+minutes without a break (OVH-13): a phone over any link, Home Assistant, the HTTP API, the heater's
+own controls or a wired input; not a timer, frost protection or `START_AT`. The disarmed state
+survives restarts. They never retry by themselves. A start that only waits for the cooldown is not
+a failure.
 
 ### Alerts
 
@@ -1378,7 +1381,7 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 5 | alert | alert bit | the reason it was raised ([Snapshots](#snapshots)) |
 | 6 | board started | reset reason (ESP-IDF's code) | |
 | 7 | automatic starts disarmed | | |
-| 8 | automatic starts re-armed | | |
+| 8 | automatic starts re-armed | 0 by `AUTO_REARM`; 1 by itself, when a run a person started heated steadily (the source is that run's) | |
 | 9 | low battery stop | | supply, mV |
 | 10 | (the removed carbon burn-off run: 0 started, 1 finished; older records only) | | minutes |
 | 11 | glow plug reading | | mΩ |

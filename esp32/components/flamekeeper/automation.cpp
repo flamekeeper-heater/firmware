@@ -557,9 +557,9 @@ Outcome Automation::clear_alerts(uint16_t mask) {
   return Outcome::ok();
 }
 
-Outcome Automation::rearm(Source source) {
+Outcome Automation::rearm(Source source, bool by_run) {
   if (this->disarmed_)
-    this->log_(LogKind::REARMED, source, 0, 0);
+    this->log_(LogKind::REARMED, source, by_run ? 1 : 0, 0);
   this->disarmed_ = false;
   this->alerts_ &= uint16_t(~alert::AUTO_OFF);
   this->save_();
@@ -803,6 +803,11 @@ void Automation::step_burn_(uint32_t now, const Status &s) {
     this->fuel_ref_hz_ = s.pump_hz;
     this->air_ref_rpm_ = s.fan_rpm;
   }
+  // OVH-13: a run a person started that heats for BURN_SETTLE_MS without a break turns the automatic
+  // starts on again (timers, frost protection and START_AT runs do not).
+  if (this->disarmed_ && s.run_source != Source::NONE && !is_automatic(s.run_source) &&
+      uint32_t(now - this->heating_since_ms_) >= BURN_SETTLE_MS)
+    this->rearm(s.run_source, true);
   // Fuel and air: a cut of the fuel or a rise of the air starts the wait for a steady burn again.
   bool cut = false;
   if (std::isfinite(s.pump_hz)) {

@@ -343,6 +343,38 @@ static void test_frost_waits_for_board_update() {
   CHECK(r.c.status().run_source == Source::FROST);
 }
 
+// OVH-13: a run a person starts that heats steadily for 5 minutes turns the automatic starts on
+// again, logged as re-armed (a = 1) with the run's source. A run that stops sooner does not.
+static void test_rearm_by_steady_run() {
+  Rig r;
+  r.probe = 2.0f;
+  r.h.st.answering = false;
+  r.set(fk::FR_ENABLED, 1);
+  r.step(3 * SEC);
+  CHECK(r.a.disarmed());
+  r.set(fk::FR_ENABLED, 0);
+  r.h.st.answering = true;
+  r.step(2 * SEC);
+  const uint32_t mark = r.a.log().newest();
+  r.h.st.heat_exchanger_c = 150.0f;
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.heater_follows();
+  r.step(4 * MIN);
+  CHECK(r.a.disarmed());
+  r.step(2 * MIN);
+  CHECK(!r.a.disarmed());
+  CHECK_EQ(r.c.status().alerts & al::AUTO_OFF, 0);
+  fk::LogRecord recs[fk::EventLog::SIZE];
+  const size_t n = r.a.log().read(mark + 1, recs, fk::EventLog::SIZE);
+  int rearmed = 0;
+  for (size_t i = 0; i < n; i++)
+    if (recs[i].kind == uint8_t(fk::LogKind::REARMED)) {
+      rearmed++;
+      CHECK(recs[i].source == uint8_t(Source::PHONE) && recs[i].a == 1);
+    }
+  CHECK_EQ(rearmed, 1);
+}
+
 static void test_disarm_on_doubt() {
   Rig r;
   r.probe = 2.0f;
@@ -2429,6 +2461,7 @@ int main() {
   test_run_until();
   test_start_at();
   test_tank_tracking_starts_full();
+  test_rearm_by_steady_run();
   test_bluetooth_room();
   test_protocol();
   test_low_battery();

@@ -163,7 +163,7 @@ class Automation {
   // --- alerts and automatic starts ---
   uint16_t alerts() const { return this->alerts_; }
   Outcome clear_alerts(uint16_t mask);
-  Outcome rearm(Source source);
+  Outcome rearm(Source source, bool by_run = false);
   bool disarmed() const { return this->disarmed_; }
   // Automatic starts off until re-armed, with the "automatic starts are off" alert (an AUX input's
   // "alarm" option).
