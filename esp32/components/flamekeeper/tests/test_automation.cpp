@@ -336,6 +336,25 @@ static void test_disarm_on_doubt() {
       CHECK(a.second.size() <= 124 && a.second.back() == ')' &&
             a.second.rfind("automatic starts are off (", 0) == 0);
   CHECK(r.last_saved.disarmed == 1);  // kept over a restart
+  {  // START_AT is refused while disarmed (not taken and dropped); a cancel passes
+    Rig q;
+    q.probe = 2.0f;
+    q.h.st.answering = false;
+    q.set(fk::FR_ENABLED, 1);
+    q.step(3 * SEC);
+    CHECK(q.a.disarmed());
+    q.set(fk::FR_ENABLED, 0);
+    q.h.st.answering = true;
+    CHECK(set_clock_tz(q.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, q.now).accepted());
+    q.step(2 * SEC);
+    const uint32_t at = q.a.utc(q.c.now()) + 300;
+    CHECK(q.a.start_at(at, {0, 1, 0, 30, 0}).result == Result::REFUSED);
+    CHECK(q.a.start_at(0, {}).accepted());
+    CHECK(q.a.rearm(Source::PHONE).accepted());
+    CHECK(q.a.start_at(at, {0, 1, 0, 30, 0}).accepted());
+    q.step(2 * SEC);
+    CHECK_EQ(q.c.status().start_at_utc, at);
+  }
   r.h.st.answering = true;
   r.step(30 * SEC);
   CHECK(r.c.status().mode == Mode::OFF);  // the board does not try again by itself

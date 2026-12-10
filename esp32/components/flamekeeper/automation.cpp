@@ -1439,6 +1439,8 @@ Outcome Automation::start_at(uint32_t start_utc, const RunSpec &run) {
     const uint32_t utc = this->trusted_ ? this->utc(this->c_.now()) : 0;
     if (utc == 0)
       return Outcome::refuse(Result::REFUSED, "the heater does not know the time: open the app");
+    if (this->disarmed_)
+      return Outcome::refuse(Result::REFUSED, "automatic starts are off after a problem: turn them on again first");
     if (start_utc <= utc || start_utc - utc > 24 * 3600)
       return Outcome::refuse(Result::OUT_OF_RANGE, "the start must be within the next 24 hours");
     if (const char *why = this->run_spec_ok_(run))

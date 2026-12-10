@@ -1125,7 +1125,8 @@ byte 33 changes). Once it runs, bytes 24-27 show the end (0 with none) and byte 
 refused or failed start disarms; a start that finds the heater still cooling down waits for it
 until the run's end (with no end: up to an hour after `start`).
 
-- Only while the requested mode is off: otherwise `20`. It needs the board's clock (`2F`); `start`
+- Only while the requested mode is off: otherwise `20`. It needs the board's clock and automatic
+  starts turned on (`2F` while disarmed: `AUTO_REARM` first); `start`
   ahead and within the next 24 hours, minutes 0-1440, and the mode fields as `TIMER_SET` checks
   them (`12`). `start` 0 cancels and is never refused (the other fields are not checked).
 - One per board: a new one replaces it.
