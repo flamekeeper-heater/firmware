@@ -1042,7 +1042,8 @@ and at every stop). A factory reset clears them with everything else the board s
 
 **Tank:** with a "Tank size", fuel left (State byte 21) is size minus the fuel used since
 `TANK_SET`, in %. Setting a tank size where it was 0 counts the tank as full (the fuel burned
-before tracking is not counted). `TANK_SET(100)` is "Tank filled" (Home Assistant: the Fuel tank filled
+before tracking is not counted) and logs a tank set to 100 % from the board (source 3): the apps show it as
+the fill time. `TANK_SET(100)` is "Tank filled" (Home Assistant: the Fuel tank filled
 button); another value says how full it is now.
 
 - At or below "Low fuel alert at": alert bit 0.

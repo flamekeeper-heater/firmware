@@ -175,9 +175,11 @@ static void test_tank_tracking_starts_full() {
   r.heater_follows();
   r.h.st.pump_hz = 0.0f;
   r.step(2 * SEC);
+  const uint32_t mark = r.a.log().newest();
   r.set(fk::F_TANK, 10);  // 1.0 L
   r.step(2 * SEC);
   CHECK_EQ(r.c.status().fuel_left, 100);
+  CHECK_EQ(r.logged(fk::LogKind::TANK_SET, mark), 1);  // the apps' fill time
   CHECK(r.a.tank_set(50, Source::PHONE).accepted());
   r.set(fk::F_TANK, 20);  // 2.0 L: 500 mL used stays used
   r.step(2 * SEC);
