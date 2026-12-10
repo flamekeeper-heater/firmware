@@ -179,17 +179,28 @@ class Automation {
   // clock known, at most 24 hours ahead. The end of the run clears it. A board restart also clears it
   // (the restart stops the heater).
   Outcome run_until(uint32_t end_utc, Source source);
-  // A heat run to start at start_utc (START_AT), with the heat mode, target and power of that time.
-  // It stops after `minutes`, as the run of a one-off timer does (no timer slot). One per board: a new
-  // one replaces it, 0 cancels. Any run that starts first clears it. Its time also clears it when the
-  // time passes while the board is off or does not know the time (no late start).
-  Outcome start_at(uint32_t start_utc, uint16_t minutes);
+  // START_AT's run: its minutes (0: until someone stops it) and its mode, as a timer record has them
+  // (mode 1 heat, 2 fan only; heat_mode 0 power, 1 temperature).
+  struct RunSpec {
+    uint16_t minutes;
+    uint8_t mode;
+    uint8_t heat_mode;
+    uint8_t power;
+    int16_t target_x10;
+  };
+  // A run to start at start_utc (START_AT), in its own mode, as a one-off timer's run (no timer slot):
+  // it stops after `minutes`, or runs until someone stops it. One per board: a new one replaces it, 0
+  // cancels. Any run that starts first clears it. Its time also clears it when the time passes while
+  // the board is off or does not know the time (no late start).
+  Outcome start_at(uint32_t start_utc, const RunSpec &run);
   struct StartAt {
     uint32_t check;
     uint32_t utc;
-    uint16_t minutes;
+    RunSpec run;
   };
-  static const uint32_t START_AT_CHECK = 0x53544131UL;  // "STA1"
+  static const uint32_t START_AT_CHECK = 0x53544132UL;  // "STA2"
+  // START_AT_GET: the start to come (utc 0: none).
+  StartAt start_at_get() const { return StartAt{START_AT_CHECK, this->start_at_utc_, this->start_at_}; }
   // The soot buildup as State byte 39 has it: % of the alert level, 0-250; 0xFF with tracking off.
   uint8_t soot_percent() const;
   // SOOT_RESET: the buildup to 0, alert bit 9 cleared, logged (event log kind 16).
@@ -252,9 +263,9 @@ class Automation {
   void load_log(const EventLog::Saved &in) { this->log_book_.load(in); }
   void on_log_save(std::function<void(const EventLog::Saved &)> &&cb) { this->log_cb_ = std::move(cb); }
   void load_start_at(const StartAt &in) {
-    if (in.check == START_AT_CHECK && in.minutes >= 1 && in.minutes <= 1440) {
+    if (in.check == START_AT_CHECK && run_spec_ok_(in.run) == nullptr) {
       this->start_at_utc_ = in.utc;
-      this->start_at_min_ = in.minutes;
+      this->start_at_ = in.run;
     }
   }
   void on_start_at_save(std::function<void(const StartAt &)> &&cb) { this->start_at_cb_ = std::move(cb); }
@@ -296,7 +307,12 @@ class Automation {
   bool start_(Source source, Mode mode, HeatMode heat_mode, uint8_t power, float target_c, bool *wait);
   void stop_(Source source, const char *why);
   void restore_();
-  void set_start_at_(uint32_t utc, uint16_t minutes);
+  void set_start_at_(uint32_t utc, const RunSpec &run);
+  // nullptr when a run's mode fields are in range (timers and START_AT), else why not.
+  const char *run_fields_ok_(uint8_t mode, uint8_t heat_mode, uint8_t power, int16_t target_x10) const;
+  const char *run_spec_ok_(const RunSpec &r) const {
+    return r.minutes > 1440 ? "the run lasts 0 to 1440 minutes" : this->run_fields_ok_(r.mode, r.heat_mode, r.power, r.target_x10);
+  }
   void disarm_(const char *why);
   void save_();
   void save_meter_();
@@ -339,7 +355,7 @@ class Automation {
   int timer_slot_{-1};
   uint32_t run_end_utc_{0};  // the current run stops then: its timer's end, or RUN_UNTIL (0 none)
   uint32_t start_at_utc_{0};  // START_AT's start to come (0 none)
-  uint16_t start_at_min_{0};
+  RunSpec start_at_{};
   bool start_at_seen_{false};  // ...seen ahead, the clock known, since the board started
   bool stop_asked_{false};    // someone (or this) asked for off during the current run
   bool person_off_{false};    // a person did

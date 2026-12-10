@@ -211,7 +211,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 28 | u32 | this run's identity, 0 with no run: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. **A run is a heat run**: it starts when the heater goes into heat (out of off, fan only or priming) and lasts until the heater is really off, through stopping and cooling down, whatever changes on the way (power, target, heat mode, thermostat cycles). A switch to fan only ends it at once; heat after that is a new run. Fan only and priming are not runs (the id is 0). A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
 | 32 | u8 | the heater's fault log: its newest entry's number (0 empty); read it again when this changes |
 | 33 | u32 | `START_AT`'s start to come, UTC Unix seconds (0: none) |
-| 37 | u16 | its run's minutes (0 with none) |
+| 37 | u16 | its run's minutes (0 with none, or a run with no end); its mode: `START_AT_GET` |
 | 39 | u8 | the [carbon buildup](#carbon-buildup), % of the alert level, 0-250 (250: 250 % or more); `0xFF` with "Track carbon buildup" off |
 
 **Heater state** (the backend maps its own states onto these): 0 unknown (no reply), 1 off,
@@ -351,7 +351,7 @@ after the previous result:
 | `7B` | GLOW_NEW_PLUG | | New glow plug fitted button |
 | `7C` | BURNOFF_START | | (removed: refused with `13`; the carbon buildup clears by burning hot, [Carbon buildup](#carbon-buildup)) |
 | `7D` | RUN_UNTIL | u32 end, UTC Unix seconds (0: no end) | (none), [Run end](#run-end) |
-| `7E` | START_AT | u32 start, UTC Unix seconds (0: cancel), u16 run minutes 1-1440 | (none), [Start at](#start-at) |
+| `7E` | START_AT | u32 start, UTC Unix seconds (0: cancel), u16 run minutes (0: no end, 1-1440), u8 mode (1 heat, 2 fan only), u8 heat mode (0 power, 1 temperature), u8 power %, i16 target ×10 °C | (none), [Start at](#start-at) |
 | `7F` | LOG_DETAIL | u32 event log sequence number, u8 part (0 the readings, 1 the burn window) | (none), [Snapshots](#snapshots) |
 | `85` | SOOT_RESET | | Reset carbon buildup button, [Carbon buildup](#carbon-buildup) |
 | `84` | TIME_ZONE_SET | u8 n, POSIX time zone (1-63 bytes), u8 m, its IANA name (0-40 bytes) | (none), [Clock](#clock) |
@@ -366,6 +366,7 @@ after the previous result:
 | `8A` | AUX_SWITCH | u8 wire, u8 on (0 or 1) | (none) |
 | `8B` | HA_ROOM_STATUS | | (none), [Bluetooth thermometers](#bluetooth-thermometers): the Home Assistant room sensor |
 | `8C` | HA_ROOM_SET | u8 n, the entity id (n bytes of ASCII, 0-100; n = 0 clears it) | Room temperature sensor text: the same setting. `12` for an id that is not `domain.object_id` (lower-case letters, digits, `_`), `13` on a board without Home Assistant |
+| `8E` | START_AT_GET | | (none), [Start at](#start-at) |
 | `8D` | PUMP_SIZE_SET | u16 pump size (0.1 mL per 1000 strokes), u8 how (0 the rates stay, 1 a different pump) | (none), [Pump size](#pump-size) |
 | `90` | UPDATE_BEGIN | u32 image size, u8[32] SHA-256 of the image (Bluetooth only) | (none), [Board firmware updates](#board-firmware-updates) |
 | `91` | UPDATE_STATUS | | (none) |
@@ -975,7 +976,7 @@ power the thermostat asks for, lower for a quieter heater.
 
 ### Clock
 
-Timers, scheduled starts and the 24 h / 7 day / 30 day meters need the local time. The board keeps
+Timers, scheduled starts and the day and 30-day meters need the local time. The board keeps
 UTC from three sources and its own time zone as a setting.
 
 **The time zone** is the board's setting: a POSIX `TZ` string the board runs on (so daylight saving
@@ -1023,19 +1024,19 @@ The board counts fuel from the pump: every pump stroke (one per Hz) is "Pump siz
 Burner time counts while the heater is starting or heating; glow plug time while the plug draws
 power. Priming counts as fuel but not as burner time.
 
-`METERS` returns 13 × u32, fuel in mL and times in seconds:
+`METERS` returns 23 × u32, fuel in mL and times in seconds:
 
 | Offset | Field |
 |---|---|
 | 0, 4, 8 | this run (or the last one, while off): fuel, burner time, glow plug time |
-| 12, 16 | last 24 hours: fuel, burner time |
-| 20, 24 | last 7 days: fuel, burner time |
-| 28, 32 | last 30 days: fuel, burner time |
-| 36, 40, 44 | lifetime: fuel, burner time, glow plug time |
-| 48 | fuel used since the tank was last set (`TANK_SET`) |
+| 12, 16 | last 30 days (today and the 29 days before): fuel, burner time |
+| 20, 24, 28 | lifetime: fuel, burner time, glow plug time |
+| 32 | fuel used since the tank was last set (`TANK_SET`) |
+| 36 + 8 × i | day i, today first (0 today, 1 yesterday, .. 6): fuel, burner time |
 
-The 24 h, 7 and 30 day values are `0xFFFFFFFF` while the board does not know the time (they need
-it to place fuel in hours and days). Meters survive restarts (saved every 5 minutes while running
+A day is a local date, midnight to midnight in the board's time zone. The app's rows: "Today" is
+day 0, "7 days" the sum of days 0-6. The 30-day and day values are `0xFFFFFFFF` while the board
+does not know the time (they need it to place fuel in days). Meters survive restarts (saved every 5 minutes while running
 and at every stop). A factory reset clears them with everything else the board stored.
 
 **Tank:** with a "Tank size", fuel left (State byte 21) is size minus the fuel used since
@@ -1112,16 +1113,20 @@ names a timer only for a timer's run.
 
 ### Start at
 
-`START_AT(start, minutes)` (the app's "start in X min", the mirror of `RUN_UNTIL`). At `start` the
-board starts a heat run as a one-off timer's start does (run source 6; the heat mode, target and
-power as they stand then) and stops it `minutes` after `start`, as a timer's run ends. State bytes
-33-38 show the start to come; once it runs, bytes 24-27 show the end and byte 23 stays `0xFF` (no
-timer slot). Automatic-start rules apply as for a one-off timer: none while disarmed, and a refused
-or failed start disarms; a start that finds the heater still cooling down waits for it until the
-run's end.
+`START_AT(start, minutes, mode, heat mode, power, target)` (the app's "start in X min", the mirror
+of `RUN_UNTIL`). The last 7 bytes are the timer record's, in its order. At `start` the board starts
+a run in that mode as a one-off timer's start does (run source 6), and puts the user's heat mode,
+target and power back after it. It stops the run `minutes` after `start`, as a timer's run ends;
+minutes 0: no end, the run goes on until someone stops it. State bytes 33-38 show the start to
+come; `START_AT_GET` returns the same 11 bytes `START_AT` takes (all 0 with none: read it when
+byte 33 changes). Once it runs, bytes 24-27 show the end (0 with none) and byte 23 stays `0xFF`
+(no timer slot). Automatic-start rules apply as for a one-off timer: none while disarmed, and a
+refused or failed start disarms; a start that finds the heater still cooling down waits for it
+until the run's end (with no end: up to an hour after `start`).
 
 - Only while the requested mode is off: otherwise `20`. It needs the board's clock (`2F`); `start`
-  ahead and within the next 24 hours, minutes 1-1440 (`12`). `start` 0 cancels and is never refused.
+  ahead and within the next 24 hours, minutes 0-1440, and the mode fields as `TIMER_SET` checks
+  them (`12`). `start` 0 cancels and is never refused (the other fields are not checked).
 - One per board: a new one replaces it.
 - Cleared when it starts its run, when any other run starts first (a phone, Home Assistant, the
   heater's controls, a timer, frost protection, a prime), and by a factory reset.
@@ -1801,7 +1806,7 @@ support key never gets pushes or live cards. `vectors.json` (`support`) has a wo
 **What the support tool may send: reads only.** The board keeps a list of the commands that only
 read, and refuses every other command from the support key with `30` before it runs, also a command
 added later until it is put on the list: `0A`, `0D`, `0E`, `0F`, `10`, `20`, `21`, `25`, `26`,
-`27`, `50`, `60`, `71`, `72`, `76`, `79`, `7A`, `7F`, `81`, `83`, `86`, `87`, `89`, `8B`, `91`,
+`27`, `50`, `60`, `71`, `72`, `76`, `79`, `7A`, `7F`, `81`, `83`, `86`, `87`, `89`, `8B`, `8E`, `91`,
 `A0`, `A4`, `B0`. Info, State and Telemetry come as to a phone. Thus the support tool never starts
 or stops the heater (the fan and priming included), and changes no setting, run setting, timer,
 clock, tank level, name, key, network, Home Assistant, relay, push or HTTP API setting; it clears

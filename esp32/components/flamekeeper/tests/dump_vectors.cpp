@@ -644,24 +644,75 @@ static void records() {
       record("result, CLOCK_GET estimated after a power cut, no zone", "result", ge.data(), ge.size(), ee);
     }
 
-    fk::FuelMeter m;  // an hour at 2 Hz, 22 mL / 1000 strokes, glow plug on for 90 s
+    fk::FuelMeter m;  // an hour at 2 Hz today and half an hour yesterday, 22 mL / 1000 strokes, glow plug 90 s
+    const int32_t today = int32_t((utc + 3600) / 86400);
+    for (int i = 0; i < 1800; i++)
+      m.add(1.0f, 2.0f, 0.022f, true, false, utc - 86400 + uint32_t(i), today - 1);
+    m.new_run();
     for (int i = 0; i < 3600; i++)
-      m.add(1.0f, 2.0f, 0.022f, true, i < 90, utc - 3600 + uint32_t(i), int32_t((utc + 3600) / 86400));
+      m.add(1.0f, 2.0f, 0.022f, true, i < 90, utc - 3600 + uint32_t(i), today);
     r.a.load_meter(m.saved());
     Bytes mt = r.run({41, ble::op::METERS});
-    CHECK(mt.size() == 3 + 52);
-    static const char *const KEYS[13] = {"runFuelMl",  "runBurnS",  "runGlowS",    "dayFuelMl",  "dayBurnS",
-                                         "weekFuelMl", "weekBurnS", "monthFuelMl", "monthBurnS", "lifeFuelMl",
-                                         "lifeBurnS",  "lifeGlowS", "tankUsedMl"};
-    Obj mo;
-    for (int i = 0; i < 13; i++) {
+    CHECK(mt.size() == 3 + 92);
+    auto u32_at = [&](int i) {
       const uint8_t *p = mt.data() + 3 + 4 * i;
-      uint32_t v = uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
-      mo.add(KEYS[i], v == 0xFFFFFFFFu ? "null" : num(v));
+      return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    };
+    auto val = [&](int i) { return u32_at(i) == 0xFFFFFFFFu ? std::string("null") : num(u32_at(i)); };
+    static const char *const KEYS[9] = {"runFuelMl",  "runBurnS",  "runGlowS",  "monthFuelMl", "monthBurnS",
+                                        "lifeFuelMl", "lifeBurnS", "lifeGlowS", "tankUsedMl"};
+    Obj mo;
+    for (int i = 0; i < 9; i++)
+      mo.add(KEYS[i], val(i));
+    std::string days = "[";
+    for (int d = 0; d < 7; d++) {
+      Obj dd;
+      dd.add("fuelMl", val(9 + 2 * d)).add("burnS", val(10 + 2 * d));
+      days += (d ? ", " : "") + dd.str();
     }
+    mo.add("days", days + "]");
     Obj e1 = result_expect(mt);
     e1.add("meters", mo.str());
-    record("result, METERS (an hour at 2 Hz)", "result", mt.data(), mt.size(), e1);
+    record("result, METERS (an hour today, half an hour yesterday)", "result", mt.data(), mt.size(), e1);
+    {  // METERS before the board knows the time: the 30 days and each day unknown
+      Rig none;
+      Bytes mn = none.run({41, ble::op::METERS});
+      CHECK(mn.size() == 3 + 92 && mn[3 + 12] == 0xFF && mn[3 + 36] == 0xFF);
+      Obj no;
+      for (const char *k : {"runFuelMl", "runBurnS", "runGlowS"})
+        no.add(k, "0");
+      no.add("monthFuelMl", "null").add("monthBurnS", "null");
+      for (const char *k : {"lifeFuelMl", "lifeBurnS", "lifeGlowS", "tankUsedMl"})
+        no.add(k, "0");
+      std::string nd = "[";
+      for (int d = 0; d < 7; d++)
+        nd += std::string(d ? ", " : "") + "{\"fuelMl\": null, \"burnS\": null}";
+      no.add("days", nd + "]");
+      Obj en = result_expect(mn);
+      en.add("meters", no.str());
+      record("result, METERS with no time", "result", mn.data(), mn.size(), en);
+    }
+
+    {  // START_AT_GET: heat to 21.5 °C until turned off, at 06:10 UTC; then none
+      const uint32_t at = utc + 600;
+      CHECK(r.a.start_at(at, fk::Automation::RunSpec{0, 1, 1, 0, 215}).accepted());
+      Bytes sg = r.run({44, ble::op::START_AT_GET});
+      CHECK(sg.size() == 3 + ble::START_AT_SIZE);
+      Obj so;
+      so.add("startUtc", num(at)).add("minutes", "0").add("mode", "1").add("heatMode", "1").add("power", "0")
+          .add("target", "21.5");
+      Obj es = result_expect(sg);
+      es.add("startAt", so.str());
+      record("result, START_AT_GET heat to 21.5 °C until turned off", "result", sg.data(), sg.size(), es);
+      CHECK(r.a.start_at(0, fk::Automation::RunSpec{}).accepted());
+      Bytes s0 = r.run({45, ble::op::START_AT_GET});
+      Obj z;
+      z.add("startUtc", "null").add("minutes", "0").add("mode", "0").add("heatMode", "0").add("power", "0")
+          .add("target", "0");
+      Obj e0 = result_expect(s0);
+      e0.add("startAt", z.str());
+      record("result, START_AT_GET with none", "result", s0.data(), s0.size(), e0);
+    }
 
     {  // EXCHANGER_MARKS: no heater marks named on this board, the flame-out check off
       CHECK(r.c.param_set(fk::M_FLAME_OUT, 0, fk::Source::PHONE).accepted());

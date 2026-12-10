@@ -1,10 +1,10 @@
 // Fuel and hour meters (PROTOCOL.md): fuel from the pump's strokes, burner
-// and glow plug time, for this run, the last 24 hours, 7 and 30 days, the heater's lifetime, and
-// the fuel used since the tank was last set. Plain C++ (host-tested in tests/test_automation.cpp).
+// and glow plug time, for this run, each of the last 7 local days, the last 30 days, the heater's
+// lifetime, and the fuel used since the tank was last set. Plain C++ (host-tested in
+// tests/test_automation.cpp).
 //
-// The 24 h / 7 / 30 day values need the time: hour buckets by UTC hour, day buckets by local date
-// (a day number the caller works out). Without the time, fuel still goes to the run, the lifetime
-// and the tank.
+// The day values need the time: day buckets by local date (a day number the caller works out).
+// Without the time, fuel still goes to the run, the lifetime and the tank.
 #pragma once
 
 #include <cmath>
@@ -19,11 +19,6 @@ class FuelMeter {
   static const uint32_t UNKNOWN = 0xFFFFFFFFu;
   static const uint32_t SAVED_CHECK = 0x464D5431UL;  // "FMT1"
 
-  struct Hour {
-    uint32_t index;  // UTC hours since 1970 (0 = empty)
-    float fuel_ml;
-    uint32_t burn_s;
-  };
   struct Day {
     int32_t index;  // local days since 1970 (0 = empty)
     float fuel_ml;
@@ -39,18 +34,18 @@ class FuelMeter {
     float run_fuel_ml;
     float run_burn_s;
     float run_glow_s;
-    Hour hours[24];
+    uint32_t spare[72];  // not read: it keeps the record's size, so the stored meters load
     Day days[31];
   };
 
   // What METERS reports, in mL and seconds.
+  static const int DAYS = 7;
   struct Totals {
     uint32_t run_fuel, run_burn, run_glow;
-    uint32_t day_fuel, day_burn;      // last 24 hours
-    uint32_t week_fuel, week_burn;    // last 7 days
-    uint32_t month_fuel, month_burn;  // last 30 days
+    uint32_t month_fuel, month_burn;  // last 30 days (today and the 29 days before)
     uint32_t life_fuel, life_burn, life_glow;
     uint32_t tank_used;
+    uint32_t day_fuel[DAYS], day_burn[DAYS];  // [0] today, [1] yesterday, ..
   };
 
   FuelMeter() { this->clear(); }
@@ -94,12 +89,6 @@ class FuelMeter {
     this->s_.tank_used_ml += fuel;
     if (utc == 0)
       return;
-    uint32_t hour = utc / 3600;
-    Hour &h = this->s_.hours[hour % 24];
-    if (h.index != hour)
-      h = Hour{hour, 0.0f, 0};
-    h.fuel_ml += fuel;
-    h.burn_s += uint32_t(std::lround(burn));
     Day &d = this->s_.days[uint32_t(local_day) % 31];
     if (d.index != local_day)
       d = Day{local_day, 0.0f, 0};
@@ -121,35 +110,25 @@ class FuelMeter {
     t.life_glow = whole(this->s_.life_glow_s);
     t.tank_used = whole(this->s_.tank_used_ml);
     if (utc == 0) {
-      t.day_fuel = t.day_burn = t.week_fuel = t.week_burn = t.month_fuel = t.month_burn = UNKNOWN;
+      t.month_fuel = t.month_burn = UNKNOWN;
+      for (int i = 0; i < DAYS; i++)
+        t.day_fuel[i] = t.day_burn[i] = UNKNOWN;
       return t;
     }
-    const uint32_t hour = utc / 3600;
-    double f = 0, b = 0;
-    for (const Hour &h : this->s_.hours) {
-      if (h.index != 0 && h.index <= hour && hour - h.index < 24) {
-        f += h.fuel_ml;
-        b += h.burn_s;
-      }
-    }
-    t.day_fuel = whole(f);
-    t.day_burn = whole(b);
-    double wf = 0, wb = 0, mf = 0, mb = 0;
+    double mf = 0, mb = 0;
     for (const Day &d : this->s_.days) {
       if (d.index == 0 || d.index > local_day)
         continue;
-      int32_t age = local_day - d.index;
-      if (age < 7) {
-        wf += d.fuel_ml;
-        wb += d.burn_s;
+      const int32_t age = local_day - d.index;
+      if (age < DAYS) {
+        t.day_fuel[age] = whole(d.fuel_ml);
+        t.day_burn[age] = d.burn_s;
       }
       if (age < 30) {
         mf += d.fuel_ml;
         mb += d.burn_s;
       }
     }
-    t.week_fuel = whole(wf);
-    t.week_burn = whole(wb);
     t.month_fuel = whole(mf);
     t.month_burn = whole(mb);
     return t;

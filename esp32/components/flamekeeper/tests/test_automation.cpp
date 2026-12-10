@@ -107,7 +107,9 @@ static void test_fuel_meter() {
   // No clock: the run, lifetime and tank count; the periods are unknown.
   m.add(1.0f, 2.0f, 0.022f, true, true, 0, 0);
   fk::FuelMeter::Totals t = m.totals(0, 0);
-  CHECK_EQ(t.day_fuel, fk::FuelMeter::UNKNOWN);
+  CHECK_EQ(t.day_fuel[0], fk::FuelMeter::UNKNOWN);
+  CHECK_EQ(t.day_burn[6], fk::FuelMeter::UNKNOWN);
+  CHECK_EQ(t.month_fuel, fk::FuelMeter::UNKNOWN);
   CHECK_EQ(t.run_burn, 1);
   CHECK_EQ(t.run_glow, 1);
   // An hour at 2 Hz with a 22 mL / 1000 pump: 158.4 mL.
@@ -120,31 +122,41 @@ static void test_fuel_meter() {
   CHECK_EQ(t.run_fuel, 158);
   CHECK_EQ(t.run_burn, 3600);
   CHECK_EQ(t.run_glow, 0);
-  CHECK_EQ(t.day_fuel, 158);
-  CHECK_EQ(t.day_burn, 3600);
-  CHECK_EQ(t.week_fuel, 158);
+  CHECK_EQ(t.day_fuel[0], 158);
+  CHECK_EQ(t.day_burn[0], 3600);
+  CHECK_EQ(t.day_fuel[1], 0);
   CHECK_EQ(t.month_fuel, 158);
   CHECK_EQ(t.life_fuel, 158);  // 158.4 + 0.044
   CHECK_EQ(t.life_burn, 3601);
-  // One day later the 24-hour total is 0, and the week and the month keep the fuel. Eight days later
-  // only the month keeps it.
+  // The next day the fuel is yesterday's; 6 days later it is the oldest of the 7 days; 7 days later
+  // only the month keeps it. A second day's fuel goes to its own day.
+  for (int i = 0; i < 1800; i++)
+    m.add(1.0f, 2.0f, 0.022f, true, false, utc + 86400 + i, day + 1);
   t = m.totals(utc + 86400 + 3600, day + 1);
-  CHECK_EQ(t.day_fuel, 0);
-  CHECK_EQ(t.week_fuel, 158);
-  t = m.totals(utc + 8 * 86400, day + 8);
-  CHECK_EQ(t.week_fuel, 0);
-  CHECK_EQ(t.month_fuel, 158);
-  t = m.totals(utc + 31 * 86400, day + 31);
+  CHECK_EQ(t.day_fuel[0], 79);
+  CHECK_EQ(t.day_burn[0], 1800);
+  CHECK_EQ(t.day_fuel[1], 158);
+  CHECK_EQ(t.month_fuel, 238);  // 158.4 + 79.2
+  t = m.totals(utc + 6 * 86400, day + 6);
+  CHECK_EQ(t.day_fuel[6], 158);
+  CHECK_EQ(t.day_fuel[5], 79);
+  t = m.totals(utc + 7 * 86400, day + 7);
+  CHECK_EQ(t.day_fuel[6], 79);
+  CHECK_EQ(t.day_fuel[0], 0);
+  CHECK_EQ(t.month_fuel, 238);
+  t = m.totals(utc + 30 * 86400, day + 30);
+  CHECK_EQ(t.month_fuel, 79);
+  t = m.totals(utc + 32 * 86400, day + 32);
   CHECK_EQ(t.month_fuel, 0);
-  CHECK_EQ(t.life_fuel, 158);
+  CHECK_EQ(t.life_fuel, 238);
   // A stall (60 s or more between calls) adds no fuel. An impossible pump rate adds no fuel.
   m.add(120.0f, 2.0f, 0.022f, true, false, 0, 0);
   m.add(1.0f, 500.0f, 0.022f, true, false, 0, 0);
-  CHECK_EQ(m.totals(0, 0).life_fuel, 158);
+  CHECK_EQ(m.totals(0, 0).life_fuel, 238);
   // Kept over a restart.
   fk::FuelMeter m2;
   CHECK(m2.load(m.saved()));
-  CHECK_EQ(m2.totals(utc + 3600, day).day_fuel, 158);
+  CHECK_EQ(m2.totals(utc + 3600, day).day_fuel[0], 158);
   fk::FuelMeter::Saved bad = m.saved();
   bad.check = 0;
   CHECK(!m2.load(bad));
@@ -915,7 +927,7 @@ static void test_estimated_clock() {
   CHECK(!(r.c.status().automatic & fk::automatic::CLOCK_KNOWN));
   r.step(40 * MIN);  // 06:40 by the estimate: the 06:30 start does not run
   CHECK(r.c.status().mode == Mode::OFF);
-  CHECK(r.a.start_at(MON_0600_CET + 3 * 3600, 60).result == Result::REFUSED);
+  CHECK(r.a.start_at(MON_0600_CET + 3 * 3600, {60, 1, 0, 40, 0}).result == Result::REFUSED);
   // The real time arrives: the clock is trusted and the alert goes. The board logs the missed start
   // and does not run it late.
   CHECK(r.a.set_clock(MON_0600_CET + 41 * 60, fk::ClockSource::NTP, r.now).accepted());
@@ -1096,10 +1108,10 @@ static void test_protocol() {
   CHECK(out[21] == std::strlen(BERLIN) && std::string((const char *) out + 22, out[21]) == BERLIN);
   CHECK(std::string((const char *) out + 23 + out[21], 13) == "Europe/Berlin");
 
-  // METERS: 13 u32
+  // METERS: 9 u32, then 7 days of 2 u32
   n = cmd({3, ble::op::METERS});
-  CHECK_EQ(n, 3 + 52);
-  CHECK_EQ(u32(out + 3 + 12), 0);  // the 24 h total is known (clock set): 0 mL
+  CHECK_EQ(n, 3 + 92);
+  CHECK_EQ(u32(out + 3 + 36), 0);  // today is known (clock set): 0 mL
 
   // TIMER_SET / GET / DELETE
   std::vector<uint8_t> ts = {4, ble::op::TIMER_SET, 2, 0x01, 0x1F, 0xBE, 0x01, 0, 0, 0, 0, 90, 0, 1, 1, 0, 0xD7, 0x00};
@@ -1423,9 +1435,8 @@ static void test_soot_meter() {
     CHECK_EQ(ble::encode_state(r.c.status(), out), 40);
     CHECK_EQ(out[39], r.c.status().soot_pct);
     CHECK_EQ(out[0] & 0x08, 0);
-    // METERS: 13 values
     const uint8_t in[2] = {9, ble::op::METERS};
-    CHECK_EQ(ble::handle_command(in, 2, r.c, link, board, out, sizeof(out)), 3 + 52);
+    CHECK_EQ(ble::handle_command(in, 2, r.c, link, board, out, sizeof(out)), 3 + 92);
     // EXCHANGER_MARKS: the board's own thresholds; none of the heater's named on this board.
     const uint8_t marks[2] = {9, ble::op::EXCHANGER_MARKS};
     CHECK_EQ(ble::handle_command(marks, 2, r.c, link, board, out, sizeof(out)), 3 + ble::EXCHANGER_MARKS_SIZE);
@@ -1654,31 +1665,38 @@ static void test_event_log() {
 // START_AT: one future start. It is a heat run with the settings of that time, and it ends after its minutes.
 static void test_start_at() {
   Rig r;
+  using Run = fk::Automation::RunSpec;
+  const Run heat30{30, 1, 0, 40, 0};  // 30 minutes at 40 % power
   fk::Automation::StartAt saved{};
   r.a.on_start_at_save([&](const fk::Automation::StartAt &s) { saved = s; });
   // No clock: the board refuses a start, but accepts a cancel.
-  CHECK(r.a.start_at(MON_0600_CET + 600, 30).result == Result::REFUSED);
-  CHECK(r.a.start_at(0, 0).accepted());
+  CHECK(r.a.start_at(MON_0600_CET + 600, heat30).result == Result::REFUSED);
+  CHECK(r.a.start_at(0, Run{}).accepted());
   CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
   r.step(2 * SEC);
   uint32_t utc = r.a.utc(r.c.now());
-  CHECK(r.a.start_at(utc, 30).result == Result::OUT_OF_RANGE);                   // passed
-  CHECK(r.a.start_at(utc + 24 * 3600 + 1, 30).result == Result::OUT_OF_RANGE);   // too far
-  CHECK(r.a.start_at(utc + 60, 0).result == Result::OUT_OF_RANGE);
-  CHECK(r.a.start_at(utc + 60, 1441).result == Result::OUT_OF_RANGE);
-  // Set, through the command; State bytes 33-38 and the saved copy show it.
+  CHECK(r.a.start_at(utc, heat30).result == Result::OUT_OF_RANGE);                   // passed
+  CHECK(r.a.start_at(utc + 24 * 3600 + 1, heat30).result == Result::OUT_OF_RANGE);   // too far
+  CHECK(r.a.start_at(utc + 60, {1441, 1, 0, 40, 0}).result == Result::OUT_OF_RANGE);
+  CHECK(r.a.start_at(utc + 60, {30, 3, 0, 40, 0}).result == Result::OUT_OF_RANGE);   // no such mode
+  CHECK(r.a.start_at(utc + 60, {30, 2, 1, 0, 0}).result == Result::OUT_OF_RANGE);    // fan at 0 %
+  CHECK(r.a.start_at(utc + 60, {30, 1, 1, 0, 900}).result == Result::OUT_OF_RANGE);  // 90 °C
+  // Set, through the command; State bytes 33-38, START_AT_GET and the saved copy show it.
   NoLink link;
   NoBoard board;
   uint8_t out[ble::RESULT_MAX];
   const uint32_t at = utc + 120;
   const std::vector<uint8_t> in = {1, ble::op::START_AT, uint8_t(at), uint8_t(at >> 8), uint8_t(at >> 16),
-                                   uint8_t(at >> 24), 30, 0};
+                                   uint8_t(at >> 24), 0, 0, 1, 1, 0, 0xD7, 0};  // heat to 21.5 °C, no end
   ble::handle_command(in.data(), in.size(), r.c, link, board, out, sizeof(out));
   CHECK_EQ(out[2], 0);
   uint8_t st[ble::STATE_SIZE];
   ble::encode_state(r.c.status(), st);
-  CHECK(u32(st + 33) == at && u16(st + 37) == 30);
-  CHECK(saved.check == fk::Automation::START_AT_CHECK && saved.utc == at && saved.minutes == 30);
+  CHECK(u32(st + 33) == at && u16(st + 37) == 0);
+  const std::vector<uint8_t> get = {2, ble::op::START_AT_GET};
+  CHECK_EQ(ble::handle_command(get.data(), get.size(), r.c, link, board, out, sizeof(out)), 3 + ble::START_AT_SIZE);
+  CHECK(std::vector<uint8_t>(out + 3, out + 3 + ble::START_AT_SIZE) == std::vector<uint8_t>(in.begin() + 2, in.end()));
+  CHECK(saved.check == fk::Automation::START_AT_CHECK && saved.utc == at && saved.run.target_x10 == 215);
   // A restart keeps a future start. The board drops a start whose time passed while the board was off.
   {
     Rig q;
@@ -1686,6 +1704,7 @@ static void test_start_at() {
     CHECK(set_clock_tz(q.a, utc + 60, BERLIN, fk::ClockSource::APP, q.now).accepted());
     q.step(2 * SEC);
     CHECK_EQ(q.c.status().start_at_utc, at);
+    CHECK_EQ(q.a.start_at_get().run.heat_mode, 1);
     Rig late;
     late.a.load_start_at(saved);
     CHECK(set_clock_tz(late.a, at + 5, BERLIN, fk::ClockSource::APP, late.now).accepted());
@@ -1695,7 +1714,7 @@ static void test_start_at() {
   // While a run is on: refused.
   CHECK(r.c.set_power(40, Source::PHONE).accepted());
   CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
-  CHECK(r.a.start_at(utc + 300, 30).result == Result::NOT_OFF);
+  CHECK(r.a.start_at(utc + 300, heat30).result == Result::NOT_OFF);
   // ...and a run that START_AT did not start clears the start set before it.
   CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
   r.heater_follows();
@@ -1704,22 +1723,36 @@ static void test_start_at() {
   CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
   r.heater_follows();
   r.step(2 * SEC);
-  CHECK(r.c.status().start_at_utc == 0 && saved.utc == 0);
+  CHECK(r.c.status().start_at_utc == 0 && saved.utc == 0 && r.a.start_at_get().utc == 0);
   CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
   r.heater_follows();
   r.step(2 * SEC);
-  // When due: a heat run at the current power, a timer run with no slot, which ends after 30 minutes.
+  // When due: a run in its own mode (heat at 60 % power), a timer run with no slot, which ends after
+  // 30 minutes; the user's power comes back after it.
   utc = r.a.utc(r.now);
-  CHECK(r.a.start_at(utc + 60, 30).accepted());
+  CHECK(r.a.start_at(utc + 60, {30, 1, 0, 60, 0}).accepted());
   r.step(58 * SEC);
   CHECK(r.c.status().mode == Mode::OFF);
   r.step(3 * SEC);
-  const fk::Status &s = r.c.status();
-  CHECK(s.mode == Mode::HEAT && s.run_source == Source::TIMER && s.power == 40);
-  CHECK(s.timer_slot == 0xFF && s.run_end_utc == utc + 60 + 30 * 60 && s.start_at_utc == 0);
+  {
+    const fk::Status &s = r.c.status();
+    CHECK(s.mode == Mode::HEAT && s.run_source == Source::TIMER && s.power == 60 && s.heat_mode == fk::HeatMode::POWER);
+    CHECK(s.timer_slot == 0xFF && s.run_end_utc == utc + 60 + 30 * 60 && s.start_at_utc == 0);
+  }
   r.heater_follows();
   r.step(30 * MIN);
   CHECK(r.c.status().mode == Mode::OFF);
+  r.heater_follows();
+  r.step(2 * SEC);
+  CHECK_EQ(r.c.status().power, 40);
+  // Fan only with no end: it runs until someone stops it.
+  utc = r.a.utc(r.now);
+  CHECK(r.a.start_at(utc + 60, {0, 2, 0, 30, 0}).accepted());
+  r.step(62 * SEC);
+  CHECK(r.c.status().mode == Mode::FAN && r.c.status().power == 30 && r.c.status().run_end_utc == 0);
+  r.heater_follows();
+  r.step(2 * 3600 * SEC);
+  CHECK(r.c.status().mode == Mode::FAN);
 }
 
 // The snapshot store, in memory: what the hub keeps in 16 flash slots.

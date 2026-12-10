@@ -110,7 +110,8 @@ static const uint8_t GLOW_NEW_PLUG = 0x7B;
 static const uint8_t BURNOFF_START = 0x7C;  // refused with 13
 static const uint8_t SOOT_RESET = 0x85;     // sets the soot buildup to 0, clears alert bit 9
 static const uint8_t RUN_UNTIL = 0x7D;  // u32 UTC: the current run stops then (0 = no end)
-static const uint8_t START_AT = 0x7E;   // u32 UTC start (0 = cancel), u16 run minutes
+static const uint8_t START_AT = 0x7E;   // u32 UTC start (0 = cancel), u16 run minutes (0 = no end), the run's mode
+static const uint8_t START_AT_GET = 0x8E;  // -> START_AT's arguments as stored (all 0: none)
 static const uint8_t LOG_DETAIL = 0x7F; // u32 log sequence number, u8 part: the readings kept with it
 static const uint8_t SENSOR_SCAN = 0x80;
 static const uint8_t SENSOR_FOUND = 0x81;
@@ -172,6 +173,9 @@ static const size_t PUSH_PREFS_SIZE = 4;  // u16 alerts, u8 events, u8 flags
 // Bluetooth: an Update data write is the ATT MTU minus the ATT header (3) and the offset (4).
 static const size_t UPDATE_BLE_OVERHEAD = 7;
 static const size_t TIMER_RECORD_SIZE = 15;
+// START_AT's arguments and START_AT_GET's reply: u32 start, u16 minutes, u8 mode, u8 heat mode, u8 power,
+// i16 target x10 (the timer record's last 7 bytes).
+static const size_t START_AT_SIZE = 11;
 static const size_t SENSOR_NAME_MAX = 20;
 static const size_t SENSOR_MODEL_MAX = 16;
 

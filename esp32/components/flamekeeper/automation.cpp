@@ -124,7 +124,7 @@ Automation::Automation(Controller &controller) : c_(controller) {
     s.timer_slot = timer ? uint8_t(this->timer_slot_) : 0xFF;
     s.run_end_utc = this->run_end_utc_;
     s.start_at_utc = this->start_at_utc_;
-    s.start_at_min = this->start_at_min_;
+    s.start_at_min = this->start_at_.minutes;
   });
 }
 
@@ -635,7 +635,7 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     this->glow_read_this_run_ = false;
     this->glow_on_since_ms_ = 0;
     this->glow_window_n_ = 0;
-    this->set_start_at_(0, 0);  // a run started before the start to come
+    this->set_start_at_(0, RunSpec{});  // a run started before the start to come
     if (!is_automatic(run)) {
       this->auto_run_ = Source::NONE;
       this->stop_asked_ = false;
@@ -964,20 +964,24 @@ void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
     this->stop_(Source::TIMER, "timer finished");
 
   if (this->start_at_utc_ != 0) {
-    const uint32_t end = this->start_at_utc_ + uint32_t(this->start_at_min_) * 60;
+    const RunSpec &r = this->start_at_;
+    // With no end of its own, a start that waits for a cooldown may still come within the hour.
+    const bool open = r.minutes == 0;
+    const uint32_t end = this->start_at_utc_ + (open ? OPEN_TIMER_START_S : uint32_t(r.minutes) * 60);
     if (utc < this->start_at_utc_) {
       this->start_at_seen_ = true;
     } else if (!this->start_at_seen_ || utc >= end || this->disarmed_) {
-      this->set_start_at_(0, 0);  // its time passed unseen (the board off, no clock), or it cannot run
+      this->set_start_at_(0, RunSpec{});  // its time passed unseen (the board off, no clock), or it cannot run
     } else {
       bool wait = false;
-      if (this->start_(Source::TIMER, Mode::HEAT, s.heat_mode, s.power, s.target_c, &wait)) {
-        this->run_end_utc_ = end;
-        this->set_start_at_(0, 0);
+      const Mode mode = r.mode == 2 ? Mode::FAN : Mode::HEAT;
+      if (this->start_(Source::TIMER, mode, HeatMode(r.heat_mode), r.power, r.target_x10 / 10.0f, &wait)) {
+        this->run_end_utc_ = open ? 0 : end;
+        this->set_start_at_(0, RunSpec{});
         return;  // one run at a time
       }
       if (!wait)
-        this->set_start_at_(0, 0);
+        this->set_start_at_(0, RunSpec{});
     }
   }
 
@@ -1043,16 +1047,10 @@ Outcome Automation::timer_set(size_t slot, const TimerSpec &t) {
   if (slot >= TIMERS)
     return Outcome::refuse(Result::OUT_OF_RANGE, "no such timer slot");
   if (!t.empty()) {
-    Heater *h = this->c_.heater();
-    if ((t.flags & ~(TimerSpec::ENABLED | TimerSpec::ONE_OFF)) != 0 || t.duration_min > 1440 ||
-        t.mode < 1 || t.mode > 2 || t.heat_mode > 1 || t.power > 100)
+    if ((t.flags & ~(TimerSpec::ENABLED | TimerSpec::ONE_OFF)) != 0 || t.duration_min > 1440)
       return Outcome::refuse(Result::OUT_OF_RANGE, "a timer field is out of range");
-    // A fan-only or power-mode run uses the power, and there the power starts at 1 %.
-    if ((t.mode == 2 || t.heat_mode == 0) && t.power < 1)
-      return Outcome::refuse(Result::OUT_OF_RANGE, "the power is 1 to 100 %");
-    if (t.mode == 1 && t.heat_mode == 1 &&
-        (t.target_x10 < int(std::lround(h->min_target() * 10)) || t.target_x10 > int(std::lround(h->max_target() * 10))))
-      return Outcome::refuse(Result::OUT_OF_RANGE, "target temperature out of range");
+    if (const char *why = this->run_fields_ok_(t.mode, t.heat_mode, t.power, t.target_x10))
+      return Outcome::refuse(Result::OUT_OF_RANGE, why);
     if (t.one_off() ? t.once_utc < EARLIEST_UTC : (t.days == 0 || t.days > 0x7F || t.start_min > 1439))
       return Outcome::refuse(Result::OUT_OF_RANGE, t.one_off() ? "the start is before 2025" : "days or start time out of range");
   }
@@ -1060,6 +1058,19 @@ Outcome Automation::timer_set(size_t slot, const TimerSpec &t) {
   this->fired_[slot] = 0;
   this->save_();
   return Outcome::ok();
+}
+
+const char *Automation::run_fields_ok_(uint8_t mode, uint8_t heat_mode, uint8_t power, int16_t target_x10) const {
+  if (mode < 1 || mode > 2 || heat_mode > 1 || power > 100)
+    return "a run field is out of range";
+  // A fan-only or power-mode run uses the power, and there the power starts at 1 %.
+  if ((mode == 2 || heat_mode == 0) && power < 1)
+    return "the power is 1 to 100 %";
+  Heater *h = this->c_.heater();
+  if (mode == 1 && heat_mode == 1 &&
+      (target_x10 < int(std::lround(h->min_target() * 10)) || target_x10 > int(std::lround(h->max_target() * 10))))
+    return "target temperature out of range";
+  return nullptr;
 }
 
 Outcome Automation::timer_delete(size_t slot) { return this->timer_set(slot, TimerSpec{}); }
@@ -1420,7 +1431,7 @@ Outcome Automation::run_until(uint32_t end_utc, Source source) {
   return Outcome::ok();
 }
 
-Outcome Automation::start_at(uint32_t start_utc, uint16_t minutes) {
+Outcome Automation::start_at(uint32_t start_utc, const RunSpec &run) {
   if (start_utc != 0) {
     if (this->c_.status().mode != Mode::OFF)
       return Outcome::refuse(Result::NOT_OFF, "the heater is not off");
@@ -1429,21 +1440,23 @@ Outcome Automation::start_at(uint32_t start_utc, uint16_t minutes) {
       return Outcome::refuse(Result::REFUSED, "the heater does not know the time: open the app");
     if (start_utc <= utc || start_utc - utc > 24 * 3600)
       return Outcome::refuse(Result::OUT_OF_RANGE, "the start must be within the next 24 hours");
-    if (minutes < 1 || minutes > 1440)
-      return Outcome::refuse(Result::OUT_OF_RANGE, "the run lasts 1 to 1440 minutes");
+    if (const char *why = this->run_spec_ok_(run))
+      return Outcome::refuse(Result::OUT_OF_RANGE, why);
   }
-  this->set_start_at_(start_utc, start_utc == 0 ? 0 : minutes);
+  this->set_start_at_(start_utc, start_utc == 0 ? RunSpec{} : run);
   this->start_at_seen_ = start_utc != 0;
   return Outcome::ok();
 }
 
-void Automation::set_start_at_(uint32_t utc, uint16_t minutes) {
-  if (utc == this->start_at_utc_ && minutes == this->start_at_min_)
+void Automation::set_start_at_(uint32_t utc, const RunSpec &run) {
+  const RunSpec &o = this->start_at_;
+  if (utc == this->start_at_utc_ && run.minutes == o.minutes && run.mode == o.mode && run.heat_mode == o.heat_mode &&
+      run.power == o.power && run.target_x10 == o.target_x10)
     return;
   this->start_at_utc_ = utc;
-  this->start_at_min_ = minutes;
+  this->start_at_ = run;
   if (this->start_at_cb_)
-    this->start_at_cb_(StartAt{START_AT_CHECK, utc, minutes});
+    this->start_at_cb_(StartAt{START_AT_CHECK, utc, run});
   this->c_.refresh();
 }
 

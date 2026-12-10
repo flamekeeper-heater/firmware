@@ -1239,7 +1239,8 @@ static void test_support_rights() {
       ble::op::CLOCK_GET,      ble::op::METERS,            ble::op::TIMER_GET,      ble::op::LOG_READ,
       ble::op::GLOW_HEALTH,    ble::op::LOG_DETAIL,        ble::op::SENSOR_FOUND,   ble::op::SENSOR_STATUS,
       ble::op::SENSOR_DETAILS, ble::op::AUX_GET,           ble::op::AUX_STATUS,     ble::op::HA_ROOM_STATUS,
-      ble::op::UPDATE_STATUS,  ble::op::RELAY_STATUS,      ble::op::SUPPORT_STATUS, ble::op::HTTP_API_STATUS};
+      ble::op::UPDATE_STATUS,  ble::op::RELAY_STATUS,      ble::op::SUPPORT_STATUS, ble::op::HTTP_API_STATUS,
+      ble::op::START_AT_GET};
   Rig r;
   FakeSupport fs;
   fs.on = true;

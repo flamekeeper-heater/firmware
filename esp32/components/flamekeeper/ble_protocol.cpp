@@ -223,13 +223,17 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
       if (n != 0)
         return bad();
       FuelMeter::Totals t = a.meters(now);
-      const uint32_t v[13] = {t.run_fuel,  t.run_burn,  t.run_glow,   t.day_fuel,   t.day_burn,
-                              t.week_fuel, t.week_burn, t.month_fuel, t.month_burn, t.life_fuel,
-                              t.life_burn, t.life_glow, t.tank_used};
+      const uint32_t v[9] = {t.run_fuel,  t.run_burn,  t.run_glow,  t.month_fuel, t.month_burn,
+                             t.life_fuel, t.life_burn, t.life_glow, t.tank_used};
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
       for (uint32_t x : v) {
         put_u32(out + k, x);
         k += 4;
+      }
+      for (int i = 0; i < FuelMeter::DAYS; i++) {  // today first
+        put_u32(out + k, t.day_fuel[i]);
+        put_u32(out + k + 4, t.day_burn[i]);
+        k += 8;
       }
       return k;
     }
@@ -375,10 +379,25 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
       if (n != 4)
         return bad();
       return outcome(req, opcode, a.run_until(get_u32(arg), source), out, cap);
-    case op::START_AT:
-      if (n != 6)
+    case op::START_AT: {
+      if (n != START_AT_SIZE)
         return bad();
-      return outcome(req, opcode, a.start_at(get_u32(arg), get_u16(arg + 4)), out, cap);
+      const Automation::RunSpec run{get_u16(arg + 4), arg[6], arg[7], arg[8], int16_t(get_u16(arg + 9))};
+      return outcome(req, opcode, a.start_at(get_u32(arg), run), out, cap);
+    }
+    case op::START_AT_GET: {
+      if (n != 0)
+        return bad();
+      const Automation::StartAt sa = a.start_at_get();
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      put_u32(out + k, sa.utc);
+      put_u16(out + k + 4, sa.run.minutes);
+      out[k + 6] = sa.run.mode;
+      out[k + 7] = sa.run.heat_mode;
+      out[k + 8] = sa.run.power;
+      put_u16(out + k + 9, uint16_t(sa.run.target_x10));
+      return k + START_AT_SIZE;
+    }
     case op::SENSOR_DETAILS: {
       if (n != 0)
         return bad();
@@ -599,6 +618,7 @@ bool support_allowed(uint8_t opcode) {
     case op::HA_STATUS:
     case op::CLOCK_GET:
     case op::METERS:
+    case op::START_AT_GET:
     case op::TIMER_GET:
     case op::LOG_READ:
     case op::GLOW_HEALTH:
@@ -1211,7 +1231,8 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
     case op::GLOW_NEW_PLUG:
     case op::SOOT_RESET:
     case op::RUN_UNTIL:
-    case op::START_AT: {
+    case op::START_AT:
+    case op::START_AT_GET: {
       Automation *a = c.automation();
       if (a == nullptr)
         return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
