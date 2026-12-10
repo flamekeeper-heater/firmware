@@ -150,12 +150,21 @@ void FlamekeeperHub::setup() {
     Automation::StartAt start;
     if (this->start_at_pref_.load(&start))
       a.load_start_at(start);
+    const Automation::StartAt kept = a.start_at_get();
+    if (kept.utc != 0)
+      ESP_LOGI(TAG, "Start at kept: %u UTC, %u min, mode %u", unsigned(kept.utc), kept.run.minutes, kept.run.mode);
   }
   a.on_maintenance_save([this](const Automation::Maintenance &m) { this->maintenance_pref_.save(&m); });
   a.on_log_save([this](const EventLog::Saved &l) { this->log_pref_.save(&l); });
   a.on_save([this](const Automation::Saved &s) { this->automation_pref_.save(&s); });
   a.on_meter_save([this](const FuelMeter::Saved &s) { this->meter_pref_.save(&s); });
-  a.on_start_at_save([this](const Automation::StartAt &s) { this->start_at_pref_.save(&s); });
+  a.on_start_at_save([this](const Automation::StartAt &s) {
+    if (s.utc != 0)
+      ESP_LOGI(TAG, "Start at set: %u UTC, %u min, mode %u", unsigned(s.utc), s.run.minutes, s.run.mode);
+    else
+      ESP_LOGI(TAG, "Start at cleared");
+    this->start_at_pref_.save(&s);
+  });
   // The AUX wires: the records (kept on all boards, the app's page shows them), then the pins.
   this->aux_pref_ = global_preferences->make_preference<AuxIo::Saved>(AuxIo::SAVED_CHECK);
   {
@@ -216,6 +225,7 @@ void FlamekeeperHub::setup() {
   });
   a.on_time_save([this](uint32_t utc) { this->time_pref_.save(&utc); });
   a.on_clock_set([](uint32_t utc, bool trusted, ClockSource source) {
+    ESP_LOGI(TAG, "Clock set: %u UTC, source %u%s", unsigned(utc), unsigned(source), trusted ? "" : ", an estimate");
     struct timeval tv {};
     tv.tv_sec = time_t(utc);
     settimeofday(&tv, nullptr);
