@@ -381,6 +381,9 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
       case SensorKey::GLOW_PLUG_VOLTAGE: v = s.glow_v; break;
       case SensorKey::FAN_VOLTAGE: v = s.fan_v; break;
       case SensorKey::GLOW_PLUG_CURRENT: v = s.glow_a; break;
+      case SensorKey::FAN_CURRENT: v = s.fan_a; break;
+      case SensorKey::PUMP_CURRENT: v = s.pump_a; break;
+      case SensorKey::BOARD_TEMPERATURE: v = s.board_temp_c; break;
       case SensorKey::POWER_DEMAND: v = s.power_pct; break;
       case SensorKey::ALTITUDE: v = s.altitude_m; break;
       case SensorKey::RUNNING_TIME: v = std::isnan(s.run_time_s) ? NAN : s.run_time_s / 3600.0f; break;

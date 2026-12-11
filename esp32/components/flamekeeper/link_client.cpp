@@ -473,6 +473,9 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.glow_v = fixed(d.glow_v, LINK_UNKNOWN_U16, 100.0f);
   out.glow_a = fixed(d.glow_a, LINK_UNKNOWN_U16, 100.0f);
   out.fan_v = fixed(d.fan_v, LINK_UNKNOWN_U16, 100.0f);
+  out.fan_a = fixed(d.fan_a, LINK_UNKNOWN_U16, 100.0f);
+  out.pump_a = fixed(d.pump_ma, LINK_UNKNOWN_U16, 1000.0f);
+  out.board_temp_c = fixed(d.board, LINK_UNKNOWN_I16, 10.0f);
   out.co_state = d.co_state;
   out.co_ppm = fixed(d.co_ppm, LINK_UNKNOWN_U16, 1.0f);
 }

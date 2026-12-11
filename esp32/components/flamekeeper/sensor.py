@@ -96,6 +96,10 @@ SENSORS = {
     # The AUX wires (a board with `aux:`): each one's voltage while it is an input.
     "aux1_voltage": (SensorKey.AUX1_VOLTAGE, _s("V", 1, DEVICE_CLASS_VOLTAGE)),
     "aux2_voltage": (SensorKey.AUX2_VOLTAGE, _s("V", 1, DEVICE_CLASS_VOLTAGE)),
+    # The safety MCU's slow readings (a board with one): the board thermistor and the average currents.
+    "board_temperature": (SensorKey.BOARD_TEMPERATURE, _s("°C", 1, DEVICE_CLASS_TEMPERATURE, category=DIAG)),
+    "fan_current": (SensorKey.FAN_CURRENT, _s("A", 1, DEVICE_CLASS_CURRENT)),
+    "pump_current": (SensorKey.PUMP_CURRENT, _s("A", 2, DEVICE_CLASS_CURRENT)),
 }
 
 CONFIG_SCHEMA = cv.Schema(

@@ -165,14 +165,11 @@ sensor:
     filters:
       - lambda: "return x < 0.01f ? 0.0f : x * 11.0f + 0.3f;"
   # The barometer: a register map like the DPS310's (chip id 0x11 in register 0x0D), so the dps310
-  # component reads it. Its die temperature is the board temperature. Altitude from the standard
-  # atmosphere, so it drifts with the weather by up to about +/-250 m; it feeds the altitude fuel trim.
+  # component reads it. Altitude from the standard atmosphere, so it drifts with the weather by up to
+  # about +/-250 m; it feeds the altitude fuel trim.
   - platform: dps310
     address: 0x76
     update_interval: 60s
-    temperature:
-      name: Board temperature
-      entity_category: diagnostic
     pressure:
       id: baro
       name: Barometric pressure
@@ -186,6 +183,13 @@ sensor:
       name: AUX1 voltage
     aux2_voltage:
       name: AUX2 voltage
+    # From the safety MCU: the board thermistor (BOARD_NTC) and the average fan and pump currents.
+    board_temperature:
+      name: Board temperature
+    fan_current:
+      name: Fan current
+    pump_current:
+      name: Pump current
 
 text_sensor:
   - platform: flamekeeper

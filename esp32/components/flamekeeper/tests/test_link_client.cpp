@@ -164,6 +164,9 @@ static void s_detail(void *c, link_detail *o) {
   o->fan_v = 390;
   o->glow_v = 820;
   o->glow_a = 830;
+  o->fan_a = 215;
+  o->pump_ma = 340;
+  o->board = 412;
 }
 static int s_describe(void *c, uint8_t i, link_param_desc *o) {
   SimMcu *m = static_cast<SimMcu *>(c);
@@ -330,6 +333,9 @@ static void test_startup() {
   CHECK(s.supply_v == 12.4f);
   CHECK(s.fan_v == 3.9f);
   CHECK(s.glow_a == 8.3f);
+  CHECK(s.fan_a == 2.15f);       // 0.01 A on the link
+  CHECK(s.pump_a == 0.34f);      // mA on the link
+  CHECK(s.board_temp_c == 41.2f);  // 0.1 C on the link
   CHECK(std::isnan(s.co_ppm));  // this MCU does not report it
   // The parameter table comes over the link.
   CHECK(r.client.capabilities() & fk::cap::PARAMETERS);

@@ -84,6 +84,9 @@ enum class SensorKey : uint8_t {
   HEATER_FAULT_LOG_ENTRIES,
   AUX1_VOLTAGE,  // unknown unless the wire is an input
   AUX2_VOLTAGE,
+  BOARD_TEMPERATURE,  // the board thermistor (safety MCU)
+  FAN_CURRENT,
+  PUMP_CURRENT,
 };
 
 enum class TextKey : uint8_t {

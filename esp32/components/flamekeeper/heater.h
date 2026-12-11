@@ -207,6 +207,9 @@ struct HeaterStatus {
   float glow_v{NAN};
   float fan_v{NAN};  // the fan drive voltage
   float glow_a{NAN};
+  float fan_a{NAN};         // the fan's average current
+  float pump_a{NAN};        // the pump's average current
+  float board_temp_c{NAN};  // the board thermistor
   float power_pct{NAN};
   float co_ppm{NAN};
   float altitude_m{NAN};
