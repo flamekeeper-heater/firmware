@@ -95,7 +95,17 @@ safety_link:
   mcu_firmware:
     file: ../stm32/build/safety.bin
 
+# The barometer (U_BARO, I2C address 0x76): SDA IO18, SCL IO15 with 4.7 k pull-ups on the board.
+i2c:
+  sda: GPIO18
+  scl:
+    number: GPIO15
+    ignore_strapping_warning: true   # SCL idles high (pull-up): the boot-safe level
+  frequency: 400kHz
+
 flamekeeper:
+  altitude: altitude_m
+  pressure: baro         # shown in the apps
   # The label PIN comes from the board key that production burns into eFuse key block 5 (purpose
   # HMAC_UP; blocks 0-4 stay free for flash encryption and secure boot). PROTOCOL.md.
   pin_efuse_key: 5
@@ -154,6 +164,23 @@ sensor:
     update_interval: 100ms
     filters:
       - lambda: "return x < 0.01f ? 0.0f : x * 11.0f + 0.3f;"
+  # The barometer: a register map like the DPS310's (chip id 0x11 in register 0x0D), so the dps310
+  # component reads it. Its die temperature is the board temperature. Altitude from the standard
+  # atmosphere, so it drifts with the weather by up to about +/-250 m; it feeds the altitude fuel trim.
+  - platform: dps310
+    address: 0x76
+    update_interval: 60s
+    temperature:
+      name: Board temperature
+      entity_category: diagnostic
+    pressure:
+      id: baro
+      name: Barometric pressure
+      on_value:
+        - lambda: id(altitude_m).publish_state(44330.0f * (1.0f - powf(x / 1013.25f, 0.1903f)));
+  - platform: template
+    id: altitude_m
+    internal: true
   - platform: flamekeeper
     aux1_voltage:
       name: AUX1 voltage
