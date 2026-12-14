@@ -247,6 +247,7 @@ static void test_parser(void) {
   link_info info;
   CHECK(link_decode_info(link_reply_payload(sim.link_tx), link_reply_payload_len(sim.link_tx), &info) &&
         strstr(info.text, "bring-up")); /* the ESP32 can tell this image from the production one */
+  CHECK(info.version[0] == 0 && info.version[1] == 0 && info.version[2] == 0); /* auto-update replaces it */
   CHECK(text_len == text_mark);
   /* A line with a control byte in it, or a line that is too long: the console drops it silently. */
   memcpy(chip.rx, "info\x01x\n", 7);

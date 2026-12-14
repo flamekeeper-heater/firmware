@@ -30,16 +30,19 @@ static const param_def *listed_at(uint8_t index) {
 static void on_info(void *ctx, link_info *out) {
   safety *s = (safety *) ctx;
   out->kind = LINK_KIND_STM32;
-  out->version[0] = SAFETY_VERSION_MAJOR;
-  out->version[1] = SAFETY_VERSION_MINOR;
-  out->version[2] = SAFETY_VERSION_PATCH;
   out->capabilities = SAFETY_CAPABILITIES;
   out->param_count = (uint8_t) listed_count();
   out->reset_reason = s->reset_reason;
   out->checks = s->checks;
 #ifdef SAFETY_BENCH
+  /* Version 0.0.0, which no release has: the board's updater compares only the version, so it
+     replaces this image with its own once the heater is off and cold. */
+  memset(out->version, 0, sizeof out->version);
   strncpy(out->text, "Flamekeeper bring-up " SAFETY_VERSION_TEXT, LINK_TEXT_MAX); /* not for a heater in use */
 #else
+  out->version[0] = SAFETY_VERSION_MAJOR;
+  out->version[1] = SAFETY_VERSION_MINOR;
+  out->version[2] = SAFETY_VERSION_PATCH;
   strncpy(out->text, "Flamekeeper safety " SAFETY_VERSION_TEXT, LINK_TEXT_MAX);
 #endif
   out->text[LINK_TEXT_MAX] = 0;
