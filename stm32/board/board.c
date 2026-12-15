@@ -328,7 +328,22 @@ void board_ms(board *b, uint32_t now) {
     fan_meas fm;
     fm.rpm = in.fan_rpm;
     fm.vin_cv = vin;
-    fm.isense_ma = analog_fan_ma(b->raw[HAL_ADC_FAN_I], v);
+    /* FAN_ISENSE has no amplifier (1 mV is 67 mA), and the ADC's sampling current through R_FAN_IS
+     * lifts it by some mV. Its reading at rest is its zero, moved one count a pass, at most
+     * BOARD_FAN_ZERO_MAX_RAW. */
+    uint16_t fan_raw = b->raw[HAL_ADC_FAN_I];
+    if (b->s.fan.duty == 0 && in.fan_rpm == 0) {
+      uint16_t z = fan_raw < BOARD_FAN_ZERO_MAX_RAW ? fan_raw : BOARD_FAN_ZERO_MAX_RAW;
+      if (!b->fan_zero_set) {
+        b->fan_zero = z;
+        b->fan_zero_set = 1;
+      } else if (z > b->fan_zero) {
+        b->fan_zero++;
+      } else if (z < b->fan_zero) {
+        b->fan_zero--;
+      }
+    }
+    fm.isense_ma = analog_fan_ma(fan_raw > b->fan_zero ? (uint16_t) (fan_raw - b->fan_zero) : 0u, v);
     hal_fan_duty(safety_fan_step(&b->s, now, &fm));
     fill_detail(b, &in, fm.isense_ma, pm.i_ma);
     save(b);

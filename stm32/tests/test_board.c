@@ -28,10 +28,12 @@ static struct {
    * (open, or no sensor). */
   uint32_t co_ratio;
   int co_adc;
+  uint16_t fan_i; /* FAN_ISENSE in counts */
 } sim;
 
 void fake_chip_adc(uint16_t raw[HAL_ADC_COUNT]) {
   raw[HAL_ADC_PUMP_I] = counts(pump_powered() && chip.pump_duty ? 1.0 * 0.45 : 0); /* a 1 A stroke */
+  raw[HAL_ADC_FAN_I] = sim.fan_i;
   raw[HAL_ADC_CO] = sim.co_adc >= 0 ? (uint16_t) sim.co_adc : co_sensor_adc(sim.co_ratio, chip.co_heater);
 }
 uint8_t hal_glow_period(hal_glow_sample *g) {
@@ -479,6 +481,25 @@ static void test_tick_check(void) {
   CHECK(!b.s.burn.fault_latched && b.s.mon.fault == MONITOR_OK);
 }
 
+/* FAN-6 with the sense line's offset: board 1 read 19 counts (15 mV, 1.0 A) with no fan. */
+static void test_fan_zero(void) {
+  chip_reset();
+  sim.fan_i = 19;
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  run(&b, 2000);
+  CHECK(b.s.fan.fault == FAN_FAULT_NONE && b.fan_zero == 19);
+  sim.fan_i = 120; /* the switch stuck on, the rotor held: about 6 A */
+  run(&b, 300);
+  CHECK(b.s.fan.fault == FAN_FAULT_STUCK_ON);
+  /* Stuck on from power-up: the zero stops at its limit, and the rest is current. */
+  chip_reset();
+  sim.fan_i = 120;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  run(&b, 300);
+  CHECK(b.s.fan.fault == FAN_FAULT_STUCK_ON && b.fan_zero == BOARD_FAN_ZERO_MAX_RAW);
+}
+
 static void test_co_heater_and_alarm(void) {
   chip_reset();
   board b;
@@ -901,6 +922,7 @@ int main(void) {
   test_flash_only_when_off();
   test_vdda();
   test_tick_check();
+  test_fan_zero();
   test_co_heater_and_alarm();
   test_co_sensor_fault();
   test_co_not_fitted();

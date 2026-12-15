@@ -187,6 +187,9 @@ current read in the last pulse scaled by the supply since:
   on), and speed with no command, or 20 % over it for 0.5 s, once the fan has had 30 s to slow
   down. A stall stops everything at once and the sequencer retries it (the stage clears the stall
   itself once the fan is asked for 0); the others stop the fuel and burn off.
+- The shunt's reading has no amplifier (1 mV is 67 mA), and the ADC's own sampling current lifts it
+  by some mV. `stm32/board/board.c` takes the reading at rest (no duty, not turning) as its zero,
+  up to 25 mV (about 1.7 A); a larger reading at rest is current.
 
 `stm32/core/checks.*` tests the interlocks themselves, in 1 ms steps the hardware layer carries
 out (heartbeat modes, the glow enable, single short pump pulses, the latch reset line):

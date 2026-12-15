@@ -41,6 +41,8 @@ typedef struct {
   uint8_t glow_en_test, glow_en_planner;
   uint32_t last_glow_ms, last_loop_ms, last_co_ms;
   uint16_t oc_raw;           /* the pump's overcurrent threshold, as last armed */
+  uint16_t fan_zero;         /* FAN_ISENSE at rest (no duty, not turning), in counts */
+  uint8_t fan_zero_set;
   uint16_t co_log_next;      /* the R0 log's next free slot */
   uint16_t log_next;         /* the fault log's next free slot */
   uint32_t log_erased_s;     /* the last erase for the fault log, in uptime seconds (0: the reset) */
@@ -53,6 +55,10 @@ typedef struct {
 void board_init(board *b, uint32_t now_ms, uint8_t reset_reason, uint8_t option_faults);
 /* Once a millisecond. */
 void board_ms(board *b, uint32_t now_ms);
+
+/* The largest FAN_ISENSE reading at rest taken as its zero: 31 counts, about 25 mV or 1.7 A. A
+ * larger reading at rest is current: the switch is stuck on (FAN-6). */
+#define BOARD_FAN_ZERO_MAX_RAW 31u
 
 /* The R0 log (exposed for the tests). */
 #define BOARD_CO_LOG_START 256u
