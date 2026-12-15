@@ -28,7 +28,7 @@ extern "C" {
 /* Plain decimal numbers: SAFETY_VERSION_TEXT spells them out. */
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 0
+#define SAFETY_VERSION_PATCH 1
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -63,6 +63,7 @@ typedef struct {
   uint8_t precheck_started; /* the pre-start test of the current start began */
   uint8_t precheck_result;  /* BURN_PRECHECK_* for the sequencer */
   uint16_t power_up_failed; /* CHECK_FAIL_* from the power-up test */
+  uint16_t power_up_peak_ma; /* the peak pump current of its last test pulse */
   uint8_t latch_armed;      /* the overheat latch's last reading (checks_obs.latch_armed) */
   uint8_t latch_was_armed;  /* ... armed since the power-up test passed (OVH-1) */
   link_mcu mcu;

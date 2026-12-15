@@ -10,6 +10,7 @@
 
 #include <cstring>
 
+#include "esphome/components/flamekeeper/check_names.h"
 #include "esphome/components/flamekeeper/link_client.h"
 #include "esphome/components/flamekeeper/mcu_update.h"
 #include "esphome/components/uart/uart.h"
@@ -68,9 +69,12 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
       this->high_freq_.stop();
     if (this->hello_count() != this->hellos_logged_) {
       this->hellos_logged_ = this->hello_count();
-      char checks[48];
-      checks_text(this->info().checks, checks, sizeof(checks));
-      ESP_LOGI(TAG, "HELLO: %s, checks 0x%02X (%s)", this->info().text, this->info().checks, checks);
+      char checks[48], failed[64];
+      fk::checks_text(this->info().checks, checks, sizeof(checks));
+      fk::self_test_text(this->info().self_test_failed, failed, sizeof(failed));
+      ESP_LOGI(TAG, "HELLO: %s, checks 0x%02X (%s), self-test 0x%04X (%s), peak %u mA", this->info().text,
+               this->info().checks, checks, this->info().self_test_failed, failed,
+               unsigned(this->info().self_test_peak_ma));
     }
     const char *text = this->updater_.text();
     if (std::strcmp(text, this->logged_) != 0 && std::strncmp(text, "Writing", 7) != 0) {

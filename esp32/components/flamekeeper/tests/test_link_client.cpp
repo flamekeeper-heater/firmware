@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../heater_log.h"
+#include "../check_names.h"
 #include "../link_client.h"
 #include "fake_heater.h"
 
@@ -23,6 +24,7 @@ struct SimMcu {
   bool silent = false;  // drops every request (cable unplugged, MCU hung)
   bool no_starts = false;
   uint8_t checks = 0;  // HELLO's checks byte
+  uint16_t self_test_failed = 0, self_test_peak_ma = 0;
   bool run_switch = true;  // capability 14: heat <-> fan during a run
   bool switch_by_stop = false;  // switches as some emulators do: stop, cool down, start again
   uint8_t pending = 0;          // the mode to start after that stop
@@ -158,6 +160,8 @@ static void s_info(void *c, link_info *o) {
                     (m->run_switch ? LINK_CAP_RUN_SWITCH : 0) | (m->has_log ? LINK_CAP_FAULT_LOG : 0);
   o->param_count = uint8_t(m->params.size());
   o->checks = m->checks;
+  o->self_test_failed = m->self_test_failed;
+  o->self_test_peak_ma = m->self_test_peak_ma;
   strcpy(o->text, "sim 1.0");
 }
 static void s_poll(void *c, const link_desired *w, link_status *o) { static_cast<SimMcu *>(c)->poll(w, o); }
@@ -532,15 +536,17 @@ static void test_refusals() {
   // A failed power-up self-test: refused with its own reason, not busy, from the next HELLO on.
   uint32_t hellos = r.client.hello_count();
   r.mcu.checks = LINK_CHECK_SELF_TEST;
+  r.mcu.self_test_failed = 1u << 4;  // CHECK_FAIL_PUMP_NO_CURRENT
+  r.mcu.self_test_peak_ma = 85;
   r.mcu.reset();
   r.run(1000);
   CHECK(r.client.hello_count() > hellos);
   fk::Outcome o = r.client.set_mode(Mode::FAN);
-  CHECK(o.result == Result::REFUSED && std::strstr(o.reason, "self-test failed") != nullptr);
+  CHECK(o.result == Result::REFUSED && std::strstr(o.reason, "self-test failed (pump_no_current, peak 85 mA)") != nullptr);
   char names[48];
-  fk::LinkClient::checks_text(LINK_CHECK_SELF_TEST | LINK_CHECK_NTC_OPEN, names, sizeof(names));
+  fk::checks_text(LINK_CHECK_SELF_TEST | LINK_CHECK_NTC_OPEN, names, sizeof(names));
   CHECK(std::strcmp(names, "self_test ntc_open") == 0);
-  fk::LinkClient::checks_text(0, names, sizeof(names));
+  fk::checks_text(0, names, sizeof(names));
   CHECK(std::strcmp(names, "none") == 0);
   r.mcu.checks = 0;
   r.mcu.no_starts = false;

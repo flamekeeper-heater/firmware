@@ -75,7 +75,7 @@ high byte first. `seq` (1-255) is echoed in the reply, and result codes are the 
 
 | Op | Request | Reply |
 |---|---|---|
-| `01` HELLO | the ESP32's link version | Info: version, MCU kind, firmware version, capabilities, parameter count, reset reason, start-up check results |
+| `01` HELLO | the ESP32's link version | Info: version, MCU kind, firmware version, capabilities, parameter count, reset reason, start-up check results, the power-up test's failed checks and the peak current of its last test pulse |
 | `02` POLL | the desired state: start number, mode, power, fuel and fan trims, flags (a board firmware update holds starts) | Status: heater state, fault, flags, start number acted on, measurements, the fault log's newest entry number |
 | `03` DETAIL | | slower measurements: stage temperatures, glow and fan voltage and current, pump current, CO |
 | `20`-`26` | parameters: describe, get, set, apply, discard, defaults, help | |

@@ -79,8 +79,6 @@ class LinkClient : public Heater {
   const link_info &info() const { return this->info_; }
   // HELLO replies taken so far: the log names the MCU's checks at each one.
   uint32_t hello_count() const { return this->hello_count_; }
-  // The checks bits that are set, by name ("none" for 0).
-  static void checks_text(uint8_t checks, char *out, size_t cap);
   const link_status &raw_status() const { return this->status_; }
   const link_detail &raw_detail() const { return this->detail_; }
   uint32_t frames_bad() const { return this->parser_.bad; }
@@ -206,6 +204,7 @@ class LinkClient : public Heater {
   uint8_t auto_tries_{0};
   uint32_t auto_next_ms_{0};
   mutable char update_text_[96]{};
+  char refusal_text_[112]{};  // a refusal that names the failed self-test checks
 
   // what the MCU reported
   link_info info_{};

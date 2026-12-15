@@ -162,6 +162,14 @@ static const Field STATUS_FIELDS[] = {
             "still trying again by itself. null with none. A fault is reset in the app, not here.")},
     {"panel_code", Type::INTEGER, "", true, FK_DOC("The fault code as the heater's own panel shows it")},
     {"alerts", Type::ARRAY, "", false, FK_DOC("The active alerts, by name")},
+    {"mcu_checks", Type::INTEGER, "", true,
+     FK_DOC("The safety MCU's start-up check bits: 1 option bytes, 2 self-test failed, 4 sensor open; null on a "
+            "board with no safety MCU or before it answers")},
+    {"self_test", Type::STRING, "", true,
+     FK_DOC("The safety MCU's power-up test: the failed checks by name (pump_no_current, latch_rearm, ...), "
+            "none when it passed or still runs; null as mcu_checks")},
+    {"self_test_peak_ma", Type::INTEGER, "mA", true,
+     FK_DOC("The peak pump current of the power-up test's last test pulse; null as mcu_checks")},
     {"fuel_left_percent", Type::INTEGER, "%", true, FK_DOC("Fuel left; null with no tank size set in the app")},
     {"fuel_left_l", Type::NUMBER, "L", true, FK_DOC("Fuel left; null with no tank size set in the app")},
     {"tank_l", Type::NUMBER, "L", true, FK_DOC("The tank size set in the app; null with none")},

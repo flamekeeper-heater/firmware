@@ -133,11 +133,13 @@ size_t link_encode_info(const link_info *in, uint8_t *out) {
   out[9] = in->param_count;
   out[10] = in->reset_reason;
   out[11] = in->checks;
-  return 12 + put_text(out + 12, in->text, LINK_TEXT_MAX);
+  link_put16(out + 12, in->self_test_failed);
+  link_put16(out + 14, in->self_test_peak_ma);
+  return 16 + put_text(out + 16, in->text, LINK_TEXT_MAX);
 }
 
 int link_decode_info(const uint8_t *in, size_t len, link_info *out) {
-  if (len < 12)
+  if (len < 16)
     return 0;
   memset(out, 0, sizeof(*out));
   out->major = in[0];
@@ -147,7 +149,9 @@ int link_decode_info(const uint8_t *in, size_t len, link_info *out) {
   out->param_count = in[9];
   out->reset_reason = in[10];
   out->checks = in[11];
-  get_text(in + 12, len - 12, out->text, LINK_TEXT_MAX);
+  out->self_test_failed = link_get16(in + 12);
+  out->self_test_peak_ma = link_get16(in + 14);
+  get_text(in + 16, len - 16, out->text, LINK_TEXT_MAX);
   return 1;
 }
 

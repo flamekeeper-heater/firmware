@@ -34,6 +34,8 @@ static void on_info(void *ctx, link_info *out) {
   out->param_count = (uint8_t) listed_count();
   out->reset_reason = s->reset_reason;
   out->checks = s->checks;
+  out->self_test_failed = s->power_up_failed;
+  out->self_test_peak_ma = s->power_up_peak_ma;
 #ifdef SAFETY_BENCH
   /* Version 0.0.0, which no release has: the board's updater compares only the version, so it
      replaces this image with its own once the heater is off and cold. */
@@ -509,6 +511,7 @@ safety_io safety_ms(safety *s, uint32_t now, const checks_obs *o, pump_meas *pm)
   checks_out out = checks_step(c, now, o);
   if (was_power_up && !checks_busy(c)) {
     s->power_up_failed = c->failed;
+    s->power_up_peak_ma = c->peak_ma;
     if (c->failed)
       s->checks |= LINK_CHECK_SELF_TEST; /* no starts until the MCU resets */
   }

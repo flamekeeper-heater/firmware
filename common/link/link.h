@@ -145,6 +145,8 @@ typedef struct {
   uint8_t param_count;
   uint8_t reset_reason;
   uint8_t checks;
+  uint16_t self_test_failed;  /* the power-up test's failed checks (CHECK_FAIL_*, stm32/core/checks.h) */
+  uint16_t self_test_peak_ma; /* the peak pump current of its last test pulse, mA */
   char text[LINK_TEXT_MAX + 1];
 } link_info;
 

@@ -197,6 +197,11 @@ struct HeaterStatus {
   float update_progress{NAN};  // %, heater firmware update
   bool update_failed{false};   // the board's own update of the heater's firmware gave up (alert bit 14)
   bool stop_waiting{false};    // a stop asked while the heater did not answer: it gets it when it answers
+  // The safety MCU's start-up checks (its HELLO), on a board that has one and has heard it.
+  bool mcu_known{false};
+  uint8_t mcu_checks{0};          // LINK_CHECK_*
+  uint16_t self_test_failed{0};   // the power-up test's failed checks (check_names.h)
+  uint16_t self_test_peak_ma{0};  // the peak pump current of its last test pulse
 
   // measurements
   float heat_exchanger_c{NAN};

@@ -89,6 +89,7 @@ static int pulse(checks *c, uint32_t now, uint16_t settle, const checks_obs *o, 
                  uint16_t *peak) {
   if (c->pulse_pending) {
     *peak = o->pump_peak_ma;
+    c->peak_ma = *peak;
     c->pulse_pending = 0;
     return 1;
   }

@@ -9,6 +9,7 @@
 #include "access.h"
 #include "automation.h"
 #include "ble_protocol.h"
+#include "check_names.h"
 
 namespace esphome {
 namespace flamekeeper {
@@ -327,6 +328,17 @@ std::string HttpApi::status_json() const {
   }
   alerts += ']';
   j.raw("alerts", alerts);
+  if (s.mcu_known) {
+    char failed[96];
+    self_test_text(s.self_test_failed, failed, sizeof(failed));
+    j.integer("mcu_checks", s.mcu_checks);
+    j.str("self_test", failed);
+    j.integer("self_test_peak_ma", s.self_test_peak_ma);
+  } else {
+    j.null("mcu_checks");
+    j.null("self_test");
+    j.null("self_test_peak_ma");
+  }
   const float tank_l = this->controller_.tuning().tank_ml() / 1000.0f;
   const bool tank = s.fuel_left != 0xFF && tank_l > 0;
   if (tank) {

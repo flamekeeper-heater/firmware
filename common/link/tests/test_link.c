@@ -82,9 +82,9 @@ static void test_frames(void) {
 static void test_records(void) {
   uint8_t b[LINK_FRAME_MAX];
   link_info i = {1, LINK_KIND_STM32, {0, 1, 2}, LINK_CAP_FAN_ONLY | LINK_CAP_RUN_SWITCH, 21,
-                 LINK_RESET_WATCHDOG, LINK_CHECK_OPTION_BYTES, "Flamekeeper safety 0.1.2"};
+                 LINK_RESET_WATCHDOG, LINK_CHECK_OPTION_BYTES, 0x0010, 85, "Flamekeeper safety 0.1.2"};
   size_t n = link_encode_info(&i, b);
-  CHECK_EQ(n, 12 + 24);
+  CHECK_EQ(n, 16 + 24);
   CHECK_EQ(b[1], 2);
   CHECK_EQ(b[5], 0x01);
   CHECK_EQ(b[6], 0x40);
@@ -93,7 +93,9 @@ static void test_records(void) {
   CHECK(strcmp(i2.text, "Flamekeeper safety 0.1.2") == 0);
   CHECK_EQ(i2.capabilities, i.capabilities);
   CHECK_EQ(i2.checks, 1);
-  CHECK(!link_decode_info(b, 11, &i2));
+  CHECK_EQ(i2.self_test_failed, 0x0010);
+  CHECK_EQ(i2.self_test_peak_ma, 85);
+  CHECK(!link_decode_info(b, 15, &i2));
 
   link_desired d = {200, LINK_MODE_FAN, 55, -12, -500, LINK_WANT_UPDATING};
   CHECK_EQ(link_encode_desired(&d, b), 7);

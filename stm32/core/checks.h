@@ -100,6 +100,7 @@ typedef struct {
   uint32_t boot_ms;      /* power-up, for the latch's re-arm delay */
   uint16_t failed;       /* CHECK_FAIL_* of the last test */
   uint8_t pulse_pending; /* a pulse went out last step: its peak comes in now */
+  uint16_t peak_ma;      /* the peak current of the last test pulse */
   uint8_t power_up_done;
 } checks;
 

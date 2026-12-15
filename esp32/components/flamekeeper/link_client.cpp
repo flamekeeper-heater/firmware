@@ -1,5 +1,6 @@
 #include "link_client.h"
 #include "bytes.h"
+#include "check_names.h"
 
 #include <cmath>
 #include <cstdio>
@@ -424,6 +425,10 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.answering = this->up_ && this->have_status_;
   out.state = out.answering && s.state <= uint8_t(HeaterState::UPDATING) ? HeaterState(s.state) : HeaterState::UNKNOWN;
   out.stop_waiting = this->stop_waiting_;
+  out.mcu_known = this->hello_count_ > 0;
+  out.mcu_checks = this->info_.checks;
+  out.self_test_failed = this->info_.self_test_failed;
+  out.self_test_peak_ma = this->info_.self_test_peak_ma;
   if (out.state == HeaterState::UNKNOWN)
     out.control = ControlStatus::NO_REPLY;
   else {
@@ -498,8 +503,14 @@ Outcome LinkClient::set_mode(Mode mode) {
   if (!this->up_ || !this->have_status_)
     return Outcome::refuse(Result::NO_REPLY, this->incompatible_ ? "the safety MCU speaks an unknown link version"
                                                                   : "the heater does not answer");
-  if (this->info_.checks & LINK_CHECK_SELF_TEST)  // no starts until the MCU resets
-    return Outcome::refuse(Result::REFUSED, "the start-up self-test failed: the board needs checking");
+  if (this->info_.checks & LINK_CHECK_SELF_TEST) {  // no starts until the MCU resets
+    char failed[64];
+    self_test_text(this->info_.self_test_failed, failed, sizeof(failed));
+    std::snprintf(this->refusal_text_, sizeof(this->refusal_text_),
+                  "the start-up self-test failed (%s, peak %u mA): the board needs checking", failed,
+                  unsigned(this->info_.self_test_peak_ma));
+    return Outcome::refuse(Result::REFUSED, this->refusal_text_);
+  }
   if (this->status_.flags & LINK_STATUS_NO_STARTS)
     return Outcome::refuse(Result::BUSY, "the heater refuses starts (update or start-up check)");
   const uint8_t want = uint8_t(mode);
@@ -787,25 +798,6 @@ const char *LinkClient::param_status_text() const {
   else
     snprintf(this->status_text_, sizeof(this->status_text_), "In the heater");
   return this->status_text_;
-}
-
-void LinkClient::checks_text(uint8_t checks, char *out, size_t cap) {
-  static const char *const NAMES[] = {"option_bytes", "self_test", "ntc_open"};
-  size_t n = 0;
-  out[0] = 0;
-  for (unsigned i = 0; i < 8; i++) {
-    if (!(checks & (1u << i)))
-      continue;
-    char other[8];
-    std::snprintf(other, sizeof(other), "bit%u", i);
-    const char *name = i < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[i] : other;
-    int w = std::snprintf(out + n, cap - n, "%s%s", n ? " " : "", name);
-    if (w < 0 || size_t(w) >= cap - n)
-      return;
-    n += size_t(w);
-  }
-  if (n == 0)
-    std::snprintf(out, cap, "none");
 }
 
 }  // namespace flamekeeper
