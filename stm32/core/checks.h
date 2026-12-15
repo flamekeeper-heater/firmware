@@ -55,7 +55,7 @@ typedef struct {
   uint16_t settle_ms;          /* a static heartbeat level stays this long before the pulse */
   uint16_t hs_arm_ms;          /* heartbeat running this long before the high sides count as up */
   uint16_t stopped_ms;         /* heartbeat stopped this long before the "off" readings */
-  uint16_t pulse_us;           /* the test pump pulse (100-200 us) */
+  uint16_t pulse_us;           /* the test pump pulse (PMP-11: 300-500 us) */
   uint16_t no_current_ma;      /* a pulse that the interlocks must block draws less than this */
   uint16_t rise_ma;            /* a pulse that the interlocks must let through draws at least this */
   uint8_t pump_off_percent;    /* pump + side below this share of the supply: off */

@@ -24,7 +24,7 @@ void checks_params_default(checks_params *p) {
   p->settle_ms = 10;
   p->hs_arm_ms = 20;
   p->stopped_ms = 50;
-  p->pulse_us = 150;
+  p->pulse_us = 400;
   p->no_current_ma = 100;
   p->rise_ma = 200;
   p->pump_off_percent = 80;

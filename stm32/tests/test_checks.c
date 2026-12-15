@@ -125,7 +125,7 @@ static void test_healthy(void) {
   CHECK(c.power_up_done);
   CHECK(b.latch_armed);
   CHECK(t >= 500 && t < 700);
-  CHECK(b.max_pulse_us >= 100 && b.max_pulse_us <= 200);
+  CHECK(b.max_pulse_us >= 300 && b.max_pulse_us <= 500);
   CHECK(b.pulses == 4); /* latch hold, static high, static low, running */
   b.pulses = 0;
   t = run(&c, &b, &now, 0);
