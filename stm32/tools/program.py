@@ -10,11 +10,13 @@ only: power the board from its own supply), 3 SWDIO, 4 SWCLK, 5 NRST. Keep the E
 supply (WDG-11).
 
 The steps, in order (--dry-run prints them for a simulated factory-fresh chip):
-  connect      connect under reset, with the core halted
+  connect      connect, then reset the chip over SWD (SYSRESETREQ) with the core caught at the
+               reset vector: the probe's NRST line is not relied on. Check that FLASH_CR is locked
+               (the reset took place), and freeze the IWDG while the core is halted
   identify     check DEV_ID 0x466 and a 64 KB flash; read the UID for the log
   protection   read-out protection must be at level 0
-  watchdog     if the option bytes start the IWDG by hardware (a re-flash), freeze the IWDG while
-               the core is halted, slow it to about 32 s, and refresh it between pages
+  watchdog     if the option bytes start the IWDG by hardware (a re-flash), slow it to about 32 s
+               and refresh it between pages
   saved pages  read pages 30 and 31 (the saved parameters and the plug record). Blank pages mean a
                blank board: the tool mass-erases the whole flash. If the pages hold data, the tool
                stops, unless --keep-saved (erase only the image's pages) or --wipe-saved (mass
@@ -67,6 +69,12 @@ DBG_IDCODE = 0x40015800  # DEV_ID in bits 11:0
 DBG_APB_FZ1 = 0x40015808
 DBG_IWDG_STOP = 1 << 12  # the IWDG frozen while the core is halted (DBG_APB_FZ1, as in ST's stm32g030xx.h)
 RCC_APBENR1 = 0x4002103C
+DHCSR = 0xE000EDF0  # the core's debug halting control and status
+DHCSR_KEY, DHCSR_C_DEBUGEN, DHCSR_C_HALT, DHCSR_S_HALT = 0xA05F0000, 1 << 0, 1 << 1, 1 << 17
+DEMCR = 0xE000EDFC
+DEMCR_VC_CORERESET = 1 << 0  # halt the core at the reset vector
+AIRCR = 0xE000ED0C
+AIRCR_SYSRESETREQ = 0x05FA0004  # VECTKEY and SYSRESETREQ: a system reset
 RCC_APBENR1_DBGEN = 1 << 27
 
 FLASH_R = 0x40022000
@@ -119,7 +127,7 @@ OPTR_FACTORY = 0xDFFFE1AA  # as shipped (WDG-15)
 REGISTER_NAMES = {
     FLASH_KEYR: "FLASH_KEYR", FLASH_OPTKEYR: "FLASH_OPTKEYR", FLASH_SR: "FLASH_SR", FLASH_CR: "FLASH_CR",
     FLASH_OPTR: "FLASH_OPTR", IWDG_KR: "IWDG_KR", IWDG_PR: "IWDG_PR", IWDG_RLR: "IWDG_RLR",
-    DBG_APB_FZ1: "DBG_APB_FZ1", RCC_APBENR1: "RCC_APBENR1",
+    DBG_APB_FZ1: "DBG_APB_FZ1", RCC_APBENR1: "RCC_APBENR1", DHCSR: "DHCSR", DEMCR: "DEMCR", AIRCR: "AIRCR",
 }
 
 
@@ -179,6 +187,16 @@ class Disconnected(Exception):
     """The chip reset under the probe (OBL_LAUNCH)."""
 
 
+class BusFault(ProgramError):
+    """The chip refused an access: a locked register, or a key written out of sequence."""
+
+    def __init__(self, kind, addr):
+        super().__init__("%s 0x%08x (%s): the chip answered with a bus fault. A key written to an "
+                         "unlocked FLASH_KEYR or FLASH_OPTKEYR does this, and it locks that register "
+                         "until a reset: run the tool again (it starts with a reset)"
+                         % (kind, addr, REGISTER_NAMES.get(addr, "memory")))
+
+
 # ---------------------------------------------------------------- the probe
 
 
@@ -213,16 +231,36 @@ class SwdChip:
         self.session = self.t = None
 
     def read32(self, addr):
-        return self.t.read32(addr)
+        from pyocd.core.exceptions import TransferFaultError  # type: ignore
+        try:
+            return self.t.read32(addr)
+        except TransferFaultError:
+            raise BusFault("read of", addr)
 
     def write32(self, addr, value):
-        self.t.write32(addr, value)
+        from pyocd.core.exceptions import TransferFaultError  # type: ignore
+        try:
+            self.t.write32(addr, value)
+        except TransferFaultError:
+            raise BusFault("write to", addr)
+
+    def write32_lost(self, addr, value):
+        """A write that resets the chip: the probe may report a fault for it. The link stays up."""
+        try:
+            self.t.write32(addr, value)
+            self.t.flush()
+        except Exception:
+            pass
 
     def read_bytes(self, addr, n):
         return bytes(self.t.read_memory_block8(addr, n))
 
     def write_words(self, addr, words):
-        self.t.write_memory_block32(addr, list(words))
+        from pyocd.core.exceptions import TransferFaultError  # type: ignore
+        try:
+            self.t.write_memory_block32(addr, list(words))
+        except TransferFaultError:
+            raise BusFault("write to", addr)
 
     def write32_reset(self, addr, value):
         """A write that resets the chip. The probe loses the connection, and this is expected."""
@@ -243,7 +281,15 @@ class SimulatedG030:
     OPTSTRT from FLASH_OPTR and loaded by OBL_LAUNCH (a reset). Tests also use it to inject faults."""
 
     def __init__(self, optr=OPTR_FACTORY, flash=None, uid=(0x00350027, 0x4D4B5009, 0x20393650), trace=None,
-                 dev_id=CHIP_ID):
+                 dev_id=CHIP_ID, nrst_wired=True, image_iwdg=False, optr_reads_loaded=False):
+        self.optr_reads_loaded = optr_reads_loaded  # FLASH_OPTR shows the loaded value until the next load
+        self.nrst_wired = nrst_wired  # False: the probe's reset line does not reach NRST
+        self.image_iwdg = image_iwdg  # the image on the chip starts the IWDG itself (software mode)
+        self.halted = False
+        self.iwdg_frozen = False
+        self.iwdg_ticks = 0
+        self.vc_corereset = False
+        self.sys_resets = 0
         self.flash = bytearray(flash if flash is not None else b"\xff" * (PAGES * PAGE_SIZE))
         self.option_area = [optr, ~optr & 0xFFFFFFFF]
         self.uid = uid
@@ -267,25 +313,60 @@ class SimulatedG030:
             v = 0xFFFFFF00 | RDP_LEVEL_1
             self.sr |= SR_OPTVERR
         self.optr = v
+        self.optr_written = v
         self.cr = CR_LOCK | CR_OPTLOCK
         self.key_step = self.optkey_step = 0
         self.pending = None
         self.iwdg_running = not v & OPTR_IWDG_SW
         self.iwdg_pr = 0
+        self.iwdg_frozen = False
+        self.iwdg_ticks = 0
         if self.fail_after_reset:
             self.fail_after_reset(self)
 
     def connect(self, mode):
         self.connected = mode
+        if mode == "under-reset" and self.nrst_wired:
+            self._load()  # the reset stops a software-started IWDG; the reset catch halts the core
+            self.halted = True
+        elif self.image_iwdg and self._image():
+            self.iwdg_running = True
         if self.trace:
             self.trace("    swd: connect (%s)" % mode)
 
     def close(self):
         self.connected = None
 
+    def _sys_reset(self):
+        # A system reset: FLASH_CR locked, a software IWDG stopped. FLASH_OPTR is not loaded again.
+        self.sys_resets += 1
+        self.sr &= SR_OPTVERR
+        self.cr = CR_LOCK | CR_OPTLOCK
+        self.key_step = self.optkey_step = 0
+        self.pending = None
+        self.iwdg_running = not self.optr & OPTR_IWDG_SW
+        self.iwdg_pr = 0
+        self.iwdg_ticks = 0
+        self.halted = self.vc_corereset
+
+    def write32_lost(self, addr, value):
+        self.write32(addr, value)
+
+    def _image(self):
+        return self.flash[:8] != b"\xff" * 8
+
     def _need(self):
         if not self.connected:
             raise Disconnected("not connected")
+        # The IWDG counts unless a running image refreshes it, or the core is halted with the IWDG
+        # frozen. One access stands for about 2 ms; the timeout is 80 ms.
+        alive = not self.halted and self._image()
+        if self.iwdg_running and not alive and not (self.halted and self.iwdg_frozen) and not self.iwdg_pr:
+            self.iwdg_ticks += 1
+            if self.iwdg_ticks > 40:
+                self.resets += 1
+                self._load()
+                self.halted = False  # no reset catch: the core runs (on erased flash, it faults)
 
     def _protected(self):
         return rdp_level(self.optr) != 0
@@ -312,6 +393,10 @@ class SimulatedG030:
             return self.uid[(addr - UID_BASE) // 4]
         if addr == IWDG_SR:
             return 0
+        if addr == DHCSR:
+            return DHCSR_C_DEBUGEN | (DHCSR_S_HALT if self.halted else 0)
+        if addr == DEMCR:
+            return int(self.vc_corereset)
         return 0
 
     def read_bytes(self, addr, n):
@@ -342,6 +427,9 @@ class SimulatedG030:
         if self.trace and addr in REGISTER_NAMES:
             self.trace("    swd: %s <- 0x%08x" % (REGISTER_NAMES[addr], value))
         if addr == FLASH_KEYR:
+            if not self.cr & CR_LOCK or self.key_step == 3:  # a key out of sequence: a bus fault
+                self.key_step = 3
+                raise BusFault("write to", addr)
             if self.key_step == 0 and value == FLASH_KEY1:
                 self.key_step = 1
             elif self.key_step == 1 and value == FLASH_KEY2:
@@ -352,6 +440,9 @@ class SimulatedG030:
         elif addr == FLASH_OPTKEYR:
             if self.cr & CR_LOCK:
                 return
+            if not self.cr & CR_OPTLOCK or self.optkey_step == 3:
+                self.optkey_step = 3
+                raise BusFault("write to", addr)
             if self.optkey_step == 0 and value == FLASH_OPTKEY1:
                 self.optkey_step = 1
             elif self.optkey_step == 1 and value == FLASH_OPTKEY2:
@@ -363,11 +454,22 @@ class SimulatedG030:
             self.sr &= ~(value & (SR_ERRORS | SR_EOP))
         elif addr == FLASH_OPTR:
             if not self.cr & CR_OPTLOCK:
-                self.optr = value
+                self.optr_written = value
+                if not self.optr_reads_loaded:
+                    self.optr = value
         elif addr == FLASH_CR:
             self._cr(value)
         elif addr == IWDG_PR:
             self.iwdg_pr = value
+        elif addr == DHCSR:
+            if value & 0xFFFF0000 == DHCSR_KEY and value & DHCSR_C_HALT:
+                self.halted = True
+        elif addr == DEMCR:
+            self.vc_corereset = bool(value & DEMCR_VC_CORERESET)
+        elif addr == AIRCR and value == AIRCR_SYSRESETREQ:
+            self._sys_reset()
+        elif addr == DBG_APB_FZ1:
+            self.iwdg_frozen = bool(value & DBG_IWDG_STOP)
 
     def _cr(self, value):
         if self.cr & CR_LOCK:
@@ -400,7 +502,7 @@ class SimulatedG030:
         if value & CR_OPTSTRT:
             if keep & CR_OPTLOCK:
                 return
-            self.option_area = [self.optr, ~self.optr & 0xFFFFFFFF]
+            self.option_area = [self.optr_written, ~self.optr_written & 0xFFFFFFFF]
             value &= ~CR_OPTSTRT
         self.cr = (value & ~(CR_LOCK | CR_OPTLOCK)) | keep
 
@@ -445,10 +547,10 @@ class Programmer:
     def steps(self):
         """The plan: (name, what it does, method)."""
         return [
-            ("connect", "connect under reset, the core halted", self.connect),
+            ("connect", "connect, reset over SWD, the core halted, the IWDG frozen", self.connect),
             ("identify", "DEV_ID 0x466, 64 KB of flash, the UID", self.identify),
             ("protection", "read-out protection at level 0", self.protection),
-            ("watchdog", "a hardware-started IWDG frozen and slowed (re-flash)", self.watchdog),
+            ("watchdog", "a hardware-started IWDG slowed (re-flash)", self.watchdog),
             ("saved pages", "pages 30 and 31: blank, or kept / wiped as asked", self.saved_pages),
             ("erase", "mass erase, or the image's pages only", self.erase),
             ("program", "the image in double words, page 0 last", self.program),
@@ -481,6 +583,9 @@ class Programmer:
                 break
             if time.monotonic() > end:
                 raise ProgramError("%s: the flash stayed busy (FLASH_SR 0x%08x)" % (what, sr))
+        if self.chip.read32(FLASH_CR) & CR_LOCK:
+            raise ProgramError("%s: FLASH_CR is locked again: the chip reset during the run (FLASH_SR "
+                               "0x%08x). The flash holds a part of the image: run the tool again" % (what, sr))
         if sr & SR_ERRORS & ~SR_OPTVERR:
             raise ProgramError("%s: FLASH_SR 0x%08x (an error flag)" % (what, sr))
         return sr
@@ -491,7 +596,27 @@ class Programmer:
 
     # steps
     def connect(self):
+        # The probe's reset line may not reach NRST (a clone probe, a loose wire), and a core
+        # halted from an earlier run looks the same as one halted by the reset. Thus the tool
+        # resets the chip over SWD itself (SYSRESETREQ, the core caught at the reset vector): this
+        # locks FLASH_CR, clears the flash flags and stops a software-started IWDG.
         self.chip.connect("under-reset")
+        self.chip.write32(DHCSR, DHCSR_KEY | DHCSR_C_HALT | DHCSR_C_DEBUGEN)
+        self.chip.write32(DEMCR, self.chip.read32(DEMCR) | DEMCR_VC_CORERESET)
+        self.chip.write32_lost(AIRCR, AIRCR_SYSRESETREQ)
+        end = time.monotonic() + self.timeout_s
+        while not self.chip.read32(DHCSR) & DHCSR_S_HALT:
+            if time.monotonic() > end:
+                raise ProgramError("the core does not halt after the reset (DHCSR 0x%08x)" % self.chip.read32(DHCSR))
+        self.chip.write32(DEMCR, self.chip.read32(DEMCR) & ~DEMCR_VC_CORERESET)
+        cr = self.chip.read32(FLASH_CR)
+        if cr & (CR_LOCK | CR_OPTLOCK) != CR_LOCK | CR_OPTLOCK:
+            raise ProgramError("FLASH_CR 0x%08x after the reset: not locked, so the chip did not reset" % cr)
+        # An IWDG that the image started keeps counting while the core is halted, and its reset
+        # locks FLASH_CR in the middle of the run. Frozen, it stops while the core is halted.
+        self.chip.write32(RCC_APBENR1, self.chip.read32(RCC_APBENR1) | RCC_APBENR1_DBGEN)
+        self.chip.write32(DBG_APB_FZ1, self.chip.read32(DBG_APB_FZ1) | DBG_IWDG_STOP)
+        return "reset over SWD, the core halted at the reset vector"
 
     def identify(self):
         dev = self.chip.read32(DBG_IDCODE) & 0xFFF
@@ -515,10 +640,8 @@ class Programmer:
     def watchdog(self):
         if self.result["optr_before"] & OPTR_IWDG_SW:
             return "IWDG in software mode: not running"
-        # UNVERIFIED on the chip: the freeze bit, and that this step runs before the 0.5 s after the
-        # reset expire (the connection takes a few ms).
-        self.chip.write32(RCC_APBENR1, self.chip.read32(RCC_APBENR1) | RCC_APBENR1_DBGEN)
-        self.chip.write32(DBG_APB_FZ1, self.chip.read32(DBG_APB_FZ1) | DBG_IWDG_STOP)
+        # UNVERIFIED on the chip: that this step runs before the 0.5 s after the reset expire (the
+        # connection takes a few ms). The connect step froze the IWDG while the core is halted.
         self.chip.write32(IWDG_KR, IWDG_KEY_UNLOCK)
         self.chip.write32(IWDG_PR, IWDG_PR_256)
         self.chip.write32(IWDG_RLR, IWDG_RLR_MAX)
@@ -605,8 +728,9 @@ class Programmer:
         if self.skip_options:
             self.result["optr_wanted"] = before
             return "skipped (--skip-options): FLASH_OPTR stays " + describe_optr(before)
-        self.chip.write32(FLASH_OPTKEYR, FLASH_OPTKEY1)
-        self.chip.write32(FLASH_OPTKEYR, FLASH_OPTKEY2)
+        if self.chip.read32(FLASH_CR) & CR_OPTLOCK:  # a key to an unlocked register is a bus fault
+            self.chip.write32(FLASH_OPTKEYR, FLASH_OPTKEY1)
+            self.chip.write32(FLASH_OPTKEYR, FLASH_OPTKEY2)
         if self.chip.read32(FLASH_CR) & CR_OPTLOCK:
             raise ProgramError("FLASH_CR's OPTLOCK stayed set")
         sr = self.chip.read32(FLASH_SR)
@@ -619,9 +743,13 @@ class Programmer:
         self.chip.write32(FLASH_OPTR, want)
         self.chip.write32(FLASH_CR, CR_OPTSTRT)
         self.wait_idle("option bytes")
-        got = self.chip.read32(FLASH_OPTR)
-        if got != want:
-            raise ProgramError("FLASH_OPTR reads 0x%08x after the write, not 0x%08x" % (got, want))
+        # The option area holds what OPTSTRT stored; FLASH_OPTR may show the loaded value until the
+        # option load. The check step reads FLASH_OPTR after the load.
+        area = [self.chip.read32(OPTION_BASE), self.chip.read32(OPTION_BASE + 4)]
+        if area != [want, ~want & 0xFFFFFFFF]:
+            raise ProgramError("the option area at 0x%08x reads 0x%08x / 0x%08x after OPTSTRT, not 0x%08x / "
+                               "0x%08x (FLASH_OPTR 0x%08x)" % (OPTION_BASE, area[0], area[1], want,
+                                                               ~want & 0xFFFFFFFF, self.chip.read32(FLASH_OPTR)))
         return "%s -> %s" % ("0x%08x" % before, describe_optr(want))
 
     def launch(self):

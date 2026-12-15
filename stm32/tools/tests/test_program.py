@@ -248,6 +248,58 @@ class Plan(unittest.TestCase):
         with self.assertRaisesRegex(p.ProgramError, "OPTVERR"):
             self.run_on(chip, image())
 
+    def test_reset_line_not_wired(self):
+        # Board 1: NRST not driven by the probe, the bring-up image running with its software IWDG,
+        # pages 30 and 31 holding data. Unhalted, the image dies with its erased pages, the IWDG
+        # resets the chip and locks FLASH_CR, and the first double word fails with PGSERR.
+        old = p.SimulatedG030()
+        self.run_on(old, image(9000, 1), skip_options=True)
+        old.flash[30 * p.PAGE_SIZE:30 * p.PAGE_SIZE + 4] = b"\x07\x0e\x15\x1c"
+        chip = p.SimulatedG030(optr=p.OPTR_FACTORY, flash=old.flash, nrst_wired=False, image_iwdg=True)
+        img = image(9000, 2)
+        r, lines = self.run_on(chip, img, keep_saved=True, skip_options=True)
+        self.assertTrue(any("reset over SWD" in l for l in lines))
+        self.assertEqual(bytes(chip.flash[:len(img)]), img)
+        self.assertEqual(chip.resets, 1)  # OBL_LAUNCH only
+        # A reset in the middle of the run is named as such, not as a flash error.
+        chip = p.SimulatedG030(flash=old.flash, nrst_wired=False, image_iwdg=True)
+        real_write = chip.write32
+
+        def write(a, v):  # a reset (a loose wire, a supply dip) at the fifth page erase
+            real_write(a, v)
+            if a == p.FLASH_CR and v & p.CR_STRT and (v >> p.CR_PNB_SHIFT) & 0x3FF == 4:
+                chip._sys_reset()
+
+        chip.write32 = write
+        with self.assertRaisesRegex(p.ProgramError, "the chip reset during the run"):
+            self.run_on(chip, img, keep_saved=True)
+
+    def test_left_unlocked(self):
+        # Board 1, run 3: run 2 stopped with FLASH_CR and its option lock open and the core halted;
+        # no reset reached the chip. A key to an unlocked FLASH_OPTKEYR is a bus fault.
+        chip = p.SimulatedG030(nrst_wired=False)
+        chip.connected, chip.halted = "earlier run", True
+        for a, v in ((p.FLASH_KEYR, p.FLASH_KEY1), (p.FLASH_KEYR, p.FLASH_KEY2),
+                     (p.FLASH_OPTKEYR, p.FLASH_OPTKEY1), (p.FLASH_OPTKEYR, p.FLASH_OPTKEY2)):
+            chip.write32(a, v)
+        with self.assertRaisesRegex(p.BusFault, "FLASH_OPTKEYR"):
+            chip.write32(p.FLASH_OPTKEYR, p.FLASH_OPTKEY1)
+        chip.optkey_step = 2  # as left by run 2, before its fault
+        img = image(5000)
+        r, lines = self.run_on(chip, img)
+        self.assertTrue(r["ok"])
+        self.assertEqual(chip.sys_resets, 1)
+        self.assertEqual(bytes(chip.flash[:len(img)]), img)
+
+    def test_optr_reads_loaded_value(self):
+        # Board 1: FLASH_OPTR still read 0xdfffe1aa after OPTSTRT. The stored option area decides,
+        # and the check step after the load reads FLASH_OPTR.
+        chip = p.SimulatedG030(optr_reads_loaded=True)
+        img = image(5000)
+        r, _ = self.run_on(chip, img)
+        self.assertEqual(chip.optr, 0xDEFEE1AA)
+        self.assertTrue(r["ok"])
+
     def test_dry_run_cli(self):
         path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "fk_program_test_%d.bin" % os.getpid())
         with open(path, "wb") as f:
