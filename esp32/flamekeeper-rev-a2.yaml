@@ -105,6 +105,11 @@ i2c:
 
 flamekeeper:
   altitude: altitude_m
+  # The barometer's own temperature, as the intake air and as the room source "the heater's inlet
+  # air" (the default room source). The part sits beside the board thermistor on the top face, so
+  # it reads warm by the board's heat: the inlet air offset in the app corrects it.
+  intake_temperature: baro_temperature
+  room_probe: baro_temperature
   pressure: baro         # shown in the apps
   # The label PIN comes from the board key that production burns into eFuse key block 5 (purpose
   # HMAC_UP; blocks 0-4 stay free for flash encryption and secure boot). PROTOCOL.md.
@@ -170,6 +175,9 @@ sensor:
   - platform: dps310
     address: 0x76
     update_interval: 60s
+    temperature:
+      id: baro_temperature
+      internal: true
     pressure:
       id: baro
       name: Barometric pressure
