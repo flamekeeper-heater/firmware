@@ -147,6 +147,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   void broadcast_(const uint8_t *data, size_t len);
   void wifi_change_done_(bool ok, const char *why);
   void wifi_restore_old_();
+  void store_network_(const std::string &ssid, const std::string &password);
   void restart_soon_(const char *why);
 
   Controller *controller_;
@@ -180,7 +181,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   std::string new_ssid_;
 
   ESPPreferenceObject keys_pref_, pin_pref_, random_pin_pref_, wifi_pref_, ha_pref_, wifi_fallback_pref_,
-      params_retry_pref_;
+      params_retry_pref_, wifi_network_pref_;
   // The reset of the heater's parameters (factory reset): asked, answered, and still to do after a restart.
   bool params_asked_{false};
   bool params_answered_{false};

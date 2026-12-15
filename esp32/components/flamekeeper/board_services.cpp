@@ -71,6 +71,15 @@ struct WifiFallbackPref {
   uint32_t check;
 };
 static const uint32_t WIFI_FALLBACK_CHECK = 0x57464231;  // "WFB1"
+// The network an app set. The board keeps it under its own key: ESPHome keys its own copy with the
+// hash of the build's configuration, so each firmware update would lose it, and ESPHome makes that
+// copy only once Wi-Fi has started (a board with Wi-Fi off at boot would not save it at all).
+struct WifiNetworkPref {
+  char ssid[33];
+  char password[65];
+  uint32_t check;
+};
+static const uint32_t WIFI_NETWORK_CHECK = 0x57464E31;  // "WFN1"
 
 struct KeysPref {
   uint8_t data[Access::SERIALIZED_MAX];
@@ -178,6 +187,8 @@ void BoardServices::setup() {
   this->ha_pref_ = global_preferences->make_preference<uint8_t>(fnv1_hash("flamekeeper_ha_on"), true);
   this->wifi_fallback_pref_ =
       global_preferences->make_preference<WifiFallbackPref>(fnv1_hash("flamekeeper_wifi_fallback"), true);
+  this->wifi_network_pref_ =
+      global_preferences->make_preference<WifiNetworkPref>(fnv1_hash("flamekeeper_wifi_network"), true);
   this->params_retry_pref_ = global_preferences->make_preference<uint32_t>(fnv1_hash("flamekeeper_params_reset"), true);
   uint32_t owed = 0;
   this->params_retry_ = this->params_retry_pref_.load(&owed) && owed == PARAMS_RETRY_MAGIC;
@@ -339,6 +350,16 @@ void BoardServices::setup() {
     this->wifi_mode_ = mode;
 #ifdef USE_WIFI
   if (wifi::global_wifi_component != nullptr) {
+    WifiNetworkPref net{};
+    if (this->wifi_network_pref_.load(&net) && net.check == WIFI_NETWORK_CHECK && net.ssid[0] != 0) {
+      net.ssid[sizeof(net.ssid) - 1] = 0;
+      net.password[sizeof(net.password) - 1] = 0;
+      wifi::WiFiAP ap;
+      ap.set_ssid(net.ssid);
+      ap.set_password(net.password);
+      wifi::global_wifi_component->set_sta(ap);  // before Wi-Fi starts
+    }
+    crypto::wipe(&net, sizeof(net));
     if (this->wifi_mode_ == 1)
       wifi::global_wifi_component->enable();
     else if (this->wifi_mode_ == 2)
@@ -935,9 +956,13 @@ Outcome BoardServices::wifi_set(const uint8_t *ssid, size_t ssid_len, const uint
   fb.check = WIFI_FALLBACK_CHECK;
   this->wifi_fallback_pref_.save(&fb);
   memset(&fb, 0, sizeof(fb));
+  // Wi-Fi on goes to flash with the trial: a restart during the trial takes the old mode from the
+  // fallback record.
+  const uint8_t on = 1;
+  this->wifi_pref_.save(&on);
   this->new_ssid_.assign(reinterpret_cast<const char *>(ssid), ssid_len);
   std::string pw(reinterpret_cast<const char *>(password), len);
-  w->save_wifi_sta(this->new_ssid_, pw);  // syncs the preferences (the fallback too)
+  this->store_network_(this->new_ssid_, pw);  // writes the preferences at once (the fallback too)
   pw.assign(pw.size(), '\0');
   // A connected board uses new settings only on its next connection. Thus drop the current connection
   // in 0.5 s, so the result of this command gets to an app on Wi-Fi first. For success, the link must
@@ -965,7 +990,7 @@ void BoardServices::wifi_change_done_(bool ok, const char *why) {
   if (ok) {
     this->wifi_mode_ = 1;
     this->wifi_pref_.save(&this->wifi_mode_);
-    settings::write();
+    global_preferences->sync();  // at once, as the trial record was: a restart keeps the new network
     this->old_password_.assign(this->old_password_.size(), '\0');
     this->old_password_.clear();
     WifiStatus st;
@@ -989,7 +1014,8 @@ void BoardServices::wifi_restore_old_() {
 #ifdef USE_WIFI
   wifi::WiFiComponent *w = wifi::global_wifi_component;
   bool had_network = !this->old_ssid_.empty() && this->old_ssid_ != WIFI_PLACEHOLDER;
-  w->save_wifi_sta(had_network ? this->old_ssid_ : std::string(), had_network ? this->old_password_ : std::string());
+  this->store_network_(had_network ? this->old_ssid_ : std::string(),
+                       had_network ? this->old_password_ : std::string());
   w->disable();
   if (this->old_enabled_)
     w->enable();  // reconnects with the previous settings
@@ -1003,6 +1029,27 @@ void BoardServices::wifi_restore_old_() {
 #endif
 }
 
+// The network for ESPHome now and, in the board's own preference, after a restart or an update.
+// Written at once, as ESPHome writes its own copy.
+void BoardServices::store_network_(const std::string &ssid, const std::string &password) {
+#ifdef USE_WIFI
+  WifiNetworkPref net{};
+  strncpy(net.ssid, ssid.c_str(), sizeof(net.ssid) - 1);
+  strncpy(net.password, password.c_str(), sizeof(net.password) - 1);
+  net.check = WIFI_NETWORK_CHECK;
+  this->wifi_network_pref_.save(&net);
+  crypto::wipe(&net, sizeof(net));
+  global_preferences->sync();
+  wifi::WiFiAP ap;
+  ap.set_ssid(ssid);
+  ap.set_password(password);
+  wifi::global_wifi_component->set_sta(ap);
+#else
+  (void) ssid;
+  (void) password;
+#endif
+}
+
 Outcome BoardServices::wifi_off() {
 #ifdef USE_WIFI
   wifi::WiFiComponent *w = wifi::global_wifi_component;
@@ -1012,7 +1059,7 @@ Outcome BoardServices::wifi_off() {
   this->wifi_reconnect_pending_ = false;
   WifiFallbackPref none{};
   this->wifi_fallback_pref_.save(&none);
-  w->save_wifi_sta("", "");
+  this->store_network_("", "");
   w->disable();
   this->wifi_mode_ = 2;
   this->wifi_pref_.save(&this->wifi_mode_);
@@ -1084,7 +1131,19 @@ Outcome BoardServices::ha_key_new(uint8_t out[HA_KEY_SIZE]) {
     return Outcome::refuse(Result::NOT_SUPPORTED, "this firmware has no Home Assistant API");
   noise::psk_t psk;
   esp_fill_random(psk.data(), psk.size());
-  if (!api::global_api_server->save_noise_psk(psk, true)) {
+  // With Home Assistant off the API never ran its setup, so its own copy of the key has no place in
+  // flash: the board writes the key under the API's key, where the API reads it at its next setup.
+  bool saved;
+  if (api::global_api_server->is_failed()) {
+    api::SavedNoisePsk rec{};
+    rec.psk = psk;
+    saved = global_preferences->make_preference<api::SavedNoisePsk>(API_KEY_PREF, true).save(&rec) &&
+            global_preferences->sync();
+    crypto::wipe(rec.psk.data(), rec.psk.size());
+  } else {
+    saved = api::global_api_server->save_noise_psk(psk, true);
+  }
+  if (!saved) {
     crypto::wipe(psk.data(), psk.size());
     return Outcome::refuse(Result::REFUSED, "the key could not be saved");
   }
