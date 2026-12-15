@@ -346,12 +346,18 @@ void BoardServices::setup() {
 
   // Wi-Fi: as configured (a network in the YAML), the app's network, or off.
   uint8_t mode = 0;
-  if (this->wifi_pref_.load(&mode) && mode <= 2)
+  const bool mode_read = this->wifi_pref_.load(&mode);
+  if (mode_read && mode <= 2)
     this->wifi_mode_ = mode;
 #ifdef USE_WIFI
   if (wifi::global_wifi_component != nullptr) {
     WifiNetworkPref net{};
-    if (this->wifi_network_pref_.load(&net) && net.check == WIFI_NETWORK_CHECK && net.ssid[0] != 0) {
+    const bool net_read = this->wifi_network_pref_.load(&net);
+    const char *net_word = !net_read                         ? "none"
+                           : net.check != WIFI_NETWORK_CHECK ? "bad"
+                           : net.ssid[0] == 0                ? "empty"
+                                                             : "own";
+    if (net_read && net.check == WIFI_NETWORK_CHECK && net.ssid[0] != 0) {
       net.ssid[sizeof(net.ssid) - 1] = 0;
       net.password[sizeof(net.password) - 1] = 0;
       wifi::WiFiAP ap;
@@ -360,10 +366,12 @@ void BoardServices::setup() {
       wifi::global_wifi_component->set_sta(ap);  // before Wi-Fi starts
     }
     crypto::wipe(&net, sizeof(net));
-    if (this->wifi_mode_ == 1)
-      wifi::global_wifi_component->enable();
-    else if (this->wifi_mode_ == 2)
-      wifi::global_wifi_component->disable();
+    snprintf(this->wifi_boot_, sizeof(this->wifi_boot_), "mode %s network %s fallback none",
+             mode_read ? (this->wifi_mode_ == 1 ? "on" : this->wifi_mode_ == 2 ? "off" : "yaml") : "unread", net_word);
+    ESP_LOGI(TAG, "Wi-Fi at start: %s", this->wifi_boot_);
+    this->controller_->on_refresh([this](Status &s) { s.wifi_boot = this->wifi_boot_; });
+    // Wi-Fi on or off is applied in loop(): the Wi-Fi component sets up after the hub, and enable()
+    // does nothing before that setup.
   }
 #endif
 
@@ -525,9 +533,15 @@ void BoardServices::loop(uint32_t now) {
 #endif
 
 #ifdef USE_WIFI
-  if (!this->wifi_fallback_checked_ && wifi::global_wifi_component != nullptr) {
-    // After the Wi-Fi setup: a change that a restart interrupted goes back to the previous network.
+  if (!this->wifi_fallback_checked_ && wifi::global_wifi_component != nullptr &&
+      wifi::global_wifi_component->is_ready()) {
+    // After the Wi-Fi setup: the stored mode, then a change that a restart interrupted goes back to
+    // the previous network.
     this->wifi_fallback_checked_ = true;
+    if (this->wifi_mode_ == 1)
+      wifi::global_wifi_component->enable();
+    else if (this->wifi_mode_ == 2)
+      wifi::global_wifi_component->disable();
     WifiFallbackPref fb{};
     if (this->wifi_fallback_pref_.load(&fb) && fb.check == WIFI_FALLBACK_CHECK) {
       fb.ssid[sizeof(fb.ssid) - 1] = 0;
@@ -538,6 +552,9 @@ void BoardServices::loop(uint32_t now) {
       this->old_enabled_ = fb.enabled != 0;
       memset(&fb, 0, sizeof(fb));
       ESP_LOGW(TAG, "A Wi-Fi change was cut short by a restart: going back to the old settings");
+      char *f = strstr(this->wifi_boot_, "fallback none");
+      if (f != nullptr)
+        strcpy(f, "fallback restored");
       this->wifi_restore_old_();
     }
   }

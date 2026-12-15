@@ -129,6 +129,9 @@ static const Field STATUS_FIELDS[] = {
      FK_DOC("unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating")},
     {"controller", Type::STRING, "", false, FK_DOC("idle, starting, running, priming, stopping, no_reply")},
     {"heater_answering", Type::BOOLEAN, "", false, FK_DOC("Whether the heater answers the board")},
+    {"wifi_boot", Type::STRING, "", true,
+     FK_DOC("What the board read for Wi-Fi at its last start: mode on, off, yaml or unread; network own, empty, bad "
+            "or none; fallback none or restored (a Wi-Fi change cut short by a restart). null with no Wi-Fi")},
     {"mode", Type::STRING, "", false, FK_DOC("The requested mode: off, heat, fan, priming")},
     {"heat_mode", Type::STRING, "", false, FK_DOC("power or temperature")},
     {"power_percent", Type::INTEGER, "%", false, FK_DOC("The power level set (also the fan speed in fan-only mode)")},

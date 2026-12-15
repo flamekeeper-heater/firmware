@@ -101,6 +101,7 @@ struct Status : HeaterStatus {
   bool configured{false};        // the heater is set up (SETUP): the board permits runs
   uint8_t relay_phones{0};       // phones signed in through the internet relay (State flag bit 5)
   bool support_on{false};        // remote support access is on (State flag bit 7)
+  const char *wifi_boot{nullptr};  // what the board read for Wi-Fi at its last start (nullptr: no Wi-Fi)
 };
 
 class Automation;

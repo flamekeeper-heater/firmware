@@ -174,6 +174,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   bool wifi_reconnect_pending_{false};
   uint32_t wifi_reconnect_at_ms_{0};
   bool wifi_fallback_checked_{false};
+  char wifi_boot_[48]{};  // what the board read for Wi-Fi at this start, for /status
   uint32_t wifi_change_ms_{0};
   std::string old_ssid_, old_password_;
   uint8_t old_mode_{0};

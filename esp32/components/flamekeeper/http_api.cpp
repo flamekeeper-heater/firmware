@@ -263,6 +263,10 @@ std::string HttpApi::status_json() const {
   j.str("state", state_word(s.state));
   j.str("controller", control_word(s.control));
   j.boolean("heater_answering", s.answering);
+  if (s.wifi_boot != nullptr)
+    j.str("wifi_boot", s.wifi_boot);
+  else
+    j.null("wifi_boot");
   j.str("mode", mode_word(s.mode));
   j.str("heat_mode", s.heat_mode == HeatMode::TEMPERATURE ? "temperature" : "power");
   j.integer("power_percent", s.power);
