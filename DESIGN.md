@@ -201,7 +201,8 @@ out (heartbeat modes, the glow enable, single short pump pulses, the latch reset
 - After every reset: with the overheat latch still tripped, a pump pulse draws no current; the
   latch is re-armed (only with a plausible, cool sensor, 500 ms after power-up) and confirmed; a
   static heartbeat, high or low, does not pass for a running one; with everything right, a pump
-  pulse does draw current. Any failure refuses starts until the next reset.
+  pulse does draw current. Any failure refuses starts until the next reset: the ESP32 logs the
+  HELLO check bits and refuses with `2F` "the start-up self-test failed: the board needs checking".
 - Before every start that may stroke the pump or heat the plug (the pre-check): with the heartbeat
   stopped, neither + side is on, and the glow enable alone does not switch the plug on; with the
   heartbeat running, the pump's high side is up without a fault, and the plug's + side reads the

@@ -66,6 +66,12 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
       this->high_freq_.start();
     else
       this->high_freq_.stop();
+    if (this->hello_count() != this->hellos_logged_) {
+      this->hellos_logged_ = this->hello_count();
+      char checks[48];
+      checks_text(this->info().checks, checks, sizeof(checks));
+      ESP_LOGI(TAG, "HELLO: %s, checks 0x%02X (%s)", this->info().text, this->info().checks, checks);
+    }
     const char *text = this->updater_.text();
     if (std::strcmp(text, this->logged_) != 0 && std::strncmp(text, "Writing", 7) != 0) {
       ESP_LOGI(TAG, "Heater firmware update: %s", text);
@@ -126,6 +132,7 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
   ESPPreferenceObject pref_;
   HighFrequencyLoopRequester high_freq_;
   char logged_[96]{};
+  uint32_t hellos_logged_{0};
 };
 
 }  // namespace safety_link

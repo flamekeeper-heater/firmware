@@ -22,6 +22,7 @@ struct SimMcu {
   uint32_t now = 0;
   bool silent = false;  // drops every request (cable unplugged, MCU hung)
   bool no_starts = false;
+  uint8_t checks = 0;  // HELLO's checks byte
   bool run_switch = true;  // capability 14: heat <-> fan during a run
   bool switch_by_stop = false;  // switches as some emulators do: stop, cool down, start again
   uint8_t pending = 0;          // the mode to start after that stop
@@ -156,6 +157,7 @@ static void s_info(void *c, link_info *o) {
   o->capabilities = LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_PARAMETERS |
                     (m->run_switch ? LINK_CAP_RUN_SWITCH : 0) | (m->has_log ? LINK_CAP_FAULT_LOG : 0);
   o->param_count = uint8_t(m->params.size());
+  o->checks = m->checks;
   strcpy(o->text, "sim 1.0");
 }
 static void s_poll(void *c, const link_desired *w, link_status *o) { static_cast<SimMcu *>(c)->poll(w, o); }
@@ -527,6 +529,20 @@ static void test_refusals() {
   r.mcu.no_starts = true;
   r.run(200);
   CHECK(r.client.set_mode(Mode::HEAT).result == Result::BUSY);
+  // A failed power-up self-test: refused with its own reason, not busy, from the next HELLO on.
+  uint32_t hellos = r.client.hello_count();
+  r.mcu.checks = LINK_CHECK_SELF_TEST;
+  r.mcu.reset();
+  r.run(1000);
+  CHECK(r.client.hello_count() > hellos);
+  fk::Outcome o = r.client.set_mode(Mode::FAN);
+  CHECK(o.result == Result::REFUSED && std::strstr(o.reason, "self-test failed") != nullptr);
+  char names[48];
+  fk::LinkClient::checks_text(LINK_CHECK_SELF_TEST | LINK_CHECK_NTC_OPEN, names, sizeof(names));
+  CHECK(std::strcmp(names, "self_test ntc_open") == 0);
+  fk::LinkClient::checks_text(0, names, sizeof(names));
+  CHECK(std::strcmp(names, "none") == 0);
+  r.mcu.checks = 0;
   r.mcu.no_starts = false;
   // An MCU that cannot switch heat <-> fan during a run: off first.
   Rig b;

@@ -77,6 +77,10 @@ class LinkClient : public Heater {
   bool up() const { return this->up_; }
   bool incompatible() const { return this->incompatible_; }
   const link_info &info() const { return this->info_; }
+  // HELLO replies taken so far: the log names the MCU's checks at each one.
+  uint32_t hello_count() const { return this->hello_count_; }
+  // The checks bits that are set, by name ("none" for 0).
+  static void checks_text(uint8_t checks, char *out, size_t cap);
   const link_status &raw_status() const { return this->status_; }
   const link_detail &raw_detail() const { return this->detail_; }
   uint32_t frames_bad() const { return this->parser_.bad; }
@@ -205,6 +209,7 @@ class LinkClient : public Heater {
 
   // what the MCU reported
   link_info info_{};
+  uint32_t hello_count_{0};
   link_status status_{};
   link_detail detail_{};
   std::vector<Param> params_;
