@@ -193,8 +193,14 @@ typedef struct {
   uint16_t glow_v, glow_a, fan_v, fan_a; /* 0.01 V / A */
   uint16_t pump_ma, co_ppm, vdda_mv;
   uint8_t co_state; /* the CO sensor state of the app protocol (0 not fitted .. 6 too cold) */
+  uint16_t hall_edges; /* the fan's Hall edges since the MCU's power-up, wrapping */
+  uint8_t pump_fault;  /* the pump stage's fault (PUMP_FAULT_*: 1 overcurrent, 2 low side, 3 open coil,
+                          4 high side), 0 none; kept until a fault reset */
+  uint16_t pump_end_ma, pump_mid_ma, pump_decay_ma; /* the last stroke's peak, then the current half
+                          the decay time and the decay time after it (PMP-8), mA */
+  uint16_t fan_target; /* the fan speed the sequencer asks for, rpm (0: off) */
 } link_detail;
-#define LINK_DETAIL_SIZE 21
+#define LINK_DETAIL_SIZE 32
 
 #define LINK_PARAM_NAME_MAX 24
 typedef struct {

@@ -275,7 +275,10 @@ std::string HttpApi::status_json() const {
   j.number("intake_c", s.intake_c, 1);
   j.number("supply_v", s.supply_v, 2);
   j.maybe_int("fan_rpm", s.fan_rpm);
+  j.maybe_int("fan_target_rpm", s.fan_target_rpm);
   j.number("fan_v", s.fan_v, 2);
+  j.number("fan_a", s.fan_a, 2);
+  j.maybe_int("hall_edges", s.hall_edges);
   j.number("pump_hz", s.pump_hz, 2);
   j.number("glow_w", s.glow_w, 0);
   j.number("glow_v", s.glow_v, 2);
@@ -334,11 +337,16 @@ std::string HttpApi::status_json() const {
     j.integer("mcu_checks", s.mcu_checks);
     j.str("self_test", failed);
     j.integer("self_test_peak_ma", s.self_test_peak_ma);
+    j.str("pump_fault", pump_fault_text(s.pump_fault));
   } else {
     j.null("mcu_checks");
     j.null("self_test");
     j.null("self_test_peak_ma");
+    j.null("pump_fault");
   }
+  j.maybe_int("pump_end_ma", s.pump_end_ma);
+  j.maybe_int("pump_mid_ma", s.pump_mid_ma);
+  j.maybe_int("pump_decay_ma", s.pump_decay_ma);
   const float tank_l = this->controller_.tuning().tank_ml() / 1000.0f;
   const bool tank = s.fuel_left != 0xFF && tank_l > 0;
   if (tank) {

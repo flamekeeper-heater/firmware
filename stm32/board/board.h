@@ -40,6 +40,15 @@ typedef struct {
   uint32_t sum;
 } board_mean;
 
+/* OVH-14: the heat exchanger's reading is the mean of the last BOARD_SLOW_N sums of BOARD_MEAN_N
+ * scans (about 1 s), kept in 1/32 count. */
+#define BOARD_SLOW_N 32u
+typedef struct {
+  uint32_t block[BOARD_SLOW_N]; /* each the sum of BOARD_MEAN_N scans */
+  uint32_t total;
+  uint8_t at;
+} board_slow;
+
 typedef struct {
   safety s;
   uint32_t now;
@@ -47,6 +56,8 @@ typedef struct {
   board_mean ntc, vin;
   uint8_t mean_at;           /* the slot that the next scan replaces */
   uint16_t ntc_raw, vin_raw; /* the means, in counts */
+  board_slow ntc_slow;
+  uint32_t ntc_x32;          /* the heat exchanger's 1 s mean, in 1/32 count */
   uint16_t vdda_mv, vrefint_cal;
   uint8_t want_burst;        /* the core wants the heartbeat running */
   uint8_t glow_en_test, glow_en_planner;

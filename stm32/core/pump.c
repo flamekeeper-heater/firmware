@@ -21,6 +21,7 @@ void pump_params_default(pump_params *p) {
 void pump_init(pump *pu, const pump_params *p) {
   memset(pu, 0, sizeof(*pu));
   pu->p = *p;
+  pu->end_ma = pu->mid_ma = pu->decay_ma = PUMP_NOT_READ;
 }
 
 void pump_clear_fault(pump *pu) {
@@ -81,8 +82,11 @@ static pump_out step(pump *pu, uint32_t now, uint16_t rate_cHz, int priming, con
   /* Between strokes (PMP-8): the current is gone within decay_ms, and stays gone. */
   if (!pu->stroking) {
     if (pu->after_stroke) {
+      if (pu->mid_ma == PUMP_NOT_READ && since(now, pu->ended_ms) >= p->decay_ms / 2u)
+        pu->mid_ma = m->i_ma;
       if (since(now, pu->ended_ms) >= p->decay_ms) {
         pu->after_stroke = 0;
+        pu->decay_ma = m->i_ma;
         if (m->i_ma > p->gap_ma)
           return fault(pu, PUMP_FAULT_LOW_SIDE); /* no extension past the deadline */
       }
@@ -105,6 +109,8 @@ static pump_out step(pump *pu, uint32_t now, uint16_t rate_cHz, int priming, con
       pu->ended_ms = now;
       pu->after_stroke = 1;
       pu->gap_high = 0;
+      pu->end_ma = pu->stroke_peak_ma;
+      pu->mid_ma = pu->decay_ma = PUMP_NOT_READ;
       if (full && pu->stroke_peak_ma < p->rise_ma)
         return fault(pu, PUMP_FAULT_OPEN_COIL); /* PMP-15 */
     } else {

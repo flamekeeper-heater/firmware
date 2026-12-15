@@ -61,6 +61,7 @@ uint8_t hal_pump_overcurrent(void) {
   return r;
 }
 uint16_t hal_hall_rpm(void) { return chip.rpm < 50 ? 0 : (uint16_t) chip.rpm; }
+uint16_t hal_hall_edges(void) { return 0; }
 uint8_t hal_overheat_n(void) { return chip.latch_armed; }
 uint8_t hal_pump_hs_flt_n(void) { return 1; }
 uint8_t hal_pwr_flt_n(void) { return 1; }

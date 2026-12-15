@@ -42,5 +42,11 @@ inline void self_test_text(uint16_t failed, char *out, size_t cap) {
   bits_text(failed, NAMES, 12, out, cap);
 }
 
+// The pump stage's fault (PUMP_FAULT_* in stm32/core/pump.h).
+inline const char *pump_fault_text(uint8_t fault) {
+  static const char *const NAMES[] = {"none", "overcurrent", "low_side", "open_coil", "high_side"};
+  return fault < 5 ? NAMES[fault] : "other";
+}
+
 }  // namespace flamekeeper
 }  // namespace esphome

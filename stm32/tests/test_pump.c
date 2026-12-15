@@ -12,7 +12,7 @@
 typedef struct {
   pump pu;
   uint32_t now;
-  double vin, i;
+  double vin, i, tau_ms;
   int hb_running_ms;
   int hs_ok, hs_flt_once_at; /* > 0: the high side reports a fault at that millisecond */
   int open_coil, shorted_coil, low_side_stuck;
@@ -32,6 +32,7 @@ static void rig_init(rig *r, double vin) {
   pump_params_default(&p);
   pump_init(&r->pu, &p);
   r->vin = vin;
+  r->tau_ms = 2.0;
   r->hs_ok = 1;
   r->min_gap_ms = 1000000;
 }
@@ -75,7 +76,7 @@ static void ms(rig *r, uint16_t rate, int priming) {
   /* The coil current. */
   double v = r->low_side_stuck ? r->vin : o.duty / 1000.0 * r->vin;
   double target = r->open_coil ? 0 : r->shorted_coil ? v / 0.5 : v / 6.0;
-  r->i += (target - r->i) * (1 - exp(-1.0 / 2.0));
+  r->i += (target - r->i) * (1 - exp(-1.0 / r->tau_ms));
   if (r->open_coil)
     r->i = 0;
   r->now++;
@@ -158,6 +159,25 @@ static void test_faults(void) {
     ms(&r3, 160, 0);
   CHECK(r3.pu.fault == PUMP_FAULT_LOW_SIDE);
   CHECK(r3.now - t <= 650); /* the next gap catches it at the latest */
+}
+
+/* PMP-8 on board 1: one tick when priming, then the low-side fault. A coil whose current decays
+ * slower than decay_ms allows gives that fault, and its decay readings stay for the link. */
+static void test_slow_decay(void) {
+  rig r;
+  rig_init(&r, 12.0);
+  r.tau_ms = 6.0;
+  run(&r, 1000, 1000, 1);
+  CHECK(r.pu.fault == PUMP_FAULT_LOW_SIDE);
+  CHECK(r.strokes == 1);
+  CHECK(r.pu.end_ma >= 1900);
+  CHECK(r.pu.mid_ma < r.pu.end_ma && r.pu.decay_ma < r.pu.mid_ma && r.pu.decay_ma > 100);
+
+  rig r2;
+  rig_init(&r2, 12.0);
+  run(&r2, 1000, 1000, 1);
+  CHECK(r2.pu.fault == PUMP_FAULT_NONE);
+  CHECK(r2.pu.decay_ma < 100);
 }
 
 static void test_high_side_rearm(void) {
@@ -245,6 +265,7 @@ int main(void) {
   test_rate_limits();
   test_stop_mid_stroke();
   test_faults();
+  test_slow_decay();
   test_high_side_rearm();
   test_not_ready();
   return check_report("pump");

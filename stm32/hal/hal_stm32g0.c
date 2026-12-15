@@ -260,10 +260,13 @@ void hal_glow_next_pulse_us(uint16_t us) { TIM3->CCR1 = us; }
 
 static uint32_t hall_last, hall_period, hall_seen_ms;
 static uint8_t hall_recent; /* hall_last is an edge within HAL_HALL_STOP_MAX_MS */
+static uint16_t hall_edges;
 static uint32_t ms_count;
 
 /* GLW-14: the speed from the edge times (hal_hall_rpm_of). The time since the last edge comes from
  * the timer, not from the call times. The millisecond check keeps it shorter than the timer's wrap. */
+uint16_t hal_hall_edges(void) { return hall_edges; }
+
 uint16_t hal_hall_rpm(void) {
   if (ms_count - hall_seen_ms > HAL_HALL_STOP_MAX_MS)
     hall_recent = 0;
@@ -274,6 +277,7 @@ uint16_t hal_hall_rpm(void) {
     hall_last = cap;
     hall_seen_ms = ms_count;
     hall_recent = 1;
+    hall_edges++;
   }
   if (!hall_recent)
     return 0;

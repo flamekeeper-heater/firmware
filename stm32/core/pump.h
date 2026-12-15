@@ -78,7 +78,11 @@ typedef struct {
   uint32_t rearm_ms;
   uint8_t fault;
   uint32_t strokes;       /* since init (fuel used = strokes x stroke volume) */
+  /* The last stroke, for the link's Detail record (PMP-8): its peak, then the current at half the
+   * decay time and at the decay time after it (PUMP_NOT_READ until read). */
+  uint16_t end_ma, mid_ma, decay_ma;
 } pump;
+#define PUMP_NOT_READ 0xFFFFu
 
 /* At boot only. */
 void pump_init(pump *pu, const pump_params *p);

@@ -50,12 +50,14 @@ uint16_t analog_pump_oc_raw(uint16_t ma, uint16_t vdda_mv) {
 uint16_t analog_fan_ma(uint16_t raw, uint16_t vdda_mv) { return clamp16(analog_mv(raw, vdda_mv) * 1000u / 15u); }
 
 /* Counts fall as the temperature rises: interpolate between the table's points. */
-static int16_t lookup(const ntc_point *t, unsigned n, uint16_t raw) {
-  if (raw > t[0].raw || raw < t[n - 1].raw)
+/* RAW in counts << SHIFT. */
+static int16_t lookup(const ntc_point *t, unsigned n, uint32_t raw, unsigned shift) {
+  if (raw > ((uint32_t) t[0].raw << shift) || raw < ((uint32_t) t[n - 1].raw << shift))
     return ANALOG_UNKNOWN_TEMP;
   for (unsigned i = 1; i < n; i++) {
-    if (raw >= t[i].raw) {
-      int32_t r0 = t[i - 1].raw, r1 = t[i].raw, c0 = t[i - 1].c10, c1 = t[i].c10;
+    if (raw >= ((uint32_t) t[i].raw << shift)) {
+      int32_t r0 = (int32_t) t[i - 1].raw << shift, r1 = (int32_t) t[i].raw << shift, c0 = t[i - 1].c10,
+              c1 = t[i].c10;
       if (r0 == r1)
         return (int16_t) c1;
       return (int16_t) (c0 + (c1 - c0) * (r0 - (int32_t) raw) / (r0 - r1));
@@ -64,15 +66,17 @@ static int16_t lookup(const ntc_point *t, unsigned n, uint16_t raw) {
   return ANALOG_UNKNOWN_TEMP;
 }
 
-int16_t analog_hx_c10(uint16_t raw) {
+int16_t analog_hx_c10_x32(uint32_t raw_x32) {
   const unsigned n = sizeof(HX_NTC) / sizeof(HX_NTC[0]);
-  if (raw < HX_NTC[n - 1].raw)
+  if (raw_x32 < (uint32_t) HX_NTC[n - 1].raw * 32u)
     return HX_NTC[n - 1].c10; /* hotter than the table, or shorted: reads as hot, never unknown */
-  return lookup(HX_NTC, n, raw); /* colder than the table's -30 C: open (OVH-6) */
+  return lookup(HX_NTC, n, raw_x32, 5); /* colder than the table's -30 C: open (OVH-6) */
 }
 
+int16_t analog_hx_c10(uint16_t raw) { return analog_hx_c10_x32((uint32_t) raw * 32u); }
+
 int16_t analog_board_c10(uint16_t raw) {
-  int16_t c = lookup(BOARD_NTC, sizeof(BOARD_NTC) / sizeof(BOARD_NTC[0]), raw);
+  int16_t c = lookup(BOARD_NTC, sizeof(BOARD_NTC) / sizeof(BOARD_NTC[0]), raw, 0);
   if (c == ANALOG_UNKNOWN_TEMP || c < -400 || c > 1250)
     return ANALOG_UNKNOWN_TEMP; /* TS-1 */
   return c;

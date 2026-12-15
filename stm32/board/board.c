@@ -12,7 +12,7 @@ typedef char second_clock_agrees[HAL_SECOND_CLOCK_HZ == SAFETY_CLOCK_HZ && HAL_S
 static burn_inputs read_inputs(board *b, uint16_t vin_cv) {
   burn_inputs in;
   memset(&in, 0, sizeof(in));
-  in.hx_c10 = analog_hx_c10(b->ntc_raw);
+  in.hx_c10 = analog_hx_c10_x32(b->ntc_x32);
   in.fan_rpm = hal_hall_rpm();
   in.supply_cv = vin_cv;
   /* The core sets overheat_latch from the latch readings (OVH-1). It sets co_alarm and co_fault
@@ -29,11 +29,22 @@ static uint16_t mean_add(board_mean *m, uint8_t at, uint16_t raw) {
   return (uint16_t) ((m->sum + BOARD_MEAN_N / 2u) / BOARD_MEAN_N);
 }
 
+/* OVH-14: each full block of BOARD_MEAN_N scans replaces the oldest block of the 1 s mean. */
+static void slow_add(board *b) {
+  board_slow *s = &b->ntc_slow;
+  s->total = s->total - s->block[s->at] + b->ntc.sum;
+  s->block[s->at] = b->ntc.sum;
+  s->at = (uint8_t) ((s->at + 1u) % BOARD_SLOW_N);
+  b->ntc_x32 = (s->total + BOARD_SLOW_N / 2u) / BOARD_SLOW_N;
+}
+
 static void scan(board *b) {
   hal_adc_scan(b->raw);
   b->ntc_raw = mean_add(&b->ntc, b->mean_at, b->raw[HAL_ADC_NTC]);
   b->vin_raw = mean_add(&b->vin, b->mean_at, b->raw[HAL_ADC_VIN]);
   b->mean_at = (uint8_t) ((b->mean_at + 1u) % BOARD_MEAN_N);
+  if (b->mean_at == 0)
+    slow_add(b);
 }
 
 /* ---------------------------------------------------------------- the CO sensor's R0 log */
@@ -193,6 +204,8 @@ void board_init(board *b, uint32_t now, uint8_t reset_reason, uint8_t option_fau
     b->ntc_raw = mean_add(&b->ntc, i, b->raw[HAL_ADC_NTC]);
     b->vin_raw = mean_add(&b->vin, i, b->raw[HAL_ADC_VIN]);
   }
+  for (uint8_t i = 0; i < BOARD_SLOW_N; i++)
+    slow_add(b);
   b->vdda_mv = analog_vdda_mv(b->raw[HAL_ADC_VREF], b->vrefint_cal);
   burn_inputs in = read_inputs(b, analog_vin_cv(b->vin_raw, b->vdda_mv));
   safety_init(&b->s, now, &in, reset_reason, option_faults);
@@ -211,6 +224,8 @@ static void fill_detail(board *b, const burn_inputs *in, uint16_t fan_ma, uint16
   d->glow_v = analog_div19_cv(b->raw[HAL_ADC_GLOW_V], v);
   d->glow_a = analog_glow_ca(b->raw[HAL_ADC_GLOW_I], v);
   d->fan_a = (uint16_t) (fan_ma / 10u);
+  d->fan_v = (uint16_t) ((uint32_t) b->s.fan.duty * in->supply_cv / 1000u); /* the average drive voltage */
+  d->hall_edges = hal_hall_edges();
   d->pump_ma = pump_ma;
   d->vdda_mv = v;
 }
@@ -272,7 +287,7 @@ void board_ms(board *b, uint32_t now) {
     o.glow_v_cv = analog_div19_cv(b->raw[HAL_ADC_GLOW_V], v);
     o.pump_peak_ma = analog_pump_ma(hal_pump_peak_raw(), v);
     o.glow_ca = analog_glow_ca(b->raw[HAL_ADC_GLOW_I], v);
-    o.hx_c10 = analog_hx_c10(b->ntc_raw);
+    o.hx_c10 = analog_hx_c10_x32(b->ntc_x32);
   }
   pump_meas pm;
   pm.vin_cv = vin;

@@ -131,6 +131,11 @@ static void on_detail(void *ctx, link_detail *out) {
   safety *s = (safety *) ctx;
   const co_alarm *c = &s->co;
   *out = s->detail;
+  out->pump_fault = s->pump.fault;
+  out->pump_end_ma = s->pump.end_ma;
+  out->pump_mid_ma = s->pump.mid_ma;
+  out->pump_decay_ma = s->pump.decay_ma;
+  out->fan_target = s->fan.target == 0xFFFFu ? LINK_UNKNOWN_U16 : s->fan.target;
   out->co_state = c->state;
   out->co_ppm = LINK_UNKNOWN_U16;
   if (c->state == CO_LEARNING || c->state == CO_OK || c->state == CO_ALARM || c->state == CO_TOO_COLD) {

@@ -231,6 +231,12 @@ size_t link_encode_detail(const link_detail *in, uint8_t *out) {
   link_put16(out + 16, in->co_ppm);
   link_put16(out + 18, in->vdda_mv);
   out[20] = in->co_state;
+  link_put16(out + 21, in->hall_edges);
+  out[23] = in->pump_fault;
+  link_put16(out + 24, in->pump_end_ma);
+  link_put16(out + 26, in->pump_mid_ma);
+  link_put16(out + 28, in->pump_decay_ma);
+  link_put16(out + 30, in->fan_target);
   return LINK_DETAIL_SIZE;
 }
 
@@ -248,6 +254,12 @@ int link_decode_detail(const uint8_t *in, size_t len, link_detail *out) {
   out->co_ppm = link_get16(in + 16);
   out->vdda_mv = link_get16(in + 18);
   out->co_state = in[20];
+  out->hall_edges = link_get16(in + 21);
+  out->pump_fault = in[23];
+  out->pump_end_ma = link_get16(in + 24);
+  out->pump_mid_ma = link_get16(in + 26);
+  out->pump_decay_ma = link_get16(in + 28);
+  out->fan_target = link_get16(in + 30);
   return 1;
 }
 
@@ -350,6 +362,9 @@ void link_detail_unknown(link_detail *d) {
   d->glow_v = d->glow_a = d->fan_v = d->fan_a = LINK_UNKNOWN_U16;
   d->pump_ma = d->co_ppm = d->vdda_mv = LINK_UNKNOWN_U16;
   d->co_state = 0; /* not fitted */
+  d->hall_edges = LINK_UNKNOWN_U16;
+  d->pump_fault = 0;
+  d->pump_end_ma = d->pump_mid_ma = d->pump_decay_ma = d->fan_target = LINK_UNKNOWN_U16;
 }
 
 /* ---------------------------------------------------------------- MCU side */

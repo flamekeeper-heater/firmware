@@ -77,7 +77,7 @@ high byte first. `seq` (1-255) is echoed in the reply, and result codes are the 
 |---|---|---|
 | `01` HELLO | the ESP32's link version | Info: version, MCU kind, firmware version, capabilities, parameter count, reset reason, start-up check results, the power-up test's failed checks and the peak current of its last test pulse |
 | `02` POLL | the desired state: start number, mode, power, fuel and fan trims, flags (a board firmware update holds starts) | Status: heater state, fault, flags, start number acted on, measurements, the fault log's newest entry number |
-| `03` DETAIL | | slower measurements: stage temperatures, glow and fan voltage and current, pump current, CO |
+| `03` DETAIL | | slower measurements: stage temperatures, glow and fan voltage and current, pump current, CO, the Hall edge count, the pump fault and the last stroke's peak and decay currents, the fan's target speed |
 | `20`-`26` | parameters: describe, get, set, apply, discard, defaults, help | |
 | `30` FAULT_RESET | | clears a latched fault once its cause is gone |
 | `31` GLOW_NEW_PLUG | | a new glow plug is fitted: its recorded type goes (Status flag bit 6 reports a start that ran with a plug-type warning) |

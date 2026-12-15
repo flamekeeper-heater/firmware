@@ -214,6 +214,12 @@ struct HeaterStatus {
   float glow_a{NAN};
   float fan_a{NAN};         // the fan's average current
   float pump_a{NAN};        // the pump's average current
+  float fan_target_rpm{NAN};  // the fan speed the safety MCU asks for
+  float hall_edges{NAN};    // the fan's Hall edges since the safety MCU's power-up (wrapping at 65536)
+  uint8_t pump_fault{0};    // the pump stage's fault (check_names.h), 0 none
+  float pump_end_ma{NAN};   // the last stroke's peak current
+  float pump_mid_ma{NAN};   // ... at half the decay time after it
+  float pump_decay_ma{NAN}; // ... at the decay time after it (PMP-8)
   float board_temp_c{NAN};  // the board thermistor
   float power_pct{NAN};
   float co_ppm{NAN};

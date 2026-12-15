@@ -481,6 +481,12 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.fan_v = fixed(d.fan_v, LINK_UNKNOWN_U16, 100.0f);
   out.fan_a = fixed(d.fan_a, LINK_UNKNOWN_U16, 100.0f);
   out.pump_a = fixed(d.pump_ma, LINK_UNKNOWN_U16, 1000.0f);
+  out.hall_edges = fixed(d.hall_edges, LINK_UNKNOWN_U16, 1.0f);
+  out.fan_target_rpm = fixed(d.fan_target, LINK_UNKNOWN_U16, 1.0f);
+  out.pump_fault = d.pump_fault;
+  out.pump_end_ma = fixed(d.pump_end_ma, LINK_UNKNOWN_U16, 1.0f);
+  out.pump_mid_ma = fixed(d.pump_mid_ma, LINK_UNKNOWN_U16, 1.0f);
+  out.pump_decay_ma = fixed(d.pump_decay_ma, LINK_UNKNOWN_U16, 1.0f);
   out.board_temp_c = fixed(d.board, LINK_UNKNOWN_I16, 10.0f);
   out.co_state = d.co_state;
   out.co_ppm = fixed(d.co_ppm, LINK_UNKNOWN_U16, 1.0f);

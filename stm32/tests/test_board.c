@@ -488,8 +488,8 @@ static void test_tick_check(void) {
 }
 
 /* FAN-6 with the sense line's offset: board 1 read 19 counts (15 mV, 1.0 A) with no fan. */
-/* OVH-14: board 1's open input, single samples from 4053 (about 6 C) to 4085, mean 4069. The
- * mean reads open at every 10 ms pass. */
+/* OVH-14: board 1's open input, single samples from 4053 (about 6 C) to 4085, mean 4069. Once the
+ * 1 s mean holds only open scans, it reads open at every pass. */
 static void test_ntc_mean(void) {
   chip_reset();
   board b;
@@ -497,12 +497,51 @@ static void test_ntc_mean(void) {
   run(&b, 100);
   CHECK(b.s.in.hx_c10 > 200);
   int warm = 0;
-  for (unsigned i = 0; i < 200; i++) {
+  const unsigned full = BOARD_MEAN_N * (BOARD_SLOW_N + 1u);
+  for (unsigned i = 0; i < full + 500u; i++) {
     chip.ntc_raw = i % 2 ? 4053 : 4085;
     run(&b, 1);
-    warm += i >= BOARD_MEAN_N + 10u && b.s.in.hx_c10 != ANALOG_UNKNOWN_TEMP;
+    warm += i >= full && b.s.in.hx_c10 != ANALOG_UNKNOWN_TEMP;
   }
   CHECK(warm == 0);
+}
+
+/* OVH-14: board 1 read the exchanger at about 8 C with a spread of 5 counts on the 32-scan mean.
+ * Scans spread +/-8 counts (5 counts sd, as board 1's spread gives) read within half a count (0.6 K)
+ * of their centre. */
+static void test_ntc_noise(void) {
+  chip_reset();
+  chip.ntc_raw = 4053;
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  const int16_t want = analog_hx_c10(4053);
+  uint32_t r = 12345;
+  int16_t lo = 32767, hi = -32768;
+  for (unsigned i = 0; i < 6000; i++) {
+    r = r * 1103515245u + 12345u;
+    chip.ntc_raw = (uint16_t) (4053 - 8 + (int) ((r >> 16) % 17u));
+    run(&b, 1);
+    if (i >= 2000) {
+      lo = b.s.in.hx_c10 < lo ? b.s.in.hx_c10 : lo;
+      hi = b.s.in.hx_c10 > hi ? b.s.in.hx_c10 : hi;
+    }
+  }
+  CHECK(lo >= want - 6 && hi <= want + 6);
+}
+
+/* OVH-6, OVH-14: a sensor that opens while hot reads open within 1.1 s (board 1's open mean). */
+static void test_ntc_open_delay(void) {
+  chip_reset();
+  chip.ntc_raw = 2000; /* about 190 C */
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  run(&b, 100);
+  CHECK(b.s.in.hx_c10 > 1800);
+  chip.ntc_raw = 4069;
+  unsigned ms = 0;
+  while (b.s.in.hx_c10 != ANALOG_UNKNOWN_TEMP && ms < 2000)
+    run(&b, 1), ms++;
+  CHECK(ms > 1000 && ms <= 1100);
 }
 
 static void test_fan_zero(void) {
@@ -946,6 +985,8 @@ int main(void) {
   test_vdda();
   test_tick_check();
   test_ntc_mean();
+  test_ntc_noise();
+  test_ntc_open_delay();
   test_fan_zero();
   test_co_heater_and_alarm();
   test_co_sensor_fault();
