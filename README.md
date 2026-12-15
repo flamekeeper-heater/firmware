@@ -84,10 +84,13 @@ that key. To go back to official releases, flash an official image over USB.
    tools/signing_key.sh sign v2 .esphome/build/flamekeeper/build/firmware.ota.bin signed.bin
    ```
 
-3. **First install, over USB.** Switch the heater off. Hold the board's BOOT button while you plug
-   in the USB-C cable, then write the factory image (bootloader, the 8 MB partition table, and the
-   app) and your signed app over it. Updates over the air keep that table; a new one needs this
-   step again.
+3. **First install, over USB.** Switch the heater off. Remove both the heater's supply and the
+   USB-C cable, hold the board's BOOT button, then connect the supply and the USB-C cable and
+   release the button once esptool connects: a board on its supply does not restart when you only
+   plug in USB. Write the factory image (bootloader, the 8 MB partition table, and the app) and your
+   signed app over it. The board stays in the loader after the write until you remove the supply
+   and the USB-C cable again. Updates over the air keep that table; a new one needs this step
+   again.
 
    ```bash
    uv run --with esphome==2026.10.2 esptool --chip esp32c6 write-flash 0x0 .esphome/build/flamekeeper/build/firmware.factory.bin
