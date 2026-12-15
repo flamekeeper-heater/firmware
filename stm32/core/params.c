@@ -30,6 +30,8 @@ const param_def PARAM_TABLE[] = {
      F(fan_start_rpm), 0, "Fan speed while it lights. The glow plug only heats with the fan turning."},
     {0x13, "Fan cooldown", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_ADVANCED, OFF, 1500, 6000, 50,
      F(fan_burn_off_rpm), 0, "Fan speed while it burns off and cools down after a run."},
+    {0x14, "Fan speed at 10 V", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_EXPERT, OFF, 3000, 15000, 50,
+     F(fan_rpm_at_10v), 0, "How fast this fan turns at 10 V. The fan control starts from it: too low makes the fan overshoot."},
     {0x20, "Preheat time", PARAM_UNIT_S, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 10, 110, 5, F(preheat_s), 0,
      "Glow plug heating before fuel goes in. Longer helps in the cold."},
     {0x21, "Ignition time", PARAM_UNIT_S, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 20, 120, 5,

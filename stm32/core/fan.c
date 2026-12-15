@@ -6,7 +6,7 @@
 void fan_params_default(fan_params *p) {
   memset(p, 0, sizeof(*p));
   p->v_max_cv = 1000;
-  p->rpm_at_v_max = 5000;
+  p->rpm_at_v_max = FAN_RPM_AT_10V_DEFAULT;
   p->kp_permille_per_krpm = 150;
   p->ki_permille_per_krpm_s = 150;
   p->ramp_ms = 1000;
@@ -147,12 +147,14 @@ static uint16_t step(fan *f, uint32_t now_ms, uint16_t target_rpm, uint16_t open
   }
 
   /* No integral wind-up while the ramp, a limit or zero holds the duty away from what the loop
-   * wants. No upward wind-up while the fan turns more than a quarter below its command (it spins up,
-   * or it is slow or blocked). The feed-forward brings the fan to speed. A wind-up makes the fan
-   * overshoot when it comes free from a block. */
+   * wants. No upward wind-up above 0 while the fan turns more than a quarter below its command (it
+   * spins up, or it is slow or blocked). The feed-forward brings the fan to speed. A wind-up makes the
+   * fan overshoot when it comes free from a block. A negative integral (after a slow-down from a
+   * higher speed) still rises to 0: else it holds the fan below its command. */
   int far_below = err > 0 && (uint32_t) err * 4u > target_rpm;
-  if (open_permille == 0 && !(err > 0 && want < free_want) && !(err < 0 && want > free_want) &&
-      !(far_below && integ > f->integ))
+  if (far_below && integ > f->integ && integ > 0)
+    integ = f->integ > 0 ? f->integ : 0;
+  if (open_permille == 0 && !(err > 0 && want < free_want) && !(err < 0 && want > free_want))
     f->integ = integ;
   return set(f, (uint16_t) want);
 }

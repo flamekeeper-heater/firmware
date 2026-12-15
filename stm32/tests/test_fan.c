@@ -12,7 +12,7 @@
 
 /* A brushed DC fan: 0.9 Ohm, full speed 5000 rpm at 10 V and 4.3 A. */
 typedef struct {
-  double r, ke, kt, load, inertia;
+  double r, ke, kt, load, inertia, friction_a;
   double rpm, i;
   double vin;
   int frozen;       /* the rotor does not turn (ice, debris) */
@@ -27,6 +27,7 @@ static void motor_init(motor *mo, double r, double vin) {
   mo->kt = 1.0;
   mo->load = 4.3 / (5000.0 * 5000.0);
   mo->inertia = 0.003;
+  mo->friction_a = 0.2;
   mo->vin = vin;
 }
 
@@ -43,8 +44,8 @@ static double motor_step(motor *mo, uint16_t duty, double dt_s) {
   else if (mo->frozen)
     mo->rpm = 0;
   else {
-    /* Torque: the motor's, less the fan's air load and the bearings' friction (0.2 A worth). */
-    double friction = mo->rpm > 0 ? 0.2 : 0;
+    /* Torque: the motor's, less the fan's air load and the bearings' friction. */
+    double friction = mo->rpm > 0 ? mo->friction_a : 0;
     mo->rpm += (mo->kt * mo->i - mo->load * mo->rpm * mo->rpm - friction) / mo->inertia * dt_s;
     if (mo->rpm < 0)
       mo->rpm = 0;
@@ -66,12 +67,27 @@ typedef struct {
   int slew_violations;
 } rig;
 
+/* The model fan reaches 5000 rpm at 10 V, and the loop is set for that fan. */
 static void rig_init(rig *r, double ohms, double vin) {
   memset(r, 0, sizeof(*r));
   fan_params p;
   fan_params_default(&p);
+  p.rpm_at_v_max = 5000;
   fan_init(&r->f, &p, 0);
   motor_init(&r->mo, ohms, vin);
+}
+
+/* A fan that turns `strength` times faster than the model at the same voltage, with the loop set for
+ * a fan of rpm_at_10v. */
+static void rig_init_strong(rig *r, double strength, uint16_t rpm_at_10v) {
+  memset(r, 0, sizeof(*r));
+  fan_params p;
+  fan_params_default(&p);
+  p.rpm_at_v_max = rpm_at_10v;
+  fan_init(&r->f, &p, 0);
+  motor_init(&r->mo, 0.9, 12.0);
+  r->mo.ke /= strength;
+  r->mo.load /= strength * strength;
 }
 
 static void tick(rig *r, uint16_t target) {
@@ -226,6 +242,71 @@ static void test_freed_after_a_short_freeze(void) {
   CHECK(fabs(r.mo.rpm - 1500) < 60);
 }
 
+/* Board 1's fan, fitted to its readings at 12 V (1450 rpm at 2.0 V, 2756 at 3.01 V, 3091 at 3.2 V,
+ * 4850 at 4.66 V): about 1 V of friction, and it coasts from 3500 to about 1000 rpm in 2.5 s. */
+static void rig_init_board1(rig *r) {
+  memset(r, 0, sizeof(*r));
+  fan_params p;
+  fan_params_default(&p);
+  fan_init(&r->f, &p, 0);
+  motor_init(&r->mo, 0.9, 12.0);
+  r->mo.ke = 0.000668;
+  r->mo.load = 1.78e-8 / 0.9;
+  r->mo.friction_a = 1.0 / 0.9;
+  r->mo.inertia = 0.0015;
+}
+
+/* From rest, with the overspeed check armed (off longer than the spin-down time): the peak speed. */
+static double start_peak(rig *r, uint16_t target) {
+  run(r, 31000, 0);
+  double peak = 0;
+  for (int i = 0; i < 1000 && r->f.fault == FAN_FAULT_NONE; i++) {
+    tick(r, target);
+    if (r->mo.rpm > peak)
+      peak = r->mo.rpm;
+  }
+  return peak;
+}
+
+/* A fan stronger than the loop is set for overshoots at a start. Board 1's fan turns about 1.8 times
+ * as fast as the model: with the loop set for 5000 rpm at 10 V it went over 1.2 x its command and
+ * latched the overspeed fault; set for its own speed it stays near its command. */
+static void test_strong_fan(void) {
+  const uint16_t targets[] = {1500, 3091, 4800};
+  for (int i = 0; i < 3; i++) {
+    rig r;
+    rig_init_strong(&r, 1.8, 5000);
+    start_peak(&r, targets[i]);
+    CHECK(r.f.fault == FAN_FAULT_OVERSPEED);
+
+    rig r2;
+    rig_init_strong(&r2, 1.8, 9000);
+    double peak = start_peak(&r2, targets[i]);
+    CHECK(r2.f.fault == FAN_FAULT_NONE);
+    CHECK(peak < targets[i] * 1.1);
+    CHECK(fabs(r2.mo.rpm - targets[i]) < 60);
+  }
+  /* A fan 30 % stronger than the setting: still under the overspeed limit. */
+  rig r3;
+  rig_init_strong(&r3, 1.3, 5000);
+  CHECK(start_peak(&r3, 3091) < 3091 * 1.2);
+  CHECK(r3.f.fault == FAN_FAULT_NONE);
+}
+
+/* Down from the purge speed to the start speed, as between two ignition attempts, with the supply
+ * at 11.1 V under the glow plug's load. The slow-down pulls the integral negative, and board 1's fan
+ * fell to about 1050 rpm: the integral must still rise, or it holds the fan below its command. */
+static void test_step_down(void) {
+  rig r;
+  rig_init_board1(&r);
+  r.mo.vin = 11.1;
+  run(&r, 40000, 3500);
+  CHECK(fabs(r.mo.rpm - 3500) < 60);
+  run(&r, 10000, 1500);
+  CHECK(r.f.fault == FAN_FAULT_NONE);
+  CHECK(fabs(r.mo.rpm - 1500) < 60);
+}
+
 static void test_off_is_off(void) {
   rig r;
   rig_init(&r, 0.9, 12.6);
@@ -245,5 +326,7 @@ int main(void) {
   test_uncommanded_and_overspeed();
   test_freed_after_a_short_freeze();
   test_off_is_off();
+  test_strong_fan();
+  test_step_down();
   return check_report("fan");
 }

@@ -103,6 +103,7 @@ typedef struct {
   uint16_t fan_start_rpm;     /* self-test, preheat and ignition */
   uint16_t fan_min_rpm, fan_max_rpm;
   uint16_t fan_burn_off_rpm;  /* burn-off and cooldown */
+  uint16_t fan_rpm_at_10v;    /* this fan's speed at 10 V: the fan loop's feed-forward (fan.h) */
   uint16_t glow_min_fan_rpm;  /* no glow below this MEASURED speed (GLW-14) */
   uint16_t fan_stall_rpm;     /* measured below this while the fan must turn: stalled */
   uint16_t fan_spin_up_ms;    /* time the fan gets to reach glow_min_fan_rpm */

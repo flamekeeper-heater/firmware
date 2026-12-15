@@ -1,5 +1,6 @@
 /* The burn sequencer: see burn.h. */
 #include "burn.h"
+#include "fan.h"
 
 #include <string.h>
 
@@ -54,6 +55,7 @@ void burn_params_default(burn_params *p) {
   p->fan_min_rpm = 1800;
   p->fan_max_rpm = 4500;
   p->fan_burn_off_rpm = 3500;
+  p->fan_rpm_at_10v = FAN_RPM_AT_10V_DEFAULT;
   p->glow_min_fan_rpm = 1000;
   p->fan_stall_rpm = 200;
   p->fan_spin_up_ms = 10000;

@@ -152,6 +152,7 @@ static void on_detail(void *ctx, link_detail *out) {
  * whether the sensor is there (CO-1). A change (heater off only) starts the alarm again. */
 static void take_params(safety *s) {
   burn_set_params(&s->burn, &s->params.live);
+  s->fan.p.rpm_at_v_max = s->burn.p.fan_rpm_at_10v;
   co_set_fitted(&s->co, s->burn.p.co_fitted);
 }
 
