@@ -12,13 +12,28 @@ typedef char second_clock_agrees[HAL_SECOND_CLOCK_HZ == SAFETY_CLOCK_HZ && HAL_S
 static burn_inputs read_inputs(board *b, uint16_t vin_cv) {
   burn_inputs in;
   memset(&in, 0, sizeof(in));
-  in.hx_c10 = analog_hx_c10(b->raw[HAL_ADC_NTC]);
+  in.hx_c10 = analog_hx_c10(b->ntc_raw);
   in.fan_rpm = hal_hall_rpm();
   in.supply_cv = vin_cv;
   /* The core sets overheat_latch from the latch readings (OVH-1). It sets co_alarm and co_fault
    * from its own CO alarm (safety_co_step). */
   in.board_c10 = analog_board_c10(b->raw[HAL_ADC_BOARD]);
   return in;
+}
+
+/* OVH-14, PWR-9: ripple on VDDA moves one NTC_ADC sample by up to 16 counts near full scale. The
+ * slow inputs use the mean of the last BOARD_MEAN_N scans; the fast current cuts do not. */
+static uint16_t mean_add(board_mean *m, uint8_t at, uint16_t raw) {
+  m->sum = m->sum - m->last[at] + raw;
+  m->last[at] = raw;
+  return (uint16_t) ((m->sum + BOARD_MEAN_N / 2u) / BOARD_MEAN_N);
+}
+
+static void scan(board *b) {
+  hal_adc_scan(b->raw);
+  b->ntc_raw = mean_add(&b->ntc, b->mean_at, b->raw[HAL_ADC_NTC]);
+  b->vin_raw = mean_add(&b->vin, b->mean_at, b->raw[HAL_ADC_VIN]);
+  b->mean_at = (uint8_t) ((b->mean_at + 1u) % BOARD_MEAN_N);
 }
 
 /* ---------------------------------------------------------------- the CO sensor's R0 log */
@@ -174,8 +189,12 @@ void board_init(board *b, uint32_t now, uint8_t reset_reason, uint8_t option_fau
   b->now = now;
   b->vrefint_cal = hal_vrefint_cal();
   hal_adc_scan(b->raw);
+  for (uint8_t i = 0; i < BOARD_MEAN_N; i++) { /* the means start full, at the first scan */
+    b->ntc_raw = mean_add(&b->ntc, i, b->raw[HAL_ADC_NTC]);
+    b->vin_raw = mean_add(&b->vin, i, b->raw[HAL_ADC_VIN]);
+  }
   b->vdda_mv = analog_vdda_mv(b->raw[HAL_ADC_VREF], b->vrefint_cal);
-  burn_inputs in = read_inputs(b, analog_vin_cv(b->raw[HAL_ADC_VIN], b->vdda_mv));
+  burn_inputs in = read_inputs(b, analog_vin_cv(b->vin_raw, b->vdda_mv));
   safety_init(&b->s, now, &in, reset_reason, option_faults);
   safety_vdda(&b->s, now, analog_vdda_check_mv(b->raw[HAL_ADC_VREF], b->vrefint_cal));
   load(b);
@@ -225,10 +244,10 @@ static __attribute__((noinline)) void save(board *b) {
 
 void board_ms(board *b, uint32_t now) {
   b->now = now;
-  hal_adc_scan(b->raw);
+  scan(b);
   b->vdda_mv = analog_vdda_mv(b->raw[HAL_ADC_VREF], b->vrefint_cal);
   uint16_t v = b->vdda_mv;
-  uint16_t vin = analog_vin_cv(b->raw[HAL_ADC_VIN], v);
+  uint16_t vin = analog_vin_cv(b->vin_raw, v);
   /* PWR-5: this millisecond's VDDA, before anything is driven from it. */
   safety_vdda(&b->s, now, analog_vdda_check_mv(b->raw[HAL_ADC_VREF], b->vrefint_cal));
 
@@ -253,7 +272,7 @@ void board_ms(board *b, uint32_t now) {
     o.glow_v_cv = analog_div19_cv(b->raw[HAL_ADC_GLOW_V], v);
     o.pump_peak_ma = analog_pump_ma(hal_pump_peak_raw(), v);
     o.glow_ca = analog_glow_ca(b->raw[HAL_ADC_GLOW_I], v);
-    o.hx_c10 = analog_hx_c10(b->raw[HAL_ADC_NTC]);
+    o.hx_c10 = analog_hx_c10(b->ntc_raw);
   }
   pump_meas pm;
   pm.vin_cv = vin;

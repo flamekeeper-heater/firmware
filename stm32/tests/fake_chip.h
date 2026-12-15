@@ -18,6 +18,8 @@ extern const double VDDA, VREFINT; /* the 3.3 V rail; VREFINT's voltage */
 
 /* The ADC count for a voltage on a pin, clamped to the converter's range. */
 uint16_t counts(double volts);
+/* VIN_SENSE as the scan reads it on the first board: 0.9906 x the divider's counts + 18 (PWR-9). */
+uint16_t vin_counts(double vin);
 
 typedef struct {
   uint32_t now;

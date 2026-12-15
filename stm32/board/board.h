@@ -32,10 +32,21 @@
 extern "C" {
 #endif
 
+/* OVH-14, PWR-9: NTC_ADC and VIN_SENSE as the mean of the last BOARD_MEAN_N scans. */
+#define BOARD_MEAN_N 32u
+
+typedef struct {
+  uint16_t last[BOARD_MEAN_N];
+  uint32_t sum;
+} board_mean;
+
 typedef struct {
   safety s;
   uint32_t now;
   uint16_t raw[HAL_ADC_COUNT];
+  board_mean ntc, vin;
+  uint8_t mean_at;           /* the slot that the next scan replaces */
+  uint16_t ntc_raw, vin_raw; /* the means, in counts */
   uint16_t vdda_mv, vrefint_cal;
   uint8_t want_burst;        /* the core wants the heartbeat running */
   uint8_t glow_en_test, glow_en_planner;

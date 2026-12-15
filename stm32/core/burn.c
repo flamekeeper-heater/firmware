@@ -15,6 +15,12 @@ enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3 };
 /* OVH-7: the smallest rise that shows a working heat exchanger sensor in an ignition attempt, as a
  * divisor of the flame rise (a third: 5 C with the default 15 C). */
 #define OVH7_RISE_DIVISOR 3
+/* OVH-7: a rise counts only when it holds this long (noise near the cold end of the scale). */
+#define RISE_HOLD_MS 5000u
+/* OVH-6: at a start from off, an exchanger reading below 0 C and this far below the board
+ * thermistor is an open sensor (it reads -30 C or colder). Below 0 C only: after a hard run the
+ * board can stay warmer than a cooled exchanger. */
+#define OVH6_BELOW_BOARD_C10 200
 
 /* The properties of each step (indexed by BURN_STEP_*). A fan retry (step 12) is all 0 here. For
  * the state and the ACTIVE flag, it uses the step that it continues with (effective_step). */
@@ -270,6 +276,10 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
     return R_REFUSED;
   if (mode == MODE_HEAT) {
     if (!temp_known(in->hx_c10)) {
+      b->fault = BURN_FAULT_SENSOR, b->why = BURN_WHY_SENSOR_OPEN;
+      return R_REFUSED;
+    }
+    if (temp_known(in->board_c10) && in->hx_c10 < 0 && in->hx_c10 < in->board_c10 - OVH6_BELOW_BOARD_C10) {
       b->fault = BURN_FAULT_SENSOR, b->why = BURN_WHY_SENSOR_OPEN;
       return R_REFUSED;
     }
@@ -605,6 +615,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       if (in_step >= MS(p->preheat_s)) {
         b->start_c10 = in->hx_c10;
         b->peak_c10 = in->hx_c10;
+        b->rise_held.on = b->flame_held.on = 0;
         enter(b, BURN_STEP_IGNITION, now);
       }
       break;
@@ -613,12 +624,14 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       o->fan_rpm = p->fan_start_rpm;
       o->pump_cHz = p->pump_start_cHz;
       want_glow = 1;
-      /* OVH-7: the reading must rise by a share of the flame rise in some attempt of the start. */
+      /* OVH-7: the reading must rise by a share of the flame rise in some attempt of the start. Each
+       * rise counts only when it holds RISE_HOLD_MS. */
       if (in->hx_c10 > b->peak_c10)
         b->peak_c10 = in->hx_c10;
-      if (b->peak_c10 - b->start_c10 >= p->flame_rise_c10 / OVH7_RISE_DIVISOR)
+      if (held_for(&b->rise_held, in->hx_c10 - b->start_c10 >= p->flame_rise_c10 / OVH7_RISE_DIVISOR, now,
+                   RISE_HOLD_MS))
         b->rise_seen = 1;
-      if (in->hx_c10 >= b->start_c10 + p->flame_rise_c10) {
+      if (held_for(&b->flame_held, in->hx_c10 >= b->start_c10 + p->flame_rise_c10, now, RISE_HOLD_MS)) {
         b->flame_ms = now;
         b->peak_c10 = in->hx_c10;
         b->fuel_cut_ms = 0, b->follow_acc = 0;

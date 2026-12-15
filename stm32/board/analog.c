@@ -26,8 +26,13 @@ uint32_t analog_mv(uint16_t raw, uint16_t vdda_mv) { return (uint32_t) raw * vdd
 
 static uint16_t clamp16(uint32_t v) { return (uint16_t) (v > 0xFFFFu ? 0xFFFFu : v); }
 
+/* PWR-9: counts read = 0.9906 x the divider's counts + 18 (the ADC's sampling current and offset). */
+#define VIN_SCAN_OFFSET 18u
+#define VIN_SCAN_GAIN_PERMYRIAD 9906u
+
 uint16_t analog_vin_cv(uint16_t raw, uint16_t vdda_mv) {
-  return clamp16(analog_mv(raw, vdda_mv) * 1068u / 680u); /* mV x 106.8 / 6.8 / 10 */
+  uint32_t c = raw > VIN_SCAN_OFFSET ? (raw - VIN_SCAN_OFFSET) * 10000u / VIN_SCAN_GAIN_PERMYRIAD : 0u;
+  return clamp16(analog_mv(clamp16(c), vdda_mv) * 1068u / 680u); /* mV x 106.8 / 6.8 / 10 */
 }
 
 uint16_t analog_div19_cv(uint16_t raw, uint16_t vdda_mv) { return clamp16(analog_mv(raw, vdda_mv) * 19u / 10u); }
@@ -61,11 +66,9 @@ static int16_t lookup(const ntc_point *t, unsigned n, uint16_t raw) {
 
 int16_t analog_hx_c10(uint16_t raw) {
   const unsigned n = sizeof(HX_NTC) / sizeof(HX_NTC[0]);
-  if (raw >= 4093u)
-    return ANALOG_UNKNOWN_TEMP; /* open (OVH-6) */
   if (raw < HX_NTC[n - 1].raw)
     return HX_NTC[n - 1].c10; /* hotter than the table, or shorted: reads as hot, never unknown */
-  return lookup(HX_NTC, n, raw);
+  return lookup(HX_NTC, n, raw); /* colder than the table's -30 C: open (OVH-6) */
 }
 
 int16_t analog_board_c10(uint16_t raw) {

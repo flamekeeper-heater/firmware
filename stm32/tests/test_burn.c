@@ -217,6 +217,14 @@ static void test_no_temp_rise(void) {
   r.hx_stuck = 1;
   r.hx_stuck_c10 = 100;
   CHECK_EQ(start(&r, HEAT, 50), 0);
+  /* OVH-7: a flame rise that holds less than 5 s is noise, not a flame and not a rise. */
+  CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
+  r.hx_stuck_c10 = 100 + 200;
+  run(&r, 4 * SEC);
+  r.hx_stuck_c10 = 100;
+  run(&r, TICK);
+  CHECK_EQ(r.b.step, BURN_STEP_IGNITION);
+  CHECK(!r.b.rise_seen);
   CHECK(run_until_step(&r, BURN_STEP_PURGE, 3 * MIN));
   CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
   CHECK_EQ(r.b.attempt, 2);
@@ -833,6 +841,19 @@ static void test_sensor_open(void) {
   CHECK_EQ(start(&r, HEAT, 50), 0x2F);
   CHECK_EQ(r.b.fault, BURN_FAULT_SENSOR);
   r.m.sensor_open = 0;
+  /* OVH-6: an open input that reads just above -30 C, on a 40 C board: refused. On a cold morning
+   * (board -10 C) the same reading is a cold heater, and it starts. */
+  r.hx_stuck = 1;
+  r.hx_stuck_c10 = -250;
+  CHECK_EQ(start(&r, HEAT, 50), 0x2F);
+  CHECK_EQ(r.b.why, BURN_WHY_SENSOR_OPEN);
+  rig cold;
+  rig_init(&cold, 0, 10);
+  cold.hx_stuck = 1;
+  cold.hx_stuck_c10 = -250;
+  cold.board_c10 = -100;
+  CHECK_EQ(start(&cold, HEAT, 50), 0);
+  r.hx_stuck = 0;
   CHECK_EQ(start(&r, HEAT, 50), 0);
   CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
   r.m.sensor_open = 1;

@@ -21,7 +21,7 @@ uint16_t analog_vdda_check_mv(uint16_t vref_raw, uint16_t vrefint_cal);
 /* A 12-bit count as mV at this VDDA. */
 uint32_t analog_mv(uint16_t raw, uint16_t vdda_mv);
 
-uint16_t analog_vin_cv(uint16_t raw, uint16_t vdda_mv);     /* PWR-8: x 106.8 / 6.8 */
+uint16_t analog_vin_cv(uint16_t raw, uint16_t vdda_mv);     /* PWR-8, PWR-9: x 106.8 / 6.8, corrected */
 uint16_t analog_div19_cv(uint16_t raw, uint16_t vdda_mv);   /* GLOW_VSENSE, PUMP_VSENSE: x 19 */
 uint16_t analog_glow_ca(uint16_t raw, uint16_t vdda_mv);    /* GLW-18: 9 mV per A */
 uint16_t analog_pump_ma(uint16_t raw, uint16_t vdda_mv);    /* PMP-17: 0.45 V per A */
@@ -31,7 +31,7 @@ uint16_t analog_fan_ma(uint16_t raw, uint16_t vdda_mv);     /* FAN-8: 15 mV per 
 uint16_t analog_pump_oc_raw(uint16_t ma, uint16_t vdda_mv);
 
 /* The thermistors (ratiometric: VDDA cancels). Open or out of range: ANALOG_UNKNOWN_TEMP. */
-int16_t analog_hx_c10(uint16_t raw);     /* OVH-6: within 2 counts of full scale = open */
+int16_t analog_hx_c10(uint16_t raw);     /* OVH-6: colder than -30 C = open (OVH-9: scan-corrected) */
 int16_t analog_board_c10(uint16_t raw);  /* TS-1: outside -40..125 C = a sensor fault */
 
 #ifdef __cplusplus

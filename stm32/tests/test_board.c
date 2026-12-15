@@ -42,7 +42,7 @@ uint8_t hal_glow_period(hal_glow_sample *g) {
   chip.glow_next_ms += 5;
   g->pulse_i = counts(sim.glow_pulse_a * 0.009);
   g->gap_i = counts(sim.glow_gap_a * 0.009);
-  g->gap_vin = counts(chip.vin * 6.8 / 106.8);
+  g->gap_vin = vin_counts(chip.vin);
   return 1;
 }
 void hal_uart_write(const uint8_t *d, size_t n) {
@@ -80,9 +80,12 @@ static void test_conversions(void) {
   uint16_t over = analog_vdda_check_mv(counts(VREFINT * 3.3 / 3.8), cal);
   CHECK(over >= 3790 && over <= 3810 && analog_vdda_mv(counts(VREFINT * 3.3 / 3.8), cal) == 3600);
   CHECK(analog_vdda_check_mv(0, cal) == 0xFFFFu);
-  uint16_t vin = analog_vin_cv(counts(12.6 * 6.8 / 106.8), v);
-  CHECK(vin >= 1250 && vin <= 1270);
-  CHECK(analog_vin_cv(counts(24.0 * 6.8 / 106.8), v) >= 2385);
+  /* PWR-9: board 1 read 8.97 V as raw 716.5 and 30.01 V as raw 2355 (VDDA 3.316 V). */
+  uint16_t v1 = analog_vdda_mv(counts(VREFINT * 3.3 / 3.316), cal);
+  uint16_t vin = analog_vin_cv(717, v1);
+  CHECK(vin >= 888 && vin <= 906);
+  vin = analog_vin_cv(2355, v1);
+  CHECK(vin >= 2971 && vin <= 3031);
   uint16_t gv = analog_div19_cv(counts(12.6 / 19.0), v);
   CHECK(gv >= 1250 && gv <= 1270);
   uint16_t ga = analog_glow_ca(counts(10.0 * 0.009), v); /* 10 A */
@@ -92,10 +95,13 @@ static void test_conversions(void) {
   uint16_t fa = analog_fan_ma(counts(1.5 * 0.015), v); /* 1.5 A x duty */
   CHECK(fa >= 1450 && fa <= 1550);
   /* The heat-exchanger thermistor. */
-  int16_t t25 = analog_hx_c10(4057), t200 = analog_hx_c10(1820);
-  CHECK(t25 >= 200 && t25 <= 300);
-  CHECK(t200 >= 1950 && t200 <= 2050);
-  CHECK(analog_hx_c10(4094) == ANALOG_UNKNOWN_TEMP); /* open */
+  /* OVH-9: board 1 read 47 kOhm (26.4 C) as raw 4035 and 200 Ohm (238 C) as raw 1224. */
+  int16_t t25 = analog_hx_c10(4035), t238 = analog_hx_c10(1224);
+  CHECK(t25 >= 210 && t25 <= 310);
+  CHECK(t238 >= 2330 && t238 <= 2430);
+  /* OVH-6: board 1's open input averaged raw 4069; colder than -30 C is open. */
+  CHECK(analog_hx_c10(4069) == ANALOG_UNKNOWN_TEMP);
+  CHECK(analog_hx_c10(4062) != ANALOG_UNKNOWN_TEMP);
   CHECK(analog_hx_c10(50) == 3500);                  /* shorted or very hot: reads hot */
   /* The board thermistor. */
   int16_t b25 = analog_board_c10(2048);
@@ -482,6 +488,23 @@ static void test_tick_check(void) {
 }
 
 /* FAN-6 with the sense line's offset: board 1 read 19 counts (15 mV, 1.0 A) with no fan. */
+/* OVH-14: board 1's open input, single samples from 4053 (about 6 C) to 4085, mean 4069. The
+ * mean reads open at every 10 ms pass. */
+static void test_ntc_mean(void) {
+  chip_reset();
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  run(&b, 100);
+  CHECK(b.s.in.hx_c10 > 200);
+  int warm = 0;
+  for (unsigned i = 0; i < 200; i++) {
+    chip.ntc_raw = i % 2 ? 4053 : 4085;
+    run(&b, 1);
+    warm += i >= BOARD_MEAN_N + 10u && b.s.in.hx_c10 != ANALOG_UNKNOWN_TEMP;
+  }
+  CHECK(warm == 0);
+}
+
 static void test_fan_zero(void) {
   chip_reset();
   sim.fan_i = 19;
@@ -922,6 +945,7 @@ int main(void) {
   test_flash_only_when_off();
   test_vdda();
   test_tick_check();
+  test_ntc_mean();
   test_fan_zero();
   test_co_heater_and_alarm();
   test_co_sensor_fault();

@@ -432,6 +432,10 @@ static void adc_line(console *c, uint16_t i) {
   put(c, ADC_NAME[i]);
   kv(c, "raw", raw);
   kv(c, "mv", (int32_t) analog_mv(raw, v));
+  if (i == HAL_ADC_NTC || i == HAL_ADC_VIN) { /* OVH-14, PWR-9: the firmware converts the mean */
+    raw = i == HAL_ADC_NTC ? b->ntc_raw : b->vin_raw;
+    kv(c, "mean", raw);
+  }
   put(c, " = ");
   switch (i) {
     case HAL_ADC_GLOW_V:

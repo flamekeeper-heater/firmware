@@ -11,10 +11,12 @@ uint16_t counts(double volts) {
   return (uint16_t) (c > 4095 ? 4095 : c < 0 ? 0 : c);
 }
 
+uint16_t vin_counts(double vin) { return counts(vin * 6.8 / 106.8 * 0.9906 + 18.0 * VDDA / 4095.0); }
+
 void fake_chip_reset(double vin) {
   memset(&chip, 0, sizeof(chip));
   chip.vin = vin;
-  chip.ntc_raw = 4057;   /* 25 C */
+  chip.ntc_raw = 4033;   /* 25 C, as the scan reads it (OVH-9) */
   chip.board_raw = 2048; /* 25 C */
   memset(chip.flash, 0xFF, sizeof(chip.flash));
 }
@@ -32,7 +34,7 @@ void hal_adc_scan(uint16_t raw[HAL_ADC_COUNT]) {
   raw[HAL_ADC_PUMP_I] = 0;
   raw[HAL_ADC_NTC] = chip.ntc_raw;
   raw[HAL_ADC_BOARD] = chip.board_raw;
-  raw[HAL_ADC_VIN] = counts(chip.vin * 6.8 / 106.8);
+  raw[HAL_ADC_VIN] = vin_counts(chip.vin);
   raw[HAL_ADC_VREF] = counts(chip.vdda > 0 ? VREFINT * VDDA / chip.vdda : VREFINT);
   raw[HAL_ADC_CO] = 0;
   fake_chip_adc(raw);

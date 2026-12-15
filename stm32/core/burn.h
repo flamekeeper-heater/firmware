@@ -212,6 +212,7 @@ typedef struct {
   uint8_t fault, why;
   uint8_t attempt;
   uint8_t rise_seen;       /* OVH-7: an ignition attempt of this start raised the heat exchanger reading */
+  held rise_held, flame_held; /* OVH-7: the attempt's rise and flame rise, each held RISE_HOLD_MS */
   uint8_t fault_latched;   /* needs burn_fault_reset() (hardware latch, CO, CO sensor) */
   uint32_t step_ms;        /* when this step began */
   held fan_low;            /* the fan below the stall speed while it must turn */

@@ -135,7 +135,11 @@ off -> fan only -> off          off -> pre-check -> priming -> off
   the count forgets after 10 minutes of normal turning.
 - A heat exchanger sensor that does not see the chamber reads as no flame. Thus each ignition
   attempt must raise the reading by a third of the flame rise. When no attempt of the start does,
-  the start ends with a sensor fault, not a start failure (OVH-7).
+  the start ends with a sensor fault, not a start failure (OVH-7). Each rise counts only when it
+  holds 5 s: near the cold end of the scale one count is more than 1 K.
+- An open heat exchanger sensor reads -30 C or colder (OVH-6). At a start from off, a reading
+  below 0 C and 20 K below the board thermistor is an open sensor too: on board 1 the open input
+  averaged one count from the table's -30 C point.
 - Overheat (firmware limit or the hardware latch), CO, an open sensor or the supply out of range
   end the run with a fault. The latch and CO faults need a fault reset once their cause is gone.
 - The board thermistor out of range (no reading) refuses every start and stops a run, as an open
@@ -265,7 +269,9 @@ millisecond; the glow timer picks GLOW_ISENSE 105-125 us into each pulse (settle
 shortest 150 us pulse) and GLOW_ISENSE and VIN in the gap just before the next pulse, and the
 planner runs on those once per period; the analog watchdogs watch every PUMP_ISENSE conversion
 during strokes. A stopped ADC is restarted from its first channel, so no reading lands in another
-channel's place.
+channel's place. NTC_ADC and VIN_SENSE are the mean of the last 32 copies (OVH-14, PWR-9): ripple
+on VDDA moves one sample by up to 16 counts. The current inputs stay single samples, so the fast
+cuts keep their speed.
 
 `stm32/hal/` is that interface on the STM32G030's registers (no vendor HAL, no C library), with the
 start-up code, the linker script and `main`. It is built, but has not run on a chip yet: the clock

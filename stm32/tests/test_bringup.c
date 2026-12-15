@@ -63,7 +63,7 @@ uint8_t bringup_chip_glow_period(hal_glow_sample *g) {
   chip.glow_next_ms = chip.now + 5;
   g->pulse_i = 0;
   g->gap_i = 0;
-  g->gap_vin = counts(chip.vin * 6.8 / 106.8);
+  g->gap_vin = vin_counts(chip.vin);
   if (chip.glow_us) {
     sim.glow_pulses++;
     sim.glow_last_us = chip.glow_us;
@@ -277,7 +277,7 @@ static void test_readings(void) {
   cmd("adc");
   run(300);
   CHECK(said("adc vin raw=") && said("12.5") && said("V supply"));
-  CHECK(said("adc ntc raw=4057") && said("C heat exchanger"));
+  CHECK(said("adc ntc raw=4033 mv=") && said("mean=4033") && said("C heat exchanger"));
   CHECK(said("adc vref") && said("mV VDDA"));
   CHECK(said("hall rpm 0"));
   CHECK(count("adc ") == HAL_ADC_COUNT + 0);
