@@ -161,12 +161,13 @@ static void test_faults(void) {
   CHECK(r3.now - t <= 650); /* the next gap catches it at the latest */
 }
 
-/* PMP-8 on board 1: one tick when priming, then the low-side fault. A coil whose current decays
- * slower than decay_ms allows gives that fault, and its decay readings stay for the link. */
+/* PMP-8: a coil whose current decays slower than decay_ms allows gives the low-side fault after
+ * its first stroke, and its decay readings stay for the link. Board 1's coil (a tail of about 7 ms)
+ * strokes on. */
 static void test_slow_decay(void) {
   rig r;
   rig_init(&r, 12.0);
-  r.tau_ms = 6.0;
+  r.tau_ms = 12.0;
   run(&r, 1000, 1000, 1);
   CHECK(r.pu.fault == PUMP_FAULT_LOW_SIDE);
   CHECK(r.strokes == 1);
@@ -175,8 +176,10 @@ static void test_slow_decay(void) {
 
   rig r2;
   rig_init(&r2, 12.0);
+  r2.tau_ms = 7.0;
   run(&r2, 1000, 1000, 1);
   CHECK(r2.pu.fault == PUMP_FAULT_NONE);
+  CHECK(r2.strokes >= 9);
   CHECK(r2.pu.decay_ma < 100);
 }
 
@@ -236,7 +239,7 @@ static void test_overcurrent_window(void) {
   CHECK(armed_idle == 0);
   CHECK(unarmed_in_stroke == 0);
   CHECK(armed_in_stroke == 2 * 38);
-  CHECK(armed_after == 2 * 10); /* PUMP_DECAY_WAIT_MS after each stroke */
+  CHECK(armed_after == 2 * 30); /* PUMP_DECAY_WAIT_MS after each stroke */
 
   /* A stroke that stops early (no fuel wanted): the window runs decay_ms past its last pulse. */
   rig r2;
@@ -244,11 +247,11 @@ static void test_overcurrent_window(void) {
   run(&r2, 40, 160, 0);
   CHECK(r2.in_stroke && r2.last.oc_armed);
   int after = 0;
-  for (int k = 0; k < 30; k++) {
+  for (int k = 0; k < 50; k++) {
     ms(&r2, 0, 0);
     after += r2.last.oc_armed;
   }
-  CHECK(after == 10);
+  CHECK(after == 30);
 
   /* The watchdog's cut: a fault, the heartbeat stays off, and the watchdog stays disarmed. */
   rig r3;

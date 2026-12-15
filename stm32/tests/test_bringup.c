@@ -530,9 +530,10 @@ static void test_pump(void) {
   CHECK(chip.pump_duty > 0);
   run(5);
   cmd("stop");
+  run(b.s.pump.p.decay_ms);
   CHECK(said("* pump stopped"));
   CHECK(chip.pump_duty == 0 && !hb_ok());
-  CHECK(chip.burst_ms >= sim.last_pump_on_ms + 10u - 1u); /* the last burst came after the decay wait */
+  CHECK(chip.burst_ms >= sim.last_pump_on_ms + b.s.pump.p.decay_ms - 1u); /* the last burst came after the decay wait */
 
   /* The pre-start test runs first, and a failure refuses the strokes: a pump + side stuck on. */
   boot(12.6, OPTR_OK, 0);

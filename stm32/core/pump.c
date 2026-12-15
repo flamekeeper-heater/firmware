@@ -10,7 +10,7 @@ void pump_params_default(pump_params *p) {
   p->max_cHz = 600;
   p->prime_max_cHz = 1000;
   p->hs_arm_ms = 20;
-  p->decay_ms = 10;
+  p->decay_ms = 30;
   p->gap_ma = 100;
   p->rise_ma = 300;
   p->rearm_ms = 10;
