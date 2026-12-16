@@ -702,8 +702,8 @@ static void test_board_derate(void) {
   /* The cap: no derate up to 85 C; then the highest level whose fan current fits. */
   CHECK_EQ(burn_power_cap(&r.b, 850), 100);
   CHECK_EQ(burn_power_cap(&r.b, BURN_UNKNOWN_TEMP), 100);
-  CHECK_EQ(burn_power_cap(&r.b, 900), 66);  /* 2.07 A allowed: level 7 (1.75 A) fits, 8 (2.1) not */
-  CHECK_EQ(burn_power_cap(&r.b, 950), 44);  /* 1.33 A: level 5 (1.24 A) */
+  CHECK_EQ(burn_power_cap(&r.b, 900), 55);  /* 2.07 A allowed: level 6 (1.55 A) fits, 7 (2.14) not */
+  CHECK_EQ(burn_power_cap(&r.b, 950), 33);  /* 1.33 A: level 4 (1.17 A) */
   CHECK_EQ(burn_power_cap(&r.b, 1000), 0);  /* the lowest level */
   CHECK_EQ(burn_power_cap(&r.b, 1200), 0);
 
@@ -713,10 +713,10 @@ static void test_board_derate(void) {
   CHECK_EQ(r.b.running_power, 100);
   r.board_c10 = 900;
   run(&r, TICK);
-  CHECK_EQ(r.b.running_power, 66); /* the fuel steps down at once */
-  CHECK(r.b.out.fan_rpm > 1800 + (4500 - 1800) * 66 / 100); /* the air follows */
+  CHECK_EQ(r.b.running_power, 55); /* the fuel steps down at once */
+  CHECK(r.b.out.fan_rpm > 1800 + (4500 - 1800) * 55 / 100); /* the air follows */
   run(&r, 15 * SEC);
-  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 66 / 100);
+  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 55 / 100);
   r.board_c10 = 600; /* cooled again: fan and fuel back up together (FAN-11) */
   run(&r, 30 * SEC);
   CHECK_EQ(r.b.running_power, 100);
@@ -728,7 +728,7 @@ static void test_board_derate(void) {
   r2.board_c10 = 950;
   CHECK_EQ(start(&r2, FAN, 100), 0);
   run(&r2, TICK);
-  CHECK_EQ(r2.b.out.fan_rpm, 1800 + (4500 - 1800) * 44 / 100);
+  CHECK_EQ(r2.b.out.fan_rpm, 1800 + (4500 - 1800) * 33 / 100);
 }
 
 /* PWR-2: when the input budget leaves the fan less than its recorded current, the sequencer caps
@@ -738,15 +738,15 @@ static void test_budget_fan_cap(void) {
   rig r;
   rig_init(&r, 0, 10);
   CHECK_EQ(burn_power_cap(&r.b, 400), 100); /* no limit by default */
-  r.b.fan_budget_ma = 2800;
+  r.b.fan_budget_ma = 3900;
   CHECK_EQ(burn_power_cap(&r.b, 400), 100);
   r.b.fan_budget_ma = 1400;
-  CHECK_EQ(burn_power_cap(&r.b, 400), 55); /* level 6 */
+  CHECK_EQ(burn_power_cap(&r.b, 400), 44); /* level 5 (1.36 A) */
   r.b.fan_budget_ma = 0;
   CHECK_EQ(burn_power_cap(&r.b, 400), 0);  /* the lowest level */
   r.b.fan_budget_ma = 1400;
-  CHECK_EQ(burn_power_cap(&r.b, 950), 44); /* the board's 1.33 A is tighter */
-  CHECK_EQ(burn_power_cap(&r.b, 880), 55); /* the budget's 1.4 A is */
+  CHECK_EQ(burn_power_cap(&r.b, 950), 33); /* the board's 1.33 A is tighter */
+  CHECK_EQ(burn_power_cap(&r.b, 880), 44); /* the budget's 1.4 A is */
 
   r.b.fan_budget_ma = 0xFFFFu;
   CHECK_EQ(start(&r, HEAT, 100), 0);
@@ -755,9 +755,9 @@ static void test_budget_fan_cap(void) {
   CHECK_EQ(r.b.running_power, 100);
   r.b.fan_budget_ma = 1400;
   run(&r, TICK);
-  CHECK_EQ(r.b.running_power, 55); /* the fuel steps down at once */
+  CHECK_EQ(r.b.running_power, 44); /* the fuel steps down at once */
   run(&r, 20 * SEC);
-  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 55 / 100);
+  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 44 / 100);
   r.b.fan_budget_ma = 0xFFFFu;
   run(&r, 30 * SEC);
   CHECK_EQ(r.b.running_power, 100);

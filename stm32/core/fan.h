@@ -24,9 +24,9 @@
 extern "C" {
 #endif
 
-/* The speed of the fan at 10 V (board 1's fan: 1378 rpm at 3.01 V), until a heater sets its own
+/* The speed of the fan at 10 V (board 1's fan: 4790 rpm at 8.9 V), until a heater sets its own
  * (parameter 0x14). */
-#define FAN_RPM_AT_10V_DEFAULT 4600u
+#define FAN_RPM_AT_10V_DEFAULT 5350u
 
 typedef struct {
   uint16_t v_max_cv;            /* the motor's highest average voltage, 0.01 V (FAN-1: 10 V) */
