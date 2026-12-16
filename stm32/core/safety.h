@@ -31,7 +31,7 @@ extern "C" {
 
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 15
+#define SAFETY_VERSION_PATCH 16
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \

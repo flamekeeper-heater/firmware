@@ -345,22 +345,36 @@ static void test_flame_out_after_cut(void) {
   CHECK_EQ(q.b.fault, BURN_FAULT_FLAME_OUT);
 }
 
+/* OVH-15: a heater that runs too hot at full power. Above 245 C the fuel is trimmed on a line, up to
+ * 30 % at 255 C, with no step; the fan keeps its full speed. It holds short of the stop. */
 static void test_overheat_derate_holds(void) {
-  /* A heater that runs too hot at full power: the derate holds it near 245 C, short of the stop. */
   rig r;
   rig_init(&r, 0, 30);
-  r.m.heat_gain = 0.06;
+  r.m.heat_gain = 0.034;
   CHECK_EQ(start(&r, HEAT, 100), 0);
   CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
   double peak = 0;
+  int pump_step = 0, prev = r.b.out.pump_cHz;
   for (int i = 0; i < 20000; i++) {
     tick(&r);
     if (r.m.hx_c10 > peak)
       peak = r.m.hx_c10;
+    if (prev - (int) r.b.out.pump_cHz > pump_step)
+      pump_step = prev - (int) r.b.out.pump_cHz;
+    prev = r.b.out.pump_cHz;
   }
   CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
-  CHECK(peak < 2550);
+  CHECK(peak > 2450 && peak < 2550);
+  CHECK_EQ(r.b.running_power, 100); /* the power before the trim, the fan's */
+  CHECK(r.b.out.pump_cHz < r.b.p.pump_max_cHz && r.b.out.pump_cHz >= r.b.p.pump_max_cHz * 7 / 10);
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
+  CHECK(pump_step <= 10); /* 0.1 Hz in a tick at most: a slope */
   CHECK_EQ(r.air_below_fuel, 0);
+  /* Cooler fuel: the trim comes off and the full power returns. */
+  r.m.heat_gain = 0.02;
+  run(&r, 10 * MIN);
+  CHECK_EQ(r.b.running_power, 100);
+  CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
 }
 
 static void test_overheat_limit(void) {
@@ -368,14 +382,13 @@ static void test_overheat_limit(void) {
   rig_init(&r, 0, 30);
   r.m.heat_gain = 0.12; /* a heater that overheats even at the lowest fuel with full air */
   CHECK_EQ(start(&r, HEAT, 100), 0);
-  CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
-  int derated = 0;
-  for (int i = 0; i < 30000 && r.b.step == BURN_STEP_RUNNING; i++) {
+  int trimmed = 0;
+  for (int i = 0; i < 6000 && r.b.step != BURN_STEP_BURN_OFF; i++) {
     tick(&r);
-    if (r.m.hx_c10 >= 2450 && r.b.step == BURN_STEP_RUNNING && r.b.out.pump_cHz == r.b.p.pump_min_cHz)
-      derated = 1;
+    if (r.m.hx_c10 >= 2500 && r.b.out.pump_cHz < r.b.p.pump_max_cHz)
+      trimmed = 1;
   }
-  CHECK(derated);
+  CHECK(trimmed);
   CHECK_EQ(r.b.step, BURN_STEP_BURN_OFF);
   CHECK_EQ(r.b.fault, BURN_FAULT_OVERHEAT);
   CHECK_EQ(r.b.why, BURN_WHY_OVERHEAT_LIMIT);

@@ -150,8 +150,9 @@ typedef struct {
   uint16_t warm_up_s;         /* fuel and fan ramp to the asked power */
 
   /* Limits. */
-  int16_t overheat_derate_c10; /* above: power held at the minimum */
+  int16_t overheat_derate_c10; /* above: the fuel trim starts (OVH-15) */
   int16_t overheat_stop_c10;   /* above: fault, burn-off and cooldown */
+  uint16_t overheat_trim_pct;  /* the fuel trim at the overheat stop, % of the pump rate (OVH-15) */
   int16_t cool_c10;            /* cooldown ends below this */
   uint16_t cooldown_min_s, cooldown_max_s;
   uint16_t burn_off_s;
@@ -248,6 +249,7 @@ typedef struct {
   uint32_t last_ms;
   uint8_t glow_on;
   uint32_t fuel_mp, air_mp; /* running: the pump's and the fan's power, milli-percent */
+  uint32_t fuel_sent_mp;     /* the pump rate sent, on the power line, after the trim (OVH-15) */
   uint32_t level_ma[10];   /* the fan current recorded at each power level 1..10 (from p) */
   held board_hot;          /* the board too hot even at the lowest power */
   uint16_t fan_budget_ma;  /* PWR-2: the fan current the input budget leaves, as for a hot board

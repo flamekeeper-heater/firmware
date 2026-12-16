@@ -89,6 +89,7 @@ void burn_params_default(burn_params *p) {
   p->warm_up_s = 60;
   p->overheat_derate_c10 = 2450;
   p->overheat_stop_c10 = 2550;
+  p->overheat_trim_pct = 30;
   p->cool_c10 = 500;
   p->cooldown_min_s = 60;
   p->cooldown_max_s = 1200;
@@ -163,9 +164,29 @@ static uint8_t capped_power(const burn *b, const burn_inputs *in) {
   return b->power < cap ? b->power : cap;
 }
 
-/* ... and held at the minimum while the heat exchanger is above the derate limit. */
-static uint8_t heat_power(const burn *b, const burn_inputs *in) {
-  return in->hx_c10 >= b->p.overheat_derate_c10 ? 0 : capped_power(b, in);
+/* OVH-15: the fuel trim of a hot heat exchanger, 1/1000 of the pump rate: none at the derate
+ * setting, a straight line up to overheat_trim_pct at the overheat stop. */
+static uint32_t overheat_trim_permille(const burn_params *p, int16_t hx_c10) {
+  if (!temp_known(hx_c10) || hx_c10 <= p->overheat_derate_c10)
+    return 0;
+  uint32_t full = (uint32_t) p->overheat_trim_pct * 10u;
+  if (hx_c10 >= p->overheat_stop_c10)
+    return full;
+  return full * (uint32_t) (hx_c10 - p->overheat_derate_c10) /
+         (uint32_t) (p->overheat_stop_c10 - p->overheat_derate_c10);
+}
+
+/* The pump rate less the trim, never below the pump's minimum. The fan keeps its speed. */
+static uint16_t trimmed_pump(const burn_params *p, uint16_t cHz, int16_t hx_c10) {
+  uint32_t t = (uint32_t) cHz - (uint32_t) cHz * overheat_trim_permille(p, hx_c10) / 1000u;
+  return (uint16_t) (t > p->pump_min_cHz ? t : p->pump_min_cHz);
+}
+
+/* A pump rate as a place on the power line, 0.001 %. */
+static uint32_t pump_mp(const burn_params *p, uint16_t cHz) {
+  if (cHz <= p->pump_min_cHz || p->pump_max_cHz <= p->pump_min_cHz)
+    return 0;
+  return (uint32_t) (cHz - p->pump_min_cHz) * 100000u / (uint32_t) (p->pump_max_cHz - p->pump_min_cHz);
 }
 
 uint8_t burn_power_cap(const burn *b, int16_t board_c10) {
@@ -693,30 +714,33 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
 
     case BURN_STEP_WARM_UP: {
       uint32_t ramp = MS(p->warm_up_s);
-      uint8_t target = heat_power(b, in);
+      uint8_t target = capped_power(b, in);
       /* From where the ignition ramp was to the asked power, up or down. */
       uint32_t from = b->ignition_mp / 1000u;
       o->fan_rpm = lerp16(lerp16(p->fan_min_rpm, p->fan_max_rpm, b->ignition_mp, 100000u), fan_for(p, target),
                           in_step, ramp);
-      o->pump_cHz = lerp16(lerp16(p->pump_min_cHz, p->pump_max_cHz, b->ignition_mp, 100000u), pump_for(p, target),
-                           in_step, ramp);
+      o->pump_cHz = trimmed_pump(p,
+                                 lerp16(lerp16(p->pump_min_cHz, p->pump_max_cHz, b->ignition_mp, 100000u),
+                                        pump_for(p, target), in_step, ramp),
+                                 in->hx_c10);
       b->running_power = (uint8_t) lerp16((uint16_t) from, target, in_step, ramp);
       want_glow = since(now, b->flame_ms) < MS(p->glow_after_flame_s);
       if (!flame_lost(b, now, dt, in) && in_step >= ramp) {
         b->fuel_mp = b->air_mp = (uint32_t) target * 1000u;
+        b->fuel_sent_mp = pump_mp(p, o->pump_cHz);
         enter(b, BURN_STEP_RUNNING, now);
       }
       break;
     }
 
     case BURN_STEP_RUNNING: {
-      uint32_t want = (uint32_t) heat_power(b, in) * 1000u;
+      uint32_t want = (uint32_t) capped_power(b, in) * 1000u;
       uint32_t step = (uint32_t) p->change_percent_s * dt;
-      uint32_t fuel_before = b->fuel_mp;
+      uint32_t sent_before = b->fuel_sent_mp;
       /* FAN-11: fan and fuel move together at one rate, up and down. The fan is never below the fuel,
-       * and the fuel never above what the measured fan carries. A cap (the derate limit, a hot board,
-       * the input budget) cuts the fuel at once (FAN-4, PWR-1). */
-      uint32_t cap = (uint32_t) (in->hx_c10 >= p->overheat_derate_c10 ? 0 : burn_power_cap(b, in->board_c10)) * 1000u;
+       * and the fuel never above what the measured fan carries. A hot board or the input budget cuts
+       * the fuel at once (FAN-4, PWR-1). */
+      uint32_t cap = (uint32_t) burn_power_cap(b, in->board_c10) * 1000u;
       if (b->fuel_mp > cap)
         b->fuel_mp = cap;
       else if (b->fuel_mp > want)
@@ -733,11 +757,14 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
         b->air_mp = b->air_mp > want + step ? b->air_mp - step : want;
       if (b->air_mp < b->fuel_mp)
         b->air_mp = b->fuel_mp;
-      /* OVH-11: the flame-out allowance runs from the end of a fuel decrease. */
-      if (b->fuel_mp < fuel_before)
-        b->fuel_cut_ms = now == 0 ? 1 : now;
+      /* OVH-15: the trim of a hot heat exchanger follows the temperature: a slope, not a cut. The
+       * running power is the one before the trim, the fan's. */
       o->fan_rpm = fan_for(p, (uint8_t) ((b->air_mp + 999u) / 1000u));
-      o->pump_cHz = pump_for(p, (uint8_t) (b->fuel_mp / 1000u));
+      o->pump_cHz = trimmed_pump(p, pump_for(p, (uint8_t) (b->fuel_mp / 1000u)), in->hx_c10);
+      b->fuel_sent_mp = pump_mp(p, o->pump_cHz);
+      /* OVH-11: the flame-out allowance runs from the end of a fuel decrease. */
+      if (b->fuel_sent_mp < sent_before)
+        b->fuel_cut_ms = now == 0 ? 1 : now;
       b->running_power = (uint8_t) (b->fuel_mp / 1000u);
       (void) flame_lost(b, now, dt, in);
       break;

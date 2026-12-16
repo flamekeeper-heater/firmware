@@ -55,9 +55,11 @@ const param_def PARAM_TABLE[] = {
     {0x42, "Cooldown min", PARAM_UNIT_S, 0, PARAM_GROUP_STOP, PARAM_LEVEL_EXPERT, OFF, 30, 600, 10,
      F(cooldown_min_s), 0, "The shortest cooldown, however cool the heat exchanger reads."},
     {0x50, "Overheat derate", PARAM_UNIT_C, 1, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 1500, 2500, 50,
-     F(overheat_derate_c10), 1, "Above this the heater runs at its lowest power."},
+     F(overheat_derate_c10), 1, "Above this the fuel is cut back, up to Overheat fuel trim at Overheat stop."},
     {0x51, "Overheat stop", PARAM_UNIT_C, 1, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 1600, 2550, 50,
      F(overheat_stop_c10), 1, "Above this it stops. The board's own latch trips at about 270 C, whatever is set."},
+    {0x53, "Overheat fuel trim", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 5, 50, 5,
+     F(overheat_trim_pct), 0, "Above Overheat derate the fuel is cut back, up to this much at Overheat stop."},
     {0x52, "CO sensor fitted", PARAM_UNIT_NONE, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF | PARAM_FLAG_READ_ONLY, 0, 1,
      1, F(co_fitted), 0, "Whether this board was built with the CO sensor, set at the factory. An unplugged sensor is a fault."},
 };
