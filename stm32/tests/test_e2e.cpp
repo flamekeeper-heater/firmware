@@ -338,7 +338,7 @@ static void test_co_alarm_stops_and_latches() {
   CHECK(b.s.burn.fault == BURN_FAULT_CO && b.s.burn.fault_latched);
   CHECK(b.s.burn.step == BURN_STEP_BURN_OFF);
   CHECK(safety_outputs(&b.s)->pump_cHz == 0);
-  b.run(1 * SEC);
+  b.run(30 * SEC);  // the shown ppm is the 30 s mean (CO-10)
   CHECK(co_state(b) == CO_ALARM);
   CHECK(b.client.raw_detail().co_ppm > 1000 && b.client.raw_detail().co_ppm <= 2140);  // about 1200
   CHECK(b.client.raw_status().fault == BURN_FAULT_CO);

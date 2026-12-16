@@ -137,13 +137,8 @@ static void on_detail(void *ctx, link_detail *out) {
   out->pump_decay_ma = s->pump.decay_ma;
   out->fan_target = s->fan.target == 0xFFFFu ? LINK_UNKNOWN_U16 : s->fan.target;
   out->co_state = c->state;
-  out->co_ppm = LINK_UNKNOWN_U16;
-  if (c->state == CO_LEARNING || c->state == CO_OK || c->state == CO_ALARM || c->state == CO_TOO_COLD) {
-    if (c->ppm != CO_UNKNOWN_PPM)
-      out->co_ppm = c->ppm;
-    else if (c->ratio != 0xFFFFu)
-      out->co_ppm = 0; /* cleaner than the end of the curve (about 25 ppm): no CO that it can see */
-  }
+  out->co_ppm = s->co_shown_n ? (uint16_t) ((s->co_shown_sum + s->co_shown_n / 2u) / s->co_shown_n)
+                               : LINK_UNKNOWN_U16;
 }
 
 /* ---------------------------------------------------------------- the CO alarm */
@@ -157,7 +152,27 @@ static void take_params(safety *s) {
 }
 
 void safety_co_step(safety *s, uint32_t now, uint16_t adc, int16_t board_c10) {
+  const co_alarm *c = &s->co;
   co_step(&s->co, now, adc, board_c10);
+  /* CO-10: the shown ppm averages the last 30 readings. With no reading the mean starts again. */
+  uint16_t ppm = LINK_UNKNOWN_U16;
+  if (c->state == CO_LEARNING || c->state == CO_OK || c->state == CO_ALARM || c->state == CO_TOO_COLD) {
+    if (c->ppm != CO_UNKNOWN_PPM)
+      ppm = c->ppm;
+    else if (c->ratio != 0xFFFFu)
+      ppm = 0; /* cleaner than the end of the curve (about 25 ppm): no CO that it can see */
+  }
+  if (ppm == LINK_UNKNOWN_U16) {
+    s->co_shown_n = 0, s->co_shown_sum = 0, s->co_shown_at = 0;
+    return;
+  }
+  if (s->co_shown_n == SAFETY_CO_SHOWN_S)
+    s->co_shown_sum -= s->co_shown[s->co_shown_at];
+  else
+    s->co_shown_n++;
+  s->co_shown[s->co_shown_at] = ppm;
+  s->co_shown_sum += ppm;
+  s->co_shown_at = (uint8_t) ((s->co_shown_at + 1u) % SAFETY_CO_SHOWN_S);
 }
 
 void safety_load_co_r0(safety *s, uint32_t r0_ohm) {

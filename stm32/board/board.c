@@ -43,6 +43,7 @@ static void scan(board *b) {
   b->ntc_raw = mean_add(&b->ntc, b->mean_at, b->raw[HAL_ADC_NTC]);
   b->vin_raw = mean_add(&b->vin, b->mean_at, b->raw[HAL_ADC_VIN]);
   b->mean_at = (uint8_t) ((b->mean_at + 1u) % BOARD_MEAN_N);
+  b->co_sum += b->raw[HAL_ADC_CO], b->co_n++;
   if (b->mean_at == 0)
     slow_add(b);
 }
@@ -362,7 +363,10 @@ void board_ms(board *b, uint32_t now) {
      * the CO alarm set it. An alarm or a sensor fault reaches the sequencer in this same pass. */
     if (since(now, b->last_co_ms) >= 1000u) {
       b->last_co_ms = now;
-      safety_co_step(&b->s, now, b->raw[HAL_ADC_CO], in.board_c10);
+      /* CO-10: the mean of the scans of the last second. */
+      uint16_t co = b->co_n ? (uint16_t) ((b->co_sum + b->co_n / 2u) / b->co_n) : b->raw[HAL_ADC_CO];
+      b->co_sum = 0, b->co_n = 0;
+      safety_co_step(&b->s, now, co, in.board_c10);
     }
     hal_co_heater(safety_co_heater(&b->s));
     safety_clock_check(&b->s, now, hal_second_clock()); /* GLW-1: a fault reaches this pass */

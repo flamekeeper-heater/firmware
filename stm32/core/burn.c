@@ -20,6 +20,8 @@ enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3 };
 #define RISE_HOLD_MS 5000u
 /* The cooldown fan leaves max this far below the derate limit (0.1 C). */
 #define COOL_BOOST_BAND_C10 100
+/* FAN-11: the fuel may lead the measured fan by this much (0.001 %): the speed loop's own error. */
+#define CARRIED_MARGIN_MP 2000u
 /* OVH-6: at a start from off, an exchanger reading below 0 C and this far below the board
  * thermistor is an open sensor (it reads -30 C or colder). Below 0 C only: after a hard run the
  * board can stay warmer than a cooled exchanger. */
@@ -103,8 +105,7 @@ void burn_params_default(burn_params *p) {
   p->level10_fan_ma = 2800;
   p->board_stop_c10 = 1050;
   p->board_stop_ms = 10000;
-  p->fuel_up_percent_s = 5;
-  p->air_down_percent_s = 5;
+  p->change_percent_s = 5;
   p->co_fitted = 1; /* the safe side: a board without the sensor shows a sensor fault until set */
 }
 
@@ -133,6 +134,15 @@ static uint16_t fan_for(const burn_params *p, uint8_t power) {
 
 static uint16_t pump_for(const burn_params *p, uint8_t power) {
   return lerp16(p->pump_min_cHz, p->pump_max_cHz, power, 100);
+}
+
+/* The power (0.001 %) that the measured fan speed carries on the fan line. */
+static uint32_t air_carried_mp(const burn_params *p, uint16_t rpm) {
+  if (rpm <= p->fan_min_rpm || p->fan_max_rpm <= p->fan_min_rpm)
+    return 0;
+  if (rpm >= p->fan_max_rpm)
+    return 100000u;
+  return (uint32_t) (rpm - p->fan_min_rpm) * 100000u / (uint32_t) (p->fan_max_rpm - p->fan_min_rpm);
 }
 
 /* The ramp of ignition and cooldown: 0.001 % of the power line after ms. */
@@ -701,22 +711,31 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
 
     case BURN_STEP_RUNNING: {
       uint32_t want = (uint32_t) heat_power(b, in) * 1000u;
-      /* Fuel follows air (FAN-4): the pump falls at once and rises slowly. The fan rises at once
-       * and falls slowly. The fan is never below the fuel. */
-      uint32_t up = (uint32_t) p->fuel_up_percent_s * dt;
-      uint32_t down = (uint32_t) p->air_down_percent_s * dt;
-      if (want < b->fuel_mp) {
-        b->fuel_mp = want;
-        b->fuel_cut_ms = now == 0 ? 1 : now;
+      uint32_t step = (uint32_t) p->change_percent_s * dt;
+      uint32_t fuel_before = b->fuel_mp;
+      /* FAN-11: fan and fuel move together at one rate, up and down. The fan is never below the fuel,
+       * and the fuel never above what the measured fan carries. A cap (the derate limit, a hot board,
+       * the input budget) cuts the fuel at once (FAN-4, PWR-1). */
+      uint32_t cap = (uint32_t) (in->hx_c10 >= p->overheat_derate_c10 ? 0 : burn_power_cap(b, in->board_c10)) * 1000u;
+      if (b->fuel_mp > cap)
+        b->fuel_mp = cap;
+      else if (b->fuel_mp > want)
+        b->fuel_mp = b->fuel_mp > want + step ? b->fuel_mp - step : want;
+      else {
+        uint32_t carried = air_carried_mp(p, in->fan_rpm) + CARRIED_MARGIN_MP;
+        uint32_t top = want < carried ? want : carried;
+        if (b->fuel_mp < top)
+          b->fuel_mp = b->fuel_mp + step < top ? b->fuel_mp + step : top;
       }
+      if (b->air_mp < want)
+        b->air_mp = b->air_mp + step < want ? b->air_mp + step : want;
       else
-        b->fuel_mp = b->fuel_mp + up < want ? b->fuel_mp + up : want;
-      if (want > b->air_mp)
-        b->air_mp = want;
-      else
-        b->air_mp = b->air_mp > want + down ? b->air_mp - down : want;
+        b->air_mp = b->air_mp > want + step ? b->air_mp - step : want;
       if (b->air_mp < b->fuel_mp)
         b->air_mp = b->fuel_mp;
+      /* OVH-11: the flame-out allowance runs from the end of a fuel decrease. */
+      if (b->fuel_mp < fuel_before)
+        b->fuel_cut_ms = now == 0 ? 1 : now;
       o->fan_rpm = fan_for(p, (uint8_t) ((b->air_mp + 999u) / 1000u));
       o->pump_cHz = pump_for(p, (uint8_t) (b->fuel_mp / 1000u));
       b->running_power = (uint8_t) (b->fuel_mp / 1000u);

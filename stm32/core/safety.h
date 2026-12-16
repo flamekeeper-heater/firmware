@@ -26,9 +26,12 @@ extern "C" {
 #endif
 
 /* Plain decimal numbers: SAFETY_VERSION_TEXT spells them out. */
+/* CO-10: the shown CO ppm is the mean of this many readings (one each second). */
+#define SAFETY_CO_SHOWN_S 30u
+
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 12
+#define SAFETY_VERSION_PATCH 13
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -53,6 +56,10 @@ typedef struct {
   budget budget;          /* the input-current budget (PWR-1, PWR-2) */
   uint16_t glow_limit_w;  /* ... the glow's power limit at the last glow period */
   co_alarm co;            /* the CO alarm, present as the CO-fitted parameter says (CO-1) */
+  /* CO-10: the shown ppm, the mean of the last SAFETY_CO_SHOWN_S readings (the alarm does not use it). */
+  uint16_t co_shown[SAFETY_CO_SHOWN_S];
+  uint32_t co_shown_sum;
+  uint8_t co_shown_at, co_shown_n;
   uint32_t co_r0_saved;   /* the R0 flash holds (0: none) */
   uint32_t co_r0_saved_ms; /* when the board wrote it (or the reset) */
   uint8_t plug_judged;    /* the current start's plug-type verdict is in */

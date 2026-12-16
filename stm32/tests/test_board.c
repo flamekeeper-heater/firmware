@@ -601,6 +601,10 @@ static void test_co_heater_and_alarm(void) {
   sim.co_ratio = 8;
   run(&b, 11000);
   CHECK(b.s.burn.fault == BURN_FAULT_CO && b.s.burn.fault_latched);
+  /* CO-10: the shown ppm is the 30 s mean, so it lags the alarm. */
+  d = read_detail(&b);
+  CHECK(d.co_state == CO_ALARM && d.co_ppm < 1000);
+  run(&b, 30000);
   d = read_detail(&b);
   CHECK(d.co_state == CO_ALARM && d.co_ppm >= 1000 && d.co_ppm != LINK_UNKNOWN_U16);
 }

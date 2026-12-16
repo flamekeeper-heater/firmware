@@ -168,9 +168,8 @@ typedef struct {
   uint16_t level1_fan_ma, level6_fan_ma, level10_fan_ma; /* the recorded fan currents */
   int16_t board_stop_c10;      /* even at the lowest power, this hot this long: stop */
   uint16_t board_stop_ms;
-  /* Fuel follows air: the pump falls at once and rises at fuel_up_percent_s. The fan rises at once
-   * and falls at air_down_percent_s. */
-  uint8_t fuel_up_percent_s, air_down_percent_s;
+  /* A power change while heating: fan and fuel move together at this rate (FAN-11). */
+  uint8_t change_percent_s;
 
   uint8_t co_fitted;           /* CO-1: the CO sensor is fitted; the only authority on its presence */
 } burn_params;

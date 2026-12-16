@@ -132,23 +132,32 @@ static void test_full_cycle(uint32_t t0) {
   CHECK_EQ(r.b.running_power, 50);
   CHECK(r.m.hx_c10 > 900 && r.m.hx_c10 < 2400);
 
-  /* More power: the fan first, at once; the fuel follows over seconds. */
+  /* More power (FAN-11): fan and fuel rise together at 5 %/s, the fuel never above what the
+   * measured fan carries. */
   burn_set_power(&r.b, 100);
-  run(&r, 1 * SEC);
+  int fuel_ahead = 0;
+  for (int i = 0; i < (int) (12 * SEC / TICK); i++) {
+    run(&r, TICK);
+    int carried = (int) r.m.fan_rpm <= 1800 ? 0 : (int) ((r.m.fan_rpm - 1800) * 100 / (4500 - 1800));
+    if (r.b.running_power > carried + 3) /* the 2 % margin, and the model's own rounding */
+      fuel_ahead++;
+    if (i == 4 * SEC / TICK)
+      CHECK(r.b.out.fan_rpm < r.b.p.fan_max_rpm && r.b.running_power < 80);
+  }
+  CHECK_EQ(fuel_ahead, 0);
+  run(&r, 3 * SEC);
   CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
-  CHECK(r.b.out.pump_cHz < r.b.p.pump_max_cHz);
-  run(&r, 10 * SEC);
   CHECK_EQ(r.b.out.pump_cHz, r.b.p.pump_max_cHz);
-  /* Less power: the fuel first, at once; the fan follows. */
+  /* Less power: both fall together at 5 %/s. */
   burn_set_power(&r.b, 20);
-  run(&r, TICK);
+  run(&r, 4 * SEC);
+  CHECK(r.b.running_power > 70 && r.b.running_power < 85);
+  run(&r, 14 * SEC);
   CHECK_EQ(r.b.running_power, 20);
-  CHECK(r.b.out.fan_rpm > 1800 + (4500 - 1800) * 20 / 100);
-  run(&r, 20 * SEC);
   CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 20 / 100);
   CHECK_EQ(r.air_below_fuel, 0);
   burn_set_power(&r.b, 100);
-  run(&r, 15 * SEC);
+  run(&r, 25 * SEC);
 
   /* The sequencer refuses a second start while the heater runs. */
   CHECK_EQ(start(&r, HEAT, 30), 0x20);
@@ -708,7 +717,7 @@ static void test_board_derate(void) {
   CHECK(r.b.out.fan_rpm > 1800 + (4500 - 1800) * 66 / 100); /* the air follows */
   run(&r, 15 * SEC);
   CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 66 / 100);
-  r.board_c10 = 600; /* cooled again: back up, air first */
+  r.board_c10 = 600; /* cooled again: fan and fuel back up together (FAN-11) */
   run(&r, 30 * SEC);
   CHECK_EQ(r.b.running_power, 100);
   CHECK_EQ(r.air_below_fuel, 0);

@@ -55,6 +55,8 @@ typedef struct {
   uint16_t raw[HAL_ADC_COUNT];
   board_mean ntc, vin;
   uint8_t mean_at;           /* the slot that the next scan replaces */
+  uint32_t co_sum;           /* CO-10: the CO scans since the last CO reading, for their mean */
+  uint16_t co_n;
   uint16_t ntc_raw, vin_raw; /* the means, in counts */
   board_slow ntc_slow;
   uint32_t ntc_x32;          /* the heat exchanger's 1 s mean, in 1/32 count */
