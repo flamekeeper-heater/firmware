@@ -142,6 +142,7 @@ static const Field STATUS_FIELDS[] = {
     {"room_fallback", Type::BOOLEAN, "", false, FK_DOC("True when another source stands in for the chosen one")},
     {"heat_exchanger_c", Type::NUMBER, "degC", true, FK_DOC("Heat exchanger temperature")},
     {"intake_c", Type::NUMBER, "degC", true, FK_DOC("Intake air temperature")},
+    {"board_c", Type::NUMBER, "degC", true, FK_DOC("Board temperature (the safety MCU's thermistor)")},
     {"supply_v", Type::NUMBER, "V", true, FK_DOC("Supply voltage")},
     {"fan_rpm", Type::INTEGER, "rpm", true, FK_DOC("Fan speed")},
     {"fan_target_rpm", Type::INTEGER, "rpm", true,

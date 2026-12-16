@@ -77,7 +77,7 @@ static void fill_status(safety *s, link_status *o) {
     o->flags |= LINK_STATUS_PLUG_WARNING;
   o->start_ack = s->gate.last;
   o->start_result = s->start_result;
-  o->power = b->running_power;
+  o->power = burn_power_pct(b);
   o->heat_exchanger = s->in.hx_c10;
   o->supply = s->in.supply_cv;
   o->fan_rpm = s->in.fan_rpm;
@@ -88,6 +88,7 @@ static void fill_status(safety *s, link_status *o) {
   o->log_seq = faultlog_newest_seq(&s->log);
   o->power_reason = b->power_reason;
   o->overheat_trim = b->overheat_trim;
+  o->fuel_trim = b->fuel_trim_applied;
 }
 
 static void on_poll(void *ctx, const link_desired *want, link_status *out) {

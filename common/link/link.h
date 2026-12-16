@@ -176,7 +176,7 @@ typedef struct {
 typedef struct {
   uint8_t state, detail, fault, fault_detail, flags;
   uint8_t start_ack, start_result;
-  uint8_t power;          /* % running */
+  uint8_t power;          /* the running power, 1..100 %; 0: nothing on the power line */
   int16_t heat_exchanger; /* 0.1 C */
   uint16_t supply;        /* 0.01 V */
   uint16_t fan_rpm;
@@ -186,9 +186,10 @@ typedef struct {
   uint32_t run_time_s;    /* lifetime */
   uint8_t log_seq;        /* the seq of the newest fault log entry, 0 when the log is empty */
   uint8_t power_reason;   /* why the running power is, or is not, the asked power: the app protocol's code */
-  uint8_t overheat_trim;  /* OVH-15: the fuel trim of a hot heat exchanger in effect, % */
+  uint8_t overheat_trim;  /* OVH-15: the share of the pump rate a hot heat exchanger takes off, as applied, % */
+  int8_t fuel_trim;       /* PMP-20: the board's fuel trim as the pump gets it, % */
 } link_status;
-#define LINK_STATUS_SIZE 27
+#define LINK_STATUS_SIZE 28
 
 typedef struct {
   int16_t board, ts_fan, ts_glow; /* 0.1 C */

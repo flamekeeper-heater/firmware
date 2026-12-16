@@ -425,9 +425,10 @@ static void records() {
     s.asked_pct = 55;  // at the asked power on the fan, with the fuel trimmed 12 % (OVH-15)
     s.power_reason = 8;
     s.overheat_trim_pct = 12;
+    s.board_temp_c = 41.26f;
     uint8_t out[ble::TELEMETRY_SIZE];
     size_t n = ble::encode_telemetry(s, out);
-    CHECK_EQ(n, 48);
+    CHECK_EQ(n, 50);
     Obj e;
     e.add("exchangerC", "187.3").add("supplyV", "12.34").add("fanRpm", "3412").add("pumpHz", "2.8")
         .add("glowW", "0").add("powerPercent", "55").add("panelFault", "8").add("intakeC", "-12")
@@ -436,7 +437,7 @@ static void records() {
         .add("runSeconds", "8040").add("roomProbeC", "19.4").add("roomHomeAssistantC", "21.1")
         .add("roomBluetoothC", "-4.5").add("altitudeTrimPercent", "-17").add("fuelTrimPercent", "-12")
         .add("altitudeSmoothedM", "1706").add("askedPercent", "55").add("powerReason", "8")
-        .add("overheatTrimPercent", "12");
+        .add("overheatTrimPercent", "12").add("boardC", "41.3");
     record("telemetry, every value", "telemetry", out, n, e);
 
     fk::Status u;  // everything unknown
@@ -449,7 +450,7 @@ static void records() {
         .add("runSeconds", "0").add("roomProbeC", "null").add("roomHomeAssistantC", "null")
         .add("roomBluetoothC", "null").add("altitudeTrimPercent", "null").add("fuelTrimPercent", "0")
         .add("altitudeSmoothedM", "null").add("askedPercent", "0").add("powerReason", "0")
-        .add("overheatTrimPercent", "0");
+        .add("overheatTrimPercent", "0").add("boardC", "null");
     record("telemetry, everything unknown", "telemetry", out, n, z);
   }
 

@@ -240,7 +240,7 @@ Telemetry):
 
 ### Telemetry (`1003`)
 
-Measurements. 48 bytes. Notified at most once a second while the heater is not off, and at most
+Measurements. 50 bytes. Notified at most once a second while the heater is not off, and at most
 every 10 s otherwise.
 
 | Offset | Type | Field |
@@ -254,7 +254,7 @@ every 10 s otherwise.
 | 12 | u16 | glow plug power, W |
 | 14 | u16 | glow plug voltage, 0.01 V |
 | 16 | u16 | glow plug current, 0.01 A |
-| 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale; 0 while it is not starting, heating or running the fan only. Always the power before the fuel trims (bytes 42 and 47): the fan's |
+| 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale. Ignition: where its ramp is on the power line, up to the Ignition power. Warm-up and heating: the power of the fuel line, before the fuel trims (bytes 42 and 47). Fan only: the fan's own power, after the board-hot and budget caps. 0 in every other step (off, the start checks, preheat, purge, burn-off, cooldown, priming): nothing is on the power line |
 | 19 | u8 | fault code as the heater's panel shows it (E-number), 0 none |
 | 20 | u16 | CO, ppm |
 | 22 | i16 | altitude, m: the heater's own, else the board's pressure sensor plus the Altitude offset setting (0x121) |
@@ -266,11 +266,12 @@ every 10 s otherwise.
 | 37 | i16 | room temperature from Home Assistant, 0.1 °C, its offset added (`0x8000`: none, or Home Assistant not connected) |
 | 39 | i16 | room temperature from the chosen Bluetooth thermometer, 0.1 °C, its offset added (`0x8000`: none, or more than 10 minutes old) |
 | 41 | i8 | the altitude's fuel trim, % (negative = less fuel; `0x80`: Altitude fuel trim off, or no altitude yet) |
-| 42 | i8 | the fuel trim in effect, %: the Fuel trim setting plus the altitude's, held to ±30 (what the heater is sent; it scales the pump rate of a heat run, before the overheat trim of byte 47) |
+| 42 | i8 | the fuel trim as the pump gets it, %: the Fuel trim setting plus the altitude's, held to ±30, then less what the pump's 6 Hz limit cuts off (it scales the pump rate of a heat run, before the overheat trim of byte 47). Outside a heat run, the trim the heater is sent |
 | 43 | i16 | the smoothed altitude the trim follows, m (`0x8000`: none yet) |
 | 45 | u8 | the power the board asks of the heater now, on byte 18's scale: the set power, the thermostat's choice in temperature mode, the fan speed in fan only; 0 when off or priming |
 | 46 | u8 | why byte 18 is, or is not, byte 45: the power reason, below |
-| 47 | u8 | the overheat fuel trim in effect, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting |
+| 47 | u8 | the overheat fuel trim as applied, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting. It is less than the setting's line asks when Pump min holds the rate up |
+| 48 | i16 | board temperature (the safety MCU's thermistor), 0.1 °C (`0x8000` unknown) |
 
 Power reasons (byte 46). When more than one applies, the first in this order is given: 12, 13, 1,
 11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0.
@@ -1448,14 +1449,14 @@ restarts, written to flash only on those events; a factory reset clears them.
 | | | 19 | safety chip update failed (bit 14) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
-readings were kept for this entry"). Part 0, the readings, 93 bytes:
+readings were kept for this entry"). Part 0, the readings, 95 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u32 | the first log sequence number the snapshot covers |
 | 4 | u8 | reason, above (the first entry's) |
 | 5 | 40 bytes | [State](#state-1002), as it was then |
-| 45 | 48 bytes | [Telemetry](#telemetry-1003), as it was then |
+| 45 | 50 bytes | [Telemetry](#telemetry-1003), as it was then |
 
 For reasons 2 and 18 (and an alert logged with them) the State and Telemetry are the run's last
 ones before it stopped, not the stopped heater's.

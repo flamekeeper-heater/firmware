@@ -51,11 +51,11 @@ enum class HeaterState : uint8_t {
 };
 
 // The power scale, 1..100 % (1 the low end of the heater's range, 100 its maximum), and the level the
-// link carries (0..100 of the range): 1 % is level 0 and 100 % level 100, a straight line between.
+// link asks (0..100 of the range): 1 % is level 0 and 100 % level 100, a straight line between. The
+// MCU reports the running power back on the 1..100 % scale (burn_power_pct).
 inline uint8_t power_to_level(uint8_t percent) {
   return percent <= 1 ? 0 : percent >= 100 ? 100 : uint8_t((uint32_t(percent - 1) * 100 + 49) / 99);
 }
-inline float level_to_power(float level) { return 1.0f + level * 0.99f; }
 
 // What the controller does now (PROTOCOL.md).
 enum class ControlStatus : uint8_t {
@@ -229,7 +229,8 @@ struct HeaterStatus {
   float power_pct{NAN};
   uint8_t asked_pct{0};         // the power the board asks of the heater now, 1..100 %; 0 when off or priming
   uint8_t power_reason{0};      // PowerReason: why power_pct is, or is not, asked_pct (Telemetry byte 46)
-  uint8_t overheat_trim_pct{0}; // OVH-15: the fuel trim of a hot heat exchanger in effect
+  uint8_t overheat_trim_pct{0}; // OVH-15: the share a hot heat exchanger takes off the pump, as applied
+  int8_t pump_fuel_trim_pct{INT8_MIN};  // the fuel trim as the pump gets it (INT8_MIN: the heater does not say)
   float co_ppm{NAN};
   float altitude_m{NAN};
   float pressure_hpa{NAN};  // barometric pressure (a board sensor)

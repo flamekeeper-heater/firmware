@@ -782,7 +782,7 @@ void Controller::refresh_() {
   if (std::isnan(s.pressure_hpa))
     s.pressure_hpa = this->pressure_hpa_;
   s.altitude_trim_pct = this->altitude_.active() ? int8_t(this->altitude_trim_) : INT8_MIN;
-  s.fuel_trim_pct = int8_t(this->fuel_trim_());
+  s.fuel_trim_pct = s.pump_fuel_trim_pct != INT8_MIN ? s.pump_fuel_trim_pct : int8_t(this->fuel_trim_());
   s.altitude_smoothed_m = this->altitude_.smoothed_m();
   s.run_source = this->run_source_;
   s.heat_source = this->heat_source_;

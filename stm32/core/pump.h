@@ -21,6 +21,8 @@
 
 #include "util.h"
 
+#define PUMP_MAX_CHZ 600u /* PMP-4: 6 Hz continuous */
+
 #ifdef __cplusplus
 extern "C" {
 #endif

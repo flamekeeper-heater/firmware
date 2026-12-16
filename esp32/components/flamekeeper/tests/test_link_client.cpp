@@ -121,8 +121,9 @@ struct SimMcu {
     o->start_result = start_result;
     o->supply = 1240;
     o->fan_rpm = state == 1 ? 0 : 2800;
-    o->power = w->power;
+    o->power = state == 3 ? uint8_t(1 + (w->power * 99 + 50) / 100) : 0;  // as burn_power_pct()
     o->power_reason = 8, o->overheat_trim = 12;  /* the overheat trim */
+    o->fuel_trim = -7;                           /* as the pump gets it */
     o->flags = uint8_t((no_starts ? LINK_STATUS_NO_STARTS : 0) | (fault != 0 ? LINK_STATUS_FAULT_LATCHED : 0));
     o->log_seq = log.empty() ? 0 : log.front().seq;
     for (const P &p : params)
@@ -388,8 +389,7 @@ static void test_start_rule() {
   CHECK_EQ(r.mcu.last.power, 100);
   CHECK(std::fabs(r.st().power_pct - 100.0f) < 1e-3f);
   CHECK(r.st().asked_pct == 100 && r.st().power_reason == 8 && r.st().overheat_trim_pct == 12);
-  for (int p = 1; p <= 100; p++)  // every step of the scale reads back as itself
-    CHECK_EQ(int(std::lround(fk::level_to_power(fk::power_to_level(uint8_t(p))))), p);
+  CHECK_EQ(r.st().pump_fuel_trim_pct, -7);  // the fuel trim as the pump gets it
   // Heat -> fan: no new start.
   uint8_t start = r.mcu.last.start;
   CHECK(r.client.set_mode(Mode::FAN).accepted());

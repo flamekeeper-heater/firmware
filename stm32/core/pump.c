@@ -7,7 +7,7 @@ void pump_params_default(pump_params *p) {
   memset(p, 0, sizeof(*p));
   p->stroke_ms = 38;
   p->stroke_v_cv = 1200;
-  p->max_cHz = 600;
+  p->max_cHz = PUMP_MAX_CHZ;
   p->prime_max_cHz = 1000;
   p->hs_arm_ms = 20;
   p->decay_ms = 30;

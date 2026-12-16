@@ -277,6 +277,7 @@ std::string HttpApi::status_json() const {
   j.boolean("room_fallback", s.room_fallback);
   j.number("heat_exchanger_c", s.heat_exchanger_c, 1);
   j.number("intake_c", s.intake_c, 1);
+  j.number("board_c", s.board_temp_c, 1);
   j.number("supply_v", s.supply_v, 2);
   j.maybe_int("fan_rpm", s.fan_rpm);
   j.maybe_int("fan_target_rpm", s.fan_target_rpm);

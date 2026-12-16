@@ -84,7 +84,7 @@ struct Status : HeaterStatus {
   bool thermo_paused{false};        // a heat run the thermostat holds off: warm enough (State flag bit 6)
   uint8_t starter_slot{0xFF};       // the key slot of the phone that started this run (0xFF none; the live card)
   int8_t altitude_trim_pct{INT8_MIN};  // the altitude's fuel trim, % (INT8_MIN: off, or no altitude yet; Telemetry)
-  int8_t fuel_trim_pct{0};             // the fuel trim in effect: the set trim plus the altitude's, held to +-30 %
+  int8_t fuel_trim_pct{0};             // the fuel trim in effect: as the pump gets it, else the set trim plus the altitude's
   float altitude_smoothed_m{NAN};      // the smoothed altitude the trim follows
   uint32_t failsafe_left_s{UINT32_MAX};  // UINT32_MAX = not counting
   // Filled by the board's automation (automation.h)

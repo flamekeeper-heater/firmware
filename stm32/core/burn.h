@@ -233,8 +233,9 @@ typedef struct {
   uint8_t power;           /* asked power, 0..100 % */
   uint8_t running_power;   /* power the heater runs at now, %, before the overheat trim */
   uint8_t power_reason;    /* BURN_POWER_* */
-  uint8_t overheat_trim;   /* OVH-15: the fuel trim in effect, % */
+  uint8_t overheat_trim;   /* OVH-15: the share of the pump rate taken off, %, as applied */
   int8_t fuel_trim;        /* PMP-20: the board's fuel trim (setting plus altitude), %, -30..30 */
+  int8_t fuel_trim_applied; /* the fuel trim the pump gets after the 6 Hz limit, % */
   int8_t fan_trim;         /* FAN-12: the board's fan trim, %, -30..30 */
   uint8_t fault, why;
   uint8_t attempt;
@@ -308,6 +309,9 @@ void burn_step(burn *b, uint32_t now, const burn_inputs *in);
 uint8_t burn_state(const burn *b);
 /* The power cap the board's temperature and the input budget (fan_budget_ma) allow now, % (100:
  * no derate). */
+/* The running power as the app shows it: 1..100 % while ignition, warm-up, running or fan only puts
+ * it on the power line (level 0 is 1 %), else 0. */
+uint8_t burn_power_pct(const burn *b);
 uint8_t burn_power_cap(const burn *b, int16_t board_c10);
 /* Seconds of priming left (0 when not priming). */
 uint16_t burn_prime_left_s(const burn *b, uint32_t now);

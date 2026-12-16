@@ -196,6 +196,7 @@ size_t link_encode_status(const link_status *in, uint8_t *out) {
   out[24] = in->log_seq;
   out[25] = in->power_reason;
   out[26] = in->overheat_trim;
+  out[27] = (uint8_t) in->fuel_trim;
   return LINK_STATUS_SIZE;
 }
 
@@ -220,6 +221,7 @@ int link_decode_status(const uint8_t *in, size_t len, link_status *out) {
   out->log_seq = in[24];
   out->power_reason = in[25];
   out->overheat_trim = in[26];
+  out->fuel_trim = (int8_t) in[27];
   return 1;
 }
 

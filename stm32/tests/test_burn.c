@@ -352,6 +352,11 @@ static void test_board_trims(void) {
   rig r;
   rig_init(&r, 0, 30);
   CHECK_EQ(start(&r, HEAT, 50), 0);
+  CHECK(run_until_step(&r, BURN_STEP_PREHEAT, MIN));
+  CHECK_EQ(burn_power_pct(&r.b), 0); /* nothing on the power line before the ignition */
+  CHECK(run_until_step(&r, BURN_STEP_IGNITION, MIN));
+  run(&r, 10 * SEC);
+  CHECK(burn_power_pct(&r.b) > 1 && burn_power_pct(&r.b) <= 26); /* the ignition ramp, up to 25 % */
   CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
   for (int i = 0; i < 3000; i++)
     tick(&r);
@@ -368,12 +373,27 @@ static void test_board_trims(void) {
   CHECK_EQ(r.b.out.fan_rpm, fan * 80 / 100);
   CHECK_EQ(r.b.out.pump_cHz, pump);
   CHECK_EQ(r.b.power_reason, BURN_POWER_AT_ASKED);
-  burn_set_fan_trim(&r.b, 0);
+  /* Fan max and Pump max do not hold the trims: the fan goes past its maximum up to its speed at
+   * 10 V, the pump up to its 6 Hz limit, and the applied fuel trim says so. */
+  burn_set_fan_trim(&r.b, 30);
   burn_set_fuel_trim(&r.b, 30);
   burn_set_power(&r.b, 100);
   for (int i = 0; i < 3000; i++)
     tick(&r);
-  CHECK_EQ(r.b.out.pump_cHz, r.b.p.pump_max_cHz);
+  CHECK(r.b.p.fan_max_rpm * 130 / 100 > r.b.p.fan_rpm_at_10v);
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_rpm_at_10v);
+  CHECK_EQ(r.b.out.pump_cHz, 600);
+  CHECK(r.b.fuel_trim_applied > 0 && r.b.fuel_trim_applied < 30);
+  CHECK_EQ(r.b.power_reason, BURN_POWER_FAN_BEHIND); /* FAN-11: the fuel follows the air the fan carries */
+  CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
+  /* Pump min does not hold a fuel trim down. */
+  burn_set_fan_trim(&r.b, 0);
+  burn_set_fuel_trim(&r.b, -30);
+  burn_set_power(&r.b, 1);
+  for (int i = 0; i < 6000; i++)
+    tick(&r);
+  CHECK(r.b.out.pump_cHz < r.b.p.pump_min_cHz);
+  CHECK_EQ(r.b.fuel_trim_applied, -30);
 }
 
 /* OVH-15: a heater that runs too hot at full power. Above 245 C the fuel is trimmed on a line, up to
@@ -1032,6 +1052,7 @@ static void test_fan_only_and_priming(void) {
   CHECK_EQ(burn_state(&r.b), BURN_STATE_FAN_ONLY);
   run(&r, 30 * SEC);
   CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 40 / 100);
+  CHECK_EQ(burn_power_pct(&r.b), 41); /* level 40: the fan's own power */
   CHECK_EQ(r.b.out.pump_cHz, 0);
   CHECK_EQ(r.glow_ms, 0);
   burn_stop(&r.b, BURN_WHY_ASKED, r.now);

@@ -330,8 +330,9 @@ static void test_state_and_telemetry() {
   ble::encode_state(s, out);
   CHECK_EQ(out[12], uint8_t(Source::TIMER));
   s.ending_source = Source::NONE;
-  CHECK_EQ(ble::encode_telemetry(s, out), 48);
+  CHECK_EQ(ble::encode_telemetry(s, out), 50);
   CHECK(out[45] == 0 && out[46] == 0 && out[47] == 0);  // nothing asked, no trim
+  CHECK_EQ(u16(out + 48), 0x8000);                      // no board temperature
   CHECK_EQ(u16(out + 0), 0x8000);
   CHECK_EQ(u16(out + 2), 0x8000);
   for (int at : {4, 6, 8, 10, 12, 14, 16, 20, 24})
@@ -351,6 +352,10 @@ static void test_state_and_telemetry() {
   CHECK_EQ(u16(out + 39), 0x8000);
   s.room_probe_c = NAN;
   s.room_ha_c = NAN;
+  s.board_temp_c = 41.26f;
+  ble::encode_telemetry(s, out);
+  CHECK_EQ(int16_t(u16(out + 48)), 413);
+  s.board_temp_c = NAN;
   // The fuel trim: the altitude's (off: 0x80), the one in effect, the smoothed altitude.
   ble::encode_telemetry(s, out);
   CHECK_EQ(out[41], 0x80);
