@@ -60,9 +60,10 @@ static inline int hal_ecc_saved_page(uint32_t eccr) {
  * yet). The edges have stopped, and the speed is 0, when no edge comes within
  * HAL_HALL_STOP_PERIODS times the last period, but at least HAL_HALL_STOP_MIN_MS and at most
  * HAL_HALL_STOP_MAX_MS. Three periods let one missed edge pass. The maximum keeps speeds down to
- * 200 rpm (the stall speed), and it is less than the 655 ms wrap of the 16-bit timer. One Hall pulse
- * per turn: PROVISIONAL. */
+ * 100 rpm, under the stall speed, and it is less than the 655 ms wrap of the 16-bit timer. The fan's
+ * rotor gives HAL_HALL_PULSES_PER_TURN pulses each turn (FAN-2). */
 #define HAL_HALL_TICK_HZ 100000u
+#define HAL_HALL_PULSES_PER_TURN 2u
 #define HAL_HALL_STOP_PERIODS 3u
 #define HAL_HALL_STOP_MIN_MS 20u
 #define HAL_HALL_STOP_MAX_MS 300u
@@ -75,7 +76,7 @@ static inline uint16_t hal_hall_rpm_of(uint32_t period, uint32_t since_edge) {
     limit = HAL_HALL_STOP_MAX_MS * ticks_ms;
   if (period == 0 || since_edge > limit)
     return 0;
-  rpm = 60u * HAL_HALL_TICK_HZ / period;
+  rpm = 60u * HAL_HALL_TICK_HZ / (period * HAL_HALL_PULSES_PER_TURN);
   return (uint16_t) (rpm > 0xFFFFu ? 0xFFFFu : rpm);
 }
 

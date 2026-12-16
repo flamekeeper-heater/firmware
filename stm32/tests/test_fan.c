@@ -242,18 +242,19 @@ static void test_freed_after_a_short_freeze(void) {
   CHECK(fabs(r.mo.rpm - 1500) < 60);
 }
 
-/* Board 1's fan, fitted to its readings at 12 V (1450 rpm at 2.0 V, 2756 at 3.01 V, 3091 at 3.2 V,
- * 4850 at 4.66 V): about 1 V of friction, and it coasts from 3500 to about 1000 rpm in 2.5 s. */
+/* Board 1's fan, fitted to its readings at 12 V (725 rpm at 2.0 V, 1378 at 3.01 V, 1546 at 3.2 V,
+ * 2425 at 4.66 V, at 2 Hall pulses each turn): about 1 V of friction, and it coasts from 1750 to
+ * about 500 rpm in 2.5 s. */
 static void rig_init_board1(rig *r) {
   memset(r, 0, sizeof(*r));
   fan_params p;
   fan_params_default(&p);
   fan_init(&r->f, &p, 0);
   motor_init(&r->mo, 0.9, 12.0);
-  r->mo.ke = 0.000668;
-  r->mo.load = 1.78e-8 / 0.9;
+  r->mo.ke = 0.001336;
+  r->mo.load = 4.0 * 1.78e-8 / 0.9;
   r->mo.friction_a = 1.0 / 0.9;
-  r->mo.inertia = 0.0015;
+  r->mo.inertia = 0.003;
 }
 
 /* From rest, with the overspeed check armed (off longer than the spin-down time): the peak speed. */
@@ -268,17 +269,11 @@ static double start_peak(rig *r, uint16_t target) {
   return peak;
 }
 
-/* A fan stronger than the loop is set for overshoots at a start. Board 1's fan turns about 1.8 times
- * as fast as the model: with the loop set for 5000 rpm at 10 V it went over 1.2 x its command and
- * latched the overspeed fault; set for its own speed it stays near its command. */
+/* A fan much stronger than the 5000 rpm model, set for its own speed at 10 V, stays near its
+ * command at a start; a fan 30 % stronger than its setting stays under the overspeed limit. */
 static void test_strong_fan(void) {
   const uint16_t targets[] = {1500, 3091, 4800};
   for (int i = 0; i < 3; i++) {
-    rig r;
-    rig_init_strong(&r, 1.8, 5000);
-    start_peak(&r, targets[i]);
-    CHECK(r.f.fault == FAN_FAULT_OVERSPEED);
-
     rig r2;
     rig_init_strong(&r2, 1.8, 9000);
     double peak = start_peak(&r2, targets[i]);
@@ -305,6 +300,15 @@ static void test_step_down(void) {
   run(&r, 10000, 1500);
   CHECK(r.f.fault == FAN_FAULT_NONE);
   CHECK(fabs(r.mo.rpm - 1500) < 60);
+
+  /* From rest to his Fan max, 4800 rpm, under the 10 V cap at 12 V: no overshoot. */
+  rig q;
+  rig_init_board1(&q);
+  double peak = start_peak(&q, 4800);
+  run(&q, 10000, 4800);
+  CHECK(q.f.fault == FAN_FAULT_NONE);
+  CHECK(peak < 4800 * 1.1);
+  CHECK(fabs(q.mo.rpm - 4800) < 60);
 }
 
 static void test_off_is_off(void) {

@@ -7,8 +7,8 @@ void fan_params_default(fan_params *p) {
   memset(p, 0, sizeof(*p));
   p->v_max_cv = 1000;
   p->rpm_at_v_max = FAN_RPM_AT_10V_DEFAULT;
-  p->kp_permille_per_krpm = 150;
-  p->ki_permille_per_krpm_s = 150;
+  p->kp_permille_per_krpm = 300;
+  p->ki_permille_per_krpm_s = 300;
   p->ramp_ms = 1000;
   p->start_limit_ma = 6000;
   p->start_limit_ms = 50;

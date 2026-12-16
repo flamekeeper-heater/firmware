@@ -62,17 +62,17 @@ static void test_optr_examples() {
 // GLW-14: the edges stop. The speed holds for three periods (one missed edge passes), then reads 0,
 // at least 20 ms and at most 300 ms after the last edge. Ticks of 10 us.
 static void test_hall_stop() {
-  CHECK(hal_hall_rpm_of(2000, 0) == 3000);
-  CHECK(hal_hall_rpm_of(2000, 6000) == 3000);  // 60 ms: three periods
+  CHECK(hal_hall_rpm_of(2000, 0) == 1500);
+  CHECK(hal_hall_rpm_of(2000, 6000) == 1500);  // 60 ms: three periods
   CHECK(hal_hall_rpm_of(2000, 6001) == 0);
-  CHECK(hal_hall_rpm_of(4000, 12000) == 1500);  // the fan speed of the glow, 120 ms
+  CHECK(hal_hall_rpm_of(4000, 12000) == 750);  // 2 pulses each turn: 40 ms a pulse is 750 rpm
   CHECK(hal_hall_rpm_of(4000, 12001) == 0);
-  CHECK(hal_hall_rpm_of(500, 2000) == 12000);  // the minimum, 20 ms
+  CHECK(hal_hall_rpm_of(500, 2000) == 6000);  // the minimum, 20 ms
   CHECK(hal_hall_rpm_of(500, 2001) == 0);
-  CHECK(hal_hall_rpm_of(30000, 30000) == 200);  // the maximum, 300 ms: the stall speed still reads
+  CHECK(hal_hall_rpm_of(30000, 30000) == 100);  // the maximum, 300 ms: under the stall speed
   CHECK(hal_hall_rpm_of(30000, 30001) == 0);
   CHECK(hal_hall_rpm_of(0, 0) == 0);              // no period yet
-  CHECK(hal_hall_rpm_of(50, 0) == 0xFFFF);        // no wrap of a short period
+  CHECK(hal_hall_rpm_of(25, 0) == 0xFFFF);        // no wrap of a short period
 }
 
 int main() {
