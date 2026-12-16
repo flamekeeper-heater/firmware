@@ -170,7 +170,8 @@ void panel_describe(PanelType t, const uint8_t *f, size_t n, char *out, size_t c
   } else if (t == PanelType::B && n == 16) {
     const uint8_t m = f[9];
     const char *mode = m == 0x06 ? "heat" : m == 0x14 ? "fan" : m == 0x05 ? "stop" : m == 0x03 ? "prime" : "other";
-    snprintf(out, cap, "type B: command %02X, level %u, mode %s (%02X), target %u C", f[2], f[8], mode, m, f[11]);
+    snprintf(out, cap, "type B: command %02X, level %u, mode %s (%02X), byte 6 %02X, target %u C, room %d C", f[2], f[8],
+             mode, m, f[10], f[11], int(int8_t(f[12])));
   } else {
     snprintf(out, cap, "type %c: a %u-byte frame, header %02X", t == PanelType::A ? 'A' : 'B', unsigned(n),
                  n > 0 ? f[0] : 0);

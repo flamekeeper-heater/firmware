@@ -2,7 +2,7 @@
 // its heater. Each request gets a status reply; a start, a level or target change and a stop from
 // the panel go to the controller as source PANEL, with the same checks as from an app. The app and
 // the panel work side by side: a request acts only when its content changes, so the last command
-// from either one wins. Only the first frame after a stop starts a run, and only from off.
+// from either one wins. Only a command 06 frame after a stop starts a run, and only from off.
 //
 // Plain C++, no ESPHome or ESP-IDF headers. The host tests are in tests/test_panel_answer.cpp.
 #pragma once
@@ -20,8 +20,10 @@ struct PanelBRequest {
   uint8_t command{0};  // 02 poll, 06 start, stop or a change of mode
   uint8_t level{0};    // 1..10, 0 with no level
   uint8_t mode{0};     // 06 heat, 05 stop, 14 fan, 03 prime
-  bool temperature{false};  // temperature mode (payload byte 6 = 02), else power level
-  uint8_t target{0};   // the target in temperature mode, C (0: none yet)
+  uint8_t kind{0};     // payload byte 6: 02 heat (at a level or to a target), 03 "Plus", 00 none
+  // Temperature mode: a target in byte 7, or "Plus". Target 0 with 00 or 02 is heat at a level.
+  bool temperature{false};
+  uint8_t target{0};   // the panel's target, C (0: none)
   bool same_as(const PanelBRequest &o) const {
     return level == o.level && mode == o.mode && temperature == o.temperature && target == o.target;
   }
@@ -36,6 +38,7 @@ class PanelBAnswer {
  public:
   static const size_t REPLY_SIZE = 57;
   static const uint8_t MODE_HEAT = 0x06, MODE_STOP = 0x05, MODE_FAN = 0x14;
+  static const uint8_t CMD_START = 0x06;  // a key press: start, stop or a change of mode (02: a poll)
   static const uint32_t BURST_GAP_MS = 5000;  // a pause this long ends a panel's run of requests
   static const uint32_t SILENT_STOP_MS = 30000;  // a run the panel started stops this long after its last request
 

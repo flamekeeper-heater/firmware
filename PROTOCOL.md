@@ -195,7 +195,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
-| 8 | u8 | room temperature source: 1 Home Assistant (capability bit 10; the default), 2 a Bluetooth thermometer (capability bit 7), 3 the control panel's sensor (a type A panel only: a type B panel sends no room temperature). With no reading from it, the first of these that has one is used (flag bit 2) |
+| 8 | u8 | room temperature source: 1 Home Assistant (capability bit 10; the default), 2 a Bluetooth thermometer (capability bit 7), 3 the control panel's sensor (a type A panel only). With no reading from it, the first of these that has one is used (flag bit 2) |
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
@@ -1279,7 +1279,7 @@ No reading for 10 minutes: the reading is dropped (alert bit 4) and the room tem
 one of Home Assistant, the Bluetooth thermometer, the control panel (State flags bit 2, "fallback").
 Each source's offset setting is added to its readings. The control panel's reading is the room
 temperature that a type A panel sends in each frame, in whole degrees; like a Bluetooth reading, it
-is dropped after 10 minutes with no frame. A type B panel sends none.
+is dropped after 10 minutes with no frame. A type B panel's reading is not used.
 
 **The Home Assistant sensor** is set in Home Assistant, on the heater's device page: the text
 setting "Room temperature sensor" takes an entity id such as `sensor.bedroom_temperature` (empty:
@@ -1318,24 +1318,32 @@ panel it sends nothing.
 next to the app; the last command from either one wins:
 
 - Each request gets a status reply: `AA 77`, the request's command, `34`, 52 bytes, the sum of the
-  bytes from the command on. It carries the run step (0 off, 1 self-test, 2 igniting or priming,
+  bytes from the command on. It carries the run mode (the panel's last byte 6, `02` or `03`; 1 in
+  fan only), the run step (0 off, 1 self-test, 2 igniting or priming,
   3 heating, 4 stopping or cooling down, 6 fan only), the level, the fault as an E-code (E01
   voltage, E03 glow plug, E04 pump, E05 overheat, E06 fan, E07 intake sensor, E08 flame-out, E09
   temperature sensor, E11 CO, E10 any other fault), the supply, the altitude, the fan current and
   speed, the heat exchanger, the run time, the pump rate, the glow plug and the burner time.
-- A request acts only when its content changes (or after 5 s without requests). The first request
-  after a stop opens a session: heat at a level (mode `06`) sets power mode and the power, heat with
-  the temperature flag sets temperature mode and the panel's target, fan (mode `14`) sets the fan
+- A request acts only when its content changes (or after 5 s without requests). The first key press
+  (command `06`) after a stop opens a session; a poll (command `02`) never opens one or starts a run,
+  so a panel that still shows a run after an ESP32 restart or a stop from the app starts nothing. In
+  the opening request, heat (mode `06`) with no target (payload byte 7 = 0, byte 6 `00` or
+  `02`) sets power mode and the power; heat with a target, or in the panel's "Plus" mode (byte 6
+  `03`), sets temperature mode and the panel's target. The board's thermostat then runs on the room
+  source chosen in the app, and the panel's level is not used. Fan (mode `14`) sets the fan
   speed; each then starts that run if the heater is off. An opening request of the other kind than
   the run in progress is refused (heat and fan only change through off), and its session takes
   nothing until a stop. Within the session a new level or target
   changes only the setting: the panel sends level changes with mode `06` also in fan only, so they
   never start a run. Level 0 (sent just before a stop) does nothing; stop stops and ends the
   session. Each goes through the same checks as the app's, with run source 12. A prime request is
-  not taken, and nothing after it acts until a stop.
+  not taken, and nothing after it acts until a stop. The panel's temperature mode during a fan only
+  session is not taken.
+- Within a heat session a target that appears switches to temperature mode, and a target that goes
+  to 0 switches back to the level.
 - Level n is n x 10 % power (in fan only, fan speed). The reply shows a power as the nearest level,
-  a half up, and level 1 below 15 %. In temperature mode the panel's level is not used: the board's
-  thermostat sets the power from the room temperature source in use.
+  a half up, and level 1 below 15 %. While the thermostat heats, the reply's level is the power the
+  thermostat wants.
 - A run started from the panel (heat or fan only) stops when the panel sends nothing for 30 s.
 
 The app asks for the pump size (`0x130`) at onboarding, from the heater's size: 2 kW heaters come

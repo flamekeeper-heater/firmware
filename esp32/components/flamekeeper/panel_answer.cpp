@@ -14,8 +14,9 @@ bool panel_b_parse(const uint8_t *f, size_t n, PanelBRequest &out) {
   out.command = f[2];
   out.level = f[8];
   out.mode = f[9];
-  out.temperature = f[10] == 0x02;
+  out.kind = f[10];
   out.target = f[11];
+  out.temperature = out.kind == 0x03 || out.target != 0;
   return true;
 }
 
@@ -56,12 +57,14 @@ void PanelBAnswer::note_(const Outcome &o) {
 
 void PanelBAnswer::settings_(const PanelBRequest &r) {
   const Status &s = this->c_.status();
+  if (this->session_ == Session::FAN && r.temperature)
+    return;  // temperature mode during fan only: not taken, the fan speed stays
   if (this->session_ == Session::HEAT && r.temperature) {
     if (s.heat_mode != HeatMode::TEMPERATURE)
       this->note_(this->c_.set_heat_mode(HeatMode::TEMPERATURE, Source::PANEL));
     if (r.target != 0 && std::lround(s.target_c) != r.target)
       this->note_(this->c_.set_target(float(r.target), Source::PANEL));
-    return;  // the board's thermostat sets the power, not the panel's level
+    return;  // the board's thermostat sets the power from the app's room source; the panel's level is its own
   }
   if (this->session_ == Session::HEAT && s.heat_mode != HeatMode::POWER)
     this->note_(this->c_.set_heat_mode(HeatMode::POWER, Source::PANEL));
@@ -91,6 +94,10 @@ void PanelBAnswer::act_(const PanelBRequest &r) {
     this->settings_(r);  // a level or target change: no start
     return;
   }
+  // Only a command 06 opens a session: the panel's polls (02) repeat what it shows, also after an ESP32
+  // restart or a stop from the app, and never start a run.
+  if (r.command != CMD_START)
+    return;
   // The opening frame: heat or fan only, started from off. During a run of the other kind it is
   // refused (a change between heat and fan only needs off first), and its session takes nothing
   // until a stop.
@@ -169,7 +176,7 @@ static uint8_t e_code(Fault f) {
 }
 
 // The status reply: AA 77 <the request's command> 34 <payload of 52> <sum>. Payload offsets:
-// 0 run mode (1), 1 run step, 2 level, 3 E-code, 4-5 version, 6-7 supply 0.1 V, 8-9 altitude
+// 0 run mode, 1 run step, 2 level, 3 E-code, 4-5 version, 6-7 supply 0.1 V, 8-9 altitude
 // 0.1 m, 10 aux status (80), 11 fan current 0.1 A, 12-13 heat exchanger 0.1 C, 14-17 run time s,
 // 18-19 pump 0.1 Hz, 20 glow plug 0.1 V, 21 glow plug W, 22 glow plug 0.1 A, 23 glow plug 0.1 ohm,
 // 24-25 fan rpm, 26-33 start counts (0), 34-37 burner time s, 38-51 0.
@@ -182,7 +189,10 @@ void PanelBAnswer::reply_(uint8_t command, uint8_t out[REPLY_SIZE]) const {
   out[2] = command;
   out[3] = 0x34;
   uint8_t *p = out + 4;
-  p[0] = 1;
+  // The run mode: the panel's last byte 6 (02 or 03), else 2; 1 in fan only, as seen to work with
+  // the panel. A guess from the request's layout.
+  const uint8_t kind = this->have_last_ ? this->last_.kind : 0;
+  p[0] = s.mode == Mode::FAN || s.state == HeaterState::FAN_ONLY ? 1 : kind == 0x02 || kind == 0x03 ? kind : 2;
   p[1] = run_step(s);
   // The level: the set power; in temperature mode while it heats, the power the thermostat wants.
   const bool thermo = s.heat_mode == HeatMode::TEMPERATURE && s.state == HeaterState::HEATING && s.target_pct != 0;
