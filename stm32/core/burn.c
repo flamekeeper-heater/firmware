@@ -69,8 +69,6 @@ void burn_params_default(burn_params *p) {
   p->fan_retries = 2;
   p->fan_retry_wait_s = 5;
   p->fan_retry_forget_s = 600;
-  p->reset_fan_s = 30;
-  p->reset_fan_within_s = 240;
   p->pump_min_cHz = 160;
   p->ignition_pct = 25;
   p->pump_max_cHz = 550;
@@ -298,8 +296,6 @@ void burn_init(burn *b, const burn_params *p, uint32_t now, const burn_inputs *i
   burn_set_params(b, p);
   b->last_ms = now;
   b->glow_bucket_start = now;
-  b->reset_ms = now;
-  b->reset_fan_due = 1;
   b->fan_budget_ma = 0xFFFFu;
   enter(b, BURN_STEP_OFF, now);
   /* A reset in the middle of a burn: the heat exchanger can be hot, and the chamber can hold fuel.
@@ -379,7 +375,6 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
   b->supply_bad.on = 0;
   b->glow_attempt_ms = 0;
   b->fan_on_ms = now;
-  b->air_ok = 0;
   /* Heat and priming can stroke the pump or heat the plug: the self-test checks the interlocks
    * first. */
   enter(b, mode == MODE_FAN ? BURN_STEP_FAN_ONLY : BURN_STEP_PRE_CHECK, now);
@@ -679,16 +674,9 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     case BURN_STEP_SELF_TEST: {
       reason = BURN_POWER_STARTING;
       o->fan_rpm = p->fan_min_rpm;
-      /* The first heat start soon after a reset runs the fan longer before the glow (GLW-21). */
-      int longer = b->reset_fan_due && since(now, b->reset_ms) < MS(p->reset_fan_within_s);
       if (in->fan_rpm >= p->glow_min_fan_rpm) {
-        if (!b->air_ok)
-          b->air_ok = 1, b->air_ok_ms = now;
-        if (!longer || since(now, b->air_ok_ms) >= MS(p->reset_fan_s)) {
-          b->reset_fan_due = 0;
-          b->glow_attempt_ms = 0;
-          enter(b, BURN_STEP_PREHEAT, now);
-        }
+        b->glow_attempt_ms = 0;
+        enter(b, BURN_STEP_PREHEAT, now);
       } else if (in_step >= p->fan_spin_up_ms) {
         fan_stalled(b, BURN_WHY_FAN_SPIN_UP, now, in);
         o->fan_rpm = 0;
@@ -701,7 +689,6 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       if (in_step >= MS(p->fan_retry_wait_s)) {
         if (b->retry_step != BURN_STEP_COOLDOWN)
           b->fault = BURN_FAULT_NONE, b->why = BURN_WHY_NONE; /* the run continues */
-        b->air_ok = 0;
         enter(b, b->retry_step, now);
       }
       break;

@@ -151,7 +151,6 @@ typedef struct {
 } link_info;
 
 enum { LINK_MODE_OFF = 0, LINK_MODE_HEAT = 1, LINK_MODE_FAN = 2, LINK_MODE_PRIME = 3 };
-#define LINK_WANT_ROOM_KNOWN (1u << 0)
 #define LINK_WANT_UPDATING (1u << 1) /* a board firmware update holds starts: the MCU refuses them */
 
 typedef struct {

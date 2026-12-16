@@ -241,39 +241,38 @@ static void test_room() {
   fk::Controller c(&h);
   uint32_t t = 1000;
   c.tick(t, true);
-  CHECK(std::isnan(h.room));
   CHECK(std::isnan(c.status().room_c));
   // Default source: the board's probe; only Home Assistant has a value -> fallback.
   CHECK(c.status().room_source == fk::RoomSource::PROBE);
   c.room().home_assistant(21.0f);
   c.tick(t += 1000, true);
-  CHECK(h.room == 21.0f);
+  CHECK(c.status().room_c == 21.0f);
   CHECK(c.status().room_fallback);
   // The status reports the reading of every source, in use or not.
   CHECK(c.status().room_ha_c == 21.0f && std::isnan(c.status().room_probe_c) && std::isnan(c.status().room_bt_c));
   c.room().probe(19.5f, t);
   c.tick(t += 1000, true);
-  CHECK(h.room == 19.5f);
+  CHECK(c.status().room_c == 19.5f);
   CHECK(!c.status().room_fallback);
   CHECK(c.status().room_probe_c == 19.5f && c.status().room_ha_c == 21.0f);
   CHECK(c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE).result == Result::OK);
   c.tick(t += 1000, true);
-  CHECK(h.room == 21.0f);
+  CHECK(c.status().room_c == 21.0f);
   CHECK(!c.status().room_fallback);
   // Switch to the probe: immediate.
   CHECK(c.set_room_source(fk::RoomSource::PROBE, Source::PHONE).result == Result::OK);
-  CHECK(h.room == 19.5f);
+  CHECK(c.status().room_c == 19.5f);
   c.tick(t += 1000, true);
   CHECK(!c.status().room_fallback);
   CHECK(c.status().room_source == fk::RoomSource::PROBE);
   // The probe goes stale after 5 minutes: back to Home Assistant's value.
   c.tick(t += 5 * MIN, true);
-  CHECK(h.room == 21.0f);
+  CHECK(c.status().room_c == 21.0f);
   CHECK(c.status().room_fallback);
   // Nothing at all.
   c.room().home_assistant(NAN);
   c.tick(t += 1000, true);
-  CHECK(std::isnan(h.room));
+  CHECK(std::isnan(c.status().room_c));
   CHECK(!c.status().room_fallback);
 }
 
@@ -393,7 +392,6 @@ static void test_thermostat_safety() {
     CHECK(c.status().room_c == 17.0f);
     c.tick(2000, false);
     CHECK(std::isnan(c.status().room_c));
-    CHECK(std::isnan(h.room));
     c.room().probe(19.0f, 3000);  // the probe, the default source, takes over
     c.tick(3000, false);
     CHECK(c.status().room_c == 19.0f);

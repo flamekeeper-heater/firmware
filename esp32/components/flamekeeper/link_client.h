@@ -126,7 +126,6 @@ class LinkClient : public Heater {
   Outcome set_power_demand(uint8_t percent) override;
   Outcome set_target(float celsius) override;
   Outcome stop_prime() override;
-  void set_room_temperature(float celsius) override { this->room_known_ = !std::isnan(celsius); }
   size_t param_count() const override;
   bool param_info(size_t index, ParamInfo &out) const override;
   bool param_get(uint16_t id, ParamValue &out) const override;
@@ -233,7 +232,6 @@ class LinkClient : public Heater {
   uint8_t power_{1};  // 1..100 %
   int8_t fuel_trim_{0};
   int16_t fan_trim_{0};
-  bool room_known_{false};
   float target_c_{DEFAULT_TARGET_C};
   uint32_t now_{0};
   mutable char status_text_[48]{};

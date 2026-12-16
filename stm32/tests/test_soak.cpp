@@ -661,7 +661,7 @@ struct Bench : HeaterBench<Bench> {
     if ((s.fan.fault == FAN_FAULT_OVERSPEED || s.fan.fault == FAN_FAULT_UNCOMMANDED) && !fan_stuck_seen)
       fail("fan_false", "a fan speed fault with the fan driven only by its duty");
 
-    // The stages' parameters are not settings: they never change.
+    // The stages' parameters never change, apart from the ones a setting gives.
     glow_params gp;
     glow_params_default(&gp);
     fan_params fp;
@@ -670,6 +670,8 @@ struct Bench : HeaterBench<Bench> {
     pump_params_default(&pp);
     checks_params cp;
     checks_params_default(&cp);
+    fp.rpm_at_v_max = s.burn.p.fan_rpm_at_10v;
+    cp.rearm_max_c10 = s.burn.p.overheat_derate_c10;
     if (std::memcmp(&gp, &s.glow.p, sizeof(gp)) || std::memcmp(&fp, &s.fan.p, sizeof(fp)) ||
         std::memcmp(&pp, &s.pump.p, sizeof(pp)) || std::memcmp(&cp, &s.chk.p, sizeof(cp)))
       fail("config", "a stage's parameters changed");

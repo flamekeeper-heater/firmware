@@ -41,8 +41,7 @@ void glow_init(glow *g, const glow_params *p, uint32_t now_ms) {
   memset(g, 0, sizeof(*g));
   g->p = *p;
   g->last_ms = now_ms;
-  /* After a reset the budget starts empty: the burn runs the fan longer before the first glow
-   * instead (GLW-21; burn_params.reset_fan_s). */
+  /* After a reset the budget starts empty (GLW-21). */
 }
 
 void glow_clear_fault(glow *g) {

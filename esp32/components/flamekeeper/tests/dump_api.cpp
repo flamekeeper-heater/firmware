@@ -54,7 +54,6 @@ static std::string status_example() {
   fk::Controller c{&h};
   c.set_power(60, fk::Source::HTTP_API);
   c.set_mode(fk::Mode::HEAT, fk::Source::HTTP_API);
-  h.room = 19.4f;
   h.st.state = fk::HeaterState::HEATING;
   h.st.control = fk::ControlStatus::RUNNING;
   h.st.power_pct = 60;

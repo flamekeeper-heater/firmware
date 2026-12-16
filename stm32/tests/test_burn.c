@@ -55,7 +55,6 @@ static void rig_init(rig *r, uint32_t start, double ambient_c) {
   burn_params_default(&p);
   burn_inputs in = inputs(r);
   burn_init(&r->b, &p, r->now, &in);
-  r->b.reset_fan_due = 0; /* most tests start long after the reset; test_reset_fan sets it */
 }
 
 static void tick(rig *r) {
@@ -929,38 +928,6 @@ static void test_fan_stall_frees(void) {
   CHECK_EQ(f.b.step, BURN_STEP_OFF);
 }
 
-static void test_reset_fan(void) {
-  /* The first heat start soon after a reset runs the fan 30 s longer before the glow (GLW-21). */
-  rig r;
-  rig_init(&r, 0, 10);
-  r.b.reset_fan_due = 1;
-  CHECK_EQ(start(&r, HEAT, 50), 0);
-  CHECK(run_until_step(&r, BURN_STEP_SELF_TEST, SEC));
-  uint32_t t = r.now;
-  CHECK(run_until_step(&r, BURN_STEP_PREHEAT, 45 * SEC));
-  CHECK((uint32_t) (r.now - t) >= 30 * SEC);
-  CHECK((uint32_t) (r.now - t) <= 35 * SEC);
-  CHECK_EQ(r.glow_ms, 0);
-  /* The next start does not owe it. */
-  burn_stop(&r.b, BURN_WHY_ASKED, r.now);
-  run(&r, TICK);
-  CHECK_EQ(start(&r, HEAT, 50), 0);
-  t = r.now; /* the fan still turns: the self-test may pass in the first pass */
-  CHECK(run_until_step(&r, BURN_STEP_PREHEAT, 10 * SEC));
-  CHECK((uint32_t) (r.now - t) < 10 * SEC);
-
-  /* Nor does a first start long after the reset. */
-  rig q;
-  rig_init(&q, 0, 10);
-  q.b.reset_fan_due = 1;
-  run(&q, 5 * MIN);
-  CHECK_EQ(start(&q, HEAT, 50), 0);
-  CHECK(run_until_step(&q, BURN_STEP_SELF_TEST, SEC));
-  t = q.now;
-  CHECK(run_until_step(&q, BURN_STEP_PREHEAT, 10 * SEC));
-  CHECK((uint32_t) (q.now - t) < 10 * SEC);
-}
-
 static void test_sensor_open(void) {
   rig r;
   rig_init(&r, 0, 10);
@@ -1144,7 +1111,6 @@ int main(void) {
   test_plug_refused();
   test_fan_stall();
   test_fan_stall_frees();
-  test_reset_fan();
   test_sensor_open();
   test_board_sensor();
   test_reset_while_hot();

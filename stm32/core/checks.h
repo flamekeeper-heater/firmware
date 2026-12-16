@@ -66,7 +66,7 @@ typedef struct {
   uint16_t glow_test_ms;       /* GLW-22 and GLW-8: glow enable held this long */
   uint16_t rearm_after_ms;     /* the earliest latch re-arm after power-up (OVH-2: 500) */
   uint16_t latch_pulse_ms;
-  int16_t rearm_max_c10;       /* re-arm only below this heat-exchanger reading */
+  int16_t rearm_max_c10;       /* re-arm only below this heat-exchanger reading: the Overheat derate setting */
   uint16_t timeout_ms;
 } checks_params;
 

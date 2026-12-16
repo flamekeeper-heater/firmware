@@ -307,18 +307,18 @@ static void test_readings(void) {
   CHECK(said("par 0x01 Pump min = 1.60") && said("par 0x51 Overheat stop = 255.0"));
   cmd("tune");
   run(100);
-  CHECK(said("tune reset_fan_s = 30") && said("tune fan_retry_wait_s = 5") && said("fan_retry_forget_s = 600"));
-  cmd("tune reset_fan_s 45");
-  CHECK(said("ok") && b.s.burn.p.reset_fan_s == 45 && b.s.params.live.reset_fan_s == 45);
-  cmd("tune reset_fan_s 121");
-  CHECK(said("err out of range") && b.s.burn.p.reset_fan_s == 45);
+  CHECK(said("tune fan_retry_wait_s = 5") && said("fan_retry_forget_s = 600"));
+  cmd("tune fan_retry_wait_s 45");
+  CHECK(said("ok") && b.s.burn.p.fan_retry_wait_s == 45 && b.s.params.live.fan_retry_wait_s == 45);
+  cmd("tune fan_retry_wait_s 61");
+  CHECK(said("err out of range") && b.s.burn.p.fan_retry_wait_s == 45);
   cmd("par 0x05 30");
   cmd("par apply");
-  CHECK(b.s.burn.p.prime_s == 30 && b.s.burn.p.reset_fan_s == 45); /* the tune survives an apply */
+  CHECK(b.s.burn.p.prime_s == 30 && b.s.burn.p.fan_retry_wait_s == 45); /* the tune survives an apply */
   burn_params dflt;
   burn_params_default(&dflt);
   CHECK(b.s.mcu.param_defaults(b.s.mcu.ctx) == LINK_OK); /* the table's defaults (the link's DF) */
-  CHECK(b.s.burn.p.prime_s == dflt.prime_s && b.s.burn.p.reset_fan_s == 45); /* and the tune stays */
+  CHECK(b.s.burn.p.prime_s == dflt.prime_s && b.s.burn.p.fan_retry_wait_s == 45); /* and the tune stays */
   CHECK(memcmp(&b.s.burn.p, &b.s.params.live, sizeof(burn_params)) == 0);
   cmd("watch 100");
   run(1000);

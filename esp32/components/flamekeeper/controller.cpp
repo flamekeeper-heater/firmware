@@ -242,8 +242,6 @@ Outcome Controller::set_room_source(RoomSource room, Source source) {
     return this->finish_("room temperature source", source,
                          Outcome::refuse(Result::NOT_SUPPORTED, "this board has no Bluetooth thermometers"));
   this->room_.set_source(room);
-  bool fallback = false;
-  this->heater_->set_room_temperature(this->room_.value(this->now_, &fallback));  // at once, not next tick
   return this->finish_("room temperature source", source, Outcome::ok());
 }
 
@@ -711,8 +709,6 @@ void Controller::tick(uint32_t now, bool ha_connected) {
   // state again when it connects again). A stale value keeps the thermostat on an old reading.
   if (!ha_connected)
     this->room_.home_assistant(NAN);
-  bool fallback = false;
-  this->heater_->set_room_temperature(this->room_.value(now, &fallback));
 
   if (now - this->last_thermo_ms_ >= 1000) {
     this->last_thermo_ms_ = now;

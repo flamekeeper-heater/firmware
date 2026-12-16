@@ -153,6 +153,7 @@ static void on_detail(void *ctx, link_detail *out) {
 static void take_params(safety *s) {
   burn_set_params(&s->burn, &s->params.live);
   s->fan.p.rpm_at_v_max = s->burn.p.fan_rpm_at_10v;
+  s->chk.p.rearm_max_c10 = s->burn.p.overheat_derate_c10; /* OVH-2: the latch re-arms below Overheat derate */
   co_set_fitted(&s->co, s->burn.p.co_fitted);
 }
 
@@ -441,6 +442,7 @@ void safety_init(safety *s, uint32_t now, const burn_inputs *in, uint8_t reset_r
   s->glow_limit_w = 0xFFFFu;
   params_init(&s->params);
   burn_init(&s->burn, &s->params.live, now, in);
+  s->chk.p.rearm_max_c10 = s->burn.p.overheat_derate_c10; /* until the stored settings are taken */
   co_default_config(&d.co);
   d.co.fitted = s->params.live.co_fitted ? 1u : 0u;
   co_init(&s->co, &d.co);

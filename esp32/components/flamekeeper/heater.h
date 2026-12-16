@@ -393,7 +393,6 @@ class Heater {
   virtual Outcome reset_parameters() { return Outcome::ok(); }
 
   // Inputs from the board: NAN when unknown.
-  virtual void set_room_temperature(float celsius) = 0;
   virtual void set_altitude(float metres) { (void) metres; }
   // The fuel trim and the fan trim (both %, -30..30; the fuel trim includes the altitude trim)
   // the controller wants applied.

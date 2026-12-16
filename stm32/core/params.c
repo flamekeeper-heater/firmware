@@ -39,7 +39,7 @@ const param_def PARAM_TABLE[] = {
      "Fan only between two ignition attempts, to clear unburnt fuel."},
     {0x24, "Warm-up time", PARAM_UNIT_S, 0, PARAM_GROUP_START, PARAM_LEVEL_EXPERT, OFF, 10, 300, 5, F(warm_up_s), 0,
      "How long the flame takes to reach the asked power after it lights."},
-    {0x25, "Flame rise", PARAM_UNIT_C_DIFF, 1, PARAM_GROUP_START, PARAM_LEVEL_EXPERT, OFF, 50, 500, 5,
+    {0x25, "Flame rise", PARAM_UNIT_C_DIFF, 1, PARAM_GROUP_START, PARAM_LEVEL_EXPERT, OFF, 150, 500, 5,
      F(flame_rise_c10), 1, "Heat exchanger rise that counts as the flame lit."},
     {0x26, "Ignition power", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 1, 50, 1,
      F(ignition_pct), 0, "Fan and fuel rise to this power while it lights. More lights sooner but leaves more fuel if it fails."},

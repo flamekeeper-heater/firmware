@@ -138,12 +138,6 @@ typedef struct {
   uint8_t fan_retries;
   uint16_t fan_retry_wait_s;
   uint16_t fan_retry_forget_s;
-  /* After a reset, the first heat start runs the fan for reset_fan_s more before the glow. Thus the
-   * glow switches cool after a run that the reset possibly cut short (GLW-21: 30 s, in place of a
-   * glow budget that starts full; PROVISIONAL until measured on the board). It applies only to a
-   * start within reset_fan_within_s of the reset. */
-  uint16_t reset_fan_s;
-  uint16_t reset_fan_within_s;
 
   /* Fuel pump, 0.01 Hz. */
   uint16_t pump_min_cHz, pump_max_cHz;
@@ -267,10 +261,6 @@ typedef struct {
   uint8_t fan_stalls;      /* stalls since the count last went back to zero (FAN-5) */
   uint32_t fan_ok_ms;      /* the fan's normal turning since the last stall */
   uint8_t retry_step;      /* the step where a fan retry continues */
-  uint32_t reset_ms;       /* when the MCU reset (burn_init) */
-  uint8_t reset_fan_due;   /* the first heat start after the reset still needs its longer fan run */
-  uint8_t air_ok;          /* self-test: the fan has reached the glow's speed ... */
-  uint32_t air_ok_ms;      /* ... since then */
   uint32_t last_ms;
   uint8_t glow_on;
   uint32_t fuel_mp, air_mp; /* running: the pump's and the fan's power, milli-percent */

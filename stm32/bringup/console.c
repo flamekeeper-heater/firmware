@@ -340,8 +340,6 @@ static const char *const HELP[] = {
   {.name = #field, .min = lo, .max = hi, .offset = (uint16_t) offsetof(burn_params, field),         \
    .size = (uint8_t) sizeof(((burn_params *) 0)->field)}
 static const param_def TUNABLES[] = {
-    TUNE(reset_fan_s, 0, 120),          /* GLW-21 */
-    TUNE(reset_fan_within_s, 0, 600),   /* GLW-21 */
     TUNE(fan_retry_wait_s, 1, 60),      /* FAN-5 */
     TUNE(fan_retry_forget_s, 60, 3600), /* FAN-5 */
 };

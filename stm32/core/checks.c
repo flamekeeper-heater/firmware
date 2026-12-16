@@ -38,7 +38,6 @@ void checks_params_default(checks_params *p) {
   p->glow_test_ms = 20;
   p->rearm_after_ms = 500;
   p->latch_pulse_ms = 2;
-  p->rearm_max_c10 = 2400;
   p->timeout_ms = CHECKS_TIMEOUT_MS;
 }
 

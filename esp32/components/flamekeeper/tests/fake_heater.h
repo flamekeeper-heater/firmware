@@ -17,7 +17,6 @@ class FakeHeater : public fk::Heater {
   uint32_t caps{fk::cap::FAN_ONLY | fk::cap::TEMPERATURE | fk::cap::PRIME | fk::cap::PRIME_STOP |
                 fk::cap::PARAMETERS};
   fk::HeaterStatus st;
-  float room{NAN};
   float altitude{NAN};
   std::vector<std::string> calls;
 
@@ -63,7 +62,6 @@ class FakeHeater : public fk::Heater {
       st.mode = fk::Mode::OFF;
     return fk::Outcome::ok();
   }
-  void set_room_temperature(float c) override { room = c; }
   void set_altitude(float m) override { altitude = m; }
   int fuel_trim = 0, fan_trim = 0, trims_calls = 0, fault_resets = 0, plugs_fitted = 0;
   fk::Outcome glow_plug_fitted() override {

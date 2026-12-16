@@ -53,27 +53,6 @@ struct Bench : HeaterBench<Bench> {
   }
 };
 
-static void test_glow_waits_after_reset() {
-  // After power-on, a heat start begins at once, but the fan runs 30 s longer before the first glow
-  // (GLW-21). Thus the glow switches cool down after a run that the reset possibly cut short.
-  Bench b;
-  b.run(2 * SEC);
-  b.client.set_power_demand(60);
-  CHECK(b.client.set_mode(Mode::HEAT).accepted());
-  CHECK(b.run_until_state(BURN_STATE_STARTING, 2 * SEC));
-  uint32_t asked = b.now, first_glow = 0, air_from = 0;
-  while (b.now - asked < 2 * MIN && first_glow == 0) {
-    b.pass();
-    if (air_from == 0 && b.s.in.fan_rpm >= b.s.burn.p.glow_min_fan_rpm)
-      air_from = b.now;
-    if (b.s.burn.out.glow_w > 0)
-      first_glow = b.now;
-  }
-  CHECK(air_from > 0 && first_glow > 0);
-  CHECK(first_glow - air_from >= 30 * SEC);
-  CHECK(first_glow - air_from < 31 * SEC);
-}
-
 // PWR-1, PWR-2: on a low supply with a fan that draws 4 A, the glow gets only what the 11 A budget
 // leaves (11 A less 0.2 A headroom, the fan, the pump and 7.5 W of logic). The app sees the derated
 // power, and the run still lights.
@@ -82,7 +61,6 @@ static void test_glow_derated_by_budget() {
   b.m.supply_cv = 1150;
   b.fan_extra_ma = 4000;
   b.run(2 * SEC);
-  b.s.burn.reset_fan_due = 0;
   b.client.set_power_demand(60);
   CHECK(b.client.set_mode(Mode::HEAT).accepted());
   uint32_t asked = b.now;
@@ -508,7 +486,6 @@ int main() {
   test_glow_derated_by_budget();
   test_plug_cold_check();
   test_parameters();
-  test_glow_waits_after_reset();
   test_heat_cycle();
   test_dead_man();
   test_dead_man_one_way();
