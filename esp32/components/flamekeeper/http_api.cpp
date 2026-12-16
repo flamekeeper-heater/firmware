@@ -8,6 +8,7 @@
 
 #include "access.h"
 #include "automation.h"
+#include "panel_listen.h"
 #include "ble_protocol.h"
 #include "check_names.h"
 
@@ -398,6 +399,45 @@ std::string HttpApi::status_json() const {
   l.integer("power_step_percent", 1);
   l.integer("minutes_max", webapi::MINUTES_MAX);
   j.raw("limits", l.done());
+  const PanelLog *p = this->controller_.panel();
+  if (p == nullptr) {
+    j.null("panel");
+  } else {
+    static const char *const SETTINGS[] = {"off", "automatic", "type_a", "type_b"};
+    const PanelListener &pl = p->listener();
+    Json o;
+    o.str("setting", SETTINGS[size_t(pl.setting()) & 3]);
+    const PanelType found = pl.found();
+    if (found == PanelType::NONE)
+      o.null("heard");
+    else
+      o.str("heard", found == PanelType::A ? "type_a" : "type_b");
+    o.integer("frames", long(p->frames()));
+    o.integer("bad_frames", long(pl.bad()));
+    o.integer("bytes_type_a", long(p->bytes(PanelType::A)));
+    o.integer("bytes_type_b", long(p->bytes(PanelType::B)));
+    std::string recent = "[";
+    for (size_t i = 0; i < PanelLog::RING; i++) {
+      const PanelLog::Entry *e = p->recent(i);
+      if (e == nullptr)
+        break;
+      char text[160], hex[3 * PanelFrames::MAX + 1] = "";
+      panel_describe(e->type, e->frame, e->size, text, sizeof(text));
+      for (size_t k = 0; k < e->size; k++)
+        snprintf(hex + 3 * k, 4, k + 1 < e->size ? "%02X " : "%02X", e->frame[k]);
+      Json f;
+      f.integer("age_s", long((p->now_ms() - e->last_ms) / 1000));
+      f.integer("count", long(e->count));
+      f.str("text", text);
+      f.str("hex", hex);
+      if (recent.size() > 1)
+        recent += ',';
+      recent += f.done();
+    }
+    recent += ']';
+    o.raw("recent", recent);
+    j.raw("panel", o.done());
+  }
   return j.done();
 }
 

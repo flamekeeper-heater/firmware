@@ -59,6 +59,7 @@ enum TuningId : uint16_t {
   M_FLAME_OUT = 0x177,   // C, 0 = off
   M_SOOT_TRACK,          // on/off: track the soot buildup
   M_GLOW_TRACK,          // on/off: watch the glow plug's drift
+  P_PANEL = 0x180,       // PanelSetting (panel_listen.h)
 };
 
 class Tuning {
@@ -77,7 +78,7 @@ class Tuning {
     StoredValue items[STORE_MAX];
   };
   // The settings kept in extra_ (all but the thermostat, altitude and trims).
-  static const size_t EXTRA = 20;
+  static const size_t EXTRA = 21;
 
   static size_t count();
   static bool info(size_t index, ParamInfo &out);
@@ -112,7 +113,7 @@ class Tuning {
   int fuel_trim_{0};
   int fan_trim_{0};
   int32_t extra_[EXTRA] = {220, 0, 20, 10, 0, 50, 30, 0, 0, 0,  // in EXTRA_IDS order
-                           115, 50, 20, 30, 160, 220, 100, 1, 1, 50};
+                           115, 50, 20, 30, 160, 220, 100, 1, 1, 50, 0};
 };
 
 }  // namespace flamekeeper

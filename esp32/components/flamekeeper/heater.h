@@ -329,6 +329,7 @@ enum class Unit : uint8_t {
   VOLTS = 13,
   HOURS = 14,
   PERCENT_90W = 15,  // % of 90 W: an app may show the watts
+  PANEL_TYPE = 16,   // 0 off, 1 automatic, 2 type A, 3 type B: an app shows the names
 };  // long names: HZ and similar names are macros on some toolchains
 
 struct ParamInfo {

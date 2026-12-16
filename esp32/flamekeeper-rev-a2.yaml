@@ -52,7 +52,7 @@ external_components:
   - source:
       type: local
       path: components
-    components: [flamekeeper, flamekeeper_ble, flamekeeper_net, flamekeeper_thermo, safety_link]
+    components: [flamekeeper, flamekeeper_ble, flamekeeper_net, flamekeeper_panel, flamekeeper_thermo, safety_link]
 
 packages:
   flamekeeper: !include packages/flamekeeper.yaml
@@ -76,12 +76,27 @@ wifi:
   enable_on_boot: false
   reboot_timeout: 0s
 
-# The safety MCU link: UART1 through the GPIO matrix. LINK_TX (the STM32 transmit line) is IO20.
 uart:
-  id: link_uart
-  rx_pin: GPIO20
-  tx_pin: GPIO19
-  baud_rate: 115200
+  # The safety MCU link: UART1 through the GPIO matrix. LINK_TX (the STM32 transmit line) is IO20.
+  - id: link_uart
+    rx_pin: GPIO20
+    tx_pin: GPIO19
+    baud_rate: 115200
+  # The panel port (PNL-1, PNL-2): one wire, RX on IO2 through a divider, TX on IO3 into an
+  # open-drain N-FET (pin high pulls the line low), so TX is inverted: idle releases the line.
+  # flamekeeper_panel sets the baud rate for the panel type.
+  - id: panel_uart
+    rx_pin: GPIO2
+    tx_pin:
+      number: GPIO3
+      inverted: true
+    baud_rate: 25000
+
+# The panel port, listen only: the "Panel" setting selects the type; PANEL_PWR_EN (IO5, a strapping
+# pin with a 100 k pull-down) switches the port's 5 V.
+flamekeeper_panel:
+  uart_id: panel_uart
+  power_pin: GPIO5
 
 safety_link:
   id: heater_bus

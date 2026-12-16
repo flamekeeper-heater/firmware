@@ -493,7 +493,7 @@ the same for one parameter found by its id, `12` for an unknown id):
 | 1 | u8 | count (parameters in the table) |
 | 2 | u16 | id (stable for this board; used by GET and SET) |
 | 4 | u8 | flags: bit 0 the heater must be off to apply it; bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only; bit 3 the default is known (offset 21) |
-| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W). An app shows an unknown unit as a plain number |
+| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W), 16 panel type (0 Off, 1 Automatic, 2 Type A, 3 Type B: an app shows these names). An app shows an unknown unit as a plain number |
 | 6 | u8 | decimals (display value = raw / 10^decimals) |
 | 7 | u8 | group, below (the settings menu it is in) |
 | 8 | u8 | level: 0 basic (always shown), 1 advanced (in the Advanced menus), 2 expert (only with Expert mode on); an app shows an unknown level as expert |
@@ -1305,6 +1305,12 @@ answers `00` with no data.
 | `0x174` | Carbon builds below | °C | 100-220, 160 | Maintenance, advanced |
 | `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
 | `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Fuel pump, advanced |
+
+| `0x180` | Panel | panel type | 0-3, 0 Off | Other, basic |
+
+**Panel** switches the panel port's 5 V on and listens for that control panel; Automatic tries type
+A, then type B, 3 s each, until one is heard. The board writes what the panel asks to its log and
+sends nothing on the port.
 
 The app asks for the pump size (`0x130`) at onboarding, from the heater's size: 2 kW heaters come
 with a 16 mL pump, 5 kW and 8 kW heaters with a 22 mL pump. A pump's size is what it moves in 1000

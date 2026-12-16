@@ -215,6 +215,11 @@ static const Field STATUS_FIELDS[] = {
     {"limits", Type::OBJECT, "", false,
      FK_DOC("What the board enforces: target_min_c, target_max_c, target_step_c, power_min_percent, "
             "power_max_percent, power_step_percent, minutes_max")},
+    {"panel", Type::OBJECT, "", true,
+     FK_DOC("The panel port, listen only: setting (off, automatic, type_a, type_b), heard (type_a, type_b or "
+            "null), frames and bad_frames since start-up, bytes_type_a and bytes_type_b (raw bytes heard while it listened at each "
+            "type's baud, good frames or not), and recent: the last distinct frames, newest first, "
+            "each with age_s, count (in a row), text and hex. null on a board without the panel port")},
 };
 static const size_t STATUS_FIELD_COUNT = sizeof(STATUS_FIELDS) / sizeof(STATUS_FIELDS[0]);
 

@@ -108,6 +108,7 @@ struct Status : HeaterStatus {
 
 class Automation;
 class AuxIo;
+class PanelLog;
 
 class Controller : public HeaterListener {
  public:
@@ -237,6 +238,9 @@ class Controller : public HeaterListener {
   // The board's automation (frost protection, timers, fuel, alerts), for the protocol; may be null.
   void set_automation(Automation *a) { this->automation_ = a; }
   Automation *automation() const { return this->automation_; }
+  // The panel port's listener, for GET /status (nullptr on a board without the panel component).
+  void set_panel(const PanelLog *p) { this->panel_ = p; }
+  const PanelLog *panel() const { return this->panel_; }
   // The AUX1/AUX2 wires (aux_io.h), for the protocol; may be null.
   void set_aux(AuxIo *a) { this->aux_ = a; }
   AuxIo *aux() const { return this->aux_; }
@@ -353,6 +357,7 @@ class Controller : public HeaterListener {
   std::vector<std::function<Outcome(Source, Mode)>> start_checks_;
   std::vector<std::function<void(Status &)>> refresh_cbs_;
   Automation *automation_{nullptr};
+  const PanelLog *panel_{nullptr};
   AuxIo *aux_{nullptr};
   std::vector<std::function<void(const Tuning &)>> tuning_cbs_;
   std::vector<std::function<void(Source, const char *, const Outcome &)>> request_cbs_;
