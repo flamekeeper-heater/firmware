@@ -1327,10 +1327,10 @@ gets the heater's answers, and works next to the app; the last command from eith
   board, which drops it.
 - The request's command (byte 2): `A0` start opens a session and starts heat if the heater is off
   (refused while it runs fan only), `05` stop stops and ends the session, `00` none. A request acts
-  only when its content changes (or after 5 s without requests), and with no command only within a
+  only when its content changes (or after 30 s without requests), and with no command only within a
   session; a stop from the app ends the session too. A controller repeats `A0` until the run shows,
   so only an `A0` after a request without it starts: a repeated, refused or interrupted `A0` (heard
-  first after an ESP32 restart or 5 s without requests) starts nothing, and neither does a panel that
+  first after an ESP32 restart or 30 s without requests) starts nothing, and neither does a panel that
   still shows a run. While a request carries `A0` and no heat run goes on (refused, or stopped from
   elsewhere), the reply's error is E-10 (start failure), so the controller ends its start; it ends
   with the first request without `A0`. Each goes through the same checks as the app's, with run source 12.
@@ -1352,7 +1352,7 @@ next to the app; the last command from either one wins:
   voltage, E03 glow plug, E04 pump, E05 overheat, E06 fan, E07 intake sensor, E08 flame-out, E09
   temperature sensor, E11 CO, E10 any other fault), the supply, the altitude, the fan current and
   speed, the heat exchanger, the run time, the pump rate, the glow plug and the burner time.
-- A request acts only when its content changes (or after 5 s without requests). The first key press
+- A request acts only when its content changes (or after 30 s without requests). The first key press
   (command `06`) after a stop opens a session; a poll (command `02`) never opens one or starts a run,
   so a panel that still shows a run after an ESP32 restart or a stop from the app starts nothing. In
   the opening request, heat (mode `06`) with no target (payload byte 7 = 0, byte 6 `00` or

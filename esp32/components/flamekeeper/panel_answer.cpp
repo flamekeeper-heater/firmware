@@ -39,7 +39,7 @@ size_t PanelBAnswer::on_frame(const uint8_t *f, size_t n, uint32_t now_ms, uint8
   if (!panel_b_parse(f, n, r))
     return 0;
   // A new run of requests after a pause acts again, even with the same content (a key pressed again).
-  if (this->heard_ && now_ms - this->heard_ms_ >= BURST_GAP_MS)
+  if (this->heard_ && now_ms - this->heard_ms_ >= PANEL_SILENT_MS)
     this->have_last_ = false;
   this->heard_ = true;
   this->heard_ms_ = now_ms;
@@ -119,7 +119,7 @@ void PanelBAnswer::act_(const PanelBRequest &r) {
 void PanelBAnswer::tick(uint32_t now_ms) {
   const Status &s = this->c_.status();
   if (this->heard_ && s.run_source == Source::PANEL && s.mode != Mode::OFF &&
-      now_ms - this->heard_ms_ >= SILENT_STOP_MS) {
+      now_ms - this->heard_ms_ >= PANEL_SILENT_MS) {
     this->note_(this->c_.set_mode(Mode::OFF, Source::PANEL));
     this->heard_ = false;
     this->have_last_ = false;
@@ -247,7 +247,7 @@ size_t PanelAAnswer::on_frame(const uint8_t *f, size_t n, uint32_t now_ms, uint8
   PanelARequest r;
   if (!panel_a_parse(f, n, r))
     return 0;
-  if (this->heard_ && now_ms - this->heard_ms_ >= BURST_GAP_MS)
+  if (this->heard_ && now_ms - this->heard_ms_ >= PANEL_SILENT_MS)
     this->have_last_ = false;
   this->heard_ = true;
   this->heard_ms_ = now_ms;
@@ -318,7 +318,7 @@ void PanelAAnswer::act_(const PanelARequest &r, bool pressed) {
 void PanelAAnswer::tick(uint32_t now_ms) {
   const Status &s = this->c_.status();
   if (this->heard_ && s.run_source == Source::PANEL && s.mode != Mode::OFF &&
-      now_ms - this->heard_ms_ >= SILENT_STOP_MS) {
+      now_ms - this->heard_ms_ >= PANEL_SILENT_MS) {
     this->note_(this->c_.set_mode(Mode::OFF, Source::PANEL));
     this->heard_ = false;
     this->have_last_ = false;

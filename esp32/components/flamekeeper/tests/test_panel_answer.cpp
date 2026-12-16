@@ -177,7 +177,7 @@ static void test_polls_never_start() {
   Rig r;
   for (int i = 0; i < 10; i++)
     r.send(req(0x02, 6, 0x06, 0x02, 19));
-  r.t += 6000;  // a pause, then the polls again
+  r.t += 31000;  // a pause, then the polls again
   r.send(req(0x02, 6, 0x06, 0x02, 19));
   r.send(req(0x02, 3, 0x14));
   CHECK(r.h.st.mode == Mode::OFF);
@@ -291,8 +291,8 @@ static void test_type_a() {
     restarted.on_frame(a0.data(), a0.size(), r.t, r.out);
   }
   CHECK(r.h.st.mode == Mode::OFF);
-  // ... and a start heard again after 5 s without frames, even with a new demand.
-  r.t += 6000;
+  // ... and a start heard again after 30 s without frames, even with a new demand.
+  r.t += 31000;
   r.send(req_a(0xA0, 25));
   CHECK(r.h.st.mode == Mode::OFF);
 

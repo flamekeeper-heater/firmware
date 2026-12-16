@@ -48,6 +48,10 @@ struct PanelARequest {
 };
 bool panel_a_parse(const uint8_t *f, size_t n, PanelARequest &out);
 
+// A panel silent this long is gone (a stock heater's own time for lost panel frames): a run it
+// started stops, and its next request starts a new run of requests.
+static const uint32_t PANEL_SILENT_MS = 30000;
+
 // Fixed rate: the desired temperature's place between min and max on the power line, 1 % at min,
 // 100 % at max.
 int panel_a_percent(const PanelARequest &r);
@@ -59,8 +63,6 @@ class PanelAAnswer {
  public:
   static const size_t REPLY_SIZE = 24;
   static const uint8_t CMD_START = 0xA0, CMD_STOP = 0x05;
-  static const uint32_t BURST_GAP_MS = 5000;
-  static const uint32_t SILENT_STOP_MS = 30000;
 
   explicit PanelAAnswer(Controller &c) : c_(c) {}
   size_t on_frame(const uint8_t *f, size_t n, uint32_t now_ms, uint8_t out[REPLY_SIZE]);
@@ -88,14 +90,12 @@ class PanelBAnswer {
   static const size_t REPLY_SIZE = 57;
   static const uint8_t MODE_HEAT = 0x06, MODE_STOP = 0x05, MODE_FAN = 0x14;
   static const uint8_t CMD_START = 0x06;  // a key press: start, stop or a change of mode (02: a poll)
-  static const uint32_t BURST_GAP_MS = 5000;  // a pause this long ends a panel's run of requests
-  static const uint32_t SILENT_STOP_MS = 30000;  // a run the panel started stops this long after its last request
 
   explicit PanelBAnswer(Controller &c) : c_(c) {}
   // A good type B frame from the panel. Acts on it and writes the reply; returns the reply's size
   // (0 when the frame is not a request).
   size_t on_frame(const uint8_t *f, size_t n, uint32_t now_ms, uint8_t out[REPLY_SIZE]);
-  // Stops a run the panel started once the panel is silent for SILENT_STOP_MS.
+  // Stops a run the panel started once the panel is silent for PANEL_SILENT_MS.
   void tick(uint32_t now_ms);
   // The last refusal from the controller ("" when the last action was accepted), for the log.
   const char *refused() const { return this->refused_; }
