@@ -125,9 +125,13 @@ bool PanelLog::feed(uint8_t b, uint32_t now_ms) {
   this->bytes_[size_t(this->listener_.listening()) % 3]++;
   if (!this->listener_.feed(b, now_ms))
     return false;
-  this->frames_++;
   const uint8_t *f = this->listener_.frame();
   const size_t n = this->listener_.size();
+  const bool echo = this->echo_size_ == n && memcmp(this->echo_, f, n) == 0;
+  this->echo_size_ = 0;
+  if (echo)
+    return false;
+  this->frames_++;
   const PanelType t = this->listener_.listening();
   if (this->count_ > 0) {
     Entry &e = this->ring_[this->head_];
@@ -155,6 +159,13 @@ const PanelLog::Entry *PanelLog::recent(size_t i) const {
   if (i >= this->count_)
     return nullptr;
   return &this->ring_[(this->head_ + RING - i) % RING];
+}
+
+bool panel_a_room(const uint8_t *f, size_t n, int8_t *celsius) {
+  if (n != 24 || f[0] != 0x76 || f[3] == 0)
+    return false;
+  *celsius = int8_t(f[3]);
+  return true;
 }
 
 void panel_describe(PanelType t, const uint8_t *f, size_t n, char *out, size_t cap) {

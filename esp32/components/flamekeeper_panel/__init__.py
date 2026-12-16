@@ -1,6 +1,6 @@
 """The panel port (flamekeeper/panel_listen.h, panel_answer.h): switches the port's 5 V, listens
-for the control panel the "Panel" setting (0x180) names and logs what the panel asks. A type B panel
-gets the heater's answers; to a type A panel the board sends nothing."""
+for the control panel the "Panel" setting (0x180) names and logs what the panel asks. A type A or
+type B panel gets the heater's answers."""
 
 from esphome import pins
 import esphome.codegen as cg

@@ -191,6 +191,7 @@ enum class PowerReason : uint8_t {
   STARTING = 2,
   IGNITION = 3,
   PURGE = 4,
+  WARM_UP = 5,
   RAMPING = 6,
   FAULT = 12,
   THERMOSTAT_PAUSE = 13

@@ -34,6 +34,55 @@ bool panel_b_parse(const uint8_t *f, size_t n, PanelBRequest &out);
 int panel_b_percent(uint8_t level);
 uint8_t panel_b_level(int percent);
 
+// A type A request: 76 16 <22 bytes> <CRC16 high, low>. The panel's pump, fan, voltage, glow and
+// altitude values are its own copy of a heater's tuning: not read.
+struct PanelARequest {
+  uint8_t command{0};       // 00 none, A0 start, 05 stop
+  uint8_t desired{0};       // C: the target, or in fixed rate the position between min_c and max_c
+  bool thermostat{false};   // byte 13 = 32; CD fixed rate
+  uint8_t min_c{0}, max_c{0};
+  bool same_as(const PanelARequest &o) const {
+    return command == o.command && desired == o.desired && thermostat == o.thermostat && min_c == o.min_c &&
+           max_c == o.max_c;
+  }
+};
+bool panel_a_parse(const uint8_t *f, size_t n, PanelARequest &out);
+
+// Fixed rate: the desired temperature's place between min and max on the power line, 1 % at min,
+// 100 % at max.
+int panel_a_percent(const PanelARequest &r);
+
+// The type A answer: the same rules as type B. Only a new start command (A0 after a frame without
+// it) opens a session and starts heat, only from off; a stop (05) always stops; frames with no command (00) change the target or
+// the power within an open session only. A run the panel started stops after 30 s without frames.
+class PanelAAnswer {
+ public:
+  static const size_t REPLY_SIZE = 24;
+  static const uint8_t CMD_START = 0xA0, CMD_STOP = 0x05;
+  static const uint32_t BURST_GAP_MS = 5000;
+  static const uint32_t SILENT_STOP_MS = 30000;
+
+  explicit PanelAAnswer(Controller &c) : c_(c) {}
+  size_t on_frame(const uint8_t *f, size_t n, uint32_t now_ms, uint8_t out[REPLY_SIZE]);
+  void tick(uint32_t now_ms);
+  const char *refused() const { return this->refused_; }
+
+ protected:
+  void act_(const PanelARequest &r, bool pressed);
+  void settings_(const PanelARequest &r);
+  void note_(const Outcome &o);
+  void reply_(uint8_t out[REPLY_SIZE]) const;
+
+  Controller &c_;
+  PanelARequest last_{};
+  bool have_last_{false};
+  bool open_{false};  // a session: from a start the board took until a stop
+  bool start_failed_{false};
+  bool heard_{false};
+  uint32_t heard_ms_{0};
+  const char *refused_{""};
+};
+
 class PanelBAnswer {
  public:
   static const size_t REPLY_SIZE = 57;

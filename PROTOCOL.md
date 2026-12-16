@@ -1278,7 +1278,8 @@ No reading for 10 minutes: the reading is dropped (alert bit 4) and the room tem
 **Room temperature with three sources:** the chosen one; if it has no value, the first that has
 one of Home Assistant, the Bluetooth thermometer, the control panel (State flags bit 2, "fallback").
 Each source's offset setting is added to its readings. The control panel's reading is the room
-temperature that a type A panel sends in each frame, in whole degrees; like a Bluetooth reading, it
+temperature that a type A panel sends in each frame, in whole degrees (0 is no reading: a panel with
+no sensor sends 0); like a Bluetooth reading, it
 is dropped after 10 minutes with no frame. A type B panel's reading is not used.
 
 **The Home Assistant sensor** is set in Home Assistant, on the heater's device page: the text
@@ -1311,8 +1312,35 @@ answers `00` with no data.
 | `0x180` | Panel | panel type | 0-3, 0 Off | Other, basic |
 
 **Panel** switches the panel port's 5 V on and listens for that control panel; Automatic tries type
-A, then type B, 3 s each, until one is heard. The board writes each new frame to its log. To a type A
-panel it sends nothing.
+A, then type B, 3 s each, until one is heard. The board writes each new frame to its log.
+
+**A type A panel** (25000 baud, `76 16` requests of 24 bytes with a CRC-16/MODBUS, high byte first)
+gets the heater's answers, and works next to the app; the last command from either one wins:
+
+- Each request gets a reply 10 ms after it: `76 16`, the run state (0 off or priming, 1 self-test,
+  2 preheat or ignition, 3 purge between two attempts, 4 warm-up, 5 running, 7 burn-off, 8 cooldown;
+  fan only is 0, with its fan speed), the error (0 none, 1 a run with no fault, else the E-code + 1: E-01 voltage low,
+  E-02 voltage high, E-03 glow plug, E-04 pump, E-05 overheat, E-06 fan, E-07 comms, E-08
+  flame-out, E-09 temperature sensor, E-10 any other fault, CO included), the supply (0.1 V), the
+  fan speed (rpm), bytes 8-9 (0), the heat exchanger (whole °C, -40 at least), bytes 12-15 (0), the
+  pump rate (0.1 Hz), bytes 17-19 (0), `64`, 0, the CRC. The wire gives the reply back to the
+  board, which drops it.
+- The request's command (byte 2): `A0` start opens a session and starts heat if the heater is off
+  (refused while it runs fan only), `05` stop stops and ends the session, `00` none. A request acts
+  only when its content changes (or after 5 s without requests), and with no command only within a
+  session; a stop from the app ends the session too. A controller repeats `A0` until the run shows,
+  so only an `A0` after a request without it starts: a repeated, refused or interrupted `A0` (heard
+  first after an ESP32 restart or 5 s without requests) starts nothing, and neither does a panel that
+  still shows a run. While a request carries `A0` and no heat run goes on (refused, or stopped from
+  elsewhere), the reply's error is E-10 (start failure), so the controller ends its start; it ends
+  with the first request without `A0`. Each goes through the same checks as the app's, with run source 12.
+- Thermostat (byte 13 `32`) sets temperature mode with the panel's desired temperature (byte 4) as
+  the target; the board's thermostat runs on the room source chosen in the app. Fixed rate (byte 13
+  `CD`) sets power mode: the desired temperature's place between the panel's min and max
+  temperature (bytes 14 and 15) on the 1-100 % line.
+- The panel's room temperature (byte 3) is room source 3. Its pump, fan, voltage, glow and altitude
+  values, and its prime request, are not taken.
+- A run started from the panel stops when the panel sends nothing for 30 s.
 
 **A type B panel** (4800 baud, `AA 66` requests of 16 bytes) gets the heater's answers, and works
 next to the app; the last command from either one wins:

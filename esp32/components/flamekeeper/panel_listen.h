@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace esphome {
 namespace flamekeeper {
@@ -85,6 +86,10 @@ class PanelListener {
   PanelFrames b_{PanelType::B};
 };
 
+// The room temperature in a type A panel's frame, whole C; false with none (byte 3 = 0: a panel with
+// no sensor sends 0).
+bool panel_a_room(const uint8_t *f, size_t n, int8_t *celsius);
+
 // One line for the log that tells what a good frame asks (at most 160 bytes with the null).
 void panel_describe(PanelType t, const uint8_t *f, size_t n, char *out, size_t cap);
 
@@ -105,6 +110,11 @@ class PanelLog {
   // A byte from the port. True when it ends a good frame; fresh() tells whether that frame differs
   // from the last one.
   bool feed(uint8_t b, uint32_t now_ms);
+  // A reply the board sent: the wire gives it back, and that copy is not a panel frame.
+  void sent(const uint8_t *f, size_t n) {
+    this->echo_size_ = uint8_t(n);
+    memcpy(this->echo_, f, n);
+  }
   bool fresh() const { return this->fresh_; }
   uint32_t frames() const { return this->frames_; }
   // Raw bytes from the port while it listened for this type (good frames or not).
@@ -120,6 +130,8 @@ class PanelLog {
   size_t head_{0};   // the newest entry
   uint32_t frames_{0};
   bool fresh_{false};
+  uint8_t echo_[PanelFrames::MAX]{};
+  uint8_t echo_size_{0};  // 0: no reply waits to come back
   uint32_t bytes_[3]{};
   uint32_t now_ms_{0};
 };

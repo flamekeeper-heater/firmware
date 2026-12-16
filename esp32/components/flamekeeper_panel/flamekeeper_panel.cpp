@@ -19,6 +19,7 @@ void PanelPort::setup() {
   this->power_->digital_write(false);
   this->hub_->controller().set_panel(&this->log_);
   this->answer_ = new flamekeeper::PanelBAnswer(this->hub_->controller());
+  this->answer_a_ = new flamekeeper::PanelAAnswer(this->hub_->controller());
 }
 
 void PanelPort::loop() {
@@ -44,28 +45,50 @@ void PanelPort::loop() {
       continue;
     if (this->log_.fresh())
       this->frame_();
-    if (l.listening() == PanelType::A && l.size() == 24 && l.frame()[0] == 0x76)
-      this->hub_->controller().room().panel(int8_t(l.frame()[3]), now);  // the panel's room sensor
+    if (l.listening() == PanelType::A) {
+      int8_t room;
+      if (flamekeeper::panel_a_room(l.frame(), l.size(), &room))
+        this->hub_->controller().room().panel(room, now);  // the panel's room sensor
+      if (this->answer_a_->on_frame(l.frame(), l.size(), now, this->reply_a_) > 0) {
+        this->reply_a_due_ = (now + 10) | 1;
+        this->fast_.start();
+      }
+      this->log_refusal_('A', this->answer_a_->refused());
+    }
     if (l.listening() == PanelType::B) {
       uint8_t reply[flamekeeper::PanelBAnswer::REPLY_SIZE];
       const size_t n = this->answer_->on_frame(l.frame(), l.size(), now, reply);
       if (n > 0)
         this->write_array(reply, n);
-      if (this->answer_->refused()[0] == 0)
-        this->logged_refusal_ = nullptr;
-      else if (this->answer_->refused() != this->logged_refusal_) {
-        this->logged_refusal_ = this->answer_->refused();
-        ESP_LOGW(TAG, "Type B panel: refused: %s", this->logged_refusal_);
-      }
+      this->log_refusal_('B', this->answer_->refused());
+    }
+  }
+  if (this->reply_a_due_ != 0 && int32_t(now - this->reply_a_due_) >= 0) {
+    this->reply_a_due_ = 0;
+    this->fast_.stop();
+    if (l.listening() == PanelType::A) {
+      this->log_.sent(this->reply_a_, sizeof(this->reply_a_));
+      this->write_array(this->reply_a_, sizeof(this->reply_a_));
     }
   }
   this->answer_->tick(now);
+  this->answer_a_->tick(now);
   if (l.found() != this->found_) {
     this->found_ = l.found();
     if (this->found_ == PanelType::NONE)
       ESP_LOGI(TAG, "No panel heard");
     else
       ESP_LOGI(TAG, "Type %c panel heard", type_char(this->found_));
+  }
+}
+
+// A refusal from a panel's answer, once each time it changes.
+void PanelPort::log_refusal_(char type, const char *refused) {
+  if (refused[0] == 0)
+    this->logged_refusal_ = nullptr;
+  else if (refused != this->logged_refusal_) {
+    this->logged_refusal_ = refused;
+    ESP_LOGW(TAG, "Type %c panel: refused: %s", type, refused);
   }
 }
 
@@ -83,7 +106,7 @@ void PanelPort::frame_() {
 }
 
 void PanelPort::dump_config() {
-  ESP_LOGCONFIG(TAG, "Panel port (answers type B, listens to type A):");
+  ESP_LOGCONFIG(TAG, "Panel port (answers type A and type B):");
   LOG_PIN("  5 V switch: ", this->power_);
 }
 

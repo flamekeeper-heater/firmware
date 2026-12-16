@@ -76,6 +76,11 @@ int main() {
   panel_describe(PanelType::A, l.frame(), l.size(), line, sizeof(line));
   CHECK(std::strstr(line, "command start") && std::strstr(line, "room 18 C") && std::strstr(line, "thermostat") &&
         std::strstr(line, "pump 1.4-5.0 Hz") && std::strstr(line, "fan 1680-4500 rpm"));
+  int8_t room;
+  CHECK(panel_a_room(l.frame(), l.size(), &room) && room == 18);
+  std::vector<uint8_t> none = frame_a();
+  none[3] = 0;  // no sensor: no reading, never 0 C
+  CHECK(!panel_a_room(none.data(), none.size(), &room));
   std::vector<uint8_t> bad = frame_a();
   bad[3] = 19;
   CHECK(feed(l, bad, t) == 0 && l.bad() == 1);
@@ -118,6 +123,12 @@ int main() {
   CHECK(feed_log(pl, other, t) == 1);
   CHECK(pl.frames() == 3 && pl.recent(0)->count == 1 && pl.recent(0)->frame[2] == 0x05);
   CHECK(pl.recent(1)->count == 2 && pl.recent(1)->frame[2] == 0xA0 && pl.recent(2) == nullptr);
+  // The board's own reply comes back on the wire: not a panel frame, once.
+  pl.sent(frame_a().data(), frame_a().size());
+  feed_log(pl, frame_a(), t);
+  CHECK(pl.frames() == 3 && pl.recent(0)->frame[2] == 0x05);
+  feed_log(pl, frame_a(), t);
+  CHECK(pl.frames() == 4);
   for (int i = 0; i < 6; i++) {
     other[3] = uint8_t(i);
     crc = panel_crc16(other.data(), 22);

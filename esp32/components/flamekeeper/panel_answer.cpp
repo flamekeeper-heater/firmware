@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "automation.h"
+#include "panel_listen.h"
 
 namespace esphome {
 namespace flamekeeper {
@@ -219,6 +220,168 @@ void PanelBAnswer::reply_(uint8_t command, uint8_t out[REPLY_SIZE]) const {
   for (size_t i = 2; i < REPLY_SIZE - 1; i++)
     sum = uint8_t(sum + out[i]);
   out[REPLY_SIZE - 1] = sum;
+}
+
+// ---------------------------------------------------------------- type A
+
+bool panel_a_parse(const uint8_t *f, size_t n, PanelARequest &out) {
+  if (n != 24 || f[0] != 0x76 || f[1] != 0x16)
+    return false;
+  out.command = f[2];
+  out.desired = f[4];
+  out.thermostat = f[13] == 0x32;
+  out.min_c = f[14];
+  out.max_c = f[15];
+  return true;
+}
+
+int panel_a_percent(const PanelARequest &r) {
+  if (r.max_c <= r.min_c || r.desired <= r.min_c)
+    return 1;
+  if (r.desired >= r.max_c)
+    return 100;
+  return 1 + int(std::lround(double(r.desired - r.min_c) * 99.0 / double(r.max_c - r.min_c)));
+}
+
+size_t PanelAAnswer::on_frame(const uint8_t *f, size_t n, uint32_t now_ms, uint8_t out[REPLY_SIZE]) {
+  PanelARequest r;
+  if (!panel_a_parse(f, n, r))
+    return 0;
+  if (this->heard_ && now_ms - this->heard_ms_ >= BURST_GAP_MS)
+    this->have_last_ = false;
+  this->heard_ = true;
+  this->heard_ms_ = now_ms;
+  if (this->c_.status().mode == Mode::OFF)
+    this->open_ = false;  // stopped, also from elsewhere: the session ends
+  // A press: a start command after a frame without one in the same stream of frames. A controller
+  // repeats its start until the run shows, so a start stream heard from its middle (after a restart,
+  // a gap or a refusal) is never a press.
+  const bool pressed = r.command == CMD_START && this->have_last_ && this->last_.command != CMD_START;
+  if (!this->have_last_ || !r.same_as(this->last_))
+    this->act_(r, pressed);
+  // A start command with no heat run: the reply shows a start failure, so the controller ends its
+  // start stream and shows why. It ends with the first request without a start command.
+  this->start_failed_ = r.command == CMD_START && this->c_.status().mode != Mode::HEAT;
+  this->last_ = r;
+  this->have_last_ = true;
+  this->reply_(out);
+  return REPLY_SIZE;
+}
+
+void PanelAAnswer::note_(const Outcome &o) {
+  if (!o.accepted())
+    this->refused_ = o.reason;
+}
+
+void PanelAAnswer::settings_(const PanelARequest &r) {
+  const Status &s = this->c_.status();
+  if (r.thermostat) {
+    if (s.heat_mode != HeatMode::TEMPERATURE)
+      this->note_(this->c_.set_heat_mode(HeatMode::TEMPERATURE, Source::PANEL));
+    if (r.desired != 0 && std::lround(s.target_c) != r.desired)
+      this->note_(this->c_.set_target(float(r.desired), Source::PANEL));
+    return;
+  }
+  if (s.heat_mode != HeatMode::POWER)
+    this->note_(this->c_.set_heat_mode(HeatMode::POWER, Source::PANEL));
+  if (s.power != panel_a_percent(r))
+    this->note_(this->c_.set_power(panel_a_percent(r), Source::PANEL));
+}
+
+void PanelAAnswer::act_(const PanelARequest &r, bool pressed) {
+  this->refused_ = "";
+  const Status &s = this->c_.status();
+  if (r.command == CMD_STOP) {
+    this->open_ = false;
+    if (s.mode != Mode::OFF)
+      this->note_(this->c_.set_mode(Mode::OFF, Source::PANEL));
+    return;
+  }
+  if (this->open_) {
+    this->settings_(r);
+    return;
+  }
+  if (!pressed)
+    return;  // no new start command: a frame that repeats what the panel shows never starts a run
+  if (s.mode != Mode::OFF && s.mode != Mode::HEAT) {
+    this->refused_ = "turn the heater off first: it runs in another mode";
+    return;
+  }
+  this->open_ = true;
+  this->settings_(r);
+  if (s.mode == Mode::OFF && this->refused_[0] == 0)
+    this->note_(this->c_.set_mode(Mode::HEAT, Source::PANEL));
+  if (this->refused_[0] != 0)
+    this->open_ = false;
+}
+
+void PanelAAnswer::tick(uint32_t now_ms) {
+  const Status &s = this->c_.status();
+  if (this->heard_ && s.run_source == Source::PANEL && s.mode != Mode::OFF &&
+      now_ms - this->heard_ms_ >= SILENT_STOP_MS) {
+    this->note_(this->c_.set_mode(Mode::OFF, Source::PANEL));
+    this->heard_ = false;
+    this->have_last_ = false;
+    this->open_ = false;
+  }
+}
+
+// The stock run state: 0 off (also priming), 1 self-test, 2 preheat or ignition, 3 the pause between
+// two attempts, 4 warm-up, 5 running, 7 burn-off, 8 cooldown. Fan only has no stock state: 0, as the
+// stock board reports priming (no flame; a controller judges states 5 to 8 by the heat exchanger).
+static uint8_t run_state_a(const Status &s) {
+  switch (s.state) {
+    case HeaterState::STARTING:
+      switch (PowerReason(s.power_reason)) {
+        case PowerReason::IGNITION: return 2;
+        case PowerReason::PURGE: return 3;
+        case PowerReason::WARM_UP: return 4;
+        default: return !std::isnan(s.glow_w) && s.glow_w > 0.0f ? 2 : 1;
+      }
+    case HeaterState::HEATING: return PowerReason(s.power_reason) == PowerReason::WARM_UP ? 4 : 5;
+    case HeaterState::STOPPING: return 7;
+    case HeaterState::COOLING: return 8;
+    default: return s.control == ControlStatus::STARTING ? 1 : 0;
+  }
+}
+
+// The stock error byte: 0 none, 1 a run with no fault, else the E-code + 1. A fault with no stock
+// code (CO and the others) is E-10, start failure.
+static uint8_t error_a(const Status &s) {
+  switch (s.fault) {
+    case Fault::NONE: return s.state == HeaterState::OFF || s.state == HeaterState::UNKNOWN ? 0 : 1;
+    case Fault::VOLTAGE:
+    case Fault::VOLTAGE_LOW: return 2;
+    case Fault::VOLTAGE_HIGH: return 3;
+    case Fault::GLOW_PLUG: return 4;
+    case Fault::PUMP: return 5;
+    case Fault::OVERHEAT: return 6;
+    case Fault::FAN: return 7;
+    case Fault::COMMS: return 8;
+    case Fault::FLAME_OUT: return 9;
+    case Fault::TEMP_SENSOR:
+    case Fault::INTAKE_SENSOR: return 10;
+    default: return 11;
+  }
+}
+
+// The stock reply: 76 16, run state, error, supply 0.1 V, fan rpm, 8-9 (0), heat exchanger whole C
+// (-40 at least), 12-15 (0), pump 0.1 Hz, 17 (0), 18-19 (0), 20 (64), 21 (0), CRC16 high, low.
+void PanelAAnswer::reply_(uint8_t out[REPLY_SIZE]) const {
+  const Status &s = this->c_.status();
+  memset(out, 0, REPLY_SIZE);
+  out[0] = 0x76;
+  out[1] = 0x16;
+  out[2] = run_state_a(s);
+  out[3] = this->start_failed_ ? 11 : error_a(s);  // E-10
+  put16(out + 4, scaled(s.supply_v, 10, 0, 0xFFFF));
+  put16(out + 6, scaled(s.fan_rpm, 1, 0, 0xFFFF));
+  put16(out + 10, std::isnan(s.heat_exchanger_c) ? 0 : scaled(s.heat_exchanger_c, 1, -40, 32767));
+  out[16] = uint8_t(scaled(s.pump_hz, 10, 0, 255));
+  out[20] = 0x64;
+  const uint16_t crc = panel_crc16(out, 22);
+  out[22] = uint8_t(crc >> 8);
+  out[23] = uint8_t(crc & 0xFF);
 }
 
 }  // namespace flamekeeper
