@@ -67,6 +67,8 @@ class LinkClient : public Heater {
   static const uint32_t INFO_REFRESH_MS = 30000;  // HELLO again while up
   static const uint32_t PARAM_REFRESH_MS = 250;  // one PARAM_GET this often
   static const uint8_t MISSES_DOWN = 3;
+  static_assert((POLL_MS + REPLY_TIMEOUT_MS) * MISSES_DOWN < LINK_DEADMAN_MS / 2,
+                "the link is down well before the MCU's dead-man stops a burn");
   static const size_t QUEUE_MAX = 16;  // commands waiting for the link
 
   explicit LinkClient(LinkTransport *transport);
@@ -232,7 +234,7 @@ class LinkClient : public Heater {
   int8_t fuel_trim_{0};
   int16_t fan_trim_{0};
   bool room_known_{false};
-  float target_c_{20.0f};
+  float target_c_{DEFAULT_TARGET_C};
   uint32_t now_{0};
   mutable char status_text_[48]{};
   bool apply_events_{true};

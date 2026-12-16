@@ -17,6 +17,7 @@ namespace flamekeeper {
 class FuelMeter {
  public:
   static const uint32_t UNKNOWN = 0xFFFFFFFFu;
+  static constexpr float GAP_MAX_S = 60.0f;  // a longer step is a stall or a clock jump (also the soot meter)
   static const uint32_t SAVED_CHECK = 0x464D5431UL;  // "FMT1"
 
   struct Day {
@@ -73,7 +74,7 @@ class FuelMeter {
   // utc: 0 when the time is not known; local_day: the local date as days since 1970.
   void add(float dt_s, float pump_hz, float ml_per_stroke, bool burning, bool glowing, uint32_t utc,
            int32_t local_day) {
-    if (!(dt_s > 0.0f) || dt_s > 60.0f)
+    if (!(dt_s > 0.0f) || dt_s > GAP_MAX_S)
       return;  // a stall or a clock jump: not fuel
     float fuel = (std::isfinite(pump_hz) && pump_hz > 0.0f && pump_hz < 20.0f) ? pump_hz * dt_s * ml_per_stroke : 0.0f;
     float burn = burning ? dt_s : 0.0f;

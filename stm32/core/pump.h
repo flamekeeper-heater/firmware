@@ -21,7 +21,12 @@
 
 #include "util.h"
 
-#define PUMP_MAX_CHZ 600u /* PMP-4: 6 Hz continuous */
+#define PUMP_MAX_CHZ 600u        /* PMP-4: 6 Hz continuous */
+#define PUMP_PRIME_MAX_CHZ 1000u /* PMP-4: 10 Hz priming */
+#define PUMP_STROKE_MS 38u       /* PMP-3 */
+#define PUMP_DECAY_MS 30u        /* the coil current decays in this time after a stroke */
+#define PUMP_HS_ARM_MS 20u       /* PMP-2, GLW-7: the heartbeat runs this long before the high sides count as up */
+typedef char pump_stroke_fits_the_prime_rate[(PUMP_STROKE_MS + PUMP_DECAY_MS < 100000u / PUMP_PRIME_MAX_CHZ) ? 1 : -1];
 
 #ifdef __cplusplus
 extern "C" {

@@ -63,7 +63,7 @@ static void fill_status(safety *s, link_status *o) {
   o->flags = 0;
   if (b->fault_latched)
     o->flags |= LINK_STATUS_FAULT_LATCHED;
-  if (s->in.supply_cv >= SAFETY_SUPPLY_PRESENT_CV)
+  if (s->in.supply_cv >= SUPPLY_PRESENT_CV)
     o->flags |= LINK_STATUS_SUPPLY_PRESENT;
   if (s->in.overheat_latch)
     o->flags |= LINK_STATUS_OVERHEAT_TRIPPED;
@@ -595,9 +595,9 @@ glow_cmd safety_glow_period(safety *s, uint32_t now, glow_meas *m) {
   uint16_t power_w = s->burn.out.glow_w;
 #ifdef SAFETY_BENCH
   int bench_probe = s->burn.step == BURN_STEP_OFF && s->bench.glow_probe && !checks_busy(&s->chk) &&
-                    s->hb_running_ms >= SAFETY_BENCH_GLOW_HB_MS;
+                    s->hb_running_ms >= PUMP_HS_ARM_MS;
   if (bench_probe)
-    power_w = (uint16_t) (s->burn.p.glow_pct * BURN_GLOW_FULL_W / 100u); /* the first pulse is a probe (GLW-5) */
+    power_w = (uint16_t) (s->burn.p.glow_pct * GLOW_P_MAX_W / 100u); /* the first pulse is a probe (GLW-5) */
 #endif
   if (monitor_holding(&s->mon))
     power_w = 0; /* PWR-5: GLOW_EN low, no pulse */

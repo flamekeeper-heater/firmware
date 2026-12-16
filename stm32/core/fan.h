@@ -20,6 +20,8 @@
 
 #include "util.h"
 
+#define FAN_STALL_MS 1000u /* FAN-3: the fan does not turn this long while asked: stalled */
+
 #ifdef __cplusplus
 extern "C" {
 #endif

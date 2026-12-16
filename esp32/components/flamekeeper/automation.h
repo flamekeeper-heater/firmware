@@ -88,6 +88,12 @@ class Automation {
  public:
   // An open-ended timer (how long 0) may still start this long after its time.
   static const uint32_t OPEN_TIMER_START_S = 3600;
+  static const size_t HX_WINDOW = 30;  // heat exchanger samples kept, BURN_SAMPLE_MS apart (OVH-12)
+  // Battery cut-off: a start (or a held restart) needs the cut-off plus CUTOFF_START_V; the alert
+  // clears at the cut-off plus CUTOFF_CLEAR_V, above the start margin.
+  static constexpr float CUTOFF_START_V = 0.2f;
+  static constexpr float CUTOFF_CLEAR_V = 0.5f;
+  static_assert(CUTOFF_CLEAR_V > CUTOFF_START_V, "a cleared alert must allow a start");
   static const size_t TIMERS = 8;
   static const size_t TZ_MAX = 63;
   static const size_t ZONE_NAME_MAX = 40;  // the zone's IANA name, a label
@@ -275,7 +281,7 @@ class Automation {
   struct Restore {
     bool set{false};
     HeatMode heat_mode{HeatMode::POWER};
-    float target_c{20.0f};
+    float target_c{DEFAULT_TARGET_C};
     uint8_t power{0};
   };
 
@@ -311,7 +317,8 @@ class Automation {
   // nullptr when a run's mode fields are in range (timers and START_AT), else why not.
   const char *run_fields_ok_(uint8_t mode, uint8_t heat_mode, uint8_t power, int16_t target_x10) const;
   const char *run_spec_ok_(const RunSpec &r) const {
-    return r.minutes > 1440 ? "the run lasts 0 to 1440 minutes" : this->run_fields_ok_(r.mode, r.heat_mode, r.power, r.target_x10);
+    static_assert(RUN_MINUTES_MAX == 1440, "the text says 1440 minutes");
+    return r.minutes > RUN_MINUTES_MAX ? "the run lasts 0 to 1440 minutes" : this->run_fields_ok_(r.mode, r.heat_mode, r.power, r.target_x10);
   }
   void disarm_(const char *why);
   void save_();
@@ -376,7 +383,7 @@ class Automation {
   Status last_run_{};         // the last status while a run was on: a stop's snapshot shows it
   bool snap_last_run_{false};  // snapshot_ takes last_run_'s readings (for a stop log entry)
   uint8_t stop_snap_{snap::STOPPED_BY_ITSELF};  // the snapshot reason of a "stopped by itself"
-  float hx_window_[30];
+  float hx_window_[HX_WINDOW];
   size_t hx_count_{0};
   uint32_t hx_last_ms_{0};
   uint32_t heating_since_ms_{0};

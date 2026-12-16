@@ -151,7 +151,7 @@ Outcome Automation::start_check_() const {
   if (s.fault == Fault::CO_SENSOR || s.co_state == uint8_t(CoState::SENSOR_FAULT))
     return Outcome::refuse(Result::REFUSED, "CO sensor fault: the heater will not start. Check the sensor's plug, then reset the heater fault");
   const float cutoff = this->c_.tuning().extra(B_CUTOFF) / 10.0f;
-  if (cutoff > 0.0f && s.answering && std::isfinite(s.supply_v) && s.supply_v < cutoff + 0.2f) {
+  if (cutoff > 0.0f && s.answering && std::isfinite(s.supply_v) && s.supply_v < cutoff + CUTOFF_START_V) {
     static char why[64];
     std::snprintf(why, sizeof(why), "battery low (%.1f V): charge it first", s.supply_v);
     return Outcome::refuse(Result::REFUSED, why);
@@ -778,6 +778,7 @@ namespace {
 const uint32_t BURN_SAMPLE_MS = 10000;
 const size_t FAST_SAMPLES = 12;           // 2 minutes
 const float FAST_FALL_C = 30.0f;
+static_assert(BURN_SAMPLE_MS * Automation::HX_WINDOW == 5 * 60 * 1000, "OVH-12: a 5 min window");
 const uint32_t BURN_SETTLE_MS = 5 * 60 * 1000;  // heating this long before either check
 const uint32_t STEADY_MS = 10 * 60 * 1000;
 const float FUEL_CUT_HZ = 0.15f;
@@ -1064,7 +1065,7 @@ Outcome Automation::timer_set(size_t slot, const TimerSpec &t) {
   if (slot >= TIMERS)
     return Outcome::refuse(Result::OUT_OF_RANGE, "no such timer slot");
   if (!t.empty()) {
-    if ((t.flags & ~(TimerSpec::ENABLED | TimerSpec::ONE_OFF)) != 0 || t.duration_min > 1440)
+    if ((t.flags & ~(TimerSpec::ENABLED | TimerSpec::ONE_OFF)) != 0 || t.duration_min > RUN_MINUTES_MAX)
       return Outcome::refuse(Result::OUT_OF_RANGE, "a timer field is out of range");
     if (const char *why = this->run_fields_ok_(t.mode, t.heat_mode, t.power, t.target_x10))
       return Outcome::refuse(Result::OUT_OF_RANGE, why);
@@ -1105,6 +1106,7 @@ uint8_t Automation::thermo_listen_percent(uint32_t now) {
   const uint32_t heard = this->sensors_.chosen().heard_ms != 0 ? this->sensors_.chosen().heard_ms
                                                                  : this->sensor_chosen_ms_;
   const uint32_t silent = now - heard;
+  static_assert(THERMO_CATCH_UP_MS < RoomSensors::STALE_MS, "a catch-up comes before the reading goes stale");
   if (silent >= (steering ? THERMO_CATCH_UP_STEERING_MS : THERMO_CATCH_UP_MS) && silent < RoomSensors::STALE_MS)
     return 100;
   return steering ? THERMO_LISTEN_STEERING : THERMO_LISTEN;
@@ -1203,6 +1205,7 @@ void Automation::step_(uint32_t now) {
     lost = age == 0xFFFF ? uint32_t(now - this->sensor_chosen_ms_) >= RoomSensors::STALE_MS
                          : uint32_t(age) * 1000 >= RoomSensors::STALE_MS;
   }
+  static_assert(RoomSensors::STALE_MS == 10 * 60 * 1000, "the alert text says 10 minutes");
   this->set_alert_(alert::SENSOR_LOST, lost, "the Bluetooth thermometer has sent no reading for 10 minutes");
 
   const Status s = this->c_.status();
@@ -1246,7 +1249,7 @@ void Automation::step_battery_(uint32_t now, const Status &s) {
     return;
   }
   const float v = s.supply_v;
-  if ((this->alerts_ & alert::BATTERY_LOW) && v >= cutoff + 0.5f)
+  if ((this->alerts_ & alert::BATTERY_LOW) && v >= cutoff + CUTOFF_CLEAR_V)
     this->set_alert_(alert::BATTERY_LOW, false, "");
   const bool running = s.state == HeaterState::HEATING || s.state == HeaterState::FAN_ONLY;
   const bool starting = s.state == HeaterState::STARTING;
@@ -1254,7 +1257,7 @@ void Automation::step_battery_(uint32_t now, const Status &s) {
   // + 0.2 V): it ends as a running heater stops.
   const bool held = this->c_.restart_refused();
   // The glow plug pulls any battery down while the heater starts. Only a failing one goes 1 V lower.
-  const float limit = held ? cutoff + 0.2f : starting ? cutoff - 1.0f : cutoff;
+  const float limit = held ? cutoff + CUTOFF_START_V : starting ? cutoff - 1.0f : cutoff;
   if (!(running || starting || held) || s.mode == Mode::OFF || v >= limit) {
     this->battery_low_since_ms_ = 0;
     return;
@@ -1368,7 +1371,7 @@ Outcome Automation::glow_new_plug() {
 
 void Automation::step_maintenance_(uint32_t now, const Status &s, float dt) {
   (void) now;
-  if (!(dt > 0.0f) || dt > 60.0f)
+  if (!(dt > 0.0f) || dt > FuelMeter::GAP_MAX_S)
     dt = 0.0f;
   const Tuning &t = this->c_.tuning();
   const bool was_draining = this->soot_draining_;

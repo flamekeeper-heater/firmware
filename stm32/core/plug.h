@@ -19,7 +19,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../../common/link/link.h"
 #include "util.h"
+
+#define PLUG_R12_MAX_MOHM 800u  /* GLW-10: a cold plug below this is a 12 V plug */
+#define PLUG_R24_MIN_MOHM 1100u /* GLW-10: ... from this up, a 24 V plug */
+typedef char plug_types_apart[(PLUG_R12_MAX_MOHM < PLUG_R24_MIN_MOHM) ? 1 : -1];
 
 #ifdef __cplusplus
 extern "C" {

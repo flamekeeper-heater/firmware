@@ -16,6 +16,16 @@ static inline int temp_known(int16_t c10) { return c10 != UNKNOWN_TEMP; }
 static inline uint32_t since(uint32_t now, uint32_t then) { return (uint32_t) (now - then); }
 /* now is at or past when (within half the wrap). */
 static inline int reached(uint32_t now, uint32_t when) { return (int32_t) (now - when) >= 0; }
+/* A stage carries no current below this: the pump between strokes and in its self-test, a fan switch
+ * with the motor stopped. */
+#define NO_CURRENT_MA 100u
+
+/* The board thermistor above this: the fan steps down (FAN-4) and the glow does not start (GLW-15). */
+#define BOARD_HOT_C10 850
+
+/* A supply at or above this is present (below it the board runs from USB only, PWR-7). */
+#define SUPPLY_PRESENT_CV 600u
+
 #define MS(seconds) ((uint32_t) (seconds) * 1000u)
 
 /* A condition that must hold a while without a break. */

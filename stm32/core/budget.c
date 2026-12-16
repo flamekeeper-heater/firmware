@@ -11,7 +11,7 @@ void budget_params_default(budget_params *p) {
   p->headroom_ma = 200;
   /* The 5 V converter's budget, 5 V x 1.2 A, at 80 % efficiency (the board's figures). PROVISIONAL
    * until measured. */
-  p->logic_mw = 7500;
+  p->logic_mw = 7500; /* the 5 V logic supply: 5 V x 1.2 A at 80 % */
   p->glow_min_w = 10;
 }
 
@@ -22,11 +22,8 @@ void budget_init(budget *b, const budget_params *p, uint32_t now) {
   b->second_ms = now;
 }
 
-/* No supply (USB only) draws no input current. */
-#define BUDGET_SUPPLY_MIN_CV 600u
-
 uint16_t budget_logic_ma(const budget *b, uint16_t vin_cv) {
-  if (vin_cv < BUDGET_SUPPLY_MIN_CV)
+  if (vin_cv < SUPPLY_PRESENT_CV) /* no supply (USB only) draws no input current */
     return 0;
   return (uint16_t) ((uint32_t) b->p.logic_mw * 100u / vin_cv);
 }

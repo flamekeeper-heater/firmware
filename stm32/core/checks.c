@@ -1,6 +1,8 @@
 /* The safety MCU's self-tests: see checks.h. */
 #include "checks.h"
 #include "burn.h"
+#include "glow.h"
+#include "pump.h"
 
 #include <string.h>
 
@@ -23,16 +25,16 @@ enum {
 void checks_params_default(checks_params *p) {
   memset(p, 0, sizeof(*p));
   p->settle_ms = 10;
-  p->hs_arm_ms = 20;
+  p->hs_arm_ms = PUMP_HS_ARM_MS;
   p->stopped_ms = 50;
   p->pulse_us = 400;
-  p->no_current_ma = 100;
+  p->no_current_ma = NO_CURRENT_MA;
   p->rise_ma = 200;
   p->pump_off_percent = 80;
   p->pump_on_percent = 10;
   p->glow_off_percent = 20;
   p->glow_on_percent = 80;
-  p->glow_ls_ca = 200;
+  p->glow_ls_ca = GLOW_NO_CURRENT_CA;
   p->glow_test_ms = 20;
   p->rearm_after_ms = 500;
   p->latch_pulse_ms = 2;

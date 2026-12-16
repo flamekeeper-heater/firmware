@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "heater.h"
+#include "link.h"
+#include "room_sensors.h"
 #include "thermostat.h"
 #include "tuning.h"
 
@@ -25,7 +27,7 @@ namespace flamekeeper {
 class RoomTemperature {
  public:
   static const uint32_t PROBE_STALE_MS = 5 * 60 * 1000;
-  static const uint32_t BLUETOOTH_STALE_MS = 10 * 60 * 1000;
+  static const uint32_t BLUETOOTH_STALE_MS = RoomSensors::STALE_MS;
 
   void probe(float celsius, uint32_t now) {
     this->probe_c_ = celsius;
@@ -195,7 +197,7 @@ class Controller : public HeaterListener {
   void load_configured(bool on) { this->configured_ = on; }
   void on_configured_changed(std::function<void(bool)> &&cb) { this->configured_cb_ = std::move(cb); }
   static const uint32_t SETUP_WAIT_MS = 60 * 1000;
-  static constexpr float SUPPLY_24V_ABOVE = 18.0f;  // a supply above this is a 24 V system (and so is a cut-off of 18.0 V or more)
+  static constexpr float SUPPLY_24V_ABOVE = LINK_SUPPLY_24V_ABOVE_CV / 100.0f;  // a supply above this is a 24 V system (and so is a cut-off of 18.0 V or more)
   // The top of a parameter's range in its own unit; NAN when id is 0 or there is no such parameter.
   float param_range_max(uint16_t id) const;
   // Stored tuning, from the board's preferences at start-up.
@@ -310,7 +312,7 @@ class Controller : public HeaterListener {
   uint32_t ha_lost_ms_{0};  // 0 = not counting
 
   HeatMode heat_mode_{HeatMode::POWER};
-  float target_c_{20.0f};
+  float target_c_{DEFAULT_TARGET_C};
   uint8_t power_{1};          // the user's power setting, 1..100 %
   Thermostat thermostat_;
   bool thermo_stopped_{false};  // the thermostat has the heater off between cycles: still a heat run

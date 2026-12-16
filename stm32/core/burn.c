@@ -1,7 +1,9 @@
 /* The burn sequencer: see burn.h. */
 #include "burn.h"
 #include "fan.h"
+#include "glow.h"
 #include "pump.h"
+#include "../../common/link/link.h"
 
 #include <string.h>
 
@@ -63,7 +65,7 @@ void burn_params_default(burn_params *p) {
   p->glow_min_fan_rpm = 1000;
   p->fan_stall_rpm = 200;
   p->fan_spin_up_ms = 10000;
-  p->fan_stall_ms = 1000;
+  p->fan_stall_ms = FAN_STALL_MS;
   p->fan_retries = 2;
   p->fan_retry_wait_s = 5;
   p->fan_retry_forget_s = 600;
@@ -95,11 +97,11 @@ void burn_params_default(burn_params *p) {
   p->cooldown_min_s = 60;
   p->cooldown_max_s = 1200;
   p->burn_off_s = 30;
-  p->supply_low_cv = 1050;
-  p->supply_high_cv = 3000;
+  p->supply_low_cv = 1050;  /* PWR-10 */
+  p->supply_high_cv = 3000; /* PWR-10: the board's maximum rating */
   p->supply_fault_ms = 5000;
   p->precheck_max_ms = CHECKS_TIMEOUT_MS + BURN_LOOP_MS; /* the self-test starts one pass later */
-  p->derate_start_c10 = 850;
+  p->derate_start_c10 = BOARD_HOT_C10;
   p->derate_full_c10 = 1000;
   p->level1_fan_ma = 600;
   p->level6_fan_ma = 1550;
@@ -476,9 +478,13 @@ static void fan_stalled(burn *b, uint8_t why, uint32_t now, const burn_inputs *i
 
 void burn_set_power(burn *b, uint8_t power) { b->power = power > 100 ? 100 : power; }
 
-void burn_set_fuel_trim(burn *b, int8_t pct) { b->fuel_trim = (int8_t) (pct < -30 ? -30 : pct > 30 ? 30 : pct); }
+void burn_set_fuel_trim(burn *b, int8_t pct) {
+  b->fuel_trim = (int8_t) (pct < -LINK_TRIM_MAX_PCT ? -LINK_TRIM_MAX_PCT : pct > LINK_TRIM_MAX_PCT ? LINK_TRIM_MAX_PCT : pct);
+}
 
-void burn_set_fan_trim(burn *b, int16_t pct) { b->fan_trim = (int8_t) (pct < -30 ? -30 : pct > 30 ? 30 : pct); }
+void burn_set_fan_trim(burn *b, int16_t pct) {
+  b->fan_trim = (int8_t) (pct < -LINK_TRIM_MAX_PCT ? -LINK_TRIM_MAX_PCT : pct > LINK_TRIM_MAX_PCT ? LINK_TRIM_MAX_PCT : pct);
+}
 
 int burn_latch_causes(const burn_inputs *in, burn_cause out[BURN_CAUSES_MAX]) {
   /* The same as checks() latches them (a CO alarm hides the sensor fault). A fan stall (fan_fault 1)
@@ -869,7 +875,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
              : b->step == BURN_STEP_OFF  ? BURN_POWER_NOT_HEATING
                                          : BURN_POWER_STOPPING;
   b->power_reason = reason;
-  uint32_t glow_w = p->glow_pct * BURN_GLOW_FULL_W / 100u;
+  uint32_t glow_w = p->glow_pct * GLOW_P_MAX_W / 100u;
   if (b->step == BURN_STEP_BURN_OFF || b->step == BURN_STEP_COOLDOWN) {
     o->pump_cHz = 0;
     /* The glow at an asked stop: from a tenth of the set power up to all of it over glow_at_stop_s,

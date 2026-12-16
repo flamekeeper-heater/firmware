@@ -588,7 +588,7 @@ void Controller::apply_tuning_() {
 
 int Controller::fuel_trim_() const {
   int fuel = this->tuning_.fuel_trim() + this->altitude_trim_;
-  return fuel < -30 ? -30 : (fuel > 30 ? 30 : fuel);
+  return fuel < -LINK_TRIM_MAX_PCT ? -LINK_TRIM_MAX_PCT : (fuel > LINK_TRIM_MAX_PCT ? LINK_TRIM_MAX_PCT : fuel);
 }
 
 void Controller::send_trims_() {

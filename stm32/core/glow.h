@@ -18,6 +18,15 @@
 
 #include "util.h"
 
+#define GLOW_PERIOD_US 5000u        /* the glow PWM period */
+#define GLOW_MIN_PULSE_US 150u      /* the shortest pulse: the current reading needs it */
+#define GLOW_DUTY_MAX_PERMILLE 990u /* GLW-4: at most 99 % duty */
+#define GLOW_W_HIGH_US 1500u        /* GLW-4: the on-time limit of a high-current pulse */
+#define GLOW_HW_CUT_MIN_US 2000u    /* GLW-17: the hardware's timed cut, its shortest time */
+#define GLOW_P_MAX_W 90u            /* GLW-2: the most power the glow stage is asked for */
+#define GLOW_NO_CURRENT_CA 200u     /* 2 A: plug current above this with no pulse: the low side is stuck */
+typedef char glow_high_pulse_ends_before_the_hardware_cut[(GLOW_W_HIGH_US < GLOW_HW_CUT_MIN_US) ? 1 : -1];
+
 #ifdef __cplusplus
 extern "C" {
 #endif

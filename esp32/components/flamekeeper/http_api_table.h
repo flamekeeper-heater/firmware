@@ -13,6 +13,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "heater.h"
+
 #ifdef FK_API_DOCS
 #define FK_DOC(text) text
 #else
@@ -24,7 +26,7 @@ namespace flamekeeper {
 namespace webapi {
 
 static const char *const PREFIX = "/api/http/v1";
-static const uint16_t MINUTES_MAX = 1440;  // the end of a run set with POST /mode, at most a day
+static const uint16_t MINUTES_MAX = RUN_MINUTES_MAX;  // the end of a run set with POST /mode
 static const uint8_t POWER_MIN = 1;
 static const uint8_t POWER_MAX = 100;
 static const float TARGET_STEP_C = 0.1f;   // the board's step (SET_TARGET is in 0.1 degC)

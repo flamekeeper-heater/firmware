@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../../common/link/link.h"
+#include "pump.h"
 
 #define F(field) (uint16_t) offsetof(burn_params, field), (uint8_t) sizeof(((burn_params *) 0)->field)
 #define OFF PARAM_FLAG_HEATER_OFF
@@ -12,17 +13,17 @@
 /* Pump min and max take any rate up to the PMP-4 limit. Fan min and max take any speed from the glow
  * airflow minimum (GLW-14) up; the 10 V cap (FAN-1) sets the speed that the fan really gets to. */
 const param_def PARAM_TABLE[] = {
-    {0x01, "Pump min", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, 600, 5, F(pump_min_cHz), 0,
+    {0x01, "Pump min", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, PUMP_MAX_CHZ, 5, F(pump_min_cHz), 0,
      "Fuel pump rate at the lowest power"},
-    {0x02, "Pump max", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, 600, 5, F(pump_max_cHz), 0,
+    {0x02, "Pump max", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, PUMP_MAX_CHZ, 5, F(pump_max_cHz), 0,
      "Fuel pump rate at the highest power"},
-    {0x04, "Prime rate", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 100, 1000, 10,
+    {0x04, "Prime rate", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 100, PUMP_PRIME_MAX_CHZ, 10,
      F(pump_prime_cHz), 0, "Fuel pump rate when priming an empty fuel line, at most 10 Hz."},
     {0x05, "Prime time", PARAM_UNIT_S, 0, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 10, 180, 5, F(prime_s), 0,
      "How long one priming runs."},
     {0x10, "Fan min", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1200, 6000, 50, F(fan_min_rpm), 0,
      "Fan speed at the lowest power"},
-    {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1000, 6000, 50, F(fan_max_rpm), 0,
+    {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1200, 6000, 50, F(fan_max_rpm), 0,
      "Fan speed at the highest power"},
     {0x14, "Fan speed at 10 V", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_EXPERT, OFF, 3000, 15000, 50,
      F(fan_rpm_at_10v), 0, "How fast this fan turns at 10 V. The fan control starts from it: too low makes the fan overshoot."},

@@ -337,6 +337,12 @@ static inline void link_deadman_feed(link_deadman *d, uint32_t now) { d->last_ms
  * as just heard (not as wrapped-around silence). */
 int link_deadman_expired(const link_deadman *d, uint32_t now, int burning);
 
+/* A supply above this is a 24 V system; a 12 V system stays below 15 V (both chips, GLW-10). */
+#define LINK_SUPPLY_24V_ABOVE_CV 1800u
+
+/* The fuel trim and the fan trim: at most this %, either way (both chips). */
+#define LINK_TRIM_MAX_PCT 30
+
 #ifdef __cplusplus
 }
 #endif

@@ -3,6 +3,8 @@
 #include <cmath>
 #include <string>
 
+#include "link.h"
+
 namespace esphome {
 namespace flamekeeper {
 
@@ -19,9 +21,9 @@ struct Entry {
 
 // Raw value = the shown value x 10^decimals. The ranges are those of the Home Assistant numbers.
 constexpr Entry TABLE[] = {
-    {{T_FUEL_TRIM, BOARD, Unit::PERCENT, 0, -30, 30, 1, "Fuel trim", G::FUEL_PUMP, L::BASIC},
+    {{T_FUEL_TRIM, BOARD, Unit::PERCENT, 0, -LINK_TRIM_MAX_PCT, LINK_TRIM_MAX_PCT, 1, "Fuel trim", G::FUEL_PUMP, L::BASIC},
      "Adds or removes fuel at every power level, at once. Lower it if the exhaust smokes; raise it if the flame goes out."},
-    {{T_FAN_TRIM, BOARD, Unit::PERCENT, 0, -30, 30, 1, "Fan trim", G::FAN, L::BASIC},
+    {{T_FAN_TRIM, BOARD, Unit::PERCENT, 0, -LINK_TRIM_MAX_PCT, LINK_TRIM_MAX_PCT, 1, "Fan trim", G::FAN, L::BASIC},
      "Adds or removes fan speed at every power level, at once. More air burns cleaner; less is quieter."},
     {{T_BAND, BOARD, Unit::CELSIUS_DIFFERENCE, 1, 5, 100, 5, "Thermostat band", G::THERMOSTAT, L::BASIC},
      "How far below the target the room must be for full power. Smaller reacts harder; larger is gentler."},

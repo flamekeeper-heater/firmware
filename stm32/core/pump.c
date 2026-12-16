@@ -5,14 +5,14 @@
 
 void pump_params_default(pump_params *p) {
   memset(p, 0, sizeof(*p));
-  p->stroke_ms = 38;
+  p->stroke_ms = PUMP_STROKE_MS;
   p->stroke_v_cv = 1200;
   p->max_cHz = PUMP_MAX_CHZ;
-  p->prime_max_cHz = 1000;
-  p->hs_arm_ms = 20;
-  p->decay_ms = 30;
-  p->gap_ma = 100;
-  p->rise_ma = 300;
+  p->prime_max_cHz = PUMP_PRIME_MAX_CHZ;
+  p->hs_arm_ms = PUMP_HS_ARM_MS;
+  p->decay_ms = PUMP_DECAY_MS;
+  p->gap_ma = NO_CURRENT_MA;
+  p->rise_ma = 300; /* PMP-15 */
   p->rearm_ms = 10;
   p->oc_ma = 3300;
   p->oc_hold_us = 50;

@@ -10,13 +10,13 @@ void fan_params_default(fan_params *p) {
   p->kp_permille_per_krpm = 300;
   p->ki_permille_per_krpm_s = 300;
   p->ramp_ms = 1000;
-  p->start_limit_ma = 6000;
+  p->start_limit_ma = 6000; /* FAN-9: below the fan's 8 A fuse */
   p->start_limit_ms = 50;
   p->back_off_permille = 20;
   p->estimate_min_permille = 100;
   p->turning_rpm = 100;
-  p->stall_ma = 100;
-  p->stall_ms = 1000;
+  p->stall_ma = NO_CURRENT_MA;
+  p->stall_ms = FAN_STALL_MS;
   p->stuck_on_ma = 200;
   p->stuck_on_ms = 100;
   p->spin_down_ms = 30000;

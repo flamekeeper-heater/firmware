@@ -41,9 +41,6 @@ extern "C" {
 #define SAFETY_CAPABILITIES \
   (LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_PARAMETERS | LINK_CAP_FAULT_LOG)
 
-/* Supply present (link Status flag): above this the power stages have a supply, 0.01 V. */
-#define SAFETY_SUPPLY_PRESENT_CV 600u
-
 typedef struct {
   burn burn;
   glow glow;
@@ -203,7 +200,6 @@ static inline int safety_checks_may_run(const safety *s) {
 int safety_bench_tune(safety *s, const param_def *d, int32_t value);
 
 /* A bench glow probe waits until the heartbeat ran this long (GLW-7: the gate supply). */
-#define SAFETY_BENCH_GLOW_HB_MS 20u
 #endif
 
 /* A heat start waits while more than this share of the glow plug's heat budget is used (a start

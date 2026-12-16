@@ -13,6 +13,9 @@
 namespace esphome {
 namespace flamekeeper {
 
+static constexpr float DEFAULT_TARGET_C = 20.0f;  // the room target before one is set
+static const uint16_t RUN_MINUTES_MAX = 1440;     // a run's length: at most a day (timers, START_AT, POST /mode)
+
 // What is asked of the heater.
 enum class Mode : uint8_t { OFF = 0, HEAT = 1, FAN = 2, PRIME = 3 };
 enum class HeatMode : uint8_t { POWER = 0, TEMPERATURE = 1 };  // a fixed power, or the thermostat
@@ -186,7 +189,7 @@ struct HeaterStatus {
   Mode mode{Mode::OFF};
   HeatMode heat_mode{HeatMode::POWER};
   uint8_t power{0};  // %, the fixed power demand (and the fan speed in fan-only mode)
-  float target_c{20.0f};
+  float target_c{DEFAULT_TARGET_C};
 
   // what it and its controller do now
   bool answering{false};

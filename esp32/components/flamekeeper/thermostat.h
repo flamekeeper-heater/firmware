@@ -23,6 +23,7 @@ struct ThermostatSettings {
   uint32_t min_run_s{600};    // cycle: never stop sooner than this after a request for heat
   uint32_t min_off_s{300};    // cycle: never restart sooner than this after a request for stop
   float fallback_power{1.0f}; // demand used while the room temperature is unknown (NaN)
+  static constexpr int POWER_MIN = 1, POWER_MAX = 100;  // %: the minimum, maximum and fallback powers
 };
 
 struct ThermostatOutput {

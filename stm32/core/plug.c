@@ -7,15 +7,15 @@
 
 void plug_params_default(plug_params *p) {
   memset(p, 0, sizeof(*p));
-  p->r12_max_mohm = 800;
-  p->r24_min_mohm = 1100;
+  p->r12_max_mohm = PLUG_R12_MAX_MOHM;
+  p->r24_min_mohm = PLUG_R24_MIN_MOHM;
   p->r24_max_mohm = 2600;
   p->r12_warm_max_mohm = 1400;
   p->r24_warm_min_mohm = 1300;
   p->cold_ms = 10u * 60u * 1000u;
   p->cold_hx_c10 = 400;
   p->cold_near_c10 = 100;
-  p->supply_24v_cv = 1800;
+  p->supply_24v_cv = LINK_SUPPLY_24V_ABOVE_CV;
 }
 
 void plug_init(plug *pl, const plug_params *p, uint32_t now_ms) {

@@ -389,7 +389,7 @@ number:
     type: parameter
     name: Thermostat power without room temperature
     parameter: 0x11B
-    min_value: 0
+    min_value: 1
     max_value: 100
     step: 1
     unit_of_measurement: "%"

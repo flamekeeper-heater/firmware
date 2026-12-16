@@ -118,8 +118,6 @@ enum {
 /* A pre-start self-test longer than this fails (checks.c). */
 #define CHECKS_TIMEOUT_MS 2000u
 
-/* GLW-2: the most power the glow stage is asked for (P_SET_MAX_W): 100 % of "Glow plug power". */
-#define BURN_GLOW_FULL_W 90u
 
 /* The ignition ramp up and the cooldown ramp down, % of the power line each minute. */
 #define BURN_RAMP_PERCENT_MIN 20u
@@ -155,7 +153,7 @@ typedef struct {
   uint16_t prime_s;
 
   /* Glow plug. */
-  uint16_t glow_pct;          /* power asked of the glow stage, % of BURN_GLOW_FULL_W (GLW-2) */
+  uint16_t glow_pct;          /* power asked of the glow stage, % of GLOW_P_MAX_W (GLW-2) */
   uint16_t preheat_s;
   uint16_t ignition_s;        /* fuel and glow: the time to wait for the flame */
   uint16_t glow_after_flame_s; /* the glow stays on this long after the sequencer sees the flame */

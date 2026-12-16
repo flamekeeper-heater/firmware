@@ -5,29 +5,29 @@
 
 void glow_params_default(glow_params *p) {
   memset(p, 0, sizeof(*p));
-  p->period_us = 5000;
-  p->min_pulse_us = 150;
+  p->period_us = GLOW_PERIOD_US;
+  p->min_pulse_us = GLOW_MIN_PULSE_US;
   p->stale_ms = 50;
-  p->duty_max_permille = 990;
+  p->duty_max_permille = GLOW_DUTY_MAX_PERMILLE;
   p->i_rms_max_ca = 1500;
   p->i_high_ca = 2200;
-  p->w_high_us = 1500;
+  p->w_high_us = GLOW_W_HIGH_US;
   p->i_very_high_ca = 10000;
   p->w_very_high_us = 300;
   p->margin_percent = 10;
   p->min_reading_ca = 50;
-  p->p_max_w = 90;
+  p->p_max_w = GLOW_P_MAX_W;
   p->p_low_supply_w = 75;
   p->low_supply_cv = 1100;
   p->start_v_cv = 250;
   p->ramp_ms = 5000;
-  p->bucket_cap_a2s = 32000;
+  p->bucket_cap_a2s = 32000; /* GLW-21: sized for a 280 s glow at 90 W into a hot 12 V plug, plus 10 % */
   p->bucket_drain_ma2s_per_s = 40500;
-  p->gap_fault_ca = 200;
+  p->gap_fault_ca = GLOW_NO_CURRENT_CA;
   p->trip_hold_ms = 500;
   p->trips_max = 3;
   p->trips_forget_ms = 2000;
-  p->board_max_c10 = 850;
+  p->board_max_c10 = BOARD_HOT_C10;
 }
 
 static uint64_t cap_a2us(const glow *g) { return (uint64_t) g->p.bucket_cap_a2s * 1000000u; }

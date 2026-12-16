@@ -15,6 +15,7 @@
  * keeps the 47 k divider voltage stable for the short sample time. UNVERIFIED: PA11 is not
  * remapped to PA9 (SYSCFG_CFGR1.PA11_RMP stays 0), and PA9, which shares the pin, stays analog. */
 #include "../board/hal.h"
+#include "../core/glow.h"
 
 #include <string.h>
 
@@ -172,15 +173,14 @@ static volatile uint16_t burst[HB_BURST + 1];
 static volatile uint8_t hb_blocked;
 
 /* The glow period and the two readings TIM3 picks in it (the ADC schedule below). */
-#define GLOW_PERIOD_US 5000u
 #define ADC_SCAN_US (HAL_ADC_COUNT * 2u) /* 32 ADC clocks (19.5 sampling + 12.5) at 16 MHz: 2 us */
 #define GLOW_PULSE_PICK_US (105u + ADC_SCAN_US) /* the picked reading is from 105-125 us into the pulse */
-#define GLOW_LONGEST_PULSE_US 4950u             /* GLW-4: at most 99 % duty */
+#define GLOW_LONGEST_PULSE_US (GLOW_PERIOD_US * GLOW_DUTY_MAX_PERMILLE / 1000u) /* GLW-4 */
 #define GLOW_GAP_PICK_US (GLOW_LONGEST_PULSE_US + 25u + ADC_SCAN_US) /* >= 25 us after it */
 /* The scan must fit before each pick: the gap pick before the period ends, the pulse pick before
  * the shortest pulse (150 us) ends. */
 typedef char adc_scan_fits_the_glow_period
-    [(GLOW_GAP_PICK_US < GLOW_PERIOD_US - 1u && GLOW_PULSE_PICK_US < 150u) ? 1 : -1];
+    [(GLOW_GAP_PICK_US < GLOW_PERIOD_US - 1u && GLOW_PULSE_PICK_US < GLOW_MIN_PULSE_US) ? 1 : -1];
 
 static void timers_init(void) {
   /* TIM1, 25 kHz: CH1 the heartbeat (bursts by DMA), CH2 the fan. Repetition counter 24: an update

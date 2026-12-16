@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../core/glow.h"
 #include "../core/params.h"
 #include "../../common/link/link.h"
 #include "../../common/test/check.h"
@@ -27,7 +28,7 @@ static void test_table(void) {
   /* The hardware ceilings of the board are not settings. */
   CHECK(params_find(0x02)->max == 600);  /* pump at most 6 Hz */
   CHECK(params_find(0x04)->max == 1000); /* priming at most 10 Hz */
-  CHECK(params_find(0x30)->max == 100 && BURN_GLOW_FULL_W == 90); /* glow at most 100 % of 90 W */
+  CHECK(params_find(0x30)->max == 100 && GLOW_P_MAX_W == 90); /* glow at most 100 % of 90 W */
   CHECK(params_find(0x32) == NULL);       /* no glow plug type setting: the board finds the type */
   CHECK(params_find(0x51)->max <= 2550); /* below the hardware latch */
   /* CO-1: this setting tells if the CO sensor is present. It is on (fitted) by default, so an

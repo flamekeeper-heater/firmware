@@ -564,8 +564,9 @@ Outcome LinkClient::stop_prime() {
 }
 
 void LinkClient::set_trims(int fuel_pct, int fan_pct) {
-  this->fuel_trim_ = int8_t(fuel_pct < -30 ? -30 : (fuel_pct > 30 ? 30 : fuel_pct));
-  this->fan_trim_ = int16_t(fan_pct < -30 ? -30 : (fan_pct > 30 ? 30 : fan_pct));
+  const int m = LINK_TRIM_MAX_PCT;
+  this->fuel_trim_ = int8_t(fuel_pct < -m ? -m : (fuel_pct > m ? m : fuel_pct));
+  this->fan_trim_ = int16_t(fan_pct < -m ? -m : (fan_pct > m ? m : fan_pct));
 }
 
 Outcome LinkClient::queue_(uint8_t op, const uint8_t *payload, size_t len, uint16_t id) {
