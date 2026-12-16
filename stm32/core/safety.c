@@ -102,11 +102,12 @@ static void on_poll(void *ctx, const link_desired *want, link_status *out) {
 
   if (link_start_gate_check(&s->gate, want->start, want->mode)) {
     /* A new start number counts as handled in all cases, so a refused start gets no second try. */
-    uint32_t free_a2s = s->glow.p.bucket_cap_a2s - glow_bucket_a2s(&s->glow);
+    uint32_t cap_a2s = glow_bucket_cap_a2s(&s->glow);
+    uint32_t free_a2s = glow_bucket_a2s(&s->glow) < cap_a2s ? cap_a2s - glow_bucket_a2s(&s->glow) : 0;
     if (starts_refused(s))
       s->start_result = LINK_BUSY;
     else if (want->mode == LINK_MODE_HEAT &&
-             free_a2s * 100u < s->glow.p.bucket_cap_a2s * SAFETY_GLOW_START_FREE_PERCENT)
+             free_a2s * 100u < cap_a2s * SAFETY_GLOW_START_FREE_PERCENT)
       s->start_result = LINK_BUSY; /* the glow stage still needs time to cool */
     else {
       s->start_result = (uint8_t) burn_start(b, want->mode, want->power, s->now, &s->in);
@@ -483,6 +484,8 @@ void safety_step(safety *s, uint32_t now, const burn_inputs *in) {
   uint32_t dt = (uint32_t) (now - s->now);
   s->now = now;
   s->in = *in;
+  if (in->supply_cv > LINK_SUPPLY_24V_ABOVE_CV)
+    s->burn.supply_24v = s->glow.supply_24v = 1; /* GLW-1, GLW-21: the 24 V caps until the next reset */
   s->in.glow_fault = (uint8_t) (in->glow_fault || s->glow.fault != GLOW_FAULT_NONE);
   s->in.fan_fault = in->fan_fault ? in->fan_fault : s->fan.fault;
   s->in.precheck = s->precheck_result;

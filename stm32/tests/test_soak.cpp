@@ -195,7 +195,6 @@ struct Bench : HeaterBench<Bench> {
   size_t glow_ring_i = 0;
   uint32_t glow_window_ticks = 0;
   uint32_t stall_retries = 0, turning_ms = 0;
-  uint64_t budget_cap_a2us = 0;
 
   // VDDA (PWR-5): an excursion to vdda_level until vdda_until, and the rail ramp after a power-on
   // reset. This is the bench's own view of what the monitor must do.
@@ -254,7 +253,6 @@ struct Bench : HeaterBench<Bench> {
     std::fill(glow_ring.begin(), glow_ring.end(), 0);  // the window is the MCU's since its reset
     glow_window_ticks = 0;
     prev_step = s.burn.step;
-    budget_cap_a2us = uint64_t(s.glow.p.bucket_cap_a2s) * 1000000u;
     // A power-on reset: the 3.3 V rail rises from the MCU's power-on reset level over 0-300 ms.
     reset_ms = now;
     ramp_from = now, ramp_ms = reason == LINK_RESET_POWER_ON ? Rng(now + 7).below(301) : 0;
@@ -466,7 +464,7 @@ struct Bench : HeaterBench<Bench> {
     }
     // The budget: no pulse overfills it, but a probe can (150 us; allowed while any room is left).
     uint64_t probe = uint64_t(20000) * 20000 * s.glow.p.min_pulse_us / 10000u;
-    if (s.glow.bucket_a2us > budget_cap_a2us + probe)
+    if (s.glow.bucket_a2us > uint64_t(glow_bucket_cap_a2s(&s.glow)) * 1000000u + probe)
       fail("glow_budget", "the glow heat budget over its cap");
     HeaterBench::glow_out(c, step_before);
   }
@@ -598,7 +596,8 @@ struct Bench : HeaterBench<Bench> {
     if (o.glow_w > 0 && in.fan_rpm < p.glow_min_fan_rpm)
       fail("airflow", "glow asked without measured airflow");
 
-    // Glow caps: per attempt (a new one from each entry into preheat), and in any 10 minutes.
+    // Glow caps: per attempt (a new one from each entry into preheat), from the settings on 12 V;
+    // on 24 V, 280 s per attempt and 300 s in any 10 minutes.
     if (step == BURN_STEP_PREHEAT && prev_step != BURN_STEP_PREHEAT)
       attempt_glow_ms = 0;
     bool glowing = o.glow_w > 0;
@@ -608,9 +607,11 @@ struct Bench : HeaterBench<Bench> {
     glow_ring[glow_ring_i] = glowing;
     glow_window_ticks += glowing;
     glow_ring_i = (glow_ring_i + 1) % glow_ring.size();
-    if (attempt_glow_ms > uint32_t(p.glow_attempt_max_s) * SEC + TICK)
+    uint32_t attempt_cap_s = s.burn.supply_24v ? p.glow_attempt_max_s
+                                               : p.preheat_s + p.ignition_s + p.glow_after_flame_s + p.glow_at_stop_s;
+    if (attempt_glow_ms > attempt_cap_s * SEC + TICK)
       fail("glow_caps", "glow over its cap for one attempt");
-    if (glow_window_ticks * TICK > uint32_t(p.glow_window_max_s) * SEC + TICK)
+    if (s.burn.supply_24v && glow_window_ticks * TICK > uint32_t(p.glow_window_max_s) * SEC + TICK)
       fail("glow_caps", "glow over its cap in 10 minutes");
 
     // Fuel follows air.
@@ -686,7 +687,7 @@ struct Bench : HeaterBench<Bench> {
       fail("live", "the fan stage does not turn a free fan");
     bool glow_can = o.glow_w > 0 && m.fan_rpm >= p.glow_min_fan_rpm && board_c10 <= s.glow.p.board_max_c10 &&
                     !glow_trips && !glow_ls && s.glow.fault == GLOW_FAULT_NONE &&
-                    s.glow.bucket_a2us < budget_cap_a2us / 2 && s.glow_limit_w >= s.budget.p.glow_min_w;
+                    s.glow.bucket_a2us < uint64_t(glow_bucket_cap_a2s(&s.glow)) * 1000000u / 2 && s.glow_limit_w >= s.budget.p.glow_min_w;
     glow_wait_ms = glow_can && !pulsed ? glow_wait_ms + TICK : 0;
     if (glow_wait_ms > 2 * SEC)
       fail("live", "the glow stage does not pulse");

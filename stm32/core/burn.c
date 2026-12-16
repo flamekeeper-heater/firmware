@@ -275,6 +275,15 @@ static uint32_t glow_window_ms(const burn *b) {
 
 uint16_t burn_glow_window_s(const burn *b) { return (uint16_t) (glow_window_ms(b) / 1000u); }
 
+/* GLW-1: on a 12 V supply an attempt may glow as long as its settings ask, the stop glow included;
+ * on 24 V, glow_attempt_max_s. */
+static uint32_t glow_attempt_cap_ms(const burn *b) {
+  const burn_params *p = &b->p;
+  if (b->supply_24v)
+    return MS(p->glow_attempt_max_s);
+  return MS((uint32_t) p->preheat_s + p->ignition_s + p->glow_after_flame_s + p->glow_at_stop_s);
+}
+
 /* ---------------------------------------------------------------- requests */
 
 /* Off with the heat exchanger hot: it cools down first. */
@@ -361,9 +370,9 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
     }
     if (in->hx_c10 >= b->p.cool_c10)
       return R_NOT_OFF; /* still hot: for a start, the heater is not off yet */
-    /* The glow plug needs at least a full preheat left in its 10-minute allowance. */
+    /* 24 V supply: the glow plug needs at least a full preheat left in its 10-minute allowance. */
     glow_buckets_advance(b, now);
-    if (glow_window_ms(b) + MS(b->p.preheat_s) > MS(b->p.glow_window_max_s))
+    if (b->supply_24v && glow_window_ms(b) + MS(b->p.preheat_s) > MS(b->p.glow_window_max_s))
       return R_REFUSED;
   }
   b->mode = mode;
@@ -886,9 +895,9 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     o->fan_rpm = b->cool_boost ? p->fan_max_rpm : (uint16_t) fan;
   }
 
-  /* Glow: only with measured airflow (GLW-14) and inside both on-time caps (GLW-1). */
-  int glow = want_glow && in->fan_rpm >= p->glow_min_fan_rpm &&
-             b->glow_attempt_ms < MS(p->glow_attempt_max_s) && glow_window_ms(b) < MS(p->glow_window_max_s);
+  /* Glow: only with measured airflow (GLW-14) and inside the on-time caps (GLW-1). */
+  int glow = want_glow && in->fan_rpm >= p->glow_min_fan_rpm && b->glow_attempt_ms < glow_attempt_cap_ms(b) &&
+             (!b->supply_24v || glow_window_ms(b) < MS(p->glow_window_max_s));
   o->glow_w = glow ? (uint16_t) glow_w : 0;
   b->glow_on = (uint8_t) glow;
 }

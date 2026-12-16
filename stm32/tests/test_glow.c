@@ -179,6 +179,7 @@ static void test_supply_jump(void) {
 static void test_stuck_low_side(void) {
   rig r;
   rig_init(&r, 0.2, 1.0, 12.6);
+  r.g.supply_24v = 1;
   run(&r, 1000, 90);
   r.gap_a = 30;
   period(&r, 90);
@@ -187,7 +188,8 @@ static void test_stuck_low_side(void) {
   r.gap_a = 0;
   run(&r, 1000, 90);
   CHECK(r.last_width == 0); /* never again until a reset */
-  /* The user's fault reset: pulses again, from a probe; the heat budget stays (GLW-21). */
+  /* The user's fault reset: pulses again, from a probe; the heat budget stays (GLW-21). The 24 V
+   * budget drains only while the plug is off, so the used amount shows. */
   uint32_t used = glow_bucket_a2s(&r.g);
   CHECK(used > 0);
   glow_clear_fault(&r.g);
@@ -248,26 +250,45 @@ static void test_airflow_and_board(void) {
 }
 
 static void test_heat_budget(void) {
-  /* A 280 s glow at the full 90 W into a 12 V plug (0.3 Ohm cold, 0.9 Ohm hot) at 11.4 V is not cut:
-   * the budget is sized for it (GLW-1, GLW-21). */
+  /* 12 V: a 750 s glow at the full 90 W into a 12 V plug (0.3 Ohm cold, 0.9 Ohm hot) at 11.4 V is not
+   * cut: about 100 A2 is under the 110 A2 drain (GLW-1, GLW-21). */
   rig r;
   rig_init(&r, 0.3, 0.9, 11.4);
-  run(&r, 279000, 90);
+  run(&r, 749000, 90);
   uint32_t late = r.pulses;
   run(&r, 1000, 90);
-  CHECK(r.pulses - late >= 150); /* still a pulse in most periods at 279-280 s */
-  CHECK(r.max_bucket < 32000);
+  CHECK(r.pulses - late >= 150); /* still a pulse in most periods at 749-750 s */
+  CHECK(r.max_bucket < 16000);
 
-  /* A 0.4 Ohm plug at 12.6 V: 90 W comes at about 15 A rms, so the budget lasts under three minutes,
-   * then the glow stops. */
+  /* A 0.4 Ohm plug at 12.6 V, asked for more than it can take: the rms cap holds it near 13.6 A rms
+   * (15 A less the 10 % margin, about 186 A2). The bucket fills in about 3.5 minutes, then the glow
+   * goes on at the 110 A2 that drains: a pulse in every period, the bucket at its cap. */
   rig_init(&r, 0.4, 0.4, 12.6);
   uint32_t t = 0;
-  while (t < 300000 && !(r.pulses > 0 && glow_bucket_a2s(&r.g) >= 31980)) {
+  while (t < 300000 && !(r.pulses > 0 && glow_bucket_a2s(&r.g) >= 15980)) {
     period(&r, 400); /* ask for more than the plug can take */
     t += PERIOD_MS;
   }
-  CHECK(t > 120000 && t < 180000);
+  CHECK(t > 180000 && t < 240000);
   uint32_t pulses = r.pulses;
+  run(&r, 10000, 400);
+  CHECK(r.pulses - pulses >= 1900 && glow_bucket_a2s(&r.g) >= 15900);
+  CHECK(r.max_bucket <= 16000);
+  /* Off for 150 s: empty again. */
+  run(&r, 150000, 0);
+  CHECK(glow_bucket_a2s(&r.g) == 0);
+
+  /* 24 V: 32000 A2s that drain only while the plug is off. The same plug stops after under three
+   * minutes. */
+  rig_init(&r, 0.4, 0.4, 12.6);
+  r.g.supply_24v = 1;
+  t = 0;
+  while (t < 300000 && !(r.pulses > 0 && glow_bucket_a2s(&r.g) >= 31980)) {
+    period(&r, 400);
+    t += PERIOD_MS;
+  }
+  CHECK(t > 120000 && t < 180000);
+  pulses = r.pulses;
   run(&r, 5000, 400);
   CHECK(r.pulses - pulses <= 40); /* the last few A2s, then nothing fits */
   pulses = r.pulses;
@@ -297,7 +318,7 @@ static void test_no_reading_no_long_pulses(void) {
 }
 
 static void test_reset_starts_empty(void) {
-  /* The budget starts empty after a reset; the burn runs the fan longer instead (GLW-21). */
+  /* The budget starts empty after a reset (GLW-21). */
   glow g;
   glow_params p;
   glow_params_default(&p);

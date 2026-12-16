@@ -45,8 +45,10 @@ typedef struct {
   uint16_t low_supply_cv;    /* below it, p_low_supply_w */
   uint16_t start_v_cv;       /* gentle start: the plug's rms voltage at the beginning, 0.01 V */
   uint16_t ramp_ms;          /* ... rises to the requested power over this time */
-  uint32_t bucket_cap_a2s;   /* heat budget (GLW-21) */
-  uint32_t bucket_drain_ma2s_per_s; /* drains only while the plug is off, milli-A2s per s */
+  /* Heat budget (GLW-21). On a 12 V supply it drains all the time; once the supply has been above
+   * 18 V, it has the 24 V cap and drains only while the plug is off. Drain in milli-A2s per s. */
+  uint32_t bucket_cap_a2s, bucket_drain_ma2s_per_s;
+  uint32_t bucket_cap_24v_a2s, bucket_drain_24v_ma2s_per_s;
   uint16_t gap_fault_ca;     /* current between pulses above this: the low side is stuck on */
   uint16_t trip_hold_ms;     /* after a high-side trip: enable low this long to clear it */
   uint8_t trips_max;         /* this many trips in a row: fault */
@@ -85,6 +87,7 @@ typedef struct {
   uint16_t vin_then_cv;     /* supply when that pulse went out */
   uint32_t credit_us;       /* on-time owed (low duties become fewer pulses) */
   uint64_t bucket_a2us;     /* heat budget used, A2 x us */
+  uint8_t supply_24v;       /* the supply has been above 18 V since the reset: the 24 V budget */
   uint8_t fault;
   uint8_t trips;
   uint32_t trip_ms;         /* when the last trip began its hold */
@@ -103,6 +106,7 @@ glow_cmd glow_period(glow *g, uint32_t now_ms, uint16_t power_w, const glow_meas
 
 /* Heat budget used, A2s (for logs and tests). */
 uint32_t glow_bucket_a2s(const glow *g);
+uint32_t glow_bucket_cap_a2s(const glow *g);
 
 #ifdef __cplusplus
 }

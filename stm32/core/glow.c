@@ -21,8 +21,12 @@ void glow_params_default(glow_params *p) {
   p->low_supply_cv = 1100;
   p->start_v_cv = 250;
   p->ramp_ms = 5000;
-  p->bucket_cap_a2s = 32000; /* GLW-21: sized for a 280 s glow at 90 W into a hot 12 V plug, plus 10 % */
-  p->bucket_drain_ma2s_per_s = 40500;
+  /* GLW-21, 12 V: 110 A2 (10.5 A rms) with no time limit, and 15 A rms for 140 s from empty. */
+  p->bucket_cap_a2s = 16000;
+  p->bucket_drain_ma2s_per_s = 110000;
+  /* GLW-21, 24 V: a 280 s glow at 90 W into a hot 12 V plug, plus 10 %. */
+  p->bucket_cap_24v_a2s = 32000;
+  p->bucket_drain_24v_ma2s_per_s = 40500;
   p->gap_fault_ca = GLOW_NO_CURRENT_CA;
   p->trip_hold_ms = 500;
   p->trips_max = 3;
@@ -30,7 +34,16 @@ void glow_params_default(glow_params *p) {
   p->board_max_c10 = BOARD_HOT_C10;
 }
 
-static uint64_t cap_a2us(const glow *g) { return (uint64_t) g->p.bucket_cap_a2s * 1000000u; }
+uint32_t glow_bucket_cap_a2s(const glow *g) {
+  return g->supply_24v ? g->p.bucket_cap_24v_a2s : g->p.bucket_cap_a2s;
+}
+
+static uint64_t cap_a2us(const glow *g) { return (uint64_t) glow_bucket_cap_a2s(g) * 1000000u; }
+
+static void drain(glow *g, uint32_t ma2s_per_s, uint32_t dt_ms) {
+  uint64_t d = (uint64_t) ma2s_per_s * dt_ms; /* milli-A2s/s x ms = A2 x us */
+  g->bucket_a2us = g->bucket_a2us > d ? g->bucket_a2us - d : 0;
+}
 
 /* Heat added by a pulse of current i (0.01 A) for w us, in A2 x us. */
 static uint64_t pulse_a2us(uint32_t i_ca, uint32_t w_us) {
@@ -80,6 +93,8 @@ glow_cmd glow_period(glow *g, uint32_t now_ms, uint16_t power_w, const glow_meas
     g->bucket_a2us += add;
   }
   g->last_width_us = 0;
+  if (!g->supply_24v)
+    drain(g, p->bucket_drain_ma2s_per_s, dt); /* GLW-21, 12 V: all the time */
 
   if (g->fault != GLOW_FAULT_NONE)
     return off(g);
@@ -112,10 +127,10 @@ glow_cmd glow_period(glow *g, uint32_t now_ms, uint16_t power_w, const glow_meas
     g->have_reading = 0; /* start again from a probe */
   }
 
-  /* Off: the plug cools, and so does the heat budget (GLW-21: it drains only while off). */
+  /* Off: the plug cools, and so does the heat budget (GLW-21, 24 V: it drains only while off). */
   if (power_w == 0) {
-    uint64_t drain = (uint64_t) p->bucket_drain_ma2s_per_s * dt; /* milli-A2s/s x ms = A2 x us */
-    g->bucket_a2us = g->bucket_a2us > drain ? g->bucket_a2us - drain : 0;
+    if (g->supply_24v)
+      drain(g, p->bucket_drain_24v_ma2s_per_s, dt);
     g->on = 0;
     return off(g);
   }

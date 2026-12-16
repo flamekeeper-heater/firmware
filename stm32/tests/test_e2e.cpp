@@ -397,7 +397,7 @@ static void test_glow_fault_reset_keeps_budget() {
   b.client.reset_fault();
   b.run(200);
   CHECK(!b.s.burn.fault_latched && b.s.glow.fault == GLOW_FAULT_NONE);
-  CHECK(glow_bucket_a2s(&b.s.glow) + 10 >= used);  // it only drains, as the plug rests
+  CHECK(used > 100 && glow_bucket_a2s(&b.s.glow) + 25 >= used);  // it only drains: 110 A2s each second on 12 V
   glow_params gp;
   glow_params_default(&gp);
   CHECK(std::memcmp(&b.s.glow.p, &gp, sizeof(gp)) == 0);  // and its parameters

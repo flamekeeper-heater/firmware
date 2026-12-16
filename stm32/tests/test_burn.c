@@ -203,6 +203,25 @@ static void test_full_cycle(uint32_t t0) {
 }
 
 /* A stop for any cause other than the user's (here the link's dead-man) burns off with no glow. */
+static void test_glow_caps_by_supply(void) {
+  /* GLW-1: on 12 V an attempt glows as long as its settings ask (270 s preheat, then a slow flame in
+   * the 240 s ignition); once the supply has been above 18 V, it stops at 280 s. */
+  for (int v24 = 0; v24 < 2; v24++) {
+    rig r;
+    rig_init(&r, 0, 10);
+    r.m.heat_gain = 0.0075;
+    r.b.p.preheat_s = 270;
+    r.b.p.ignition_s = 240;
+    r.b.supply_24v = (uint8_t) v24;
+    CHECK_EQ(start(&r, HEAT, 50), 0);
+    CHECK(run_until_step(&r, BURN_STEP_RUNNING, 10 * MIN));
+    if (v24)
+      CHECK(r.max_glow_attempt_ms >= 279 * SEC && r.max_glow_attempt_ms <= 280 * SEC);
+    else
+      CHECK(r.max_glow_attempt_ms > 300 * SEC);
+  }
+}
+
 static void test_no_stop_glow_unasked(void) {
   rig r;
   rig_init(&r, 0, 10);
@@ -262,7 +281,9 @@ static void test_no_ignition(void) {
   CHECK(run_until_step(&r, BURN_STEP_OFF, 5 * MIN));
   CHECK_EQ(r.b.fault, BURN_FAULT_START); /* the fault shows until the next start */
 
-  /* What is left of the plug's 10-minute allowance does not hold a full preheat: a new start waits. */
+  /* 24 V supply: what is left of the plug's 10-minute allowance does not hold a full preheat, so a
+   * new start waits (GLW-1). */
+  r.b.supply_24v = 1;
   r.b.p.preheat_s = 90;
   CHECK_EQ(start(&r, HEAT, 50), 0x2F);
   run(&r, 10 * MIN);
@@ -1086,6 +1107,7 @@ static void test_dead_man_stop(void) {
 int main(void) {
   test_full_cycle(0);
   test_full_cycle(0xFFFF0000u); /* across the 49-day wrap of the millisecond clock */
+  test_glow_caps_by_supply();
   test_no_stop_glow_unasked();
   test_glow_needs_airflow();
   test_no_ignition();

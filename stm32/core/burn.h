@@ -152,8 +152,8 @@ typedef struct {
   uint16_t ignition_s;        /* fuel and glow: the time to wait for the flame */
   uint16_t glow_after_flame_s; /* the glow stays on this long after the sequencer sees the flame */
   uint16_t glow_at_stop_s;     /* an asked stop after the flame: the glow ramps up over this time */
-  uint16_t glow_attempt_max_s; /* glow on-time cap per attempt (GLW-1) */
-  uint16_t glow_window_max_s;  /* glow on-time cap in any 10 minutes (GLW-1) */
+  uint16_t glow_attempt_max_s; /* glow on-time cap per attempt, 24 V supply (GLW-1) */
+  uint16_t glow_window_max_s;  /* glow on-time cap in any 10 minutes, 24 V supply (GLW-1) */
   uint8_t attempts;            /* ignition attempts per start */
   uint16_t purge_s;
 
@@ -257,6 +257,7 @@ typedef struct {
   uint32_t glow_bucket[11];
   uint32_t glow_bucket_start; /* when the current bucket began */
   uint8_t glow_bucket_i;
+  uint8_t supply_24v;      /* the supply has been above 18 V since the reset: the 24 V glow caps */
   uint32_t fan_on_ms;      /* the last request for the fan to turn from standstill */
   uint8_t fan_stalls;      /* stalls since the count last went back to zero (FAN-5) */
   uint32_t fan_ok_ms;      /* the fan's normal turning since the last stall */
