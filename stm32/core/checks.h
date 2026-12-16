@@ -65,6 +65,8 @@ typedef struct {
   uint16_t glow_ls_ca;         /* plug current with no pulses above this: the low side is stuck */
   uint16_t glow_test_ms;       /* GLW-22 and GLW-8: glow enable held this long */
   uint16_t rearm_after_ms;     /* the earliest latch re-arm after power-up (OVH-2: 500) */
+  uint16_t ntc_fresh_ms;       /* OVH-2: an open reading before this time after power-up waits: the 1 s
+                                  mean (OVH-14) still holds the first scan */
   uint16_t latch_pulse_ms;
   int16_t rearm_max_c10;       /* re-arm only below this heat-exchanger reading: the Overheat derate setting */
   uint16_t timeout_ms;

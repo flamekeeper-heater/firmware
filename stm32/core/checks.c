@@ -37,6 +37,7 @@ void checks_params_default(checks_params *p) {
   p->glow_ls_ca = GLOW_NO_CURRENT_CA;
   p->glow_test_ms = 20;
   p->rearm_after_ms = 500;
+  p->ntc_fresh_ms = 500 + 1024; /* rearm_after_ms, then the 1024 scans of the mean (OVH-14) */
   p->latch_pulse_ms = 2;
   p->timeout_ms = CHECKS_TIMEOUT_MS;
 }
@@ -132,8 +133,13 @@ checks_out checks_step(checks *c, uint32_t now, const checks_obs *o) {
     case PU_WAIT_REARM: /* OVH-2: only with a plausible, cool sensor, and not too soon */
       if (since(now, c->boot_ms) < p->rearm_after_ms)
         return out;
-      if (!temp_known(o->hx_c10))
+      if (!temp_known(o->hx_c10)) {
+        /* At a reset the mean starts full of the first scan. Near 0 C the reading is a few counts from
+         * the open limit, so one high first scan reads open until the mean refreshes. */
+        if (since(now, c->boot_ms) < p->ntc_fresh_ms)
+          return out;
         return fail(c, CHECK_FAIL_LATCH_REARM);
+      }
       if (o->hx_c10 >= p->rearm_max_c10)
         return out; /* still too hot: wait (the cooldown runs meanwhile) */
       stage(c, PU_LATCH_PULSE, now);

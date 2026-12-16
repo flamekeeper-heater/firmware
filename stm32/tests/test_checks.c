@@ -11,6 +11,7 @@
 typedef struct {
   double vin;
   int16_t hx_c10;
+  uint32_t hx_open_until_ms; /* the sensor reads open before this time (the mean after a reset) */
   /* State. */
   int hb_running_ms, hb_stopped_ms; /* the time that the heartbeat runs / does not run */
   int latch_armed;
@@ -86,6 +87,8 @@ static uint32_t run(checks *c, board *b, uint32_t *now, int power_up) {
   int last_glow_en = 0;
   for (int ms = 0; ms < 600000 && checks_busy(c); ms++) {
     o = observe(b, last_pulse, last_glow_en);
+    if (*now < b->hx_open_until_ms)
+      o.hx_c10 = (int16_t) 0x8000;
     checks_out out = checks_step(c, *now, &o);
     if (out.heartbeat == CHECKS_HB_RUNNING)
       b->hb_running_ms++, b->hb_stopped_ms = 0;
@@ -213,9 +216,20 @@ static void test_sensor_and_heat(void) {
   /* An open sensor: the test does not arm the latch again (it can never trip). */
   setup(&c, &b, &now);
   b.hx_c10 = (int16_t) 0x8000;
-  run(&c, &b, &now, 1);
+  uint32_t t = run(&c, &b, &now, 1);
   CHECK(c.failed == CHECK_FAIL_LATCH_REARM);
   CHECK(!b.latch_armed);
+  CHECK(t >= 1524 && t < 1600); /* it waits for the mean to refresh first */
+
+  /* A cold sensor that reads open for the first second after the reset (the mean still holds one
+   * high first scan): the test waits, then arms the latch. */
+  setup(&c, &b, &now);
+  b.hx_c10 = 20;
+  b.hx_open_until_ms = 1000;
+  t = run(&c, &b, &now, 1);
+  CHECK(c.failed == 0);
+  CHECK(b.latch_armed);
+  CHECK(t >= 1000 && t < 1200);
 
   /* A reset while hot: the test waits for the heater to cool, then arms the latch again. */
   setup(&c, &b, &now);

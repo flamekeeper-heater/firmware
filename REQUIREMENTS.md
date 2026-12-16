@@ -173,7 +173,7 @@ voltage reading.
 | ID | On | Kind | Requirement |
 |---|---|---|---|
 | OVH-1 | STM | REQ | OVERHEAT_N (read on PC14 = OVERHEAT_N_MCU through 10 k) reads low after each power-up. The pump cannot run until the firmware re-arms the latch. |
-| OVH-2 | STM | REQ | Re-arm only when NTC_ADC is plausible and below the "Overheat derate" setting (0x50, at most 250 C, 20 K under the nominal 270 C trip of OVH-8), 500 ms or more after power-up (latch_rearm_ms worst case 261 ms), with one LATCH_RESET (PB6) low-high-low pulse. Then make sure that OVERHEAT_N is high. |
+| OVH-2 | STM | REQ | Re-arm only when NTC_ADC is plausible and below the "Overheat derate" setting (0x50, at most 250 C, 20 K under the nominal 270 C trip of OVH-8), 500 ms or more after power-up (latch_rearm_ms worst case 261 ms), with one LATCH_RESET (PB6) low-high-low pulse. Then make sure that OVERHEAT_N is high. An open reading before the mean of OVH-14 has refreshed (500 ms + 1024 ms after power-up) is not yet a failure: wait, with the latch tripped. After that, an open reading fails the self-test. |
 | OVH-3 | STM | REQ | OVERHEAT_N high immediately after a reset (before the firmware re-armed it) means "armed by a brown-out". After an exit from the ROM bootloader, it can mean that the PB6 pull-up of the bootloader re-armed it. Thus OVERHEAT_N high after a reset is not verified until NTC_ADC is checked again. |
 | OVH-4 | STM | REQ | OVERHEAT_N low during a burn is a hardware overheat trip: stop the fuel and keep the fan on for the cooldown. |
 | OVH-5 | STM | REQ | PC14 stays an input: configure it and lock it (GPIO LCKR). |
