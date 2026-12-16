@@ -702,8 +702,8 @@ static void test_board_derate(void) {
   /* The cap: no derate up to 85 C; then the highest level whose fan current fits. */
   CHECK_EQ(burn_power_cap(&r.b, 850), 100);
   CHECK_EQ(burn_power_cap(&r.b, BURN_UNKNOWN_TEMP), 100);
-  CHECK_EQ(burn_power_cap(&r.b, 900), 55);  /* 2.07 A allowed: level 6 (1.55 A) fits, 7 (2.14) not */
-  CHECK_EQ(burn_power_cap(&r.b, 950), 33);  /* 1.33 A: level 4 (1.17 A) */
+  CHECK_EQ(burn_power_cap(&r.b, 900), 77);  /* 2.8 A allowed: level 8 (2.73 A) fits, 9 (3.31) not */
+  CHECK_EQ(burn_power_cap(&r.b, 950), 55);  /* 1.7 A: level 6 (1.55 A) */
   CHECK_EQ(burn_power_cap(&r.b, 1000), 0);  /* the lowest level */
   CHECK_EQ(burn_power_cap(&r.b, 1200), 0);
 
@@ -713,10 +713,10 @@ static void test_board_derate(void) {
   CHECK_EQ(r.b.running_power, 100);
   r.board_c10 = 900;
   run(&r, TICK);
-  CHECK_EQ(r.b.running_power, 55); /* the fuel steps down at once */
-  CHECK(r.b.out.fan_rpm > 1800 + (4500 - 1800) * 55 / 100); /* the air follows */
+  CHECK_EQ(r.b.running_power, 77); /* the fuel steps down at once */
+  CHECK(r.b.out.fan_rpm > 1800 + (4500 - 1800) * 77 / 100); /* the air follows */
   run(&r, 15 * SEC);
-  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 55 / 100);
+  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 77 / 100);
   r.board_c10 = 600; /* cooled again: fan and fuel back up together (FAN-11) */
   run(&r, 30 * SEC);
   CHECK_EQ(r.b.running_power, 100);
@@ -728,7 +728,7 @@ static void test_board_derate(void) {
   r2.board_c10 = 950;
   CHECK_EQ(start(&r2, FAN, 100), 0);
   run(&r2, TICK);
-  CHECK_EQ(r2.b.out.fan_rpm, 1800 + (4500 - 1800) * 33 / 100);
+  CHECK_EQ(r2.b.out.fan_rpm, 1800 + (4500 - 1800) * 55 / 100);
 }
 
 /* PWR-2: when the input budget leaves the fan less than its recorded current, the sequencer caps
@@ -745,7 +745,7 @@ static void test_budget_fan_cap(void) {
   r.b.fan_budget_ma = 0;
   CHECK_EQ(burn_power_cap(&r.b, 400), 0);  /* the lowest level */
   r.b.fan_budget_ma = 1400;
-  CHECK_EQ(burn_power_cap(&r.b, 950), 33); /* the board's 1.33 A is tighter */
+  CHECK_EQ(burn_power_cap(&r.b, 980), 22); /* the board's 1.04 A is tighter */
   CHECK_EQ(burn_power_cap(&r.b, 880), 44); /* the budget's 1.4 A is */
 
   r.b.fan_budget_ma = 0xFFFFu;

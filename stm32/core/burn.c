@@ -100,7 +100,6 @@ void burn_params_default(burn_params *p) {
   p->precheck_max_ms = 2000;
   p->derate_start_c10 = 850;
   p->derate_full_c10 = 1000;
-  p->derate_fan_ma = 2800;
   p->level1_fan_ma = 600;
   p->level6_fan_ma = 1550;
   p->level10_fan_ma = 3900;
@@ -178,7 +177,7 @@ uint8_t burn_power_cap(const burn *b, int16_t board_c10) {
   if (board_hot) {
     allowed = p->level1_fan_ma;
     if (board_c10 < p->derate_full_c10)
-      allowed = p->derate_fan_ma - (uint32_t) (p->derate_fan_ma - p->level1_fan_ma) *
+      allowed = p->level10_fan_ma - (uint32_t) (p->level10_fan_ma - p->level1_fan_ma) *
                                         (uint32_t) (board_c10 - p->derate_start_c10) /
                                         (uint32_t) (p->derate_full_c10 - p->derate_start_c10);
   }

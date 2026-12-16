@@ -161,11 +161,10 @@ typedef struct {
   uint16_t precheck_max_ms;    /* the pre-start self-test must end within this */
 
   /* Board too hot (FAN-4): the sequencer holds the fan at a lower level, and the fuel follows it.
-   * The board thermistor sets the permitted fan current: derate_fan_ma (the fan stage's rating) at
-   * derate_start, down to the lowest level's at derate_full. The sequencer caps the run at the
-   * highest level whose recorded fan current fits (levels 1..10 = power 0..100 %). PROVISIONAL. */
+   * The board thermistor sets the permitted fan current: the top level's current at derate_start,
+   * down to the lowest level's at derate_full. The sequencer caps the run at the highest level
+   * whose recorded fan current fits (levels 1..10 = power 0..100 %). PROVISIONAL. */
   int16_t derate_start_c10, derate_full_c10;
-  uint16_t derate_fan_ma;
   uint16_t level1_fan_ma, level6_fan_ma, level10_fan_ma; /* the recorded fan currents */
   int16_t board_stop_c10;      /* even at the lowest power, this hot this long: stop */
   uint16_t board_stop_ms;
