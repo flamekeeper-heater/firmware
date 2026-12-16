@@ -113,11 +113,22 @@ static void test_image(void) {
   CHECK(b.live.fan_max_rpm == 4500);
   img[10] ^= 0x40;
 
-  /* An image with a correct CRC but a value out of range: the load refuses all of it. */
   uint8_t bad[PARAMS_IMAGE_MAX];
+  uint16_t crc;
+  /* A stored setting that this build does not have (0x12, the removed fan start speed) is dropped;
+   * the rest loads. */
+  memcpy(bad, img, n);
+  bad[4] = 0x12, bad[5] = 0x00;
+  crc = link_crc16(bad, n - 2);
+  bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
+  params_init(&b);
+  CHECK(params_unpack(&b, bad, n) == 1);
+  CHECK(b.live.fan_max_rpm == 5000 && b.live.pump_min_cHz == 160);
+
+  /* An image with a correct CRC but a value out of range: the load refuses all of it. */
   memcpy(bad, img, n);
   bad[4 + 2] = 0xFF, bad[4 + 3] = 0xFF; /* the first value: 65535 */
-  uint16_t crc = link_crc16(bad, n - 2);
+  crc = link_crc16(bad, n - 2);
   bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
   CHECK(params_unpack(&b, bad, n) == 0);

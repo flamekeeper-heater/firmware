@@ -132,7 +132,8 @@ static void test_heat_cycle() {
   b.client.read_status(hs);
   CHECK(!hs.plug_warning);
   CHECK(b.s.pump.strokes > 100);  // real strokes through the run
-  CHECK(b.stroke_ms_total == b.s.pump.strokes * 38);
+  // Every stroke is a full 38 ms, but the stop may cut the last one short (PMP-10).
+  CHECK(b.stroke_ms_total > (b.s.pump.strokes - 1) * 38 && b.stroke_ms_total <= b.s.pump.strokes * 38);
   CHECK(b.stroke_ms_unguarded == 0);  // PMP-7: the watchdog is on for every stroke
   CHECK(b.s.glow.fault == GLOW_FAULT_NONE);
 }

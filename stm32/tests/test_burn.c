@@ -113,7 +113,12 @@ static void test_full_cycle(uint32_t t0) {
   run(&r, TICK);
   CHECK_EQ(r.b.step, BURN_STEP_SELF_TEST);
   CHECK(run_until_step(&r, BURN_STEP_PREHEAT, 10 * SEC));
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_min_rpm);
   CHECK(run_until_step(&r, BURN_STEP_IGNITION, 40 * SEC));
+  CHECK_EQ(r.b.out.pump_cHz, r.b.p.pump_min_cHz);
+  /* The ignition ramp: 20 % of the power line each minute, from 0 %. */
+  run(&r, 15 * SEC);
+  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 5 / 100);
   CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 100 * SEC));
   CHECK(r.m.lit);
   CHECK(run_until_step(&r, BURN_STEP_RUNNING, 70 * SEC));
@@ -153,13 +158,29 @@ static void test_full_cycle(uint32_t t0) {
   run(&r, TICK);
   CHECK_EQ(r.b.out.pump_cHz, 0);
   CHECK(r.b.out.fan_rpm > 0);
-  /* The glow at an asked stop: from low up to the set power over 30 s, then off. */
+  /* The glow at an asked stop: from low up to the set power over 30 s, then off. The burn-off holds
+   * the fan of the run (100 %). */
   uint16_t w0 = r.b.out.glow_w;
   run(&r, 25 * SEC);
   CHECK(w0 > 0 && w0 <= 12 && r.b.out.glow_w > 70);
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
   run(&r, 6 * SEC);
   CHECK_EQ(r.b.out.glow_w, 0);
   CHECK(run_until_step(&r, BURN_STEP_COOLDOWN, 40 * SEC));
+  /* The cooldown fan falls at 20 % of the line each minute, down to the cooldown speed (25 %). */
+  run(&r, 60 * SEC); /* the cooldown began during the last 6 s: up to 2 s more of fall (9 rpm/s) */
+  CHECK(r.b.out.fan_rpm <= 3960 && r.b.out.fan_rpm >= 3960 - 18);
+  /* At the derate limit the fan runs at max, and leaves it 10 C below. */
+  r.hx_stuck = 1, r.hx_stuck_c10 = r.b.p.overheat_derate_c10;
+  run(&r, TICK);
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
+  r.hx_stuck_c10 = (int16_t) (r.b.p.overheat_derate_c10 - 90);
+  run(&r, 4 * MIN);
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
+  r.hx_stuck_c10 = (int16_t) (r.b.p.overheat_derate_c10 - 110);
+  run(&r, TICK);
+  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 25 / 100);
+  r.hx_stuck = 0;
   CHECK_EQ(burn_state(&r.b), BURN_STATE_COOLING);
   CHECK(run_until_step(&r, BURN_STEP_OFF, 20 * MIN));
   CHECK(r.m.hx_c10 < r.b.p.cool_c10);
@@ -207,9 +228,17 @@ static void test_no_ignition(void) {
   rig r;
   rig_init(&r, 0, 10);
   r.m.heat_gain = 0.0075;
+  r.b.p.ignition_pct = 10;
   CHECK_EQ(start(&r, HEAT, 50), 0);
+  /* Before the flame, fan and fuel rise only to the ignition power, however much is asked. */
+  CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
+  run(&r, 85 * SEC);
+  CHECK_EQ(r.b.step, BURN_STEP_IGNITION);
+  CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 10 / 100);
+  CHECK_EQ(r.b.out.pump_cHz, 160 + (550 - 160) * 10 / 100);
   CHECK(run_until_step(&r, BURN_STEP_PURGE, 3 * MIN));
   CHECK_EQ(r.b.out.pump_cHz, 0);
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
   CHECK_EQ(r.b.out.glow_w, 0);
   CHECK(run_until_step(&r, BURN_STEP_PREHEAT, 2 * MIN));
   CHECK_EQ(r.b.attempt, 2);

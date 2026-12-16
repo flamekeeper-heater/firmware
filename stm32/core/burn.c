@@ -18,6 +18,8 @@ enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3 };
 #define OVH7_RISE_DIVISOR 3
 /* OVH-7: a rise counts only when it holds this long (noise near the cold end of the scale). */
 #define RISE_HOLD_MS 5000u
+/* The cooldown fan leaves max this far below the derate limit (0.1 C). */
+#define COOL_BOOST_BAND_C10 100
 /* OVH-6: at a start from off, an exchanger reading below 0 C and this far below the board
  * thermistor is an open sensor (it reads -30 C or colder). Below 0 C only: after a hard run the
  * board can stay warmer than a cooled exchanger. */
@@ -51,10 +53,9 @@ typedef char steps_cover_every_step[sizeof(STEPS) / sizeof(STEPS[0]) == BURN_STE
 
 void burn_params_default(burn_params *p) {
   memset(p, 0, sizeof(*p));
-  p->fan_start_rpm = 1500;
   p->fan_min_rpm = 1800;
   p->fan_max_rpm = 4500;
-  p->fan_burn_off_rpm = 3500;
+  p->fan_cool_pct = 25;
   p->fan_rpm_at_10v = FAN_RPM_AT_10V_DEFAULT;
   p->glow_min_fan_rpm = 1000;
   p->fan_stall_rpm = 200;
@@ -65,8 +66,8 @@ void burn_params_default(burn_params *p) {
   p->fan_retry_forget_s = 600;
   p->reset_fan_s = 30;
   p->reset_fan_within_s = 240;
-  p->pump_start_cHz = 160;
   p->pump_min_cHz = 160;
+  p->ignition_pct = 25;
   p->pump_max_cHz = 550;
   p->pump_prime_cHz = 800;
   p->prime_s = 60;
@@ -108,6 +109,9 @@ void burn_params_default(burn_params *p) {
 }
 
 static void enter(burn *b, uint8_t step, uint32_t now) {
+  /* The cooldown fan starts from the fan of the run: from the burn-off when there is one. */
+  if (step == BURN_STEP_BURN_OFF || (step == BURN_STEP_COOLDOWN && b->step != BURN_STEP_BURN_OFF))
+    b->stop_fan_rpm = b->fan_prev, b->cool_boost = 0;
   b->step = step;
   b->step_ms = now;
 }
@@ -130,6 +134,9 @@ static uint16_t fan_for(const burn_params *p, uint8_t power) {
 static uint16_t pump_for(const burn_params *p, uint8_t power) {
   return lerp16(p->pump_min_cHz, p->pump_max_cHz, power, 100);
 }
+
+/* The ramp of ignition and cooldown: 0.001 % of the power line after ms. */
+static uint32_t ramp_mp(uint32_t ms) { return ms * BURN_RAMP_PERCENT_MIN / 60u; }
 
 /* ---------------------------------------------------------------- board temperature */
 
@@ -343,6 +350,7 @@ void burn_stop(burn *b, uint8_t why, uint32_t now) {
    * because the pump and the glow planner use these outputs every millisecond and every 5 ms. */
   b->out.pump_cHz = 0;
   b->out.glow_w = 0;
+  b->fan_prev = b->out.fan_rpm;
   /* An asked stop after the flame glows the plug in burn-off (GLW-24), as the stock controller
    * does: it burns the fuel left on the plug. A stop for any other cause does not glow. */
   if (why == BURN_WHY_ASKED && (b->step == BURN_STEP_WARM_UP || b->step == BURN_STEP_RUNNING))
@@ -587,7 +595,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_SELF_TEST: {
-      o->fan_rpm = p->fan_start_rpm;
+      o->fan_rpm = p->fan_min_rpm;
       /* The first heat start soon after a reset runs the fan longer before the glow (GLW-21). */
       int longer = b->reset_fan_due && since(now, b->reset_ms) < MS(p->reset_fan_within_s);
       if (in->fan_rpm >= p->glow_min_fan_rpm) {
@@ -615,7 +623,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_PREHEAT:
-      o->fan_rpm = p->fan_start_rpm;
+      o->fan_rpm = p->fan_min_rpm;
       want_glow = 1;
       if (in->plug_refused) { /* GLW-10 to GLW-13: not this plug, or not checked */
         b->fault = BURN_FAULT_GLOW, b->why = BURN_WHY_PLUG_TYPE;
@@ -630,9 +638,13 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       }
       break;
 
-    case BURN_STEP_IGNITION:
-      o->fan_rpm = p->fan_start_rpm;
-      o->pump_cHz = p->pump_start_cHz;
+    case BURN_STEP_IGNITION: {
+      /* Fan and pump on the power line, from 0 % up to the ignition power (PMP-19). */
+      uint32_t mp = ramp_mp(in_step), top = (uint32_t) p->ignition_pct * 1000u;
+      if (mp > top)
+        mp = top;
+      o->fan_rpm = lerp16(p->fan_min_rpm, p->fan_max_rpm, mp, 100000u);
+      o->pump_cHz = lerp16(p->pump_min_cHz, p->pump_max_cHz, mp, 100000u);
       want_glow = 1;
       /* OVH-7: the reading must rise by a share of the flame rise in some attempt of the start. Each
        * rise counts only when it holds RISE_HOLD_MS. */
@@ -643,6 +655,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
         b->rise_seen = 1;
       if (held_for(&b->flame_held, in->hx_c10 >= b->start_c10 + p->flame_rise_c10, now, RISE_HOLD_MS)) {
         b->flame_ms = now;
+        b->ignition_mp = mp;
         b->peak_c10 = in->hx_c10;
         b->fuel_cut_ms = 0, b->follow_acc = 0;
         enter(b, BURN_STEP_WARM_UP, now);
@@ -657,9 +670,10 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
           fault_stop(b, BURN_FAULT_START, BURN_WHY_NO_FLAME, now);
       }
       break;
+    }
 
     case BURN_STEP_PURGE:
-      o->fan_rpm = p->fan_burn_off_rpm;
+      o->fan_rpm = p->fan_max_rpm;
       if (in_step >= MS(p->purge_s)) {
         b->attempt++;
         b->glow_attempt_ms = 0;
@@ -670,9 +684,13 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     case BURN_STEP_WARM_UP: {
       uint32_t ramp = MS(p->warm_up_s);
       uint8_t target = heat_power(b, in);
-      o->fan_rpm = lerp16(p->fan_start_rpm, fan_for(p, target), in_step, ramp);
-      o->pump_cHz = lerp16(p->pump_start_cHz, pump_for(p, target), in_step, ramp);
-      b->running_power = (uint8_t) (in_step >= ramp ? target : (uint32_t) target * in_step / ramp);
+      /* From where the ignition ramp was to the asked power, up or down. */
+      uint32_t from = b->ignition_mp / 1000u;
+      o->fan_rpm = lerp16(lerp16(p->fan_min_rpm, p->fan_max_rpm, b->ignition_mp, 100000u), fan_for(p, target),
+                          in_step, ramp);
+      o->pump_cHz = lerp16(lerp16(p->pump_min_cHz, p->pump_max_cHz, b->ignition_mp, 100000u), pump_for(p, target),
+                           in_step, ramp);
+      b->running_power = (uint8_t) lerp16((uint16_t) from, target, in_step, ramp);
       want_glow = since(now, b->flame_ms) < MS(p->glow_after_flame_s);
       if (!flame_lost(b, now, dt, in) && in_step >= ramp) {
         b->fuel_mp = b->air_mp = (uint32_t) target * 1000u;
@@ -707,13 +725,11 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     }
 
     case BURN_STEP_BURN_OFF:
-      o->fan_rpm = p->fan_burn_off_rpm;
       if (in_step >= MS(p->burn_off_s))
         enter(b, BURN_STEP_COOLDOWN, now);
       break;
 
     case BURN_STEP_COOLDOWN:
-      o->fan_rpm = p->fan_burn_off_rpm;
       if (in_step >= MS(p->cooldown_min_s) && temp_known(in->hx_c10) &&
           in->hx_c10 < p->cool_c10) {
         enter(b, BURN_STEP_OFF, now);
@@ -747,8 +763,19 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     want_glow = b->stop_glow && b->fault == BURN_FAULT_NONE && t < MS(p->glow_at_stop_s);
     if (want_glow)
       glow_w = glow_w / 10u + (uint32_t) ((uint64_t) (glow_w - glow_w / 10u) * t / MS(p->glow_at_stop_s));
-    if (o->fan_rpm == 0)
-      o->fan_rpm = p->fan_burn_off_rpm;
+    /* The fan of the run holds through the burn-off, then falls to the cooldown speed at the ramp
+     * rate. It is never below the cooldown speed. At the derate limit it runs at max (FAN-10). */
+    uint16_t cool = fan_for(p, (uint8_t) p->fan_cool_pct);
+    uint32_t fan = b->stop_fan_rpm > cool ? b->stop_fan_rpm : cool;
+    if (b->step == BURN_STEP_COOLDOWN) {
+      uint32_t fall = (uint32_t) (p->fan_max_rpm - p->fan_min_rpm) * ramp_mp(in_step) / 100000u;
+      fan = fan > cool + fall ? fan - fall : cool;
+    }
+    if (temp_known(in->hx_c10) && in->hx_c10 >= p->overheat_derate_c10)
+      b->cool_boost = 1;
+    else if (!temp_known(in->hx_c10) || in->hx_c10 < p->overheat_derate_c10 - COOL_BOOST_BAND_C10)
+      b->cool_boost = 0;
+    o->fan_rpm = b->cool_boost ? p->fan_max_rpm : (uint16_t) fan;
   }
 
   /* Glow: only with measured airflow (GLW-14) and inside both on-time caps (GLW-1). */
@@ -767,6 +794,7 @@ void burn_step(burn *b, uint32_t now, const burn_inputs *in) {
     b->glow_bucket[b->glow_bucket_i] += dt;
   }
   uint16_t fan_before = b->out.fan_rpm;
+  b->fan_prev = fan_before;
   checks(b, now, dt, in);
   /* A step that ends in this pass gives control to the next step at once: the outputs are always
    * the new step's outputs. */

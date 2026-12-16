@@ -16,22 +16,18 @@ const param_def PARAM_TABLE[] = {
      "Fuel pump rate at the lowest power"},
     {0x02, "Pump max", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, 600, 5, F(pump_max_cHz), 0,
      "Fuel pump rate at the highest power"},
-    {0x03, "Pump start", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 50, 400, 5,
-     F(pump_start_cHz), 0, "Fuel pump rate while it lights. Too much fuel smokes; too little does not light."},
     {0x04, "Prime rate", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 100, 1000, 10,
      F(pump_prime_cHz), 0, "Fuel pump rate when priming an empty fuel line, at most 10 Hz."},
     {0x05, "Prime time", PARAM_UNIT_S, 0, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 10, 180, 5, F(prime_s), 0,
      "How long one priming runs."},
-    {0x10, "Fan min", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1000, 6000, 50, F(fan_min_rpm), 0,
+    {0x10, "Fan min", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1200, 6000, 50, F(fan_min_rpm), 0,
      "Fan speed at the lowest power"},
     {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1000, 6000, 50, F(fan_max_rpm), 0,
      "Fan speed at the highest power"},
-    {0x12, "Fan start", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_ADVANCED, OFF, 1200, 3000, 50,
-     F(fan_start_rpm), 0, "Fan speed while it lights. The glow plug only heats with the fan turning."},
-    {0x13, "Fan cooldown", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_ADVANCED, OFF, 1500, 6000, 50,
-     F(fan_burn_off_rpm), 0, "Fan speed while it burns off and cools down after a run."},
     {0x14, "Fan speed at 10 V", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_EXPERT, OFF, 3000, 15000, 50,
      F(fan_rpm_at_10v), 0, "How fast this fan turns at 10 V. The fan control starts from it: too low makes the fan overshoot."},
+    {0x15, "Fan cooldown", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_FAN, PARAM_LEVEL_ADVANCED, OFF, 15, 100, 5,
+     F(fan_cool_pct), 0, "Fan speed while it cools down after a run, as a power. Near the overheat limit the fan runs at max."},
     {0x20, "Preheat time", PARAM_UNIT_S, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 10, 270, 5, F(preheat_s), 0,
      "Glow plug heating before fuel goes in. Longer helps in the cold."},
     {0x21, "Ignition time", PARAM_UNIT_S, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 20, 240, 5,
@@ -44,6 +40,8 @@ const param_def PARAM_TABLE[] = {
      "How long the flame takes to reach the asked power after it lights."},
     {0x25, "Flame rise", PARAM_UNIT_C_DIFF, 1, PARAM_GROUP_START, PARAM_LEVEL_EXPERT, OFF, 50, 500, 5,
      F(flame_rise_c10), 1, "Heat exchanger rise that counts as the flame lit."},
+    {0x26, "Ignition power", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 1, 50, 1,
+     F(ignition_pct), 0, "Fan and fuel rise to this power while it lights. More lights sooner but leaves more fuel if it fails."},
     {0x30, "Glow plug power", PARAM_UNIT_PERCENT_90W, 0, PARAM_GROUP_GLOW, PARAM_LEVEL_ADVANCED, OFF, 45, 100, 5,
      F(glow_pct), 0, "Power into the glow plug, as a share of 90 W. More lights sooner and wears the plug faster."},
     {0x31, "Glow after flame", PARAM_UNIT_S, 0, PARAM_GROUP_GLOW, PARAM_LEVEL_EXPERT, OFF, 0, 120, 5,
@@ -51,7 +49,7 @@ const param_def PARAM_TABLE[] = {
     {0x33, "Glow at stop", PARAM_UNIT_S, 0, PARAM_GROUP_GLOW, PARAM_LEVEL_EXPERT, OFF, 0, 120, 5,
      F(glow_at_stop_s), 0, "After a stop with a flame, the glow plug heats up over this time and burns the fuel left on it."},
     {0x40, "Burn-off time", PARAM_UNIT_S, 0, PARAM_GROUP_STOP, PARAM_LEVEL_ADVANCED, OFF, 10, 120, 5, F(burn_off_s),
-     0, "Fan at cooldown speed with no fuel, so the flame burns out cleanly."},
+     0, "Fan held at the running speed with no fuel, so the flame burns out cleanly."},
     {0x41, "Cooldown to", PARAM_UNIT_C, 1, PARAM_GROUP_STOP, PARAM_LEVEL_ADVANCED, OFF, 300, 800, 50, F(cool_c10), 1,
      "The heat exchanger temperature the cooldown runs down to."},
     {0x42, "Cooldown min", PARAM_UNIT_S, 0, PARAM_GROUP_STOP, PARAM_LEVEL_EXPERT, OFF, 30, 600, 10,
@@ -105,9 +103,9 @@ static int in_range(const param_def *d, int32_t v) {
 
 /* Rules between parameters; 1 when they hold. */
 static int consistent(const burn_params *p) {
-  return p->pump_min_cHz <= p->pump_max_cHz && p->pump_start_cHz <= p->pump_max_cHz &&
+  return p->pump_min_cHz <= p->pump_max_cHz &&
          p->fan_min_rpm <= p->fan_max_rpm && p->overheat_derate_c10 < p->overheat_stop_c10 &&
-         p->preheat_s < p->glow_attempt_max_s && p->fan_start_rpm > p->glow_min_fan_rpm;
+         p->preheat_s < p->glow_attempt_max_s && p->fan_min_rpm > p->glow_min_fan_rpm;
 }
 
 void params_init(params *ps) {

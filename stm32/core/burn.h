@@ -36,12 +36,12 @@ enum {
 enum {
   BURN_STEP_OFF = 0,
   BURN_STEP_SELF_TEST = 1, /* the fan spins up: it must turn before anything else happens */
-  BURN_STEP_PREHEAT = 2,   /* the glow plug heats, the fan at start speed, no fuel */
-  BURN_STEP_IGNITION = 3,  /* glow plug on, fuel at the start rate, the flame not seen yet */
+  BURN_STEP_PREHEAT = 2,   /* the glow plug heats, the fan at Fan min, no fuel */
+  BURN_STEP_IGNITION = 3,  /* glow plug on, fuel and fan ramp up, the flame not seen yet */
   BURN_STEP_PURGE = 4,     /* no flame: fuel off, fan clears the chamber before the retry */
   BURN_STEP_WARM_UP = 5,   /* flame seen: ramp fuel and fan to the asked power */
   BURN_STEP_RUNNING = 6,
-  BURN_STEP_BURN_OFF = 7,  /* fuel off, fan high: the flame burns out */
+  BURN_STEP_BURN_OFF = 7,  /* fuel off, the fan of the run: the flame burns out */
   BURN_STEP_COOLDOWN = 8,
   BURN_STEP_FAN_ONLY = 9,
   BURN_STEP_PRIMING = 10,
@@ -98,11 +98,13 @@ enum {
 /* GLW-2: the most power the glow stage is asked for (P_SET_MAX_W): 100 % of "Glow plug power". */
 #define BURN_GLOW_FULL_W 90u
 
+/* The ignition ramp up and the cooldown ramp down, % of the power line each minute. */
+#define BURN_RAMP_PERCENT_MIN 20u
+
 typedef struct {
   /* Fan, rpm. Power 0..100 % maps linearly onto min..max (heat), fan_only_min..max (fan only). */
-  uint16_t fan_start_rpm;     /* self-test, preheat and ignition */
-  uint16_t fan_min_rpm, fan_max_rpm;
-  uint16_t fan_burn_off_rpm;  /* burn-off and cooldown */
+  uint16_t fan_min_rpm, fan_max_rpm; /* the fan check and preheat run at fan_min_rpm */
+  uint16_t fan_cool_pct;      /* cooldown speed, % on the min..max line */
   uint16_t fan_rpm_at_10v;    /* this fan's speed at 10 V: the fan loop's feed-forward (fan.h) */
   uint16_t glow_min_fan_rpm;  /* no glow below this MEASURED speed (GLW-14) */
   uint16_t fan_stall_rpm;     /* measured below this while the fan must turn: stalled */
@@ -123,8 +125,9 @@ typedef struct {
   uint16_t reset_fan_within_s;
 
   /* Fuel pump, 0.01 Hz. */
-  uint16_t pump_start_cHz;    /* ignition */
   uint16_t pump_min_cHz, pump_max_cHz;
+  /* Ignition: fan and pump follow the power line from 0 % up at BURN_RAMP_PERCENT_MIN to this. */
+  uint16_t ignition_pct;
   uint16_t pump_prime_cHz;
   uint16_t prime_s;
 
@@ -225,6 +228,10 @@ typedef struct {
   uint32_t flame_ms;       /* when the sequencer saw the flame */
   uint8_t stop_glow;       /* an asked stop after the flame: glow_at_stop_s from stop_ms */
   uint32_t stop_ms;
+  uint32_t ignition_mp;    /* where the ignition ramp was at the flame (0.001 %) */
+  uint16_t fan_prev;       /* the fan output of the last pass */
+  uint16_t stop_fan_rpm;   /* the fan when the burn-off or cooldown began */
+  uint8_t cool_boost;      /* the heat exchanger at the derate limit after a stop: fan at max */
   /* Glow on-time: this attempt's, and the last 10 minutes' in one-minute buckets (ms): the
    * current minute and the ten before it. */
   uint32_t glow_attempt_ms;
