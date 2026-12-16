@@ -229,7 +229,7 @@ const char *room_word(RoomSource r) {
   switch (r) {
     case RoomSource::HOME_ASSISTANT: return "home_assistant";
     case RoomSource::BLUETOOTH: return "bluetooth";
-    default: return "board";
+    default: return "panel";
   }
 }
 

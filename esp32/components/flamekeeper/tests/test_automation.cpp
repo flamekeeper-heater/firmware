@@ -50,7 +50,7 @@ struct Rig {
       last_saved = s;
     });
     a.on_meter_save([this](const fk::FuelMeter::Saved &) { meter_saves++; });
-    c.room().set_source(fk::RoomSource::PROBE);
+    c.room().set_source(fk::RoomSource::PANEL);
     c.set_bluetooth_room(true);
     step(0);
   }
@@ -58,7 +58,7 @@ struct Rig {
     uint32_t end = now + ms;
     do {
       if (!std::isnan(probe))
-        c.room().probe(probe, now);
+        c.room().panel(probe, now);
       c.tick(now, false);
       a.tick(now);
       now += 500;
@@ -323,7 +323,7 @@ static void test_frost() {
   CHECK(r.c.status().mode == Mode::OFF);
   // No room temperature: no start, an alert.
   r.probe = NAN;
-  r.step(6 * MIN);  // the last probe reading goes stale
+  r.step(11 * MIN);  // the last panel reading goes stale
   r.set(fk::FR_ENABLED, 1);
   r.step(3 * SEC);
   CHECK(r.c.status().mode == Mode::OFF);
@@ -1116,9 +1116,9 @@ static void test_bluetooth_room() {
   rs.advert(addr, -61, nullptr, reading, r.now);
   r.step(2 * SEC);
   CHECK(!(r.c.status().alerts & al::SENSOR_LOST));
-  // Probe offset too.
-  r.set(fk::O_PROBE, 10);
-  r.c.set_room_source(fk::RoomSource::PROBE, Source::PHONE);
+  // The panel offset too.
+  r.set(fk::O_PANEL, 10);
+  r.c.set_room_source(fk::RoomSource::PANEL, Source::PHONE);
   r.step(2 * SEC);
   CHECK(std::fabs(r.c.status().room_c - 16.0f) < 0.01f);
   // Kept over a restart.

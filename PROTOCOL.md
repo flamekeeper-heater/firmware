@@ -195,7 +195,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
-| 8 | u8 | room temperature source: 0 the heater's inlet air (the board's probe; the default), 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7). With no reading from it, the first of these that has one is used (flag bit 2) |
+| 8 | u8 | room temperature source: 1 Home Assistant (capability bit 10; the default), 2 a Bluetooth thermometer (capability bit 7), 3 the control panel's sensor (a type A panel only: a type B panel sends no room temperature). With no reading from it, the first of these that has one is used (flag bit 2) |
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
@@ -262,7 +262,7 @@ every 10 s otherwise.
 | 26 | u32 | heater running time, lifetime, s |
 | 30 | u8 | CO sensor: 0 not fitted, 1 warming up, 2 learning clean air, 3 ok, 4 alarm, 5 sensor fault, 6 too cold to trust |
 | 31 | u32 | how long this run (State bytes 28-31) has run, s: it stops counting when the stop is asked, and holds through stopping and cooling down; 0 with no run |
-| 35 | i16 | room temperature from the board's probe, 0.1 °C, its offset added (`0x8000`: none, or more than 5 minutes old) |
+| 35 | i16 | room temperature from the control panel's sensor (whole degrees from a type A panel), 0.1 °C, its offset added (`0x8000`: none, or more than 10 minutes old) |
 | 37 | i16 | room temperature from Home Assistant, 0.1 °C, its offset added (`0x8000`: none, or Home Assistant not connected) |
 | 39 | i16 | room temperature from the chosen Bluetooth thermometer, 0.1 °C, its offset added (`0x8000`: none, or more than 10 minutes old) |
 | 41 | i8 | the altitude's fuel trim, % (negative = less fuel; `0x80`: Altitude fuel trim off, or no altitude yet) |
@@ -330,7 +330,7 @@ after the previous result:
 | `02` | SET_HEAT_MODE | u8 0 power level, 1 temperature | Heat mode select |
 | `03` | SET_POWER | u8 1-100 % (0: out of range) | Power number |
 | `04` | SET_TARGET | i16 0.1 °C | Heater climate target temperature |
-| `06` | SET_ROOM_SOURCE | u8 0 the heater's inlet air (the board's probe), 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7) | Room temperature source select |
+| `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the control panel's sensor (type A panels); another value: `OUT_OF_RANGE` | Room temperature source select |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone. `2F` at once when the heater has no latched fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
@@ -766,8 +766,8 @@ Home Assistant is off on a new board and is switched on from the app (capability
 
 - **Off** means ESPHome's API does not listen and mDNS does not announce it, so Home Assistant
   neither finds nor reaches the board. The Home Assistant failsafe then never applies (no run can
-  start from Home Assistant), and the "Home Assistant" room temperature source falls back to the
-  board's probe.
+  start from Home Assistant), and the "Home Assistant" room temperature source falls back to a
+  Bluetooth thermometer or the control panel's sensor.
 - **Switching on** creates the API key on the board if there is none and shows it in the app. The
   user adds the board in Home Assistant (it is announced over mDNS) and pastes the key there.
   Because the board already has a key, nobody else on the network can add it first.
@@ -990,9 +990,9 @@ them.
 | `0x141` | Frost protection temperature | °C, 1 decimal | 1.0-15.0, 5.0 | Frost protection, basic |
 | `0x142` | Frost protection stop above | °C difference, 1 decimal | 0.5-10.0, 3.0 | Frost protection, basic |
 | `0x143` | Frost protection power | % | 1-100, 50 | Frost protection, basic |
-| `0x150` | Heater's inlet air offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x151` | Home Assistant temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
+| `0x153` | Control panel temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 
 The pump size default is 22 mL per 1000 strokes (one stroke per Hz), the pump 5 kW and 8 kW heaters
 come with; 2 kW heaters come with a 16 mL pump. "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
@@ -1276,8 +1276,10 @@ needs the scan to run a minute.
 No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature falls back.
 
 **Room temperature with three sources:** the chosen one; if it has no value, the first that has
-one of the board probe, Home Assistant, the Bluetooth thermometer (State flags bit 2, "fallback").
-Each source's offset setting is added to its readings.
+one of Home Assistant, the Bluetooth thermometer, the control panel (State flags bit 2, "fallback").
+Each source's offset setting is added to its readings. The control panel's reading is the room
+temperature that a type A panel sends in each frame, in whole degrees; like a Bluetooth reading, it
+is dropped after 10 minutes with no frame. A type B panel sends none.
 
 **The Home Assistant sensor** is set in Home Assistant, on the heater's device page: the text
 setting "Room temperature sensor" takes an entity id such as `sensor.bedroom_temperature` (empty:

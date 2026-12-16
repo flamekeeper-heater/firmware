@@ -10,14 +10,14 @@ DEPENDENCIES = ["flamekeeper"]
 FlamekeeperSelect = flamekeeper_ns.class_("FlamekeeperSelect", select.Select, cg.Component)
 SelectKind = flamekeeper_ns.enum("SelectKind", is_class=True)
 
-# Option order = the protocol's codes (heat mode 0 power level / 1 temperature; room source 0 board
-# probe / 1 Home Assistant / 2 a Bluetooth thermometer). The board refuses 2 without
-# flamekeeper_thermo.
+# Option order = the protocol's codes (heat mode 0 power level / 1 temperature; room source 1 Home
+# Assistant / 2 a Bluetooth thermometer / 3 the control panel). The board refuses a Bluetooth
+# thermometer without flamekeeper_thermo.
 TYPES = {
     "heat_mode": (SelectKind.HEAT_MODE, ["Power level", "Temperature"], "mdi:tune-variant", None),
     "room_source": (
         SelectKind.ROOM_SOURCE,
-        ["Heater's inlet air", "Home Assistant", "Bluetooth thermometer"],
+        ["Home Assistant", "Bluetooth thermometer", "Control panel"],
         "mdi:home-thermometer",
         ENTITY_CATEGORY_CONFIG,
     ),

@@ -242,31 +242,26 @@ static void test_room() {
   uint32_t t = 1000;
   c.tick(t, true);
   CHECK(std::isnan(c.status().room_c));
-  // Default source: the board's probe; only Home Assistant has a value -> fallback.
-  CHECK(c.status().room_source == fk::RoomSource::PROBE);
+  // Default source: Home Assistant; only the panel has a value -> fallback.
+  CHECK(c.status().room_source == fk::RoomSource::HOME_ASSISTANT);
+  c.room().panel(19.0f, t);
+  c.tick(t += 1000, true);
+  CHECK(c.status().room_c == 19.0f);
+  CHECK(c.status().room_fallback);
   c.room().home_assistant(21.0f);
   c.tick(t += 1000, true);
   CHECK(c.status().room_c == 21.0f);
-  CHECK(c.status().room_fallback);
+  CHECK(!c.status().room_fallback);
   // The status reports the reading of every source, in use or not.
-  CHECK(c.status().room_ha_c == 21.0f && std::isnan(c.status().room_probe_c) && std::isnan(c.status().room_bt_c));
-  c.room().probe(19.5f, t);
-  c.tick(t += 1000, true);
-  CHECK(c.status().room_c == 19.5f);
-  CHECK(!c.status().room_fallback);
-  CHECK(c.status().room_probe_c == 19.5f && c.status().room_ha_c == 21.0f);
-  CHECK(c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE).result == Result::OK);
-  c.tick(t += 1000, true);
-  CHECK(c.status().room_c == 21.0f);
-  CHECK(!c.status().room_fallback);
-  // Switch to the probe: immediate.
-  CHECK(c.set_room_source(fk::RoomSource::PROBE, Source::PHONE).result == Result::OK);
-  CHECK(c.status().room_c == 19.5f);
+  CHECK(c.status().room_panel_c == 19.0f && c.status().room_ha_c == 21.0f && std::isnan(c.status().room_bt_c));
+  // Switch to the panel: immediate. The old code 0 (the board's probe) is refused.
+  CHECK(c.set_room_source(fk::RoomSource(0), Source::PHONE).result == Result::OUT_OF_RANGE);
+  CHECK(c.set_room_source(fk::RoomSource::PANEL, Source::PHONE).result == Result::OK);
+  CHECK(c.status().room_c == 19.0f);
   c.tick(t += 1000, true);
   CHECK(!c.status().room_fallback);
-  CHECK(c.status().room_source == fk::RoomSource::PROBE);
-  // The probe goes stale after 5 minutes: back to Home Assistant's value.
-  c.tick(t += 5 * MIN, true);
+  // The panel's reading goes stale after 10 minutes: back to Home Assistant's value.
+  c.tick(t += 10 * MIN, true);
   CHECK(c.status().room_c == 21.0f);
   CHECK(c.status().room_fallback);
   // Nothing at all.
@@ -410,10 +405,10 @@ static void test_thermostat_safety() {
     CHECK(c.status().room_c == 17.0f);
     c.tick(2000, false);
     CHECK(std::isnan(c.status().room_c));
-    c.room().probe(19.0f, 3000);  // the probe, the default source, takes over
+    c.room().panel(19.0f, 3000);  // the panel stands in
     c.tick(3000, false);
     CHECK(c.status().room_c == 19.0f);
-    CHECK(!c.status().room_fallback);
+    CHECK(c.status().room_fallback);
   }
   // The controller accepts a held run only when the heater can start now.
   {

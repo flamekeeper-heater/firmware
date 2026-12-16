@@ -196,7 +196,6 @@ class FlamekeeperHub : public Component {
   void set_room_text(text::Text *t) { this->room_text_ = t; }
 #endif
 #ifdef USE_SENSOR
-  void set_room_probe(sensor::Sensor *s);
   void set_altitude_sensor(sensor::Sensor *s);
   void set_pressure_sensor(sensor::Sensor *s);
   void set_intake_sensor(sensor::Sensor *s);
@@ -355,6 +354,8 @@ class FlamekeeperSelect : public select::Select, public Component, public Status
  protected:
   void control(size_t index) override;
   bool apply_(size_t index, Source source);
+  size_t index_(const Status &s) const;
+  size_t base_() const { return this->kind_ == SelectKind::ROOM_SOURCE ? 1 : 0; }  // option 0's code
   FlamekeeperHub *hub_{nullptr};
   SelectKind kind_{SelectKind::HEAT_MODE};
   ESPPreferenceObject pref_;

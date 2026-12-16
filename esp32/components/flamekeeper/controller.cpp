@@ -11,14 +11,14 @@ namespace flamekeeper {
 float RoomTemperature::reading(RoomSource source, uint32_t now) const {
   float v = NAN;
   switch (source) {
-    case RoomSource::PROBE:
-      if (this->probe_ms_ != 0 && uint32_t(now - this->probe_ms_) < PROBE_STALE_MS)
-        v = this->probe_c_;
-      break;
     case RoomSource::HOME_ASSISTANT: v = this->ha_c_; break;
     case RoomSource::BLUETOOTH:
-      if (this->bt_ms_ != 0 && uint32_t(now - this->bt_ms_) < BLUETOOTH_STALE_MS)
+      if (this->bt_ms_ != 0 && uint32_t(now - this->bt_ms_) < STALE_MS)
         v = this->bt_c_;
+      break;
+    case RoomSource::PANEL:
+      if (this->panel_ms_ != 0 && uint32_t(now - this->panel_ms_) < STALE_MS)
+        v = this->panel_c_;
       break;
     default: return NAN;
   }
@@ -30,7 +30,7 @@ float RoomTemperature::value(uint32_t now, bool *fallback) const {
   *fallback = false;
   if (!std::isnan(chosen))
     return chosen;
-  for (RoomSource s : {RoomSource::PROBE, RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH}) {
+  for (RoomSource s : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::PANEL}) {
     if (s == this->source_)
       continue;
     float v = this->reading(s, now);
@@ -236,7 +236,7 @@ Outcome Controller::set_target(float celsius, Source source) {
 }
 
 Outcome Controller::set_room_source(RoomSource room, Source source) {
-  if (uint8_t(room) > uint8_t(RoomSource::BLUETOOTH))
+  if (room != RoomSource::HOME_ASSISTANT && room != RoomSource::BLUETOOTH && room != RoomSource::PANEL)
     return this->finish_("room temperature source", source, Outcome::refuse(Result::OUT_OF_RANGE, "unknown source"));
   if (room == RoomSource::BLUETOOTH && !this->bluetooth_room_)
     return this->finish_("room temperature source", source,
@@ -578,7 +578,7 @@ void Controller::load_tuning(const Tuning::Store &store) {
 
 void Controller::apply_tuning_() {
   this->thermostat_.set(this->tuning_.thermostat());
-  for (RoomSource r : {RoomSource::PROBE, RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH})
+  for (RoomSource r : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::PANEL})
     this->room_.set_offset(r, this->tuning_.offset(r));
   this->altitude_.set(this->tuning_.altitude());
   this->send_trims_();
@@ -766,9 +766,9 @@ void Controller::refresh_() {
   s.capabilities = this->heater_->capabilities() | cap::ROOM_SOURCE | cap::TEMPERATURE |
                    (this->bluetooth_room_ ? cap::BLUETOOTH_ROOM : 0) | (this->ha_room_ ? cap::HA_ROOM : 0);
   s.room_source = this->room_.source();
-  s.room_probe_c = this->room_.reading(RoomSource::PROBE, this->now_);
   s.room_ha_c = this->room_.reading(RoomSource::HOME_ASSISTANT, this->now_);
   s.room_bt_c = this->room_.reading(RoomSource::BLUETOOTH, this->now_);
+  s.room_panel_c = this->room_.reading(RoomSource::PANEL, this->now_);
   bool fallback = false;
   s.room_c = this->room_.value(this->now_, &fallback);
   s.room_fallback = fallback;

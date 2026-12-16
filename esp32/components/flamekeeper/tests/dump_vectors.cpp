@@ -281,8 +281,8 @@ static void records() {
     r.h.st.state = fk::HeaterState::HEATING;
     r.h.st.answering = true;
     r.h.st.fault_log_seq = 7;
-    r.c.room().set_source(fk::RoomSource::PROBE);
-    r.c.room().probe(19.3f, 1000);
+    r.c.room().set_source(fk::RoomSource::PANEL);
+    r.c.room().panel(19.3f, 1000);
     r.c.tick(1000, false);
     const fk::Status &s = r.c.status();
     uint8_t out[ble::STATE_SIZE];
@@ -294,7 +294,7 @@ static void records() {
     e.add("heaterAnswering", "true").add("failsafeStopped", "false").add("roomFallback", "false")
         .add("thermostatPaused", "false").add("sootDraining", "false").add("requestedMode", num(int(fk::Mode::HEAT)))
         .add("heatMode", num(int(fk::HeatMode::POWER))).add("power", "45").add("targetC", "21.5")
-        .add("roomC", "19.3").add("roomSource", num(int(fk::RoomSource::PROBE)))
+        .add("roomC", "19.3").add("roomSource", num(int(fk::RoomSource::PANEL)))
         .add("heaterState", num(int(fk::HeaterState::HEATING)))
         .add("controllerStatus", num(int(s.control))).add("fault", "0").add("primeSecondsLeft", "0")
         .add("failsafeSecondsLeft", "null").add("runSource", num(int(fk::Source::PHONE)))
@@ -327,7 +327,7 @@ static void records() {
     s.power = odd ? 100 : 30;
     s.target_c = odd ? 35.0f : 5.0f;
     s.room_c = odd ? -3.2f : NAN;
-    s.room_source = odd ? fk::RoomSource::PROBE : fk::RoomSource::HOME_ASSISTANT;
+    s.room_source = odd ? fk::RoomSource::PANEL : fk::RoomSource::HOME_ASSISTANT;
     s.state = odd ? fk::HeaterState::COOLING : fk::HeaterState::STARTING;
     s.control = odd ? fk::ControlStatus::STOPPING : fk::ControlStatus::NO_REPLY;
     s.fault = odd ? fk::Fault::FLAME_OUT : fk::Fault::NONE;
@@ -414,7 +414,7 @@ static void records() {
     s.pressure_hpa = 1013.27f;
     s.co_state = 3;  // ok
     s.run_s = 8040;  // this run: 2 h 14 min
-    s.room_probe_c = 19.4f;
+    s.room_panel_c = 19.4f;
     s.room_ha_c = 21.06f;
     s.room_bt_c = -4.5f;
     s.altitude_trim_pct = -17;
@@ -432,7 +432,7 @@ static void records() {
         .add("glowW", "0").add("powerPercent", "55").add("panelFault", "8").add("intakeC", "-12")
         .add("coPpm", "3").add("altitudeM", "1712").add("runningSeconds", "123456").add("fanV", "7.86")
         .add("glowV", "9.5").add("glowA", "8.04").add("pressureHpa", "1013.3").add("coState", "3")
-        .add("runSeconds", "8040").add("roomProbeC", "19.4").add("roomHomeAssistantC", "21.1")
+        .add("runSeconds", "8040").add("roomPanelC", "19.4").add("roomHomeAssistantC", "21.1")
         .add("roomBluetoothC", "-4.5").add("altitudeTrimPercent", "-17").add("fuelTrimPercent", "-12")
         .add("altitudeSmoothedM", "1706").add("targetPercent", "55").add("powerReason", "8")
         .add("overheatTrimPercent", "12").add("boardC", "41.3");
@@ -445,7 +445,7 @@ static void records() {
         .add("glowW", "null").add("powerPercent", "null").add("panelFault", "0").add("intakeC", "null")
         .add("coPpm", "null").add("altitudeM", "null").add("runningSeconds", "null").add("fanV", "null")
         .add("glowV", "null").add("glowA", "null").add("pressureHpa", "null").add("coState", "0")
-        .add("runSeconds", "0").add("roomProbeC", "null").add("roomHomeAssistantC", "null")
+        .add("runSeconds", "0").add("roomPanelC", "null").add("roomHomeAssistantC", "null")
         .add("roomBluetoothC", "null").add("altitudeTrimPercent", "null").add("fuelTrimPercent", "0")
         .add("altitudeSmoothedM", "null").add("targetPercent", "0").add("powerReason", "0")
         .add("overheatTrimPercent", "0").add("boardC", "null");
@@ -1444,7 +1444,7 @@ static void records() {
       fk::Status st = r.c.status();
       st.target_c = 21.5f;
       st.room_c = NAN;
-      st.room_source = fk::RoomSource::PROBE;
+      st.room_source = fk::RoomSource::PANEL;
       st.run_id = 0x00010003u;
       uint8_t rec[ble::STATE_SIZE];
       size_t n = ble::encode_state(st, rec);
@@ -1452,7 +1452,7 @@ static void records() {
       e.add("heaterAnswering", "true").add("failsafeStopped", "false").add("roomFallback", "false")
           .add("thermostatPaused", "false").add("requestedMode", num(int(st.mode)))
           .add("heatMode", num(int(st.heat_mode))).add("power", num(st.power)).add("targetC", "21.5")
-          .add("roomC", "null").add("roomSource", num(int(fk::RoomSource::PROBE)))
+          .add("roomC", "null").add("roomSource", num(int(fk::RoomSource::PANEL)))
           .add("heaterState", num(int(fk::HeaterState::HEATING))).add("controllerStatus", num(int(st.control)))
           .add("fault", "0").add("primeSecondsLeft", "0").add("failsafeSecondsLeft", "null")
           .add("runSource", num(int(fk::Source::PHONE))).add("stagedChanges", "0").add("alerts", num(st.alerts))

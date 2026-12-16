@@ -342,13 +342,13 @@ static void test_state_and_telemetry() {
   CHECK_EQ(i32(out + 31), 0);  // no run
   for (int at : {35, 37, 39})
     CHECK_EQ(u16(out + at), 0x8000);  // no room reading from any source
-  s.room_probe_c = 18.25f;
+  s.room_panel_c = 18.25f;
   s.room_ha_c = -2.0f;
   ble::encode_telemetry(s, out);
   CHECK_EQ(int16_t(u16(out + 35)), 183);
   CHECK_EQ(int16_t(u16(out + 37)), -20);
   CHECK_EQ(u16(out + 39), 0x8000);
-  s.room_probe_c = NAN;
+  s.room_panel_c = NAN;
   s.room_ha_c = NAN;
   s.board_temp_c = 41.26f;
   ble::encode_telemetry(s, out);
@@ -380,7 +380,7 @@ static void test_state_and_telemetry() {
   s.power = 70;
   s.target_c = 21.5f;
   s.room_c = -3.24f;
-  s.room_source = fk::RoomSource::PROBE;
+  s.room_source = fk::RoomSource::PANEL;
   s.state = fk::HeaterState::HEATING;
   s.control = fk::ControlStatus::RUNNING;
   s.fault = fk::Fault::FLAME_OUT;
@@ -399,7 +399,7 @@ static void test_state_and_telemetry() {
   CHECK_EQ(out[3], 70);
   CHECK_EQ(int16_t(u16(out + 4)), 215);
   CHECK_EQ(int16_t(u16(out + 6)), -32);
-  CHECK_EQ(out[8], 0);
+  CHECK_EQ(out[8], 3);
   CHECK_EQ(out[9], 3);
   CHECK_EQ(out[10], 2);  // running
   CHECK_EQ(out[11], 8);
@@ -525,8 +525,10 @@ static void test_commands() {
   r.cmd({9, ble::op::SET_TARGET, 0x00, 0x80});
   CHECK(r.res() == Result::OUT_OF_RANGE);
   r.cmd({10, ble::op::SET_ROOM_SOURCE, 0});
+  CHECK(r.res() == Result::OUT_OF_RANGE);
+  r.cmd({10, ble::op::SET_ROOM_SOURCE, 3});
   CHECK(r.res() == Result::OK);
-  CHECK(r.c.status().room_source == fk::RoomSource::PROBE);
+  CHECK(r.c.status().room_source == fk::RoomSource::PANEL);
 
   r.cmd({11, ble::op::FORGET_ME});
   CHECK_EQ(r.link.me, 1);

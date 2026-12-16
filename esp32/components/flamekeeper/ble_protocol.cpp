@@ -557,7 +557,7 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   }
   out[30] = s.co_state;
   put_u32(out + 31, s.run_s);  // in Telemetry, not State: it changes every second
-  put_fixed_i16(out + 35, s.room_probe_c, 10.0f);  // the reading of each room source, in use or not
+  put_fixed_i16(out + 35, s.room_panel_c, 10.0f);  // the reading of each room source, in use or not
   put_fixed_i16(out + 37, s.room_ha_c, 10.0f);
   put_fixed_i16(out + 39, s.room_bt_c, 10.0f);
   out[41] = uint8_t(s.altitude_trim_pct);  // 0x80: altitude trim off, or no altitude yet

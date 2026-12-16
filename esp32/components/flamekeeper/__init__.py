@@ -21,7 +21,6 @@ MULTI_CONF = False
 
 CONF_FLAMEKEEPER_ID = "flamekeeper_id"
 CONF_HEATER_ID = "heater_id"
-CONF_ROOM_PROBE = "room_probe"
 CONF_ROOM_ENTITY = "room_temperature_entity"
 CONF_ALTITUDE = "altitude"
 CONF_PRESSURE = "pressure"
@@ -85,10 +84,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(FlamekeeperHub),
         # The heater backend: any component that implements flamekeeper::Heater.
         cv.Required(CONF_HEATER_ID): cv.use_id(Heater),
-        # Room temperature: the board's probe and a Home Assistant sensor. "Room temperature
-        # source" selects one. The other is the fallback. The Home Assistant sensor is set in Home
-        # Assistant ("Room temperature sensor"); this entity id applies until then.
-        cv.Optional(CONF_ROOM_PROBE): cv.use_id(sensor.Sensor),
+        # Room temperature from a Home Assistant sensor ("Room temperature source" selects the
+        # source). The sensor is set in Home Assistant ("Room temperature sensor"); this entity id
+        # applies until then.
         cv.Optional(CONF_ROOM_ENTITY, default=""): cv.Any(cv.one_of(""), cv.entity_id),
         # Board sensors. The board sends them to the heater (altitude fuel trim) and shows them in
         # the status.
@@ -131,8 +129,6 @@ async def to_code(config):
         cg.add(var.add_aux_wire(out, sense, contact))
     board = var.board()
     cg.add(board.set_pin_efuse_key(config[CONF_PIN_EFUSE_KEY]))
-    if CONF_ROOM_PROBE in config:
-        cg.add(var.set_room_probe(await cg.get_variable(config[CONF_ROOM_PROBE])))
     if config[CONF_ROOM_ENTITY]:
         cg.add(var.set_room_entity_default(config[CONF_ROOM_ENTITY]))
     if "api" in CORE.config:

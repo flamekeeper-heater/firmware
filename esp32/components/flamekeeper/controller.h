@@ -21,17 +21,17 @@
 namespace esphome {
 namespace flamekeeper {
 
-// Room temperature from the board's probe, a Home Assistant sensor and a Bluetooth thermometer:
-// the chosen source, else the first of probe, Home Assistant, Bluetooth that has a value.
+// Room temperature from a Home Assistant sensor, a Bluetooth thermometer and the control panel's
+// sensor: the chosen source, else the first of Home Assistant, Bluetooth, panel that has a value.
 // The board adds the offset of each source (a board setting) to its readings.
 class RoomTemperature {
  public:
-  static const uint32_t PROBE_STALE_MS = 5 * 60 * 1000;
-  static const uint32_t BLUETOOTH_STALE_MS = RoomSensors::STALE_MS;
+  static const uint32_t STALE_MS = RoomSensors::STALE_MS;  // Bluetooth and panel readings
 
-  void probe(float celsius, uint32_t now) {
-    this->probe_c_ = celsius;
-    this->probe_ms_ = now == 0 ? 1 : now;
+  // The room temperature that a type A panel sends, whole degrees.
+  void panel(float celsius, uint32_t now) {
+    this->panel_c_ = celsius;
+    this->panel_ms_ = now == 0 ? 1 : now;
   }
   // A Home Assistant sensor only updates on change, so it is valid while it has a number (HA sends
   // "unavailable" as NaN, and Controller::tick drops the value while the API is disconnected).
@@ -45,7 +45,7 @@ class RoomTemperature {
   void set_source(RoomSource source) { this->source_ = source; }
   RoomSource source() const { return this->source_; }
   void set_offset(RoomSource source, float celsius) {
-    if (uint8_t(source) < 3)
+    if (uint8_t(source) < 4)
       this->offset_[uint8_t(source)] = celsius;
   }
 
@@ -55,23 +55,23 @@ class RoomTemperature {
   float value(uint32_t now, bool *fallback) const;
 
  protected:
-  RoomSource source_{RoomSource::PROBE};  // the board's probe by default
-  float probe_c_{NAN};
-  uint32_t probe_ms_{0};
+  RoomSource source_{RoomSource::HOME_ASSISTANT};
   float ha_c_{NAN};
   float bt_c_{NAN};
   uint32_t bt_ms_{0};
-  float offset_[3] = {0.0f, 0.0f, 0.0f};
+  float panel_c_{NAN};
+  uint32_t panel_ms_{0};
+  float offset_[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // by source code
 };
 
 // The heater's status plus what the controller adds.
 struct Status : HeaterStatus {
   uint32_t capabilities{0};
   float room_c{NAN};
-  RoomSource room_source{RoomSource::PROBE};
-  float room_probe_c{NAN};  // each source's reading, offset added (Telemetry)
-  float room_ha_c{NAN};
+  RoomSource room_source{RoomSource::HOME_ASSISTANT};
+  float room_ha_c{NAN};  // each source's reading, offset added (Telemetry)
   float room_bt_c{NAN};
+  float room_panel_c{NAN};
   bool room_fallback{false};
   float intake_c{NAN};
   // The session: from a start out of off until off again, in any mode. The automations use it.

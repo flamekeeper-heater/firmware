@@ -59,9 +59,6 @@ static const uint32_t REPUBLISH_MS = 60000;
 // ---------------------------------------------------------------- hub
 
 #ifdef USE_SENSOR
-void FlamekeeperHub::set_room_probe(sensor::Sensor *s) {
-  s->add_on_state_callback([this](float v) { this->controller_->room().probe(v, millis()); });
-}
 void FlamekeeperHub::set_altitude_sensor(sensor::Sensor *s) {
   s->add_on_state_callback([this](float v) { this->controller_->set_altitude(v); });
 }
@@ -592,34 +589,43 @@ void AuxSwitch::write_state(bool state) {
 #ifdef USE_SELECT
 void FlamekeeperSelect::setup() {
   this->hub_->add_view(this);
+  // The preference keeps the choice's code: the heat mode's (0-1), the room source's (1-3).
   this->pref_ = this->make_entity_preference<uint8_t>();
-  uint8_t index;
-  if (this->pref_.load(&index) && index < this->size())
-    this->apply_(index, Source::BOARD);
+  uint8_t code;
+  if (this->pref_.load(&code)) {
+    if (code >= this->base_() && code - this->base_() < this->size())
+      this->apply_(code - this->base_(), Source::BOARD);
+    else
+      ESP_LOGW(TAG, "%s: the kept choice %u is not an option; the default is used",
+               this->kind_ == SelectKind::HEAT_MODE ? "Heat mode" : "Room temperature source", code);
+  }
   this->show(this->hub_->status());
 }
 
 bool FlamekeeperSelect::apply_(size_t index, Source source) {
   Controller &c = this->hub_->controller();
   Outcome o = this->kind_ == SelectKind::HEAT_MODE ? c.set_heat_mode(HeatMode(index), source)
-                                                   : c.set_room_source(RoomSource(index), source);
+                                                   : c.set_room_source(RoomSource(index + 1), source);
   return o.accepted();
+}
+
+size_t FlamekeeperSelect::index_(const Status &s) const {
+  return this->kind_ == SelectKind::HEAT_MODE ? size_t(s.heat_mode) : size_t(s.room_source) - 1;
 }
 
 void FlamekeeperSelect::control(size_t index) {
   if (this->apply_(index, Source::HOME_ASSISTANT)) {
-    uint8_t v = uint8_t(index);
+    uint8_t v = uint8_t(index + this->base_());
     this->pref_.save(&v);
   }
-  this->publish_state(this->kind_ == SelectKind::HEAT_MODE ? size_t(this->hub_->status().heat_mode)
-                                                           : size_t(this->hub_->status().room_source));
+  this->publish_state(this->index_(this->hub_->status()));
 }
 
 void FlamekeeperSelect::show(const Status &s) {
-  size_t index = this->kind_ == SelectKind::HEAT_MODE ? size_t(s.heat_mode) : size_t(s.room_source);
+  size_t index = this->index_(s);
   if (!this->has_state() || this->active_index() != index) {
     this->publish_state(index);
-    uint8_t v = uint8_t(index);
+    uint8_t v = uint8_t(index + this->base_());
     this->pref_.save(&v);  // the board also keeps a change from the phone through a restart
   }
 }

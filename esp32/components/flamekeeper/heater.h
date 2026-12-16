@@ -19,7 +19,7 @@ static const uint16_t RUN_MINUTES_MAX = 1440;     // a run's length: at most a d
 // What is asked of the heater.
 enum class Mode : uint8_t { OFF = 0, HEAT = 1, FAN = 2, PRIME = 3 };
 enum class HeatMode : uint8_t { POWER = 0, TEMPERATURE = 1 };  // a fixed power, or the thermostat
-enum class RoomSource : uint8_t { PROBE = 0, HOME_ASSISTANT = 1, BLUETOOTH = 2 };
+enum class RoomSource : uint8_t { HOME_ASSISTANT = 1, BLUETOOTH = 2, PANEL = 3 };  // PANEL: a type A panel's sensor
 
 // Who asked. A run's source decides whether the Home Assistant failsafe covers it.
 // PHONE: an app over Bluetooth; WIFI_APP: a phone app signed in over Wi-Fi (PROTOCOL.md).

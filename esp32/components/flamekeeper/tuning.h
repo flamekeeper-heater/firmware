@@ -47,9 +47,9 @@ enum TuningId : uint16_t {
   FR_TEMP,              // C x10
   FR_STOP_ABOVE,        // C x10
   FR_POWER,             // %: a frost run burns at this fixed power
-  O_PROBE = 0x150,      // C x10
-  O_HOME_ASSISTANT,
+  O_HOME_ASSISTANT = 0x151,  // C x10 (0x150 is not used)
   O_BLUETOOTH,
+  O_PANEL,
   B_CUTOFF = 0x160,  // V x10, 0 = off (0x161 to 0x163 are not used)
   M_REMINDER = 0x170,  // "Full after": h under the soot floor for 100 %
   M_LENGTH,            // "Time to burn off": min at the burn-off temperature for a full drain

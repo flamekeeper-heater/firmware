@@ -44,6 +44,8 @@ void PanelPort::loop() {
       continue;
     if (this->log_.fresh())
       this->frame_();
+    if (l.listening() == PanelType::A && l.size() == 24 && l.frame()[0] == 0x76)
+      this->hub_->controller().room().panel(int8_t(l.frame()[3]), now);  // the panel's room sensor
     if (l.listening() == PanelType::B) {
       uint8_t reply[flamekeeper::PanelBAnswer::REPLY_SIZE];
       const size_t n = this->answer_->on_frame(l.frame(), l.size(), now, reply);
