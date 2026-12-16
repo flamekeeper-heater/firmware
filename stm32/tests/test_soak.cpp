@@ -626,7 +626,7 @@ struct Bench : HeaterBench<Bench> {
     }
 
     // Once fuel went in, the fan cools a hot heater.
-    bool hot = in.hx_c10 != BURN_UNKNOWN_TEMP && in.hx_c10 >= p.hot_start_c10;
+    bool hot = in.hx_c10 != BURN_UNKNOWN_TEMP && in.hx_c10 >= p.cool_c10;
     if (step == BURN_STEP_OFF && !hot)
       fuel_went_in = false;
     // A stall or a lockout stops the fan at once. The fan stays stopped until its next speed

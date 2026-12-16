@@ -95,11 +95,10 @@ void burn_params_default(burn_params *p) {
   p->cooldown_min_s = 60;
   p->cooldown_max_s = 1200;
   p->burn_off_s = 30;
-  p->hot_start_c10 = 800;
   p->supply_low_cv = 1050;
   p->supply_high_cv = 3000;
   p->supply_fault_ms = 5000;
-  p->precheck_max_ms = 2000;
+  p->precheck_max_ms = CHECKS_TIMEOUT_MS + BURN_LOOP_MS; /* the self-test starts one pass later */
   p->derate_start_c10 = 850;
   p->derate_full_c10 = 1000;
   p->level1_fan_ma = 600;
@@ -119,9 +118,9 @@ static void enter(burn *b, uint8_t step, uint32_t now) {
   b->step_ms = now;
 }
 
-/* The heat exchanger too hot for a start: it cools down first. */
+/* OVH-16: the heat exchanger too hot for a start (at or above "Cooldown to"): it cools down first. */
 static int hot(const burn *b, const burn_inputs *in) {
-  return temp_known(in->hx_c10) && in->hx_c10 >= b->p.hot_start_c10;
+  return temp_known(in->hx_c10) && in->hx_c10 >= b->p.cool_c10;
 }
 
 static uint16_t lerp16(uint16_t lo, uint16_t hi, uint32_t num, uint32_t den) {
@@ -362,7 +361,7 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
       b->fault = BURN_FAULT_SENSOR, b->why = BURN_WHY_SENSOR_OPEN;
       return R_REFUSED;
     }
-    if (in->hx_c10 >= b->p.hot_start_c10)
+    if (in->hx_c10 >= b->p.cool_c10)
       return R_NOT_OFF; /* still hot: for a start, the heater is not off yet */
     /* The glow plug needs at least a full preheat left in its 10-minute allowance. */
     glow_buckets_advance(b, now);

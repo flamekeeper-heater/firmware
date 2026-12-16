@@ -47,7 +47,6 @@ flamekeeper:
   board: ${board_id}
   heater_id: heater_bus
   room_temperature_entity: ${room_temperature_entity}
-  failsafe_timeout: 15min   # only runs started from Home Assistant
   time_id: flamekeeper_time  # the Home Assistant time (UTC only), with NTP and the apps
   ntp_time_id: flamekeeper_ntp
 

@@ -355,8 +355,8 @@ void board_ms(board *b, uint32_t now) {
   }
   hal_glow_en((uint8_t) (b->glow_en_test || b->glow_en_planner));
 
-  /* Every 10 ms: the safety loop pass. */
-  if (since(now, b->last_loop_ms) >= 10u) {
+  /* The safety loop pass. */
+  if (since(now, b->last_loop_ms) >= BURN_LOOP_MS) {
     b->last_loop_ms = now;
     burn_inputs in = read_inputs(b, vin);
     /* Once a second: the CO alarm reading (ratiometric: VDDA cancels), with the sensor heater as

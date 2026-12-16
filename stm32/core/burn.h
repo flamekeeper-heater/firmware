@@ -113,6 +113,11 @@ enum {
   BURN_POWER_FAULT = 12,
 };
 
+/* The safety loop's period: the board runs one pass of burn_step every BURN_LOOP_MS. */
+#define BURN_LOOP_MS 10u
+/* A pre-start self-test longer than this fails (checks.c). */
+#define CHECKS_TIMEOUT_MS 2000u
+
 /* GLW-2: the most power the glow stage is asked for (P_SET_MAX_W): 100 % of "Glow plug power". */
 #define BURN_GLOW_FULL_W 90u
 
@@ -171,10 +176,9 @@ typedef struct {
   int16_t overheat_derate_c10; /* above: the fuel trim starts (OVH-15) */
   int16_t overheat_stop_c10;   /* above: fault, burn-off and cooldown */
   uint16_t overheat_trim_pct;  /* the fuel trim at the overheat stop, % of the pump rate (OVH-15) */
-  int16_t cool_c10;            /* cooldown ends below this */
+  int16_t cool_c10;            /* cooldown ends below this; at or above it the heater counts as hot */
   uint16_t cooldown_min_s, cooldown_max_s;
   uint16_t burn_off_s;
-  int16_t hot_start_c10;       /* heat exchanger above this after a reset: cool down first */
   uint16_t supply_low_cv, supply_high_cv; /* 0.01 V */
   uint16_t supply_fault_ms;    /* outside the range this long: fault */
   uint16_t precheck_max_ms;    /* the pre-start self-test must end within this */

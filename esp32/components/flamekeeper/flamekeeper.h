@@ -263,7 +263,7 @@ class FlamekeeperHub : public Component {
   time::RealTimeClock *ntp_{nullptr};
   void time_synced_(time::RealTimeClock *rtc, ClockSource source);
 #endif
-  uint32_t failsafe_ms_{Controller::DEFAULT_FAILSAFE_MS};
+  uint32_t failsafe_ms_{0};  // set from the YAML option (__init__.py holds the default)
   Controller::ExchangerParams exchanger_;
   Controller::GaugeParams gauge_;
   uint32_t last_publish_ms_{0};

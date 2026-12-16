@@ -109,7 +109,7 @@ class AuxIo;
 
 class Controller : public HeaterListener {
  public:
-  static const uint32_t DEFAULT_FAILSAFE_MS = 15 * 60 * 1000;
+  static const uint32_t DEFAULT_FAILSAFE_MS = 15 * 60 * 1000;  // the same as failsafe_timeout's default (__init__.py)
 
   explicit Controller(Heater *heater);
 

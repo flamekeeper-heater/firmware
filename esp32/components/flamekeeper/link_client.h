@@ -119,7 +119,6 @@ class LinkClient : public Heater {
   static const uint8_t AUTO_TRIES = 3;
   static constexpr uint32_t AUTO_WAIT_MS[AUTO_TRIES] = {60000, 600000, 60000};
   static const uint32_t AUTO_NOT_COLD_MS = 60000;  // the MCU answered "not off": not a try
-  static const int16_t AUTO_COLD_C10 = 500;        // the heat exchanger below this (the MCU's own limit is higher)
   const char *firmware_update_text() const override;
   Outcome set_mode(Mode mode) override;
   Outcome set_power_demand(uint8_t percent) override;
@@ -159,7 +158,7 @@ class LinkClient : public Heater {
   void down_(const char *why);
   void relink_();
   void auto_step_(uint32_t now);
-  bool off_and_cold_() const;
+  bool off_() const;
   bool runs_image_() const;
   Param *param_(uint16_t id);
   const Param *param_(uint16_t id) const;

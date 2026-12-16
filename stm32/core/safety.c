@@ -400,7 +400,7 @@ static int on_update_prepare(void *ctx, uint8_t *method) {
   /* Only with the heater off and cold (DESIGN.md): the MCU then refuses starts until it resets. */
   if (!burn_is_off(b))
     return LINK_NOT_OFF;
-  if (s->in.hx_c10 == BURN_UNKNOWN_TEMP || s->in.hx_c10 >= b->p.hot_start_c10)
+  if (s->in.hx_c10 == BURN_UNKNOWN_TEMP || s->in.hx_c10 >= b->p.cool_c10)
     return LINK_NOT_OFF;
   s->no_starts = 1;
   *method = 1; /* the STM32 ROM bootloader on this link */

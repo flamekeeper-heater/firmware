@@ -652,7 +652,7 @@ void LinkClient::auto_step_(uint32_t now) {
   }
   if (this->board_updating_)
     return;
-  const bool due = this->up_ ? this->off_and_cold_()
+  const bool due = this->up_ ? this->off_()
                              : this->mcu_->may_take(now - this->heard_ms_);  // its own incomplete update
   if (due && this->start_mcu_job(McuJob::UPDATE).accepted()) {
     this->auto_ours_ = true;
@@ -664,10 +664,9 @@ bool LinkClient::runs_image_() const {
   return this->up_ && std::memcmp(this->info_.version, this->mcu_->image_version(), 3) == 0;
 }
 
-bool LinkClient::off_and_cold_() const {
-  const int16_t hx = int16_t(this->status_.heat_exchanger);
-  return this->have_status_ && this->mode_ == LINK_MODE_OFF && this->status_.state == uint8_t(HeaterState::OFF) &&
-         hx != LINK_UNKNOWN_I16 && hx < AUTO_COLD_C10;
+bool LinkClient::off_() const {
+  // Cold is the MCU's own judgment ("Cooldown to"): it answers UPDATE_PREPARE with "not off" while hot.
+  return this->have_status_ && this->mode_ == LINK_MODE_OFF && this->status_.state == uint8_t(HeaterState::OFF);
 }
 
 Outcome LinkClient::retry_firmware_update() {
@@ -679,7 +678,7 @@ Outcome LinkClient::retry_firmware_update() {
     return Outcome::refuse(Result::BUSY, "the board is installing a firmware update");
   if (this->runs_image_())
     return Outcome::refuse(Result::REFUSED, "the safety chip already runs the board's version");
-  if (this->up_ ? !this->off_and_cold_() : !this->mcu_->may_take(this->now_ - this->heard_ms_))
+  if (this->up_ ? !this->off_() : !this->mcu_->may_take(this->now_ - this->heard_ms_))
     return this->up_ ? Outcome::refuse(Result::NOT_OFF, "turn the heater off and let it cool down first")
                      : Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
   Outcome o = this->start_mcu_job(McuJob::UPDATE);

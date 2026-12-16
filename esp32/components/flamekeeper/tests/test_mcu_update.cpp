@@ -639,43 +639,33 @@ static void test_auto_update() {
   Rig r;
   r.run(70000);
   CHECK_EQ(r.mcu.prepares, 0);  // off unless set
-  r.mcu.app_hot = true;         // the heat exchanger at 90 C: not cold
+  r.mcu.app_hot = true;         // the heat exchanger at 90 C: the MCU answers "not off"
   r.run(2000);
   r.client.set_auto_update(true);
   r.run(70000);
-  CHECK_EQ(r.mcu.prepares, 0);
+  // "Not off" is not a try: the board asks again a minute later.
+  CHECK(r.mcu.prepares == 2 && !r.upd.running());
   r.mcu.app_state = 3;  // heating, the exchanger cold again
   r.mcu.app_hot = false;
-  r.run(5000);
-  CHECK_EQ(r.mcu.prepares, 0);
+  r.run(65000);
+  CHECK_EQ(r.mcu.prepares, 2);
   r.client.set_board_updating(true);  // the board's own update first
   r.mcu.app_state = 1;
-  r.run(5000);
-  CHECK_EQ(r.mcu.prepares, 0);
-  // The MCU answers "not off" (a cooldown that the board did not see yet): this is not a try, and the
-  // board tries again a minute later.
-  r.mcu.app_hot = true;
+  r.run(65000);
+  CHECK_EQ(r.mcu.prepares, 2);
   r.client.set_board_updating(false);
-  for (int i = 0; i < 2000 && r.mcu.prepares == 0; i++)
-    r.run(1);
-  CHECK_EQ(r.mcu.prepares, 1);
-  r.run(2000);
-  CHECK(!r.upd.running());
-  r.mcu.app_hot = false;
-  r.run(55000);
-  CHECK_EQ(r.mcu.prepares, 1);
   for (int i = 0; i < 10000 && !r.upd.running(); i++)
     r.run(1);
   CHECK(r.st().update_running);
   r.run(100);
-  CHECK_EQ(r.mcu.prepares, 2);
+  CHECK_EQ(r.mcu.prepares, 3);
   CHECK(r.st().state == fk::HeaterState::UPDATING);
   CHECK(r.finish());
   CHECK(r.upd.done());
   r.run(1000);
   CHECK(r.runs(2));
   r.run(15u * 60u * 1000u);
-  CHECK_EQ(r.mcu.prepares, 2);  // up to date: nothing more
+  CHECK_EQ(r.mcu.prepares, 3);  // up to date: nothing more
   CHECK(!r.st().update_failed);
 }
 
@@ -766,9 +756,11 @@ static void test_try_again() {
   CHECK(r.st().update_failed);
   CHECK_EQ(r.mcu.prepares, 3);
   r.mcu.pid = 0x466;
-  r.mcu.app_hot = true;  // not cold
+  r.mcu.app_hot = true;  // not cold: the MCU answers "not off"
   r.run(1000);
-  CHECK(r.client.retry_firmware_update().result == Result::NOT_OFF);
+  CHECK(r.client.retry_firmware_update().accepted());
+  r.run(2000);
+  CHECK(!r.upd.running() && r.mcu.prepares == 4);
   r.mcu.app_hot = false;
   r.run(1000);
   r.client.set_board_updating(true);
