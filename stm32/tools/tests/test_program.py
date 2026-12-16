@@ -5,7 +5,9 @@ option load).
     python3 -I -B -m unittest discover -s stm32/tools/tests
 """
 import contextlib
+import hashlib
 import io
+import json
 import os
 import re
 import struct
@@ -318,6 +320,57 @@ class Plan(unittest.TestCase):
         self.assertIn("FLASH_OPTR <- 0xdefee1aa", text)
         self.assertIn("FLASH_CR <- 0x08000000", text)  # OBL_LAUNCH
         self.assertIn("mass erase", text)
+
+    def test_json_cli(self):
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "fk_program_json_%d.bin" % os.getpid())
+        img = image(7000)
+        with open(path, "wb") as f:
+            f.write(img)
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = p.main(["--dry-run", "--json", path])
+        finally:
+            os.remove(path)
+        self.assertEqual(rc, 0)
+        r = json.loads(out.getvalue())  # stdout holds the JSON alone; the progress is on stderr
+        self.assertIn("[11/11] check", err.getvalue())
+        self.assertEqual((r["format"], r["result"], r["problems"], r["dry_run"]), (1, "ok", [], True))
+        self.assertEqual(r["image"]["sha256"], hashlib.sha256(img).hexdigest())
+        self.assertEqual([s["result"] for s in r["steps"]], ["ok"] * 11)
+        self.assertEqual(r["steps"][4]["id"], "saved-pages")
+        self.assertEqual((r["optr_before"], r["optr_after"]), ("0xdfffe1aa", "0xdefee1aa"))
+        self.assertEqual(r["saved_pages"], {"found": "blank", "action": "mass-erase"})
+        self.assertEqual(r["uid"], "00350027-4d4b5009-20393650")
+
+    def test_exit_codes(self):
+        def code_of(chip, img, **kw):
+            prog = p.Programmer(chip, img, log=quiet()[1], **kw)
+            with self.assertRaises(p.ProgramError) as e:
+                prog.run()
+            return p.exit_code(e.exception.code, prog.step_log), prog.step_log
+
+        # Refused before any write: 1.
+        self.assertEqual(code_of(p.SimulatedG030(optr=0xDEFEE1BB), image())[0], p.EXIT_REFUSED)
+        # Saved data: 7, and the erase never ran.
+        chip = p.SimulatedG030()
+        self.run_on(chip, image(9000, 1))
+        chip.flash[30 * p.PAGE_SIZE] = 0x07
+        code, steps = code_of(chip, image(3000, 2))
+        self.assertEqual(code, p.EXIT_SAVED_DATA)
+        self.assertEqual(steps[5]["result"], "not-run")
+        self.assertEqual(chip.mass_erases, 1)
+        # A failure after the erase began: 8.
+        chip = p.SimulatedG030()
+
+        def corrupt(c):
+            if c.resets:
+                c.option_area[1] ^= 1
+                c.optr = 0xFFFFFF00 | p.RDP_LEVEL_1
+                c.sr |= p.SR_OPTVERR
+
+        chip.fail_after_reset = corrupt
+        self.assertEqual(code_of(chip, image())[0], p.EXIT_FAILED)
 
 
 if __name__ == "__main__":

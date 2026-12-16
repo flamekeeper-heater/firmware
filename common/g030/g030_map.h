@@ -47,6 +47,8 @@
 #define G030_OPTR_WDG1_CLEAR (G030_OPTR_IWDG_SW | G030_OPTR_NBOOT_SEL)
 #define G030_OPTR_WDG1_SET (G030_OPTR_IWDG_STOP | G030_OPTR_IWDG_STDBY | G030_OPTR_NBOOT1 | G030_OPTR_NBOOT0)
 
+#define G030_OPTR_FACTORY 0xDFFFE1AAu /* WDG-15: FLASH_OPTR as the chip comes */
+
 static inline uint32_t g030_optr_required(uint32_t optr) {
   return (optr & ~(uint32_t) G030_OPTR_WDG1_CLEAR) | (uint32_t) G030_OPTR_WDG1_SET;
 }

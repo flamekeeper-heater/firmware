@@ -70,6 +70,7 @@ struct SimStm32 : public fk::BootPort {
   bool mass_erased = false;
   int erases = 0, writes = 0, option_writes = 0, gos = 0, resets = 0, prepares = 0, entries = 0;
   int hellos = 0;
+  int sent = 0;  // bytes from the ESP32, at either framing
   std::vector<uint32_t> write_log;  // flash addresses written, in order
   std::vector<uint16_t> erase_log;  // pages erased, in order
 
@@ -87,6 +88,8 @@ struct SimStm32 : public fk::BootPort {
   size_t app_status_len = LINK_STATUS_SIZE;  // shorter: an application of an older build
   size_t app_detail_len = LINK_DETAIL_SIZE;  // ... the same for the Detail record
   bool option_write_ignored = false;  // the bootloader ACKs an option write but changes nothing
+  int wrong_baud_reply = -1;  // >= 0: a loader at a wrong baud: each byte before the sync gets this
+  int wrong_baud_after_options = -1;  // >= 0: wrong_baud_reply from the reset after an option write
   int in_count = 0, out_count = 0, commands = 0, write_count = 0;
 
   uint32_t now = 0;
@@ -138,6 +141,7 @@ struct SimStm32 : public fk::BootPort {
   // ---------------------------------------------------------------- BootPort (the ESP32's side)
 
   void send(const uint8_t *data, size_t len) override {
+    this->sent += int(len);
     for (size_t i = 0; i < len; i++) {
       if (!this->powered || this->reset_low)
         continue;
@@ -190,6 +194,8 @@ struct SimStm32 : public fk::BootPort {
         this->reset_after_reply = false;
         this->option_load();  // the bootloader's reset after an option write
         this->boot();
+        if (this->wrong_baud_after_options >= 0)
+          this->wrong_baud_reply = this->wrong_baud_after_options;
       }
     }
   }
@@ -284,6 +290,10 @@ struct SimStm32 : public fk::BootPort {
     if (++this->in_count == this->drop_in_at)
       return;
     if (!this->synced) {
+      if (this->wrong_baud_reply >= 0) {
+        this->emit(uint8_t(this->wrong_baud_reply));
+        return;
+      }
       if (b == Boot::SYNC) {
         this->synced = true;
         this->emit(Boot::ACK);

@@ -20,6 +20,10 @@
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
 
+#ifdef USE_ESP32
+#include <esp_system.h>
+#endif
+
 namespace esphome {
 namespace safety_link {
 
@@ -58,6 +62,30 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
       global_preferences->sync();  // the flag is there for a power loss
     });
     this->set_mcu_updater(&this->updater_);
+    // WDG-17: the record of the first-install probes, kept over restarts and power cuts.
+    this->record_pref_ =
+        global_preferences->make_preference<fk::McuUpdate::ProbeRecord>(fnv1_hash("safety_link_probe_record"));
+    fk::McuUpdate::ProbeRecord record{};
+    if (this->record_pref_.load(&record))
+      this->updater_.load_record(record);
+    char text[256];
+    this->updater_.record_text(text, sizeof(text));
+    ESP_LOGI(TAG, "First install record before this start: %s", text);
+    this->updater_.on_record([this](const fk::McuUpdate::ProbeRecord &r) {
+      this->record_pref_.save(&r);
+      global_preferences->sync();  // read after a restart or a power cut
+    });
+#ifdef USE_ESP32
+    const esp_reset_reason_t reason = esp_reset_reason();
+    // WDG-17: the probe drives no pin, and a running safety firmware drops its bytes.
+    const bool probe = this->updater_.probe_at_start(reason == ESP_RST_POWERON);
+    this->updater_.note_start(uint8_t(reason), probe);
+    this->set_first_install_probe(probe);
+    if (!probe) {  // only after a start whose install did not finish, and with no power-on since
+      ESP_LOGW(TAG, "%s: the link stays silent until then", INSTALL_UNFINISHED_TEXT);
+      this->set_install_unfinished(true);
+    }
+#endif
   }
   void loop() override {
     fk::LinkClient::loop(millis());
@@ -93,6 +121,9 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
       LOG_PIN("  Reset pin: ", this->reset_pin_);
       LOG_PIN("  Boot pin: ", this->boot_pin_);
       ESP_LOGCONFIG(TAG, "  Heater firmware update: %s", this->firmware_update_text());
+      char text[256];
+      this->updater_.record_text(text, sizeof(text));
+      ESP_LOGCONFIG(TAG, "  First install record: %s", text);
     }
   }
 
@@ -134,6 +165,7 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
   InternalGPIOPin *reset_pin_{nullptr};
   InternalGPIOPin *boot_pin_{nullptr};
   ESPPreferenceObject pref_;
+  ESPPreferenceObject record_pref_;
   HighFrequencyLoopRequester high_freq_;
   char logged_[96]{};
   uint32_t hellos_logged_{0};

@@ -97,6 +97,9 @@ that key. To go back to official releases, flash an official image over USB.
    uv run --with esphome==2026.10.2 esptool --chip esp32c6 write-flash 0x10000 signed.bin
    ```
 
+   `tools/usb_flash.py build --out DIR` does step 2 and `tools/usb_flash.py write --from DIR` this
+   write in one step, with no unsigned app on the board at any time (`--help`).
+
 4. **Set it up from the app.** Open the Flamekeeper app near the heater and pair with the PIN on the
    board's label. Wi-Fi and Home Assistant stay off until you switch them on there.
 
@@ -120,7 +123,9 @@ start the same reset from the app while the heater is off (`FACTORY_RESET`, PROT
 Needs `arm-none-eabi-gcc` (no vendor HAL or C library). It has not run on a chip yet. The ESP32
 image embeds `stm32/build/safety.bin` and updates the STM32 through its ROM bootloader over the link
 UART; `esp32/tools/release.sh` and `flash_signed.sh` rebuild it from the same checkout before they
-compile. A blank chip still needs its first image over SWD (a factory programming tool is planned).
+compile. A blank chip gets its option bytes and first image from the ESP32 at the first power-up
+after the USB install (WDG-17; not yet tried on a board). The alternative is SWD with
+`stm32/tools/program.py`.
 
 ```bash
 stm32/build.sh           # stm32/build/safety.elf and .bin, and the flash and RAM use

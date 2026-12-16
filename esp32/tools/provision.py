@@ -372,7 +372,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def parse_log(lines: list[str]) -> dict:
-    out = {"project_version": None, "pin_source": None, "key_check": None, "safety_mcu": None}
+    out = {"project_version": None, "pin_source": None, "key_check": None, "safety_mcu": None,
+           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None}
     in_link = False
     for line in lines:
         if m := re.search(r"Project \S+ version (\S+)", line):
@@ -387,10 +388,24 @@ def parse_log(lines: list[str]) -> dict:
             out["pin_source"] = "random"
         if m := re.search(r"Board key check: ([0-9a-f]{8})", line):
             out["key_check"] = m.group(1)
+        # The newest HELLO: the safety MCU's version and its own checks (bit 0: the option bytes, WDG-4).
+        if m := re.search(r"HELLO: (.+?), checks 0x", line):
+            out["safety_mcu"] = m.group(1).strip()
+        if m := re.search(r"HELLO: Flamekeeper safety (\d+\.\d+\.\d+), checks 0x([0-9A-Fa-f]{2})", line):
+            out["safety_version"] = m.group(1)
+            out["safety_checks"] = int(m.group(2), 16)
+            out["safety_options"] = "wrong" if out["safety_checks"] & 1 else "ok"
+        # The first-install record (WDG-17) as it was before this start: what the last probe did.
+        if m := re.search(r"First install record before this start: (.+)$", line):
+            out["first_install"] = m.group(1).strip()
+        elif (m := re.search(r"First install record: (.+)$", line)) and out["first_install"] is None:
+            out["first_install"] = m.group(1).strip()
         if "Safety MCU link" in line:
             in_link = True
         elif in_link and (m := re.search(r"MCU: (.+)$", line)):
-            out["safety_mcu"] = m.group(1).strip()
+            # The config dump comes before the link's first HELLO: "not answering" there says nothing.
+            if out["safety_mcu"] is None and m.group(1).strip() != "not answering":
+                out["safety_mcu"] = m.group(1).strip()
             in_link = False
     return out
 
@@ -405,7 +420,13 @@ def boot_log(port: str, seconds: float) -> dict:
     conn = None
     while conn is None and time.monotonic() < end:
         try:
-            conn = serial.Serial(port, 115200, timeout=0.2)
+            # DTR and RTS low before the open: pyserial raises both on open, and the C6's USB
+            # Serial/JTAG then restarts the chip into its download mode, with no app log.
+            conn = serial.Serial(None, 115200, timeout=0.2)
+            conn.port = port
+            conn.dtr = False
+            conn.rts = False
+            conn.open()
         except (serial.SerialException, OSError):
             time.sleep(0.3)  # the USB port comes back after the restart
     if conn is None:
@@ -645,6 +666,12 @@ def cmd_selftest(args) -> dict:
             problems.append({"code": "serial-check", "text": f"{bad!r} was accepted"})
         except Stop:
             pass
+    lg = parse_log(["[C][safety_link:080]: Safety MCU link:", "[C][safety_link:080]:   MCU: not answering",
+                    "[I][safety_link:075]: HELLO: Flamekeeper safety 0.1.24, checks 0x01 (option bytes), "
+                    "self-test 0x0000 (none), peak 0 mA"])
+    if (lg["safety_mcu"], lg["safety_version"], lg["safety_checks"], lg["safety_options"]) != (
+            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong"):
+        problems.append({"code": "log", "text": f"the HELLO line is not read: {lg}"})
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":
         problems.append({"code": "simulation", "text": sim["text"]})
@@ -680,7 +707,10 @@ def text_report(out: dict) -> str:
             lines.append(f"  Firmware in flash ({f['slot']}): {f['project']}, ESPHome {f['esphome']}, IDF {f['idf']}")
         if lg := b.get("log"):
             lines.append(f"  Boot log ({lg['seconds']} s): version {lg['project_version']}, PIN {lg['pin_source']}, "
-                         f"key check {lg['key_check']}, safety MCU {lg['safety_mcu']}")
+                         f"key check {lg['key_check']}, safety MCU {lg['safety_mcu']}, "
+                         f"safety {lg['safety_version']} option bytes {lg['safety_options']}")
+            if lg.get("first_install"):
+                lines.append(f"  First install record: {lg['first_install']}")
         if b.get("never_burn"):
             lines.append("  On the never-burn list.")
     for w in out.get("writes", []):
@@ -710,7 +740,7 @@ def main() -> int:
 
     def board_opts(p):
         p.add_argument("--port")
-        p.add_argument("--log-seconds", type=float, default=15)
+        p.add_argument("--log-seconds", type=float, default=30)
 
     p = sub.add_parser("plan")
     p.add_argument("--serial", required=True)

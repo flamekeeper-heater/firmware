@@ -31,6 +31,7 @@ enum class McuJob : uint8_t {
   UPDATE,         // install the firmware image this build carries
   READ_OPTIONS,   // read the option bytes
   WRITE_OPTIONS,  // write the option bits WDG-1 asks for (UNVERIFIED, WDG-13)
+  FIRST_INSTALL,  // at a power-on start: an MCU in its ROM loader with page 0 erased (WDG-17)
 };
 
 // The safety MCU updater, as the link client sees it. The link client asks the MCU
@@ -112,6 +113,13 @@ class LinkClient : public Heater {
   // the board, the board takes the MCU again (may_take). A successful update from any start clears
   // the failure. Off by default.
   void set_auto_update(bool on) { this->auto_update_ = on; }
+  // The link's first bytes look for an MCU in its ROM loader (McuJob::FIRST_INSTALL, WDG-17).
+  void set_first_install_probe(bool on) { this->probe_ = on; }
+  // WDG-17: the first install stopped in a restart of the ESP32. The MCU's loader can wait inside a
+  // command, and link bytes would go into it: the link sends nothing until a power-on.
+  void set_install_unfinished(bool on) { this->install_unfinished_ = on; }
+  static constexpr const char *INSTALL_UNFINISHED_TEXT =
+      "The safety chip's install did not finish: switch the board off and on";
   void set_board_updating(bool on) override { this->board_updating_ = on; }
   // HEATER_UPDATE: a new round of AUTO_TRIES, the first at once. The checks are the automatic ones.
   Outcome retry_firmware_update() override;
@@ -198,6 +206,8 @@ class LinkClient : public Heater {
   McuUpdater *mcu_{nullptr};
   bool lent_{false};  // the updater has the UART
   bool auto_update_{false};
+  bool probe_{false};
+  bool install_unfinished_{false};
   bool board_updating_{false};
   bool auto_ours_{false};     // the running job is an automatic try
   bool auto_refused_{false};  // ...and the MCU answered UPDATE_PREPARE "not off"

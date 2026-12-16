@@ -2282,6 +2282,10 @@ static void test_co_fault_alerts() {
     r.h.st.update_failed = false;
     r.step(2 * SEC);
     CHECK(!(r.c.status().alerts & al::HEATER_UPDATE));
+    // The first install stopped in a restart: the same bit, until a power-on.
+    r.h.st.install_unfinished = true;
+    r.step(2 * SEC);
+    CHECK(r.c.status().alerts & al::HEATER_UPDATE);
   }
 }
 

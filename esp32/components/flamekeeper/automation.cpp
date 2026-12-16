@@ -1526,8 +1526,10 @@ void Automation::set_start_at_(uint32_t utc, const RunSpec &run) {
 // ---------------------------------------------------------------- CO
 
 void Automation::step_update_(const Status &s) {
-  this->set_alert_(alert::HEATER_UPDATE, s.update_failed,
-                   s.answering ? "safety chip update failed: the heater runs its previous firmware. Try again from "
+  this->set_alert_(alert::HEATER_UPDATE, s.update_failed || s.install_unfinished,
+                   s.install_unfinished ? "safety chip install did not finish: the heater cannot run. Switch the "
+                                          "board off and on (the supply and USB both off, then on)"
+                   : s.answering ? "safety chip update failed: the heater runs its previous firmware. Try again from "
                                  "the app with the heater off; the board also tries again when it restarts"
                                : "safety chip update failed: the heater cannot run until it succeeds. Try again from "
                                  "the app with the heater off; the board also tries again when it restarts");

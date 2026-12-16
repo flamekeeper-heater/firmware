@@ -42,11 +42,19 @@ pyocd`. Why pyocd: it installs from PyPI into uv's cache (nothing system-wide), 
 macOS and Windows with the usual probes, and Python drives it. Thus the factory test calls this tool
 in its own process, and host tests cover the step plan. No CMSIS pack and no flash algorithm: each
 step is a register access through the generic Cortex-M target, as RM0454 describes it. Thus only
-this tool decides when pages 30 and 31 are erased. Exit code 0 when the board is programmed and
-checked.
+this tool decides when pages 30 and 31 are erased.
+
+--json writes one JSON object on stdout for every exit code ("format": 1, "result", "problems"
+[{"code", "text"}], each step, the image, the UID, FLASH_OPTR before and after, the saved pages); the
+progress goes to stderr. Exit codes: 0 programmed and checked; 1 refused before any write; 2 usage
+(or no image, no pyocd); 3 no probe, or the SWD connection failed; 6 internal; 7 pages 30 and 31
+hold data, nothing written (run again with --keep-saved or --wipe-saved); 8 failed once the erase
+began: the board holds no complete image or a wrong option set, run again.
 """
 import argparse
 import hashlib
+import json
+import os
 import struct
 import sys
 import time
@@ -163,16 +171,18 @@ def format_uid(words):
 def check_image(data):
     """A plausible safety MCU image for this flash map, or a ProgramError."""
     if not data:
-        raise ProgramError("the image is empty")
+        raise ProgramError("the image is empty", "image-invalid")
     if len(data) > APP_PAGES * PAGE_SIZE:
-        raise ProgramError("the image is %d bytes: more than pages 0-29 (%d)" % (len(data), APP_PAGES * PAGE_SIZE))
+        raise ProgramError("the image is %d bytes: more than pages 0-29 (%d)" % (len(data), APP_PAGES * PAGE_SIZE),
+                           "image-invalid")
     if len(data) < 8:
-        raise ProgramError("the image has no vector table")
+        raise ProgramError("the image has no vector table", "image-invalid")
     sp, reset = struct.unpack_from("<II", data)
     if not RAM_BASE < sp <= RAM_END:
-        raise ProgramError("the image's stack pointer 0x%08x is not in the G030's RAM: not a safety MCU image" % sp)
+        raise ProgramError("the image's stack pointer 0x%08x is not in the G030's RAM: not a safety MCU image" % sp,
+                           "image-invalid")
     if not reset & 1 or not FLASH_BASE <= reset & ~1 < FLASH_BASE + len(data):
-        raise ProgramError("the image's reset vector 0x%08x is not a Thumb address inside it" % reset)
+        raise ProgramError("the image's reset vector 0x%08x is not a Thumb address inside it" % reset, "image-invalid")
 
 
 def image_pages(data):
@@ -180,7 +190,11 @@ def image_pages(data):
 
 
 class ProgramError(Exception):
-    pass
+    """A refusal or failure, with its problem code for --json."""
+
+    def __init__(self, text, code="error"):
+        super().__init__(text)
+        self.code = code
 
 
 class Disconnected(Exception):
@@ -194,7 +208,7 @@ class BusFault(ProgramError):
         super().__init__("%s 0x%08x (%s): the chip answered with a bus fault. A key written to an "
                          "unlocked FLASH_KEYR or FLASH_OPTKEYR does this, and it locks that register "
                          "until a reset: run the tool again (it starts with a reset)"
-                         % (kind, addr, REGISTER_NAMES.get(addr, "memory")))
+                         % (kind, addr, REGISTER_NAMES.get(addr, "memory")), "bus-fault")
 
 
 # ---------------------------------------------------------------- the probe
@@ -211,15 +225,19 @@ class SwdChip:
         try:
             from pyocd.core.helpers import ConnectHelper  # type: ignore
         except ImportError:
-            raise ProgramError("pyocd is not installed: run with `uv run --with pyocd python3 ...`")
+            raise ProgramError("pyocd is not installed: run with `uv run --with pyocd python3 ...`", "no-pyocd")
         options = {"target_override": "cortex_m", "connect_mode": mode}
         if self.frequency:
             options["frequency"] = self.frequency
         self.session = ConnectHelper.session_with_chosen_probe(
             unique_id=self.probe, blocking=False, options=options)
         if self.session is None:
-            raise ProgramError("no SWD probe found")
-        self.session.open()
+            raise ProgramError("no SWD probe found", "no-probe")
+        try:
+            self.session.open()
+        except Exception as e:  # pyocd's own errors: no target answers, a wiring fault
+            self.session = None
+            raise ProgramError("the SWD connection failed: %s" % e, "swd-connect")
         self.t = self.session.board.target
 
     def close(self):
@@ -536,12 +554,13 @@ class Programmer:
     def __init__(self, chip, image, keep_saved=False, wipe_saved=False, rdp_level1=False, skip_options=False,
                  log=print, timeout_s=2.0):
         if keep_saved and wipe_saved:
-            raise ProgramError("--keep-saved and --wipe-saved contradict each other")
+            raise ProgramError("--keep-saved and --wipe-saved contradict each other", "usage")
         self.chip, self.image = chip, bytes(image)
         self.keep_saved, self.wipe_saved = keep_saved, wipe_saved
         self.rdp_level1, self.skip_options = rdp_level1, skip_options
         self.log, self.timeout_s = log, timeout_s
         self.iwdg_tamed = False
+        self.step_log = []
         self.result = {"image_bytes": len(self.image), "image_sha256": hashlib.sha256(self.image).hexdigest()}
 
     def steps(self):
@@ -561,14 +580,18 @@ class Programmer:
         ]
 
     def run(self):
-        check_image(self.image)
         plan = self.steps()
+        self.step_log = [{"number": i, "id": name.replace(" ", "-"), "what": what, "note": None, "result": "not-run"}
+                         for i, (name, what, _) in enumerate(plan, 1)]
+        check_image(self.image)
         try:
-            for i, (name, what, fn) in enumerate(plan, 1):
-                self.log("[%d/%d] %s: %s" % (i, len(plan), name, what))
-                note = fn()
-                if note:
-                    self.log("      " + note)
+            for (name, what, fn), entry in zip(plan, self.step_log):
+                self.log("[%d/%d] %s: %s" % (entry["number"], len(plan), name, what))
+                entry["result"] = "failed"
+                entry["note"] = fn()
+                entry["result"] = "ok"
+                if entry["note"]:
+                    self.log("      " + entry["note"])
         finally:
             self.chip.close()
         self.result["ok"] = True
@@ -582,12 +605,12 @@ class Programmer:
             if not sr & (SR_BSY1 | SR_CFGBSY):
                 break
             if time.monotonic() > end:
-                raise ProgramError("%s: the flash stayed busy (FLASH_SR 0x%08x)" % (what, sr))
+                raise ProgramError("%s: the flash stayed busy (FLASH_SR 0x%08x)" % (what, sr), "flash-busy")
         if self.chip.read32(FLASH_CR) & CR_LOCK:
             raise ProgramError("%s: FLASH_CR is locked again: the chip reset during the run (FLASH_SR "
-                               "0x%08x). The flash holds a part of the image: run the tool again" % (what, sr))
+                               "0x%08x). The flash holds a part of the image: run the tool again" % (what, sr), "chip-reset")
         if sr & SR_ERRORS & ~SR_OPTVERR:
-            raise ProgramError("%s: FLASH_SR 0x%08x (an error flag)" % (what, sr))
+            raise ProgramError("%s: FLASH_SR 0x%08x (an error flag)" % (what, sr), "flash-error")
         return sr
 
     def refresh_iwdg(self):
@@ -607,11 +630,12 @@ class Programmer:
         end = time.monotonic() + self.timeout_s
         while not self.chip.read32(DHCSR) & DHCSR_S_HALT:
             if time.monotonic() > end:
-                raise ProgramError("the core does not halt after the reset (DHCSR 0x%08x)" % self.chip.read32(DHCSR))
+                raise ProgramError("the core does not halt after the reset (DHCSR 0x%08x)" % self.chip.read32(DHCSR),
+                                   "swd-connect")
         self.chip.write32(DEMCR, self.chip.read32(DEMCR) & ~DEMCR_VC_CORERESET)
         cr = self.chip.read32(FLASH_CR)
         if cr & (CR_LOCK | CR_OPTLOCK) != CR_LOCK | CR_OPTLOCK:
-            raise ProgramError("FLASH_CR 0x%08x after the reset: not locked, so the chip did not reset" % cr)
+            raise ProgramError("FLASH_CR 0x%08x after the reset: not locked, so the chip did not reset" % cr, "swd-connect")
         # An IWDG that the image started keeps counting while the core is halted, and its reset
         # locks FLASH_CR in the middle of the run. Frozen, it stops while the core is halted.
         self.chip.write32(RCC_APBENR1, self.chip.read32(RCC_APBENR1) | RCC_APBENR1_DBGEN)
@@ -621,10 +645,10 @@ class Programmer:
     def identify(self):
         dev = self.chip.read32(DBG_IDCODE) & 0xFFF
         if dev != CHIP_ID:
-            raise ProgramError("DEV_ID 0x%03x: not an STM32G030 (0x466)" % dev)
+            raise ProgramError("DEV_ID 0x%03x: not an STM32G030 (0x466)" % dev, "not-g030")
         kb = self.chip.read32(FLASHSIZE_BASE) & 0xFFFF
         if kb * 1024 != PAGES * PAGE_SIZE:
-            raise ProgramError("%d KB of flash: not the G030K8's 64 KB" % kb)
+            raise ProgramError("%d KB of flash: not the G030K8's 64 KB" % kb, "flash-size")
         uid = [self.chip.read32(UID_BASE + 4 * i) for i in range(3)]
         self.result["uid"] = format_uid(uid)
         return "uid %s" % self.result["uid"]
@@ -634,7 +658,8 @@ class Programmer:
         self.result["optr_before"] = optr
         if rdp_level(optr) != 0:
             raise ProgramError("read-out protection is at level %d (FLASH_OPTR 0x%08x): this tool does not "
-                               "regress it (that mass-erases the whole flash, pages 30 and 31 included)" % (rdp_level(optr), optr))
+                               "regress it (that mass-erases the whole flash, pages 30 and 31 included)" % (rdp_level(optr), optr),
+                               "rdp-level")
         return "FLASH_OPTR " + describe_optr(optr)
 
     def watchdog(self):
@@ -660,14 +685,14 @@ class Programmer:
             self.mass = True
             return "blank: a mass erase" if blank else "holding data: WIPED as asked (--wipe-saved)"
         raise ProgramError("pages 30 and 31 hold saved data (parameters, plug record): pass --keep-saved to keep "
-                           "them, or --wipe-saved to erase them with the rest")
+                           "them, or --wipe-saved to erase them with the rest", "saved-pages-data")
 
     def unlock(self):
         if self.chip.read32(FLASH_CR) & CR_LOCK:
             self.chip.write32(FLASH_KEYR, FLASH_KEY1)
             self.chip.write32(FLASH_KEYR, FLASH_KEY2)
             if self.chip.read32(FLASH_CR) & CR_LOCK:
-                raise ProgramError("FLASH_CR stayed locked")
+                raise ProgramError("FLASH_CR stayed locked", "flash-locked")
         self.chip.write32(FLASH_SR, SR_ERRORS | SR_EOP)
 
     def erase(self):
@@ -718,7 +743,8 @@ class Programmer:
         want = self.image + b"\xff" * (n * PAGE_SIZE - len(self.image))
         if got != want:
             bad = next(i for i in range(len(want)) if got[i] != want[i])
-            raise ProgramError("verify: 0x%08x reads 0x%02x, the image has 0x%02x" % (FLASH_BASE + bad, got[bad], want[bad]))
+            raise ProgramError("verify: 0x%08x reads 0x%02x, the image has 0x%02x" % (FLASH_BASE + bad, got[bad], want[bad]),
+                               "verify")
         return "%d bytes match" % len(self.image)
 
     def options(self):
@@ -732,7 +758,7 @@ class Programmer:
             self.chip.write32(FLASH_OPTKEYR, FLASH_OPTKEY1)
             self.chip.write32(FLASH_OPTKEYR, FLASH_OPTKEY2)
         if self.chip.read32(FLASH_CR) & CR_OPTLOCK:
-            raise ProgramError("FLASH_CR's OPTLOCK stayed set")
+            raise ProgramError("FLASH_CR's OPTLOCK stayed set", "option-lock")
         sr = self.chip.read32(FLASH_SR)
         if want == before and not sr & SR_OPTVERR:
             return "already " + describe_optr(before)
@@ -749,7 +775,7 @@ class Programmer:
         if area != [want, ~want & 0xFFFFFFFF]:
             raise ProgramError("the option area at 0x%08x reads 0x%08x / 0x%08x after OPTSTRT, not 0x%08x / "
                                "0x%08x (FLASH_OPTR 0x%08x)" % (OPTION_BASE, area[0], area[1], want,
-                                                               ~want & 0xFFFFFFFF, self.chip.read32(FLASH_OPTR)))
+                                                               ~want & 0xFFFFFFFF, self.chip.read32(FLASH_OPTR)), "option-area")
         return "%s -> %s" % ("0x%08x" % before, describe_optr(want))
 
     def launch(self):
@@ -772,18 +798,18 @@ class Programmer:
         self.result.update(optr=optr, optverr=bool(sr & SR_OPTVERR), option_area=area)
         want = self.result["optr_wanted"]
         if sr & SR_OPTVERR:
-            raise ProgramError("OPTVERR: the option bytes did not load (FLASH_OPTR 0x%08x)" % optr)
+            raise ProgramError("OPTVERR: the option bytes did not load (FLASH_OPTR 0x%08x)" % optr, "optverr")
         if area[1] != ~area[0] & 0xFFFFFFFF:
             raise ProgramError("the option area at 0x%08x reads 0x%08x / 0x%08x: not value and complement" %
-                               (OPTION_BASE, area[0], area[1]))
+                               (OPTION_BASE, area[0], area[1]), "option-area")
         if optr != want:
-            raise ProgramError("FLASH_OPTR loaded as 0x%08x, not 0x%08x" % (optr, want))
+            raise ProgramError("FLASH_OPTR loaded as 0x%08x, not 0x%08x" % (optr, want), "optr-mismatch")
         if not self.skip_options and not wdg1_ok(optr, sr):
-            raise ProgramError("FLASH_OPTR 0x%08x is not the WDG-1 set" % optr)
+            raise ProgramError("FLASH_OPTR 0x%08x is not the WDG-1 set" % optr, "optr-mismatch")
         if rdp_level(optr) == 0:
             head = self.chip.read_bytes(FLASH_BASE, 8)
             if head != self.image[:8]:
-                raise ProgramError("after the reset the vector table reads %s" % head.hex())
+                raise ProgramError("after the reset the vector table reads %s" % head.hex(), "verify")
         return "FLASH_OPTR " + describe_optr(optr) + ", loaded cleanly" + (
             ", WDG-1 ok" if wdg1_ok(optr, sr) else ", NOT the WDG-1 set (--skip-options)")
 
@@ -791,6 +817,10 @@ class Programmer:
 def program_board(image, chip=None, dry_run=False, log=print, **kw):
     """Program and check a board. Return the result dict or raise ProgramError. With dry_run, use a
     simulated factory-fresh chip and print every register write."""
+    return make_programmer(image, chip, dry_run, log, **kw).run()
+
+
+def make_programmer(image, chip=None, dry_run=False, log=print, **kw):
     if dry_run:
         chip = SimulatedG030(trace=log)
         log("DRY RUN: no probe; a simulated factory-fresh STM32G030K8")
@@ -798,13 +828,65 @@ def program_board(image, chip=None, dry_run=False, log=print, **kw):
         chip = SwdChip(kw.pop("probe", None), kw.pop("frequency", None))
     kw.pop("probe", None)
     kw.pop("frequency", None)
-    return Programmer(chip, image, log=log, **kw).run()
+    return Programmer(chip, image, log=log, **kw)
+
+
+# Exit codes (--json and text): as provision.py's where they apply.
+EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_NO_PROBE, EXIT_INTERNAL, EXIT_SAVED_DATA, EXIT_FAILED = 0, 1, 2, 3, 6, 7, 8
+FIXED_EXITS = {"usage": EXIT_USAGE, "no-pyocd": EXIT_USAGE, "image-missing": EXIT_USAGE, "no-probe": EXIT_NO_PROBE,
+               "swd-connect": EXIT_NO_PROBE, "saved-pages-data": EXIT_SAVED_DATA, "internal": EXIT_INTERNAL}
+FIRST_WRITE_STEP = "erase"  # a failure from this step on leaves the board without a complete image
+
+
+def exit_code(code, steps):
+    """1 for a refusal before any write, 8 for a failure once the erase began (the board then holds
+    no complete image or a wrong option set: run again)."""
+    if code in FIXED_EXITS:
+        return FIXED_EXITS[code]
+    failed = next((s["id"] for s in steps if s["result"] == "failed"), None)
+    ids = [s["id"] for s in steps]
+    if failed is not None and FIRST_WRITE_STEP in ids and ids.index(failed) >= ids.index(FIRST_WRITE_STEP):
+        return EXIT_FAILED
+    return EXIT_REFUSED
+
+
+def hex32(v):
+    return None if v is None else "0x%08x" % v
+
+
+def json_report(path, image, dry_run, programmer, problem):
+    r = programmer.result if programmer else {}
+    saved = r.get("saved_blank")
+    action = None
+    if r.get("erase") == "mass":
+        action = "mass-erase" if saved else "wiped"
+    elif r.get("erase"):
+        action = "kept"
+    out = {
+        "format": 1, "command": "program",
+        "result": "ok" if problem is None else "refused" if exit_code(problem["code"], programmer.step_log if programmer else [])
+        in (EXIT_REFUSED, EXIT_USAGE, EXIT_SAVED_DATA) else "error",
+        "dry_run": dry_run,
+        "problems": [] if problem is None else [problem],
+        "image": {"name": os.path.basename(path), "bytes": len(image) if image is not None else None,
+                  "sha256": hashlib.sha256(image).hexdigest() if image is not None else None},
+        "uid": r.get("uid"),
+        "steps": programmer.step_log if programmer else [],
+        "optr_before": hex32(r.get("optr_before")), "optr_after": hex32(r.get("optr")),
+        "optr_wanted": hex32(r.get("optr_wanted")),
+        "rdp_level": rdp_level(r["optr"]) if "optr" in r else rdp_level(r["optr_before"]) if "optr_before" in r else None,
+        "saved_pages": {"found": None if saved is None else "blank" if saved else "data", "action": action},
+        "erase": r.get("erase"),
+    }
+    return out
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image", help="the image: stm32/build/safety.bin or bringup.bin")
     ap.add_argument("--dry-run", action="store_true", help="print every step against a simulated chip, no probe")
+    ap.add_argument("--json", action="store_true",
+                    help="one JSON object on stdout for every exit code; the progress goes to stderr")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--keep-saved", action="store_true", help="erase only the image's pages; keep pages 30 and 31")
     g.add_argument("--wipe-saved", action="store_true", help="mass erase even when pages 30 and 31 hold data")
@@ -815,17 +897,32 @@ def main(argv=None):
     ap.add_argument("--probe", help="the probe's unique id (pyocd list), when more than one is connected")
     ap.add_argument("--frequency", type=int, help="SWD clock in Hz (pyocd's default otherwise)")
     args = ap.parse_args(argv)
-    with open(args.image, "rb") as f:
-        image = f.read()
+    log = (lambda line: print(line, file=sys.stderr, flush=True)) if args.json else print
+    image = programmer = problem = None
     try:
-        r = program_board(image, dry_run=args.dry_run, keep_saved=args.keep_saved, wipe_saved=args.wipe_saved,
-                          rdp_level1=args.rdp_level1, skip_options=args.skip_options, probe=args.probe,
-                          frequency=args.frequency)
+        try:
+            with open(args.image, "rb") as f:
+                image = f.read()
+        except OSError as e:
+            raise ProgramError("cannot read the image: %s" % e, "image-missing")
+        programmer = make_programmer(image, dry_run=args.dry_run, log=log, keep_saved=args.keep_saved,
+                                     wipe_saved=args.wipe_saved, rdp_level1=args.rdp_level1,
+                                     skip_options=args.skip_options, probe=args.probe, frequency=args.frequency)
+        programmer.run()
     except ProgramError as e:
-        print("FAILED: %s" % e)
-        return 1
-    print("done: %s, uid %s, FLASH_OPTR 0x%08x" % (args.image, r.get("uid"), r["optr"]))
-    return 0
+        problem = {"code": e.code, "text": str(e)}
+    except Exception as e:  # noqa: BLE001 - reported as exit 6
+        problem = {"code": "internal", "text": "%s: %s" % (type(e).__name__, e)}
+    steps = programmer.step_log if programmer else []
+    code = EXIT_OK if problem is None else exit_code(problem["code"], steps)
+    if args.json:
+        print(json.dumps(json_report(args.image, image, args.dry_run, programmer, problem), indent=1))
+    elif problem is not None:
+        print("FAILED: %s" % problem["text"])
+    else:
+        r = programmer.result
+        print("done: %s, uid %s, FLASH_OPTR 0x%08x" % (args.image, r.get("uid"), r["optr"]))
+    return code
 
 
 if __name__ == "__main__":

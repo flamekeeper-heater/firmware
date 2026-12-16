@@ -35,6 +35,7 @@ static const uint16_t OPTION_SIZE = 128;
 static const uint32_t OPTR_RDP = G030_OPTR_RDP;
 static const uint32_t RDP_LEVEL_0 = G030_RDP_LEVEL_0;
 static const uint32_t OPTR_IWDG_SW = G030_OPTR_IWDG_SW;
+static const uint32_t OPTR_FACTORY = G030_OPTR_FACTORY;
 // The bits that WDG-1 sets and clears. All other bits (RDP included) do not change.
 inline uint32_t optr_required(uint32_t optr) { return g030_optr_required(optr); }
 }  // namespace g030
@@ -91,6 +92,11 @@ class Stm32Boot {
   bool busy() const { return this->step_ < this->steps_; }
   const uint8_t *reply() const { return this->rx_; }
   size_t reply_len() const { return this->rx_len_; }
+  // Bytes that belong to no reply (dropped before a command, or in place of the sync's ACK), and
+  // the first of them. The updater records them for a probe (WDG-17).
+  uint16_t stray_count() const { return this->stray_count_; }
+  const uint8_t *stray() const { return this->stray_; }
+  void clear_stray() { this->stray_count_ = 0; }
 
  protected:
   enum Kind : uint8_t { SEND_ACK, SEND_SYNC, RECV_COUNTED, RECV, RECV_ACK };
@@ -112,6 +118,14 @@ class Stm32Boot {
   uint16_t tx_len_{0};
   uint8_t rx_[BLOCK + 2];
   uint16_t rx_len_{0};
+  uint8_t stray_[4]{};
+  uint16_t stray_count_{0};
+  void stray_byte_(uint8_t c) {
+    if (this->stray_count_ < sizeof(this->stray_))
+      this->stray_[this->stray_count_] = c;
+    if (this->stray_count_ < 0xFFFF)
+      this->stray_count_++;
+  }
   Step step_list_[5];
   uint8_t steps_{0};
   uint8_t step_{0};

@@ -768,6 +768,254 @@ static void test_auto_power_loss() {
   CHECK(client.up() && client.info().version[1] == 2);
 }
 
+// ---------------------------------------------------------------- the first install (WDG-17)
+
+// A new start of the ESP32 against the chip of r: a power-on reset or not. No pin is ever driven.
+struct Start {
+  SimStm32 &mcu;
+  fk::McuUpdate upd;
+  fk::LinkClient client;
+  uint32_t t;
+  fk::McuUpdate::ProbeRecord saved{};
+  int saves = 0;
+  static const uint8_t POWER_ON = 1, USB = 11;  // esp_reset_reason_t
+  Start(Rig &r, bool power_on, const fk::McuUpdate::ProbeRecord *before = nullptr)
+      : mcu(r.mcu), upd(&r.mcu), client(&r.mcu), t(r.t + 100000) {
+    upd.set_image(r.image.data(), uint32_t(r.image.size()), r.image.data() + 0x100);
+    if (before != nullptr)
+      upd.load_record(*before);
+    upd.on_record([this](const fk::McuUpdate::ProbeRecord &rec) {
+      saved = rec;
+      saves++;
+    });
+    upd.note_start(power_on ? POWER_ON : USB, power_on);
+    client.set_mcu_updater(&upd);
+    client.set_first_install_probe(power_on);
+    if (power_on)
+      mcu.power_on();
+  }
+  std::string record() const {
+    char text[256];
+    upd.record_text(text, sizeof(text));
+    return text;
+  }
+  void run(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i++) {
+      t++;
+      mcu.tick(t);
+      client.loop(t);
+    }
+  }
+  bool no_pins() const { return mcu.boot_drives == 0 && mcu.reset_drives == 0; }
+};
+
+static void blank(Rig &r, uint32_t optr) {
+  std::memset(r.mcu.flash, 0xFF, 30 * 2048);
+  r.mcu.set_optr(optr);
+  r.mcu.power_off();
+  r.mcu.boot_drives = r.mcu.reset_drives = 0;
+}
+
+static void test_first_install() {
+  {
+    // A blank chip: the option bytes, then the image, with no pin.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    Start s(r, true);
+    s.run(60000);
+    CHECK(s.upd.done());
+    CHECK_EQ(r.mcu.option_writes, 1);
+    CHECK_EQ(r.mcu.optr, CONFIGURED_OPTR);
+    CHECK_EQ(fk::get_u32(r.mcu.opt + 4), ~CONFIGURED_OPTR);
+    CHECK_EQ(fk::get_u32(r.mcu.opt + 8), 0x000000FFu);  // the other words kept
+    CHECK(r.flash_matches());
+    CHECK(r.mcu.saved_pages_intact());
+    CHECK(s.client.up() && s.client.info().version[1] == 2);
+    CHECK(s.no_pins());
+    CHECK_EQ(s.saved.result, fk::McuUpdate::ProbeRecord::DONE);
+    CHECK_EQ(s.saved.starts[0], 0x81);
+    CHECK_EQ(s.saved.optr, SimStm32::FACTORY_OPTR);
+    CHECK_EQ(s.saved.page0, 1);
+    CHECK(contains(s.record(), "power-on+probe"));
+    CHECK(contains(s.record(), "FLASH_OPTR 0xDFFFE1AA, page 0 erased, re-sync after the option write: 0 stray"));
+  }
+  {
+    // A restart while the loader answers: the record says so (the next start must not probe without
+    // a power-on, as the loader can be in the middle of a command).
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    Start s(r, true);
+    for (int i = 0; i < 60000 && r.mcu.erases == 0; i++)
+      s.run(1);
+    CHECK_EQ(s.saved.result, fk::McuUpdate::ProbeRecord::RUNNING);
+    Start again(r, false, &s.saved);
+    CHECK_EQ(again.saved.result, fk::McuUpdate::ProbeRecord::RUNNING);
+    CHECK_EQ(again.saved.starts[0], Start::USB);
+    CHECK_EQ(again.saved.starts[1], 0x81);
+    CHECK(contains(again.record(), "starts usb power-on+probe"));
+    CHECK(contains(again.record(), "not finished"));
+    CHECK(!again.upd.probe_at_start(false));  // until a power-on
+    CHECK(again.upd.probe_at_start(true));
+    // The link stays silent: no byte goes into a loader that waits inside a command.
+    again.client.set_first_install_probe(false);
+    again.client.set_install_unfinished(true);
+    const int sent = r.mcu.sent;
+    again.run(10000);
+    CHECK_EQ(r.mcu.sent, sent);
+    fk::HeaterStatus st;
+    again.client.read_status(st);
+    CHECK(st.install_unfinished && !st.answering);
+    CHECK(contains(again.client.firmware_update_text(), "switch the board off and on"));
+    CHECK(again.client.start_firmware_update().result == Result::NOT_OFF);
+    CHECK(again.no_pins());
+    // A power-on ends it: the probe installs from where the chip is.
+    r.mcu.power_off();
+    Start on(r, true, &again.saved);
+    on.run(60000);
+    CHECK(on.upd.done());
+    CHECK(r.flash_matches());
+    CHECK_EQ(on.saved.result, fk::McuUpdate::ProbeRecord::DONE);
+  }
+  {
+    // A USB restart of the ESP32 with the MCU blank in its loader: the probe runs and installs.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    r.mcu.power_on();
+    fk::McuUpdate::ProbeRecord before{};
+    before.result = fk::McuUpdate::ProbeRecord::NO_ANSWER;
+    Start s(r, false, &before);
+    CHECK(s.upd.probe_at_start(false));
+    s.client.set_first_install_probe(true);
+    s.run(60000);
+    CHECK(s.upd.done());
+    CHECK(r.flash_matches());
+    CHECK(s.no_pins());
+  }
+  {
+    // A loader at a wrong baud (an autobaud on a glitch): the stray bytes are recorded.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    r.mcu.wrong_baud_reply = 0xE0;
+    Start s(r, true);
+    s.run(3000);
+    CHECK(!s.upd.running() && !s.upd.failed());
+    CHECK_EQ(s.saved.result, fk::McuUpdate::ProbeRecord::NO_ANSWER);
+    CHECK_EQ(s.saved.stray, fk::McuUpdate::PROBE_TRIES);
+    CHECK(contains(s.record(), "no answer, 3 stray bytes E0 E0 E0"));
+    CHECK_EQ(r.mcu.option_writes + r.mcu.writes, 0);
+    CHECK(s.no_pins());
+  }
+  {
+    // A loader at a wrong baud after its option-load reset: the record keeps the re-sync's bytes, and
+    // the next power-up installs the image.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    r.mcu.wrong_baud_after_options = 0xC0;
+    Start s(r, true);
+    s.run(10000);
+    CHECK(s.upd.failed());
+    CHECK_EQ(s.saved.result, fk::McuUpdate::ProbeRecord::FAILED);
+    CHECK_EQ(s.saved.resync_stray, 15);  // one for each 0x7F: 3 rounds of 5
+    CHECK(contains(s.record(), "re-sync after the option write: 15 stray bytes C0 C0 C0 C0"));
+    CHECK(contains(s.record(), "step check-options"));
+    CHECK(s.no_pins());
+    r.mcu.wrong_baud_after_options = -1;
+    r.mcu.wrong_baud_reply = -1;
+    r.mcu.power_off();
+    Start again(r, true, &s.saved);
+    again.run(60000);
+    CHECK(again.upd.done());
+    CHECK(r.flash_matches());
+  }
+  {
+    // A cut after the option write: the image only.
+    Rig r;
+    blank(r, CONFIGURED_OPTR);
+    Start s(r, true);
+    s.run(60000);
+    CHECK(s.upd.done());
+    CHECK_EQ(r.mcu.option_writes, 0);
+    CHECK(r.flash_matches());
+    CHECK(s.no_pins());
+  }
+  {
+    // A firmware runs (board 1): one 0x7F, then the link as always. Nothing else.
+    Rig r;
+    r.mcu.power_off();
+    r.mcu.boot_drives = r.mcu.reset_drives = 0;
+    const int erases = r.mcu.erases, writes = r.mcu.writes;
+    Start s(r, true);
+    s.run(3000);
+    CHECK(!s.upd.running() && !s.upd.failed() && !s.upd.done());
+    CHECK(s.client.up() && s.client.info().version[1] == 1);
+    CHECK_EQ(s.saved.result, fk::McuUpdate::ProbeRecord::NO_ANSWER);
+    CHECK_EQ(s.saved.stray, 0);
+    CHECK_EQ(r.mcu.erases + r.mcu.writes + r.mcu.option_writes, erases + writes);
+    CHECK(s.no_pins());
+  }
+  {
+    // Not a power-on start: no 0x7F, and a blank chip stays as it is.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    Start s(r, false);
+    s.run(10000);
+    CHECK(!s.upd.running() && !s.upd.done());
+    CHECK_EQ(r.mcu.option_writes + r.mcu.writes, 0);
+    CHECK(s.no_pins());
+  }
+  {
+    // Not the factory value: nothing written, the MCU stays in its loader.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR & ~fk::g030::OPTR_IWDG_SW);
+    Start s(r, true);
+    s.run(10000);
+    CHECK(s.upd.failed());
+    CHECK(contains(s.upd.text(), "factory value"));
+    CHECK_EQ(r.mcu.option_writes + r.mcu.erases + r.mcu.writes, 0);
+    CHECK(s.no_pins());
+  }
+  {
+    // WDG-7 after a power loss in the option write: RDP level 1, reads refused, nothing written.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    fk::put_u32(r.mcu.opt + 4, 0);
+    Start s(r, true);
+    s.run(10000);
+    CHECK(s.upd.failed());
+    CHECK(contains(s.upd.text(), "protection"));
+    CHECK_EQ(r.mcu.option_writes + r.mcu.erases + r.mcu.writes, 0);
+    CHECK(s.no_pins());
+  }
+  {
+    // The option write ACKed but not taken: the read-back refuses, and no erase follows.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    r.mcu.option_write_ignored = true;
+    Start s(r, true);
+    s.run(10000);
+    CHECK(s.upd.failed());
+    CHECK(contains(s.upd.text(), "read back"));
+    CHECK_EQ(r.mcu.erases + r.mcu.writes, 0);
+    CHECK(s.no_pins());
+  }
+  {
+    // BOOT0 high at power-on with a firmware in flash: the loader answers, Go at once, no write.
+    Rig r;
+    r.mcu.power_off();
+    r.mcu.boot_high = true;
+    const int writes = r.mcu.writes;
+    Start s(r, true);
+    r.mcu.boot_high = false;
+    s.run(3000);
+    CHECK(s.upd.done());
+    CHECK_EQ(r.mcu.gos, 1);
+    CHECK_EQ(r.mcu.writes + r.mcu.option_writes + r.mcu.erases, writes);
+    CHECK(s.client.up() && s.client.info().version[1] == 1);
+    CHECK_EQ(s.saved.result, fk::McuUpdate::ProbeRecord::DONE);  // not "not finished": a restart probes again
+    CHECK_EQ(s.saved.page0, 2);
+  }
+}
+
 // HEATER_UPDATE ("Try again"): a fresh round now, under the same checks; 13 where the board does not
 // update its own MCU.
 static void test_try_again() {
@@ -821,5 +1069,6 @@ int main() {
   test_auto_gives_up();
   test_auto_power_loss();
   test_try_again();
+  test_first_install();
   return report("mcu_update");
 }

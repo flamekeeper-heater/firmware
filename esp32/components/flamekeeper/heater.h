@@ -221,6 +221,9 @@ struct HeaterStatus {
   bool plug_warning{false};  // the run started although the glow plug may not be the type set
   float update_progress{NAN};  // %, heater firmware update
   bool update_failed{false};   // the board's own update of the heater's firmware gave up (alert bit 14)
+  // WDG-17: the safety MCU's first install stopped in this ESP32's restart. The link stays silent
+  // until a power-on (alert bit 14).
+  bool install_unfinished{false};
   bool stop_waiting{false};    // a stop asked while the heater did not answer: it gets it when it answers
   // The safety MCU's start-up checks (its HELLO), on a board that has one and has heard it.
   bool mcu_known{false};

@@ -28,7 +28,12 @@ void LinkClient::loop(uint32_t now) {
   if (!this->started_) {
     this->started_ = true;
     this->heard_ms_ = now;  // silence counts from the start
+    // WDG-17: before the first frame, one 0x7F with no pin driven. Only a ROM loader answers.
+    if (this->probe_ && this->mcu_available_())
+      this->mcu_->begin(McuJob::FIRST_INSTALL, false, now);
   }
+  if (this->install_unfinished_)
+    return;  // WDG-17: silent until a power-on
   // The safety MCU updater has the UART. The link waits, and starts again when it gets the UART back.
   if (this->mcu_ != nullptr) {
     this->mcu_->loop(now);
@@ -506,6 +511,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.fault_log_seq = this->log_newest_();  // from the last read, also when the heater does not answer
   out.fault_log_count = uint8_t(this->log_.size());
   out.update_failed = this->auto_failed_;
+  out.install_unfinished = this->install_unfinished_;
   if (this->mcu_running_()) {
     out.update_running = true;
     out.update_progress = this->mcu_->progress();
@@ -672,6 +678,8 @@ Outcome LinkClient::glow_plug_fitted() {
 Outcome LinkClient::start_mcu_job(McuJob job) {
   if (this->mcu_ == nullptr || (job == McuJob::UPDATE && !this->mcu_->available()))
     return Outcome::refuse(Result::NOT_SUPPORTED, "this board cannot update the heater's firmware");
+  if (this->install_unfinished_)
+    return Outcome::refuse(Result::NOT_OFF, INSTALL_UNFINISHED_TEXT);
   if (this->mcu_running_())
     return Outcome::refuse(Result::BUSY, McuUpdater::BUSY_TEXT);
   if (this->mode_ != LINK_MODE_OFF)
@@ -768,6 +776,8 @@ Outcome LinkClient::retry_firmware_update() {
 const char *LinkClient::firmware_update_text() const {
   if (!this->mcu_available_())
     return "Not available";
+  if (this->install_unfinished_)
+    return INSTALL_UNFINISHED_TEXT;
   if (this->mcu_->text()[0] != 0)
     return this->mcu_->text();
   const uint8_t *v = this->mcu_->image_version();

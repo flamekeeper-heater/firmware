@@ -8,8 +8,8 @@ namespace flamekeeper {
 // A command is a list of steps: send some bytes and wait for the ACK, or receive a reply.
 
 void Stm32Boot::begin_() {
-  while (this->port_->read() >= 0) {
-  }  // earlier bytes belong to no command
+  for (int c; (c = this->port_->read()) >= 0;)
+    this->stray_byte_(uint8_t(c));  // earlier bytes belong to no command
   this->tx_len_ = 0;
   this->rx_len_ = 0;
   this->steps_ = 0;
@@ -174,8 +174,10 @@ Stm32Boot::Status Stm32Boot::poll(uint32_t now) {
         break;
       case SEND_SYNC:
         // A synced bootloader reads 0x7F as a command and sends NACK: it listens.
-        if (c != ACK && c != NACK)
+        if (c != ACK && c != NACK) {
+          this->stray_byte_(uint8_t(c));
           return this->finish_(Status::BAD_REPLY);
+        }
         next = true;
         break;
       case RECV_COUNTED:
