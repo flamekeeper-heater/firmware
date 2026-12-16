@@ -300,13 +300,19 @@ void LinkClient::on_reply_(const uint8_t *f) {
         return;
       bool changed = pp->value.value != v.value || pp->value.flags != v.flags;
       pp->value = v;
-      pp->staged_here = false;
+      // A PARAM_SET still in the queue is newer than this answer: its value stays staged.
+      bool set_queued = false;
+      for (const Request &q : this->queue_cmds_)
+        set_queued |= q.op == LINK_OP_PARAM_SET && q.id == v.id;
+      if (!set_queued)
+        pp->staged_here = false;
       if (changed)
         this->emit_(Event::PARAM_CHANGED, Result::OK, v.id, "");
       break;
     }
     case LINK_OP_PARAM_SET:
-      if (result != LINK_OK) {
+      // The MCU answers "stored": the value is staged until PARAM_APPLY.
+      if (result != LINK_OK && result != LINK_STORED) {
         Param *pp = this->param_(this->out_id_);
         if (pp != nullptr)
           pp->staged_here = false;
@@ -770,7 +776,8 @@ Outcome LinkClient::param_set(uint16_t id, int32_t value) {
     return Outcome::refuse(Result::OUT_OF_RANGE, "no such parameter");
   if (p->desc.flags & 0x04)
     return Outcome::refuse(Result::REFUSED, "read-only");
-  if (value < p->desc.min || value > p->desc.max)
+  if (value < p->desc.min || value > p->desc.max ||
+      (p->desc.step > 1 && (value - p->desc.min) % p->desc.step != 0))
     return Outcome::refuse(Result::OUT_OF_RANGE, "out of range");
   uint8_t pl[6];
   put_u16(pl, id);

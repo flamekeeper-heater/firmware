@@ -184,7 +184,7 @@ static int s_describe(void *c, uint8_t i, link_param_desc *o) {
   o->unit = 1;
   o->min = 0;
   o->max = 200;
-  o->step = 1;
+  o->step = 5;
   o->group = i == 0 ? 4 : 2;  // start-up, fuel pump
   o->level = i == 0 ? 1 : 7;  // advanced, then a level this client does not know
   strcpy(o->name, m->params[i].name);
@@ -217,7 +217,7 @@ static int s_set(void *c, uint16_t id, int32_t v) {
     if (p.id == id) {
       p.staged = v;
       p.is_staged = true;
-      return LINK_OK;
+      return LINK_STORED;
     }
   return LINK_OUT_OF_RANGE;
 }
@@ -604,7 +604,7 @@ static void test_params() {
   int changed = 0, applied = 0;
   struct L : fk::HeaterListener {
     int *changed, *applied;
-    int fault_resets = 0, defaults = 0;
+    int fault_resets = 0, defaults = 0, refused = 0;
     void on_heater_event(fk::Event e, Result res, uint16_t, const char *) override {
       if (e == fk::Event::FAULT_RESET && res == Result::OK)
         fault_resets++;
@@ -612,6 +612,8 @@ static void test_params() {
         defaults++;
       if (e == fk::Event::PARAM_CHANGED && res == Result::OK)
         (*changed)++;
+      if (e == fk::Event::PARAM_CHANGED && res != Result::OK)
+        refused++;
       if (e == fk::Event::PARAMS_APPLIED && res == Result::OK)
         (*applied)++;
     }
@@ -621,6 +623,7 @@ static void test_params() {
   r.client.set_listener(&l);
   r.run(1000);
   CHECK(r.client.param_set(7, 999).result == Result::OUT_OF_RANGE);
+  CHECK(r.client.param_set(7, 73).result == Result::OUT_OF_RANGE);  // off the 5 step
   CHECK(r.client.param_set(99, 1).result == Result::OUT_OF_RANGE);
   CHECK(r.client.param_set(7, 75).accepted());
   fk::ParamValue v;
@@ -628,6 +631,8 @@ static void test_params() {
   CHECK_EQ(r.st().params_pending, 1);
   r.run(300);
   CHECK(r.mcu.params[0].is_staged);
+  CHECK_EQ(l.refused, 0);  // "stored" is no refusal
+  CHECK(r.client.param_get(7, v) && v.staged && v.staged_value == 75);
   CHECK(r.client.param_apply().accepted());
   r.run(1500);
   CHECK_EQ(r.mcu.params[0].value, 75);
