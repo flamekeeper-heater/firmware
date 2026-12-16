@@ -69,8 +69,9 @@ typedef struct {
   uint32_t r0;          /* ohm, the clean-air resistance (0: not learnt) */
   uint32_t r0_aged_ms;  /* the last slow decay of R0 */
   uint32_t learned_ms;  /* the learning time after warm-up */
-  uint32_t low_since_ms, fast_since_ms, open_since_ms, clean_since_ms;
-  uint8_t low, fast, open, clean;
+  uint32_t low_credit_ms, fast_credit_ms; /* CO-6: time at or over a level, less the time under it */
+  uint32_t open_since_ms, clean_since_ms;
+  uint8_t open, clean;
   uint32_t last_ms;
   uint16_t ratio;       /* Rs / R0 in 1/1000 (0xFFFF unknown) */
   uint16_t ppm;         /* a rough estimate from the datasheet curve (CO_UNKNOWN_PPM) */

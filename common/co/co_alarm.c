@@ -97,6 +97,17 @@ static int held(uint8_t *flag, uint32_t *since, int cond, uint32_t now, uint32_t
   return (uint32_t) (now - *since) >= ms;
 }
 
+/* CO-6: the credit rises by dt while `cond` is true and falls by dt while it is false, never below 0
+ * or above `ms`. Returns 1 at `ms` of credit. A reading that crosses back for a moment takes back
+ * only its own time, so noise around a level does not restart the count. */
+static int credit(uint32_t *ms_held, int cond, uint32_t dt, uint32_t ms) {
+  if (cond)
+    *ms_held = *ms_held + dt < ms ? *ms_held + dt : ms;
+  else
+    *ms_held = *ms_held > dt ? *ms_held - dt : 0;
+  return *ms_held >= ms;
+}
+
 void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
   const co_config *k = &c->cfg;
   uint32_t rs, dt;
@@ -179,8 +190,9 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
 
   /* The alarm latches. A reading at the rail gives Rs of about 0, which causes the alarm (safe
    * side). */
-  if (held(&c->low, &c->low_since_ms, c->ratio <= k->alarm_ratio, now, k->alarm_ms) ||
-      held(&c->fast, &c->fast_since_ms, c->ratio <= k->alarm_fast_ratio, now, k->alarm_fast_ms))
+  int low = credit(&c->low_credit_ms, c->ratio <= k->alarm_ratio, dt, k->alarm_ms);
+  int fast = credit(&c->fast_credit_ms, c->ratio <= k->alarm_fast_ratio, dt, k->alarm_fast_ms);
+  if (low || fast)
     c->alarm = 1;
   (void) held(&c->clean, &c->clean_since_ms, c->ratio >= k->clear_ratio, now, k->clear_ms);
 
@@ -199,7 +211,7 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
 int co_reset(co_alarm *c, uint32_t now) {
   if (c->alarm && c->clean && (uint32_t) (now - c->clean_since_ms) >= c->cfg.clear_ms) {
     c->alarm = 0;
-    c->low = c->fast = 0;
+    c->low_credit_ms = c->fast_credit_ms = 0;
   }
   if (c->fault && !c->open) {
     c->fault = 0; /* a failed heater check runs again at the next reading */

@@ -89,10 +89,13 @@ static void test_alarm_levels(void) {
   run(&s, 50 * SEC);
   CHECK_EQ(s.c.state, CO_OK);
   CHECK(s.c.ppm > 300 && s.c.ppm < 500);
+  /* Clean air for 5 s takes back 5 s of credit (CO-6), it does not restart the count. */
   s.ratio_x1000 = 1000;
   run(&s, 5 * SEC);
   s.ratio_x1000 = 25;
-  run(&s, 61 * SEC);
+  run(&s, 14 * SEC);
+  CHECK_EQ(s.c.state, CO_OK);
+  run(&s, 2 * SEC);
   CHECK_EQ(s.c.state, CO_ALARM);
   CHECK(s.c.alarm);
   /* The reset fails while the CO stays, and until the air is clean for a minute. */
@@ -111,6 +114,28 @@ static void test_alarm_levels(void) {
   CHECK_EQ(s.c.state, CO_OK);
   run(&s, 2 * SEC);
   CHECK_EQ(s.c.state, CO_ALARM);
+}
+
+/* CO-6: a reading that jumps around the level. Over it 4 s in every 5: the alarm at about 100 s
+ * (a hold that restarts never gives it). Over it half the time: no alarm. */
+static void test_noise_at_the_level(void) {
+  sim s;
+  ok_sensor(&s);
+  int t = 0;
+  while (!s.c.alarm && t < 300) {
+    s.ratio_x1000 = t % 5 == 4 ? 35 : 25;
+    run(&s, SEC);
+    t++;
+  }
+  CHECK(s.c.alarm && t >= 95 && t <= 105);
+
+  sim h;
+  ok_sensor(&h);
+  for (int i = 0; i < 600; i++) {
+    h.ratio_x1000 = i % 2 ? 35 : 25;
+    run(&h, SEC);
+  }
+  CHECK(!h.c.alarm);
 }
 
 static void test_rail_and_open(void) {
@@ -226,6 +251,7 @@ int main(void) {
   test_not_fitted();
   test_start_up();
   test_alarm_levels();
+  test_noise_at_the_level();
   test_rail_and_open();
   test_heater_check_fails();
   test_cold_and_r0();
