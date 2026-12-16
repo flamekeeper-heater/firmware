@@ -668,6 +668,7 @@ void BoardServices::info(BoardInfo &out) const {
   out.has_support = this->support_ != nullptr;
   strncpy(out.name, this->name(), HEATER_NAME_MAX);
   out.name[HEATER_NAME_MAX] = 0;
+  memcpy(out.safety_version, this->controller_->status().mcu_version, 3);
 }
 
 void BoardServices::support_status(SupportStatus &out) const {

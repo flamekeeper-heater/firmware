@@ -335,6 +335,7 @@ static void test_thermostat_in_controller() {
   CHECK(c.status().mode == Mode::HEAT);
   CHECK_EQ(int(c.status().run_source), int(Source::PHONE));
   CHECK(c.status().thermo_paused);  // through the pause's cooldown too
+  CHECK_EQ(c.status().power_reason, uint8_t(fk::PowerReason::THERMOSTAT_PAUSE));
   h.st.state = HeaterState::OFF;
   // Cool again, but the minimum off time (5 min) holds it.
   c.room().home_assistant(19.0f);

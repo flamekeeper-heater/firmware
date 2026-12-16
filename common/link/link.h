@@ -185,8 +185,10 @@ typedef struct {
   uint16_t prime_left_s;
   uint32_t run_time_s;    /* lifetime */
   uint8_t log_seq;        /* the seq of the newest fault log entry, 0 when the log is empty */
+  uint8_t power_reason;   /* why the running power is, or is not, the asked power: the app protocol's code */
+  uint8_t overheat_trim;  /* OVH-15: the fuel trim of a hot heat exchanger in effect, % */
 } link_status;
-#define LINK_STATUS_SIZE 25
+#define LINK_STATUS_SIZE 27
 
 typedef struct {
   int16_t board, ts_fan, ts_glow; /* 0.1 C */

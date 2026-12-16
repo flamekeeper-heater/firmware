@@ -242,10 +242,14 @@ static void records() {
       p.version[0] = v.ver[0], p.version[1] = v.ver[1], p.version[2] = v.ver[2];
       p.build_utc = v.build;
       p.configured = (v.mask & 0x01) != 0;
+      // The safety MCU's version: 0.0.0 until it answers (the first vector).
+      const bool mcu = &v != &vs[0];
+      if (mcu)
+        p.safety_version[0] = 0, p.safety_version[1] = 1, p.safety_version[2] = 16;
       // The heater also reports bit 4 (parameters): Info leaves it out.
       size_t n = ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2,
                                   (v.mask & 0xBF) | 0x10 | ((v.mask & 0x800) ? fk::cap::FAULT_LOG : 0), p, out);
-      CHECK_EQ(n, 17 + std::strlen(v.heater_name));
+      CHECK_EQ(n, 17 + std::strlen(v.heater_name) + 3);
       uint32_t caps = v.mask;
       auto bit = [&](int i) { return std::string((caps >> i) & 1 ? "true" : "false"); };
       Obj cp;
@@ -261,7 +265,8 @@ static void records() {
           .add("homeAssistant", num(int(v.ha)))
           .add("firmwareVersion", q(num(v.ver[0]) + "." + num(v.ver[1]) + "." + num(v.ver[2])))
           .add("buildUtc", num(v.build)).add("pairingWaitS", num(v.wait_s)).add("name", q(v.heater_name))
-          .add("configured", p.configured ? "true" : "false").add("recordsRevision", num(ble::RECORDS_REVISION));
+          .add("configured", p.configured ? "true" : "false").add("recordsRevision", num(ble::RECORDS_REVISION))
+          .add("safetyVersion", q(mcu ? "0.1.16" : "0.0.0"));
       record(v.name, "info", out, n, e);
     }
 
@@ -417,9 +422,12 @@ static void records() {
     s.altitude_trim_pct = -17;
     s.fuel_trim_pct = -12;
     s.altitude_smoothed_m = 1705.6f;
+    s.asked_pct = 55;  // at the asked power on the fan, with the fuel trimmed 12 % (OVH-15)
+    s.power_reason = 8;
+    s.overheat_trim_pct = 12;
     uint8_t out[ble::TELEMETRY_SIZE];
     size_t n = ble::encode_telemetry(s, out);
-    CHECK_EQ(n, 45);
+    CHECK_EQ(n, 48);
     Obj e;
     e.add("exchangerC", "187.3").add("supplyV", "12.34").add("fanRpm", "3412").add("pumpHz", "2.8")
         .add("glowW", "0").add("powerPercent", "55").add("panelFault", "8").add("intakeC", "-12")
@@ -427,7 +435,8 @@ static void records() {
         .add("glowV", "9.5").add("glowA", "8.04").add("pressureHpa", "1013.3").add("coState", "3")
         .add("runSeconds", "8040").add("roomProbeC", "19.4").add("roomHomeAssistantC", "21.1")
         .add("roomBluetoothC", "-4.5").add("altitudeTrimPercent", "-17").add("fuelTrimPercent", "-12")
-        .add("altitudeSmoothedM", "1706");
+        .add("altitudeSmoothedM", "1706").add("askedPercent", "55").add("powerReason", "8")
+        .add("overheatTrimPercent", "12");
     record("telemetry, every value", "telemetry", out, n, e);
 
     fk::Status u;  // everything unknown
@@ -439,7 +448,8 @@ static void records() {
         .add("glowV", "null").add("glowA", "null").add("pressureHpa", "null").add("coState", "0")
         .add("runSeconds", "0").add("roomProbeC", "null").add("roomHomeAssistantC", "null")
         .add("roomBluetoothC", "null").add("altitudeTrimPercent", "null").add("fuelTrimPercent", "0")
-        .add("altitudeSmoothedM", "null");
+        .add("altitudeSmoothedM", "null").add("askedPercent", "0").add("powerReason", "0")
+        .add("overheatTrimPercent", "0");
     record("telemetry, everything unknown", "telemetry", out, n, z);
   }
 
@@ -1060,7 +1070,7 @@ static void records() {
       ce.add("requestId", "52").add("opcode", num(ble::op::LOG_DETAIL)).add("args", q(hex(c0.data() + 2, 5)));
       record("command LOG_DETAIL, part 0", "command", c0.data(), c0.size(), ce);
       Bytes p0 = sr.run(c0);
-      CHECK(p0[2] == 0 && p0.size() == 3 + 90);
+      CHECK(p0[2] == 0 && p0.size() == 3 + 5 + ble::STATE_SIZE + ble::TELEMETRY_SIZE);
       Obj d0;
       d0.add("seq", num(seq)).add("reason", num(p0[7])).add("state", q(hex(p0.data() + 8, ble::STATE_SIZE)))
           .add("telemetry", q(hex(p0.data() + 8 + ble::STATE_SIZE, ble::TELEMETRY_SIZE)));

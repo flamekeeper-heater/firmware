@@ -796,6 +796,8 @@ void Controller::refresh_() {
   s.configured = this->configured_;
   s.failsafe_stopped = this->failsafe_stopped_;
   s.thermo_paused = this->thermo_stopped_ && this->run_source_ != Source::NONE;
+  if (s.thermo_paused && s.power_reason != uint8_t(PowerReason::FAULT))
+    s.power_reason = uint8_t(PowerReason::THERMOSTAT_PAUSE);
   if (this->ha_lost_ms_ != 0) {
     uint32_t gone = uint32_t(this->now_ - this->ha_lost_ms_);
     s.failsafe_left_s = gone >= this->failsafe_ms_ ? 0 : (this->failsafe_ms_ - gone + 999) / 1000;

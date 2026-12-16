@@ -164,6 +164,14 @@ static uint8_t capped_power(const burn *b, const burn_inputs *in) {
   return b->power < cap ? b->power : cap;
 }
 
+/* The cap's reason when it holds the asked power down, else 0. */
+static uint8_t cap_reason(const burn *b, const burn_inputs *in) {
+  if (burn_power_cap(b, in->board_c10) >= b->power)
+    return 0;
+  return temp_known(in->board_c10) && in->board_c10 > b->p.derate_start_c10 ? BURN_POWER_BOARD_HOT
+                                                                            : BURN_POWER_BUDGET;
+}
+
 /* OVH-15: the fuel trim of a hot heat exchanger, 1/1000 of the pump rate: none at the derate
  * setting, a straight line up to overheat_trim_pct at the overheat stop. */
 static uint32_t overheat_trim_permille(const burn_params *p, int16_t hx_c10) {
@@ -607,12 +615,15 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
 
   o->fan_rpm = 0, o->pump_cHz = 0, o->glow_w = 0;
   b->running_power = 0;
+  b->overheat_trim = 0;
+  uint8_t reason = BURN_POWER_NOT_HEATING;
 
   switch (b->step) {
     case BURN_STEP_OFF:
       break;
 
     case BURN_STEP_PRE_CHECK: /* nothing runs while the self-test checks the interlocks */
+      reason = b->mode == MODE_PRIME ? BURN_POWER_NOT_HEATING : BURN_POWER_STARTING;
       if (in->precheck == BURN_PRECHECK_PASSED) {
         enter(b, b->mode == MODE_PRIME ? BURN_STEP_PRIMING : BURN_STEP_SELF_TEST, now);
       } else if (in->precheck != BURN_PRECHECK_RUNNING || in_step >= p->precheck_max_ms) {
@@ -626,6 +637,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_SELF_TEST: {
+      reason = BURN_POWER_STARTING;
       o->fan_rpm = p->fan_min_rpm;
       /* The first heat start soon after a reset runs the fan longer before the glow (GLW-21). */
       int longer = b->reset_fan_due && since(now, b->reset_ms) < MS(p->reset_fan_within_s);
@@ -645,6 +657,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     }
 
     case BURN_STEP_FAN_RETRY:
+      reason = BURN_POWER_STARTING;
       if (in_step >= MS(p->fan_retry_wait_s)) {
         if (b->retry_step != BURN_STEP_COOLDOWN)
           b->fault = BURN_FAULT_NONE, b->why = BURN_WHY_NONE; /* the run continues */
@@ -654,6 +667,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_PREHEAT:
+      reason = BURN_POWER_STARTING;
       o->fan_rpm = p->fan_min_rpm;
       want_glow = 1;
       if (in->plug_refused) { /* GLW-10 to GLW-13: not this plug, or not checked */
@@ -670,6 +684,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_IGNITION: {
+      reason = BURN_POWER_IGNITION;
       /* Fan and pump on the power line, from 0 % up to the ignition power (PMP-19). */
       uint32_t mp = ramp_mp(in_step), top = (uint32_t) p->ignition_pct * 1000u;
       if (mp > top)
@@ -704,6 +719,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     }
 
     case BURN_STEP_PURGE:
+      reason = BURN_POWER_PURGE;
       o->fan_rpm = p->fan_max_rpm;
       if (in_step >= MS(p->purge_s)) {
         b->attempt++;
@@ -713,6 +729,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_WARM_UP: {
+      reason = BURN_POWER_WARM_UP;
       uint32_t ramp = MS(p->warm_up_s);
       uint8_t target = capped_power(b, in);
       /* From where the ignition ramp was to the asked power, up or down. */
@@ -724,6 +741,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
                                         pump_for(p, target), in_step, ramp),
                                  in->hx_c10);
       b->running_power = (uint8_t) lerp16((uint16_t) from, target, in_step, ramp);
+      b->overheat_trim = (uint8_t) ((overheat_trim_permille(p, in->hx_c10) + 9u) / 10u);
       want_glow = since(now, b->flame_ms) < MS(p->glow_after_flame_s);
       if (!flame_lost(b, now, dt, in) && in_step >= ramp) {
         b->fuel_mp = b->air_mp = (uint32_t) target * 1000u;
@@ -736,6 +754,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     case BURN_STEP_RUNNING: {
       uint32_t want = (uint32_t) capped_power(b, in) * 1000u;
       uint32_t step = (uint32_t) p->change_percent_s * dt;
+      int fan_behind = 0;
       uint32_t sent_before = b->fuel_sent_mp;
       /* FAN-11: fan and fuel move together at one rate, up and down. The fan is never below the fuel,
        * and the fuel never above what the measured fan carries. A hot board or the input budget cuts
@@ -748,6 +767,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       else {
         uint32_t carried = air_carried_mp(p, in->fan_rpm) + CARRIED_MARGIN_MP;
         uint32_t top = want < carried ? want : carried;
+        fan_behind = carried < want && b->fuel_mp + step >= carried;
         if (b->fuel_mp < top)
           b->fuel_mp = b->fuel_mp + step < top ? b->fuel_mp + step : top;
       }
@@ -766,6 +786,13 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       if (b->fuel_sent_mp < sent_before)
         b->fuel_cut_ms = now == 0 ? 1 : now;
       b->running_power = (uint8_t) (b->fuel_mp / 1000u);
+      b->overheat_trim = (uint8_t) ((overheat_trim_permille(p, in->hx_c10) + 9u) / 10u);
+      reason = cap_reason(b, in);
+      if (reason == 0)
+        reason = b->overheat_trim ? BURN_POWER_OVERHEAT_TRIM
+                 : fan_behind     ? BURN_POWER_FAN_BEHIND
+                 : b->fuel_mp != want || b->air_mp != want ? BURN_POWER_RAMPING
+                                                           : BURN_POWER_AT_ASKED;
       (void) flame_lost(b, now, dt, in);
       break;
     }
@@ -788,6 +815,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
 
     case BURN_STEP_FAN_ONLY:
       o->fan_rpm = fan_for(p, capped_power(b, in));
+      reason = cap_reason(b, in);
       break;
 
     case BURN_STEP_PRIMING:
@@ -800,6 +828,11 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
   /* A step change above may have ended the run: nothing may burn in the pass that stopped it. */
   if (b->step == BURN_STEP_OFF || b->step == BURN_STEP_FAN_RETRY)
     o->fan_rpm = 0, o->pump_cHz = 0, want_glow = 0;
+  if (b->step == BURN_STEP_OFF || b->step == BURN_STEP_BURN_OFF || b->step == BURN_STEP_COOLDOWN)
+    reason = b->fault != BURN_FAULT_NONE ? BURN_POWER_FAULT
+             : b->step == BURN_STEP_OFF  ? BURN_POWER_NOT_HEATING
+                                         : BURN_POWER_STOPPING;
+  b->power_reason = reason;
   uint32_t glow_w = p->glow_pct * BURN_GLOW_FULL_W / 100u;
   if (b->step == BURN_STEP_BURN_OFF || b->step == BURN_STEP_COOLDOWN) {
     o->pump_cHz = 0;

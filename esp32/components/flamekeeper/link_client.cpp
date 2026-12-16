@@ -432,6 +432,9 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.state = out.answering && s.state <= uint8_t(HeaterState::UPDATING) ? HeaterState(s.state) : HeaterState::UNKNOWN;
   out.stop_waiting = this->stop_waiting_;
   out.mcu_known = this->hello_count_ > 0;
+  if (out.mcu_known)
+    memcpy(out.mcu_version, this->info_.version, 3);
+  out.power_reason = uint8_t(PowerReason::NOT_HEATING);
   out.mcu_checks = this->info_.checks;
   out.self_test_failed = this->info_.self_test_failed;
   out.self_test_peak_ma = this->info_.self_test_peak_ma;
@@ -480,6 +483,9 @@ void LinkClient::read_status(HeaterStatus &out) const {
   const bool running = out.state == HeaterState::STARTING || out.state == HeaterState::HEATING ||
                        out.state == HeaterState::FAN_ONLY;
   out.power_pct = s.power == LINK_UNKNOWN_U8 ? NAN : running ? level_to_power(s.power) : float(s.power);
+  out.asked_pct = this->mode_ == LINK_MODE_HEAT || this->mode_ == LINK_MODE_FAN ? this->power_ : 0;
+  out.power_reason = s.power_reason;
+  out.overheat_trim_pct = s.overheat_trim;
   out.run_time_s = s.run_time_s == LINK_UNKNOWN_U32 ? NAN : float(s.run_time_s);
   const link_detail &d = this->detail_;
   out.glow_v = fixed(d.glow_v, LINK_UNKNOWN_U16, 100.0f);

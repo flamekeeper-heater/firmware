@@ -194,6 +194,8 @@ size_t link_encode_status(const link_status *in, uint8_t *out) {
   link_put16(out + 18, in->prime_left_s);
   link_put32(out + 20, in->run_time_s);
   out[24] = in->log_seq;
+  out[25] = in->power_reason;
+  out[26] = in->overheat_trim;
   return LINK_STATUS_SIZE;
 }
 
@@ -216,6 +218,8 @@ int link_decode_status(const uint8_t *in, size_t len, link_status *out) {
   out->prime_left_s = link_get16(in + 18);
   out->run_time_s = link_get32(in + 20);
   out->log_seq = in[24];
+  out->power_reason = in[25];
+  out->overheat_trim = in[26];
   return 1;
 }
 

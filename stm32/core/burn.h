@@ -95,6 +95,24 @@ enum {
   BURN_WHY_TICK = 23,           /* GLW-1: the safety loop's tick and the second clock disagree */
 };
 
+/* Why the running power is, or is not, the asked power (link_status.power_reason; the app
+ * protocol's codes, Telemetry byte 46). The ESP32 adds 13, the thermostat's pause. */
+enum {
+  BURN_POWER_AT_ASKED = 0,
+  BURN_POWER_NOT_HEATING = 1, /* off or priming */
+  BURN_POWER_STARTING = 2,    /* self-test, checks and preheat: no fuel yet */
+  BURN_POWER_IGNITION = 3,
+  BURN_POWER_PURGE = 4,
+  BURN_POWER_WARM_UP = 5,
+  BURN_POWER_RAMPING = 6,     /* FAN-11 */
+  BURN_POWER_FAN_BEHIND = 7,  /* FAN-11: fuel held to what the measured fan carries */
+  BURN_POWER_OVERHEAT_TRIM = 8, /* OVH-15 */
+  BURN_POWER_BOARD_HOT = 9,   /* FAN-4 */
+  BURN_POWER_BUDGET = 10,     /* PWR-2 */
+  BURN_POWER_STOPPING = 11,   /* burn-off and cooldown */
+  BURN_POWER_FAULT = 12,
+};
+
 /* GLW-2: the most power the glow stage is asked for (P_SET_MAX_W): 100 % of "Glow plug power". */
 #define BURN_GLOW_FULL_W 90u
 
@@ -213,7 +231,9 @@ typedef struct {
   burn_params p;
   uint8_t step, mode;      /* mode: the requested mode (LINK_MODE_* values) */
   uint8_t power;           /* asked power, 0..100 % */
-  uint8_t running_power;   /* power the heater runs at now, % */
+  uint8_t running_power;   /* power the heater runs at now, %, before the overheat trim */
+  uint8_t power_reason;    /* BURN_POWER_* */
+  uint8_t overheat_trim;   /* OVH-15: the fuel trim in effect, % */
   uint8_t fault, why;
   uint8_t attempt;
   uint8_t rise_seen;       /* OVH-7: an ignition attempt of this start raised the heat exchanger reading */

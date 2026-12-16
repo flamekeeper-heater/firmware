@@ -86,6 +86,8 @@ static void fill_status(safety *s, link_status *o) {
   o->prime_left_s = burn_prime_left_s(b, s->now);
   o->run_time_s = s->run_time_s;
   o->log_seq = faultlog_newest_seq(&s->log);
+  o->power_reason = b->power_reason;
+  o->overheat_trim = b->overheat_trim;
 }
 
 static void on_poll(void *ctx, const link_desired *want, link_status *out) {

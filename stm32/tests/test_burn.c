@@ -366,6 +366,7 @@ static void test_overheat_derate_holds(void) {
   CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
   CHECK(peak > 2450 && peak < 2550);
   CHECK_EQ(r.b.running_power, 100); /* the power before the trim, the fan's */
+  CHECK(r.b.power_reason == BURN_POWER_OVERHEAT_TRIM && r.b.overheat_trim > 0 && r.b.overheat_trim <= 30);
   CHECK(r.b.out.pump_cHz < r.b.p.pump_max_cHz && r.b.out.pump_cHz >= r.b.p.pump_max_cHz * 7 / 10);
   CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
   CHECK(pump_step <= 10); /* 0.1 Hz in a tick at most: a slope */

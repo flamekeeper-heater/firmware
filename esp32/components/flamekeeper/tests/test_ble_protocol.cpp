@@ -255,16 +255,20 @@ static void test_info() {
   p.ha = fk::HaState::WAITING;
   p.version[0] = 1, p.version[1] = 2, p.version[2] = 3;
   p.build_utc = 1795000000u;
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 17);
+  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 20);
   CHECK_EQ(out[16], 0);  // no name
+  CHECK(out[17] == 0 && out[18] == 0 && out[19] == 0);  // the safety MCU not known yet
   // The heater's name after the fixed part: u8 length, the UTF-8 bytes.
+  // Then the safety MCU's version.
   std::strcpy(p.name, "Garage heater");
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 17 + 13);
+  p.safety_version[0] = 0, p.safety_version[1] = 1, p.safety_version[2] = 16;
+  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 17 + 13 + 3);
   CHECK(out[16] == 13 && std::memcmp(out + 17, "Garage heater", 13) == 0);
+  CHECK(out[30] == 0 && out[31] == 1 && out[32] == 16);
   p.name[0] = 0;
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
-  CHECK_EQ(out[2], 0x12);  // the PIN changed; not set up (bit 2); records revision 1 (bits 4-7)
+  CHECK_EQ(out[2], 0x22);  // the PIN changed; not set up (bit 2); records revision 2 (bits 4-7)
   // The heater's bits 0-3 and 5, bit 7 (Bluetooth thermometers), bit 10 (a Home Assistant room
   // sensor), bit 11 (the heater's fault log); bit 6 is the board's.
   CHECK_EQ(u16(out + 3), 0x0CAF);
@@ -280,10 +284,10 @@ static void test_info() {
   p.pin_changed = true;
   ble::encode_info(ble::Board(1), fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
-  CHECK_EQ(out[2], 0x12);
+  CHECK_EQ(out[2], 0x22);
   p.configured = true;  // set up: bit 2
   ble::encode_info(ble::Board(1), 0, p, out);
-  CHECK_EQ(out[2], 0x16);
+  CHECK_EQ(out[2], 0x26);
   p.configured = false;
   CHECK_EQ(u16(out + 14), 0);
   // Pairing locked by failed PINs, with the seconds left.
@@ -291,11 +295,11 @@ static void test_info() {
   p.pairing_locked = true;
   p.pairing_wait_s = 300;
   ble::encode_info(ble::Board(1), 0, p, out);
-  CHECK_EQ(out[2], 0x11);
+  CHECK_EQ(out[2], 0x21);
   CHECK_EQ(u16(out + 14), 300);
   p.pairing_locked = false;  // the seconds count only while locked
   ble::encode_info(ble::Board(1), 0, p, out);
-  CHECK_EQ(out[2], 0x10);  // bit 3 is not used and stays 0
+  CHECK_EQ(out[2], 0x20);  // bit 3 is not used and stays 0
   CHECK_EQ(u16(out + 14), 0);
 }
 
@@ -326,7 +330,8 @@ static void test_state_and_telemetry() {
   ble::encode_state(s, out);
   CHECK_EQ(out[12], uint8_t(Source::TIMER));
   s.ending_source = Source::NONE;
-  CHECK_EQ(ble::encode_telemetry(s, out), 45);
+  CHECK_EQ(ble::encode_telemetry(s, out), 48);
+  CHECK(out[45] == 0 && out[46] == 0 && out[47] == 0);  // nothing asked, no trim
   CHECK_EQ(u16(out + 0), 0x8000);
   CHECK_EQ(u16(out + 2), 0x8000);
   for (int at : {4, 6, 8, 10, 12, 14, 16, 20, 24})
@@ -1034,7 +1039,7 @@ static void test_frozen_core() {
   p.can_update = true;
   std::strcpy(p.name, "H");
   uint8_t out[64];
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0, p, out), 18);
+  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0, p, out), 21);
   CHECK(out[0] == 1 && out[1] == 2);                    // protocol major, board
   CHECK_EQ(out[2] >> 4, ble::RECORDS_REVISION);         // the records revision
   CHECK(u16(out + 3) & 0x0100);                         // board updates

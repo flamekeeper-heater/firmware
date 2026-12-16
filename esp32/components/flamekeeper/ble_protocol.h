@@ -27,16 +27,17 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]);
 
 enum Board : uint8_t { BOARD_FLAMEKEEPER_REV_A2 = 2 };  // other codes are for other boards
 
-// Info: the fixed part, then u8 length and the heater's name (0 to HEATER_NAME_MAX bytes of UTF-8).
+// Info: the fixed part, u8 length and the heater's name (0 to HEATER_NAME_MAX bytes of UTF-8), then
+// the safety MCU's version (3 bytes).
 static const size_t INFO_FIXED = 16;
-static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX;
+static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX + 3;
 static const size_t STATE_SIZE = 40;
-static const size_t TELEMETRY_SIZE = 45;
+static const size_t TELEMETRY_SIZE = 48;
 // The records revision (Info flags bits 4-7) goes up by one when the layout of a record changes.
 // An app that does not know the revision reads only the frozen core (the head of Info and the update
 // path). Thus it can still update the board. A size change here without a new revision fails the build.
-static const uint8_t RECORDS_REVISION = 1;
-static_assert(RECORDS_REVISION == 1 && STATE_SIZE == 40 && TELEMETRY_SIZE == 45,
+static const uint8_t RECORDS_REVISION = 2;
+static_assert(RECORDS_REVISION == 2 && STATE_SIZE == 40 && TELEMETRY_SIZE == 48,
               "a record's layout changed: raise RECORDS_REVISION and update this check");
 // The largest result or event record: one indication at the minimum ATT MTU of 135.
 static const size_t RESULT_MAX = 132;

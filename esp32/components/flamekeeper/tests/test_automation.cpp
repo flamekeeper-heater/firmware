@@ -1868,7 +1868,7 @@ static void test_snapshots() {
           rec.b == fk::snap::FAST_FALL);
     const uint8_t s0 = uint8_t(seq), s1 = uint8_t(seq >> 8);
     size_t n = cmd({1, ble::op::LOG_DETAIL, s0, s1, 0, 0, 0});
-    CHECK_EQ(n, 3u + 90);
+    CHECK_EQ(n, 3u + 5 + ble::STATE_SIZE + ble::TELEMETRY_SIZE);
     CHECK(out[2] == 0 && out[3] == s0 && out[4] == s1 && out[7] == fk::snap::FAST_FALL);
     uint8_t st[ble::STATE_SIZE];
     fk::Status now_st = r.c.status();
@@ -1998,7 +1998,7 @@ static void test_automation_commands() {
   r.h.st.co_state = uint8_t(fk::CoState::LEARNING);
   r.step(2 * SEC);
   uint8_t tel[ble::TELEMETRY_SIZE];
-  CHECK_EQ(ble::encode_telemetry(r.c.status(), tel), 45);
+  CHECK_EQ(ble::encode_telemetry(r.c.status(), tel), ble::TELEMETRY_SIZE);
   CHECK_EQ(tel[30], 2);
 }
 

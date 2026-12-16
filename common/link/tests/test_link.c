@@ -117,11 +117,11 @@ static void test_records(void) {
   s.run_time_s = 3600000;
   CHECK_EQ(s.log_seq, 0); /* no fault log entry */
   s.log_seq = 201;
-  CHECK_EQ(link_encode_status(&s, b), 25);
+  CHECK_EQ(link_encode_status(&s, b), 27);
   CHECK_EQ(b[8] | (b[9] << 8), 0xFF85);
   CHECK_EQ(b[24], 201); /* the newest fault log entry, after the run time */
   link_status s2;
-  CHECK(link_decode_status(b, 25, &s2));
+  CHECK(link_decode_status(b, 27, &s2));
   CHECK_EQ(s2.heat_exchanger, -123);
   CHECK_EQ(s2.run_time_s, 3600000);
   CHECK_EQ(s2.detail, 0xFF);

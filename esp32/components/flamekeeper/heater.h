@@ -177,6 +177,10 @@ static const uint32_t FAULT_LOG = 1u << 9;        // the heater keeps a fault lo
 }  // namespace cap
 
 // Everything the heater reports. NAN / 0xFF... = not reported by this heater.
+// Why the running power is, or is not, the asked power (Telemetry byte 46). 1-12 come from the
+// safety MCU (link_status.power_reason); 1 also when it does not answer; 13 is the thermostat's.
+enum class PowerReason : uint8_t { AT_ASKED = 0, NOT_HEATING = 1, FAULT = 12, THERMOSTAT_PAUSE = 13 };
+
 struct HeaterStatus {
   // what is asked of it (held by the backend, which acts on it)
   Mode mode{Mode::OFF};
@@ -199,6 +203,7 @@ struct HeaterStatus {
   bool stop_waiting{false};    // a stop asked while the heater did not answer: it gets it when it answers
   // The safety MCU's start-up checks (its HELLO), on a board that has one and has heard it.
   bool mcu_known{false};
+  uint8_t mcu_version[3]{};       // the safety MCU's firmware: major, minor, patch; 0.0.0 until it answers
   uint8_t mcu_checks{0};          // LINK_CHECK_*
   uint16_t self_test_failed{0};   // the power-up test's failed checks (check_names.h)
   uint16_t self_test_peak_ma{0};  // the peak pump current of its last test pulse
@@ -222,6 +227,9 @@ struct HeaterStatus {
   float pump_decay_ma{NAN}; // ... at the decay time after it (PMP-8)
   float board_temp_c{NAN};  // the board thermistor
   float power_pct{NAN};
+  uint8_t asked_pct{0};         // the power the board asks of the heater now, 1..100 %; 0 when off or priming
+  uint8_t power_reason{0};      // PowerReason: why power_pct is, or is not, asked_pct (Telemetry byte 46)
+  uint8_t overheat_trim_pct{0}; // OVH-15: the fuel trim of a hot heat exchanger in effect
   float co_ppm{NAN};
   float altitude_m{NAN};
   float pressure_hpa{NAN};  // barometric pressure (a board sensor)

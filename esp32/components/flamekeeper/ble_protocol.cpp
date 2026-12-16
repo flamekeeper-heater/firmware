@@ -467,7 +467,8 @@ size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo 
   size_t n = strnlen(info.name, HEATER_NAME_MAX);
   out[INFO_FIXED] = uint8_t(n);
   memcpy(out + INFO_FIXED + 1, info.name, n);
-  return INFO_FIXED + 1 + n;
+  memcpy(out + INFO_FIXED + 1 + n, info.safety_version, 3);
+  return INFO_FIXED + 1 + n + 3;
 }
 
 bool valid_name(const uint8_t *s, size_t len) {
@@ -554,6 +555,9 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   out[41] = uint8_t(s.altitude_trim_pct);  // 0x80: altitude trim off, or no altitude yet
   out[42] = uint8_t(s.fuel_trim_pct);      // the fuel trim in effect (set + altitude), % signed
   put_fixed_i16(out + 43, s.altitude_smoothed_m, 1.0f);
+  out[45] = s.asked_pct;
+  out[46] = s.power_reason;
+  out[47] = s.overheat_trim_pct;
   return TELEMETRY_SIZE;
 }
 

@@ -224,10 +224,10 @@ class Automation {
     uint8_t burn;      // 1: window holds the burn check's samples (reasons 3-5)
     uint8_t reserved;
     uint8_t state[40];      // State, as encoded then
-    uint8_t telemetry[45];  // Telemetry, as encoded then
+    uint8_t telemetry[48];  // Telemetry, as encoded then
     uint8_t window[40];     // LOG_DETAIL part 1
   };
-  static const uint32_t SNAPSHOT_CHECK = 0x534E5032UL;  // "SNP2"
+  static const uint32_t SNAPSHOT_CHECK = 0x534E5033UL;  // "SNP3"
   static const size_t SNAPSHOTS = 16;
   using SnapshotLoad = std::function<bool(size_t slot, Snapshot &out)>;
   using SnapshotSave = std::function<void(size_t slot, const Snapshot &in)>;

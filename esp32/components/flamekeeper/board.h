@@ -67,6 +67,7 @@ struct BoardInfo {
   bool has_support{false};    // capability bit 13: remote support access
   uint8_t version[3]{};       // this build: major, minor, patch
   uint32_t build_utc{0};      // the time of this build
+  uint8_t safety_version[3]{};  // the safety MCU's firmware (Info tail); 0.0.0 until it answers
   char name[HEATER_NAME_MAX + 1]{};  // the heater's name in use: the user's name, else the board's default
 };
 

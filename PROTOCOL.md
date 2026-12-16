@@ -145,7 +145,7 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper rev A2; other codes other boards |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 1. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 2. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -156,6 +156,7 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 | 14 | u16 | while flags bit 0 is set, the seconds until a new pairing is accepted again; otherwise 0 |
 | 16 | u8 | n, the name's length in bytes, 0-29 |
 | 17 | n bytes | the heater's name in effect, UTF-8: the one `SET_NAME` stored, else the board's default (as on the air, see [Advertising](#advertising)) |
+| 17+n | 3 × u8 | the safety MCU's firmware version: major, minor, patch (0.0.0 until it answers) |
 
 Capability bits (what the heater behind this board can do; a missing bit means the app hides the
 control and the matching command is refused with `13`):
@@ -239,7 +240,7 @@ Telemetry):
 
 ### Telemetry (`1003`)
 
-Measurements. 45 bytes. Notified at most once a second while the heater is not off, and at most
+Measurements. 48 bytes. Notified at most once a second while the heater is not off, and at most
 every 10 s otherwise.
 
 | Offset | Type | Field |
@@ -253,7 +254,7 @@ every 10 s otherwise.
 | 12 | u16 | glow plug power, W |
 | 14 | u16 | glow plug voltage, 0.01 V |
 | 16 | u16 | glow plug current, 0.01 A |
-| 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale; 0 while it is not starting, heating or running the fan only |
+| 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale; 0 while it is not starting, heating or running the fan only. Under an overheat fuel trim (byte 46 = 8), the power before the trim: the fan's |
 | 19 | u8 | fault code as the heater's panel shows it (E-number), 0 none |
 | 20 | u16 | CO, ppm |
 | 22 | i16 | altitude, m: the heater's own, else the board's pressure sensor plus the Altitude offset setting (0x121) |
@@ -267,6 +268,29 @@ every 10 s otherwise.
 | 41 | i8 | the altitude's fuel trim, % (negative = less fuel; `0x80`: Altitude fuel trim off, or no altitude yet) |
 | 42 | i8 | the fuel trim in effect, %: the Fuel trim setting plus the altitude's, held to ±30 (what the heater is sent) |
 | 43 | i16 | the smoothed altitude the trim follows, m (`0x8000`: none yet) |
+| 45 | u8 | the power the board asks of the heater now, on byte 18's scale: the set power, the thermostat's choice in temperature mode, the fan speed in fan only; 0 when off or priming |
+| 46 | u8 | why byte 18 is, or is not, byte 45: the power reason, below |
+| 47 | u8 | the overheat fuel trim in effect, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting |
+
+Power reasons (byte 46). When more than one applies, the first in this order is given: 12, 13, 1,
+11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0.
+
+| Code | Meaning |
+|---|---|
+| 0 | at the asked power |
+| 1 | not heating: off, priming, or the heater does not answer |
+| 2 | starting: self-test, checks and preheat, before any fuel |
+| 3 | ignition: fuel at the ignition power until the flame |
+| 4 | purge between two ignition attempts |
+| 5 | warm-up: from the ignition point to the asked power |
+| 6 | ramping to the asked power, up or down |
+| 7 | the fan is behind: the fuel is held to what the measured fan speed carries |
+| 8 | overheat fuel trim: the heat exchanger is above the Overheat derate setting (the trim in byte 47) |
+| 9 | the board is too hot: the power is capped to cool it |
+| 10 | input current limit: the power is capped to keep the supply current in its budget |
+| 11 | stopping: burn-off and cooldown, no fuel |
+| 12 | stopped by a fault |
+| 13 | thermostat pause: the room is warm enough (State flags bit 6) |
 
 Every field has its "not reported" marker; the app shows a placeholder for it. A heater that does
 not measure a value (an intake sensor, CO) always gives the marker; the fan and glow plug values
@@ -1424,14 +1448,14 @@ restarts, written to flash only on those events; a factory reset clears them.
 | | | 19 | safety chip update failed (bit 14) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
-readings were kept for this entry"). Part 0, the readings, 90 bytes:
+readings were kept for this entry"). Part 0, the readings, 93 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u32 | the first log sequence number the snapshot covers |
 | 4 | u8 | reason, above (the first entry's) |
 | 5 | 40 bytes | [State](#state-1002), as it was then |
-| 45 | 45 bytes | [Telemetry](#telemetry-1003), as it was then |
+| 45 | 48 bytes | [Telemetry](#telemetry-1003), as it was then |
 
 For reasons 2 and 18 (and an alert logged with them) the State and Telemetry are the run's last
 ones before it stopped, not the stopped heater's.
