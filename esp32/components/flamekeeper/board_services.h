@@ -32,8 +32,6 @@
 namespace esphome {
 namespace flamekeeper {
 
-enum class PinSource : uint8_t { PIN_RANDOM, PIN_FIXED, PIN_EFUSE };  // prefix: CONFIGURED is a build macro
-enum class HaMode : uint8_t { HA_ALWAYS_ON, HA_FROM_APP };
 
 #ifdef USE_OTA_SIGNED_VERIFICATION
 // The other app slot, through the OTA backend of ESPHome. The backend erases as it writes. At the
@@ -58,17 +56,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   explicit BoardServices(Controller *controller);
 
   // --- configuration (from the hub's YAML) ---
-  void set_board(uint8_t board) { this->board_ = board; }
-  uint8_t board() const { return this->board_; }
-  void set_fixed_pin(uint32_t pin) {
-    this->configured_pin_ = pin;
-    this->pin_source_ = PinSource::PIN_FIXED;
-  }
-  void set_pin_efuse_key(uint8_t key) {
-    this->efuse_key_ = key;
-    this->pin_source_ = PinSource::PIN_EFUSE;
-  }
-  void set_ha_mode(HaMode mode) { this->ha_mode_ = mode; }
+  void set_pin_efuse_key(uint8_t key) { this->efuse_key_ = key; }
 
   // The hub calls these from its setup (before the setup of the API) and from its loop.
   void setup();
@@ -98,7 +86,6 @@ class BoardServices : public BoardSettings, public SupportControl {
   void wifi_status(WifiStatus &out) const override;
   Outcome wifi_set(const uint8_t *ssid, size_t ssid_len, const uint8_t *password, size_t len) override;
   Outcome wifi_off() override;
-  bool ha_switchable() const override { return this->ha_mode_ == HaMode::HA_FROM_APP; }
   HaState ha_state() const override;
   bool ha_key_set() const override;
   Outcome ha_set(bool on) override;
@@ -152,11 +139,8 @@ class BoardServices : public BoardSettings, public SupportControl {
 
   Controller *controller_;
   std::function<bool(const char *, size_t)> ha_room_entity_;
-  uint8_t board_{2};
   Access access_;
 
-  PinSource pin_source_{PinSource::PIN_RANDOM};
-  uint32_t configured_pin_{0};
   uint8_t efuse_key_{0};
   uint32_t label_pin_{0};
   uint32_t key_check_{0};
@@ -164,8 +148,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   uint32_t user_pin_{0};
   bool user_pin_valid_{false};
 
-  HaMode ha_mode_{HaMode::HA_ALWAYS_ON};
-  bool ha_on_{true};
+  bool ha_on_{false};
 
   // Wi-Fi: 0 as configured (YAML), 1 on with the app's network, 2 off from the app.
   uint8_t wifi_mode_{0};

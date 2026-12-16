@@ -144,7 +144,7 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | protocol major (1) |
-| 1 | u8 | board: 2 Flamekeeper rev A2; other codes other boards |
+| 1 | u8 | board: 2 Flamekeeper rev A2 |
 | 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 2. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
@@ -169,7 +169,7 @@ control and the matching command is refused with `13`):
 | 3 | stop priming early (without setting Off) |
 | 4 | unused (0) |
 | 5 | room temperature source can be chosen |
-| 6 | Home Assistant can be switched on and off from the app |
+| 6 | Home Assistant can be switched on and off from the app (always set) |
 | 7 | Bluetooth room thermometers: `SENSOR_*` and room source 2 |
 | 8 | board firmware updates from the app over Bluetooth: `UPDATE_*` (this build checks signatures) |
 | 9 | the internet relay and push notifications: `RELAY_*`, `PUSH_*` ([Internet relay](#internet-relay)) |
@@ -209,7 +209,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 22 | u8 | flags: bit 0 a stop waits for the heater: it was asked while the heater did not answer (`SET_MODE` off answered `01`), and the heater gets it when it answers again. The bit clears in the same State as the heater state leaves 0 (unknown). Bits 1-7 0 |
 | 23 | u8 | the timer slot whose run this is, `0xFF` when the run is not a timer's |
 | 24 | u32 | when the current run stops by itself, UTC Unix seconds: its timer's end, or the end `RUN_UNTIL` set (0: no end) |
-| 28 | u32 | this run's identity, 0 with no run: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. **A run is a heat run**: it starts when the heater goes into heat (out of off, fan only or priming) and lasts until the heater is really off, through stopping and cooling down, whatever changes on the way (power, target, heat mode, thermostat cycles). A switch to fan only ends it at once; heat after that is a new run. Fan only and priming are not runs (the id is 0). A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
+| 28 | u32 | this run's identity, 0 with no run: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. **A run is a heat run**: it starts when the heater goes into heat (out of off) and lasts until the heater is really off, through stopping and cooling down, whatever changes on the way (power, target, heat mode, thermostat cycles). Fan only and priming are not runs (the id is 0). A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
 | 32 | u8 | the heater's fault log: its newest entry's number (0 empty); read it again when this changes |
 | 33 | u32 | `START_AT`'s start to come, UTC Unix seconds (0: none) |
 | 37 | u16 | its run's minutes (0 with none, or a run with no end); its mode: `START_AT_GET` |
@@ -775,7 +775,6 @@ Home Assistant is off on a new board and is switched on from the app (capability
   `HA_SET` is refused while the heater is not off (`20`).
 - Over Bluetooth Info is not notified, so an app follows the state (waiting → connected) with
   `HA_STATUS`.
-- Refused with `13` on a board without capability bit 6.
 
 ## Pairing and security
 
@@ -970,7 +969,7 @@ own controls runs until someone stops it, like a stock panel, whether or not Hom
 there.
 
 - A run's source is the source of the command that started it (off → heat, fan or priming). Later
-  changes (power, target, heat ↔ fan) from any source keep it. A new start after the heater is off
+  changes (power, target) from any source keep it. A new start after the heater is off
   sets it again.
 - The source is not kept over a restart: after a restart the board never resumes heating anyway.
 

@@ -114,8 +114,6 @@ flamekeeper:
   # The label PIN comes from the board key that production burns into eFuse key block 5 (purpose
   # HMAC_UP; blocks 0-4 stay free for flash encryption and secure boot). PROTOCOL.md.
   pin_efuse_key: 5
-  # Off until the app switches it on.
-  home_assistant: from_app
   # The safety MCU parameters (stm32/core/params.c) that the exchanger bar of the apps shows. Its
   # glow plug goes off by time, not by temperature. The overheat latch is in hardware.
   exchanger_marks:

@@ -453,13 +453,13 @@ void uuid_bytes(uint16_t short_id, uint8_t out[16]) {
     out[i] = be[15 - i];
 }
 
-size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out) {
+size_t encode_info(uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out) {
   out[0] = PROTOCOL_MAJOR;
-  out[1] = board;
+  out[1] = BOARD_FLAMEKEEPER_REV_A2;
   out[2] = uint8_t((info.pairing_locked ? 0x01 : 0) | (info.pin_changed ? 0x02 : 0) | (info.configured ? 0x04 : 0) |
                    (RECORDS_REVISION << 4));  // bit 3 is 0
   // Bits 0-3 and 5 come from the heater. The other bits come from the board.
-  put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | (info.ha_switchable ? CAP_HA_SWITCH : 0) |
+  put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | CAP_HA_SWITCH |
                             ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
                             (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) | (info.has_http_api ? CAP_HTTP_API : 0) |
                             (info.has_support ? CAP_SUPPORT : 0) |
@@ -1056,8 +1056,6 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         break;
       if (arg[0] > 1)
         return result(req, opcode, Result::OUT_OF_RANGE, "0 off, 1 on", out, cap);
-      if (!board.ha_switchable())
-        return result(req, opcode, Result::NOT_SUPPORTED, "Home Assistant is always on on this board", out, cap);
       // A switch restarts the board, and a restart never resumes a run. Thus the heater must be off.
       const Status &st = c.status();
       if (st.mode != Mode::OFF || (st.state != HeaterState::OFF && st.state != HeaterState::UNKNOWN))
@@ -1069,9 +1067,6 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
     case op::HA_KEY_NEW: {
       if (!need(0))
         break;
-      if (!board.ha_switchable())
-        return result(req, opcode, Result::NOT_SUPPORTED, "this board's Home Assistant key is set in its configuration",
-                      out, cap);
       uint8_t key[HA_KEY_SIZE];
       Outcome o = opcode == op::HA_KEY ? board.ha_key(key) : board.ha_key_new(key);
       if (o.result != Result::OK)

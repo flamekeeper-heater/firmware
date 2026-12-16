@@ -29,12 +29,8 @@ CONF_TIME_ID = "time_id"
 CONF_NTP_TIME_ID = "ntp_time_id"
 CONF_INTAKE_TEMPERATURE = "intake_temperature"
 CONF_FAILSAFE_TIMEOUT = "failsafe_timeout"
-CONF_BOARD = "board"
-CONF_PIN = "pin"
 CONF_PIN_EFUSE_KEY = "pin_efuse_key"
-CONF_HOME_ASSISTANT = "home_assistant"
 CONF_EXCHANGER_MARKS = "exchanger_marks"
-CONF_PRECONFIGURED = "preconfigured"
 CONF_COOLDOWN_END = "cooldown_end"
 CONF_GLOW_OFF = "glow_off"
 CONF_DERATE = "derate"
@@ -79,20 +75,10 @@ AUX_WIRE_SCHEMA = cv.Schema(
 )
 
 # Info byte 1 (PROTOCOL.md).
-BOARDS = {"flamekeeper_rev_a2": 2}
-
 flamekeeper_ns = cg.esphome_ns.namespace("flamekeeper")
 Heater = flamekeeper_ns.class_("Heater")
 FlamekeeperHub = flamekeeper_ns.class_("FlamekeeperHub", cg.Component)
-HaMode = flamekeeper_ns.enum("HaMode", is_class=True)
-HA_MODES = {"always_on": HaMode.HA_ALWAYS_ON, "from_app": HaMode.HA_FROM_APP}
 
-
-def _pin(value):
-    value = cv.string_strict(value)
-    if len(value) != 6 or not value.isdigit():
-        raise cv.Invalid("the PIN has exactly six digits")
-    return int(value)
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -117,20 +103,10 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_FAILSAFE_TIMEOUT, default="15min"): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_EXCHANGER_MARKS): EXCHANGER_MARKS_SCHEMA,
         cv.Optional(CONF_GAUGE_MARKS): GAUGE_MARKS_SCHEMA,
-        cv.Optional(CONF_AUX): cv.All(cv.ensure_list(AUX_WIRE_SCHEMA), cv.Length(min=1, max=2)),
-        # This configuration sets up the heater: it needs no SETUP from an app before it runs
-        # (PROTOCOL.md, Setup). Use it for a board that is fitted and set up. A factory reset keeps
-        # the setup.
-        cv.Optional(CONF_PRECONFIGURED, default=False): cv.boolean,
-        # Info byte 1, the board type that the apps see: a name above, or a code for another board.
-        cv.Required(CONF_BOARD): cv.Any(cv.one_of(*BOARDS, lower=True), cv.int_range(min=1, max=255)),
-        # The PIN (Bluetooth passkey, PROTOCOL.md): a fixed one (from secrets.yaml), or a PIN that
-        # the board derives from the board key in this eFuse key block (the Flamekeeper board; the
-        # factory burns the key). With neither, the board keeps a random PIN.
-        cv.Exclusive(CONF_PIN, "pin"): _pin,
-        cv.Exclusive(CONF_PIN_EFUSE_KEY, "pin"): cv.int_range(min=0, max=5),
-        # Home Assistant always on, or off until switched on from the app.
-        cv.Optional(CONF_HOME_ASSISTANT, default="always_on"): cv.enum(HA_MODES, lower=True),
+        cv.Required(CONF_AUX): cv.All(cv.ensure_list(AUX_WIRE_SCHEMA), cv.Length(min=2, max=2)),
+        # The PIN (Bluetooth passkey, PROTOCOL.md) comes from the board key in this eFuse key block
+        # (the factory burns the key). A board whose block holds no key keeps a random PIN.
+        cv.Required(CONF_PIN_EFUSE_KEY): cv.int_range(min=0, max=5),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -141,7 +117,6 @@ async def to_code(config):
     cg.add(var.set_heater(heater))
     await cg.register_component(var, config)
     cg.add(var.set_failsafe_timeout(config[CONF_FAILSAFE_TIMEOUT]))
-    cg.add(var.set_preconfigured(config[CONF_PRECONFIGURED]))
     if CONF_GAUGE_MARKS in config:
         g = config[CONF_GAUGE_MARKS]
         cg.add(var.set_gauge_params(*(g[key] for key in GAUGE_KEYS)))
@@ -149,18 +124,13 @@ async def to_code(config):
         m = config[CONF_EXCHANGER_MARKS]
         cg.add(var.set_exchanger_params(m[CONF_COOLDOWN_END], m[CONF_GLOW_OFF], m[CONF_DERATE], m[CONF_STOP],
                                         m[CONF_HARDWARE_CUTOFF]))
-    for wire in config.get(CONF_AUX, []):
+    for wire in config[CONF_AUX]:
         out = await cg.gpio_pin_expression(wire[CONF_OUTPUT_PIN])
         sense = await cg.get_variable(wire[CONF_SENSE])
         contact = await cg.gpio_pin_expression(wire[CONF_CONTACT_PIN]) if CONF_CONTACT_PIN in wire else cg.nullptr
         cg.add(var.add_aux_wire(out, sense, contact))
     board = var.board()
-    cg.add(board.set_board(BOARDS.get(config[CONF_BOARD], config[CONF_BOARD])))
-    if CONF_PIN in config:
-        cg.add(board.set_fixed_pin(config[CONF_PIN]))
-    if CONF_PIN_EFUSE_KEY in config:
-        cg.add(board.set_pin_efuse_key(config[CONF_PIN_EFUSE_KEY]))
-    cg.add(board.set_ha_mode(config[CONF_HOME_ASSISTANT]))
+    cg.add(board.set_pin_efuse_key(config[CONF_PIN_EFUSE_KEY]))
     if CONF_ROOM_PROBE in config:
         cg.add(var.set_room_probe(await cg.get_variable(config[CONF_ROOM_PROBE])))
     if config[CONF_ROOM_ENTITY]:

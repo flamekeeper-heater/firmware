@@ -25,9 +25,6 @@ struct SimMcu {
   bool no_starts = false;
   uint8_t checks = 0;  // HELLO's checks byte
   uint16_t self_test_failed = 0, self_test_peak_ma = 0;
-  bool run_switch = true;  // capability 14: heat <-> fan during a run
-  bool switch_by_stop = false;  // switches as some emulators do: stop, cool down, start again
-  uint8_t pending = 0;          // the mode to start after that stop
   uint8_t state = 1;    // the app protocol's heater states
   uint8_t ack = 0, start_result = 0;
   int phase = 0;        // polls spent in the current state
@@ -98,26 +95,13 @@ struct SimMcu {
       state = w->mode == LINK_MODE_FAN ? 4 : 3;
       phase = 0;
     }
-    if ((state == 3 || state == 4) && !off_wanted) {
-      uint8_t want = w->mode == LINK_MODE_FAN ? 4 : 3;  // heat <-> fan while running
-      if (want != state && switch_by_stop) {
-        pending = w->mode;
-        state = 6;
-        phase = 0;
-      } else {
-        state = want;
-      }
-    }
-    if (state == 6 && !off_wanted && pending != 0 && (w->mode == LINK_MODE_HEAT || w->mode == LINK_MODE_FAN))
-      pending = w->mode;  // a new change during the stop: the latest mode counts
     if (off_wanted && (state == 2 || state == 3 || state == 4 || state == 7)) {
       state = 6;
       phase = 0;
     }
     if (state == 6 && phase > 3) {
-      state = pending != 0 && !off_wanted ? 2 : 1;
+      state = 1;
       phase = 0;
-      pending = 0;
     }
     o->state = state;
     o->fault = fault;
@@ -163,7 +147,7 @@ static void s_info(void *c, link_info *o) {
   SimMcu *m = static_cast<SimMcu *>(c);
   o->kind = LINK_KIND_STM32;
   o->capabilities = LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_PARAMETERS |
-                    (m->run_switch ? LINK_CAP_RUN_SWITCH : 0) | (m->has_log ? LINK_CAP_FAULT_LOG : 0);
+                    (m->has_log ? LINK_CAP_FAULT_LOG : 0);
   o->param_count = uint8_t(m->params.size());
   o->checks = m->checks;
   o->self_test_failed = m->self_test_failed;
@@ -409,12 +393,9 @@ static void test_start_rule() {
   CHECK(std::fabs(r.st().power_pct - 100.0f) < 1e-3f);
   CHECK(r.st().target_pct == 100 && r.st().power_reason == 8 && r.st().overheat_trim_pct == 12);
   CHECK_EQ(r.st().pump_fuel_trim_pct, -7);  // the fuel trim as the pump gets it
-  // Heat -> fan: no new start.
-  uint8_t start = r.mcu.last.start;
-  CHECK(r.client.set_mode(Mode::FAN).accepted());
-  r.run(300);
-  CHECK(r.mcu.state == 4);
-  CHECK_EQ(r.mcu.last.start, start);
+  // Heat -> fan or priming during a run: off first.
+  CHECK(r.client.set_mode(Mode::FAN).result == Result::NOT_OFF);
+  CHECK(r.client.set_mode(Mode::HEAT).accepted());  // unchanged mode: fine
   CHECK(r.client.set_mode(Mode::PRIME).result == Result::NOT_OFF);
 
   // The heater stops by itself: it stays off, and the client follows.
@@ -571,53 +552,12 @@ static void test_refusals() {
   CHECK(std::strcmp(names, "none") == 0);
   r.mcu.checks = 0;
   r.mcu.no_starts = false;
-  // An MCU that cannot switch heat <-> fan during a run: off first.
-  Rig b;
-  b.mcu.run_switch = false;
-  b.run(300);
-  CHECK(b.client.set_mode(Mode::HEAT).accepted());
-  b.run(600);
-  CHECK(b.client.set_mode(Mode::FAN).result == Result::NOT_OFF);
-  CHECK(b.client.set_mode(Mode::HEAT).accepted());  // unchanged mode: fine
   // Silent from the start: refused with no reply.
   Rig q;
   q.mcu.silent = true;
   q.run(300);
   CHECK(q.client.set_mode(Mode::HEAT).result == Result::NO_REPLY);
   CHECK_EQ(q.client.capabilities(), 0);
-}
-
-// An MCU that switches heat <-> fan with a stop and a new start: the run and its start number
-// continue through the stop, and off during the stop ends the run.
-static void test_switch_by_stop() {
-  Rig r;
-  r.mcu.switch_by_stop = true;
-  r.run(300);
-  CHECK(r.client.set_mode(Mode::HEAT).accepted());
-  r.run(600);
-  CHECK_EQ(r.mcu.state, 3);
-  uint8_t start = r.mcu.ack;
-  CHECK(r.client.set_mode(Mode::FAN).accepted());
-  bool left_run = false, cooled = false;
-  for (int i = 0; i < 30; i++) {
-    r.run(100);
-    left_run |= r.st().mode == Mode::OFF;
-    cooled |= r.mcu.state == 6;
-  }
-  CHECK(!left_run);
-  CHECK(cooled);
-  CHECK_EQ(r.mcu.state, 4);
-  CHECK_EQ(r.mcu.ack, start);
-  CHECK(r.st().mode == Mode::FAN);
-  // Back to heat, then off before the stop is over: no restart.
-  CHECK(r.client.set_mode(Mode::HEAT).accepted());
-  r.run(200);
-  CHECK_EQ(r.mcu.state, 6);
-  CHECK(r.client.set_mode(Mode::OFF).accepted());
-  r.run(1500);
-  CHECK_EQ(r.mcu.state, 1);
-  CHECK(r.st().mode == Mode::OFF);
-  CHECK_EQ(r.mcu.ack, start);
 }
 
 static void test_params() {
@@ -906,7 +846,6 @@ int main() {
   test_lost_link();
   test_hello_after_mcu_restart();
   test_refusals();
-  test_switch_by_stop();
   test_params();
   test_controller_on_top();
   test_fault_log();

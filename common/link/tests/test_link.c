@@ -81,13 +81,13 @@ static void test_frames(void) {
 
 static void test_records(void) {
   uint8_t b[LINK_FRAME_MAX];
-  link_info i = {1, LINK_KIND_STM32, {0, 1, 2}, LINK_CAP_FAN_ONLY | LINK_CAP_RUN_SWITCH, 21,
+  link_info i = {1, LINK_KIND_STM32, {0, 1, 2}, LINK_CAP_FAN_ONLY | LINK_CAP_FAULT_LOG, 21,
                  LINK_RESET_WATCHDOG, LINK_CHECK_OPTION_BYTES, 0x0010, 85, "Flamekeeper safety 0.1.2"};
   size_t n = link_encode_info(&i, b);
   CHECK_EQ(n, 16 + 24);
   CHECK_EQ(b[1], 2);
   CHECK_EQ(b[5], 0x01);
-  CHECK_EQ(b[6], 0x40);
+  CHECK_EQ(b[6], 0x80);
   link_info i2;
   CHECK(link_decode_info(b, n, &i2));
   CHECK(strcmp(i2.text, "Flamekeeper safety 0.1.2") == 0);
@@ -219,7 +219,7 @@ typedef struct {
 
 static void f_info(void *c, link_info *o) {
   (void) c;
-  o->kind = LINK_KIND_EMULATOR;
+  o->kind = LINK_KIND_STM32;
   o->param_count = 1;
   strcpy(o->text, "fake");
 }
@@ -331,7 +331,7 @@ static void test_server(void) {
   link_info info;
   CHECK(link_decode_info(link_reply_payload(r), link_reply_payload_len(r), &info));
   CHECK_EQ(info.major, LINK_MAJOR); /* the server fills it in */
-  CHECK_EQ(info.kind, LINK_KIND_EMULATOR);
+  CHECK_EQ(info.kind, LINK_KIND_STM32);
   CHECK(strcmp(info.text, "fake") == 0);
 
   uint8_t want[7];

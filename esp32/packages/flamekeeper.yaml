@@ -1,9 +1,9 @@
 # All board profiles use this file: the Flamekeeper hub, the BLE service, the Wi-Fi transport and
 # EVERY Home Assistant entity. A board profile adds only hardware (UART, the heater backend with id
-# `heater_bus`, board sensors), the board-specific keys of the hub (pin / pin_efuse_key,
-# home_assistant) and these substitutions:
+# `heater_bus`, board sensors), the board-specific keys of the hub (pin_efuse_key, aux) and these
+# substitutions:
 #   board_model   Device Information "Model Number" over BLE, for example "Flamekeeper rev A2"
-#   board_id      Info byte 1: flamekeeper_rev_a2, or a board code 1-255
+#   board_id      the project name's board part, for example flamekeeper_rev_a2
 # The release script (tools/release.sh) also sets firmware_version: the "major.minor.patch" that
 # Info reports and the update manifests compare (0.1.0 for builds made by hand). Optional:
 #   room_temperature_entity  a Home Assistant temperature sensor for the room reading, until one is
@@ -44,7 +44,6 @@ api:
 
 flamekeeper:
   id: heater
-  board: ${board_id}
   heater_id: heater_bus
   room_temperature_entity: ${room_temperature_entity}
   time_id: flamekeeper_time  # the Home Assistant time (UTC only), with NTP and the apps

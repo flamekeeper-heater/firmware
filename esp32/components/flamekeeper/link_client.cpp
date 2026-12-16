@@ -408,9 +408,8 @@ void LinkClient::on_reply_(const uint8_t *f) {
       break;
     case LINK_OP_PARAM_APPLY:
       // The PARAM_GET sweep picks up the new values.
-      if (this->apply_events_ || result != LINK_OK)
-        this->emit_(Event::PARAMS_APPLIED, result == LINK_OK ? Result::OK : Result::REFUSED, 0,
-                    result == LINK_OK ? "saved in the heater" : "the heater refused the changes");
+      this->emit_(Event::PARAMS_APPLIED, result == LINK_OK ? Result::OK : Result::REFUSED, 0,
+                  result == LINK_OK ? "saved in the heater" : "the heater refused the changes");
       break;
     default:
       break;
@@ -578,10 +577,10 @@ Outcome LinkClient::set_mode(Mode mode) {
     return Outcome::refuse(Result::BUSY, "the heater refuses starts (update or start-up check)");
   const uint8_t want = uint8_t(mode);
   if (this->mode_ != LINK_MODE_OFF) {
-    // Running: heat <-> fan needs no new start if the MCU can switch. Priming starts only from off.
+    // Running: another mode needs off first. Priming starts only from off.
     if (mode == Mode::PRIME || this->mode_ == LINK_MODE_PRIME)
       return Outcome::refuse(Result::NOT_OFF, "the heater must be off");
-    if (want != this->mode_ && !(this->info_.capabilities & LINK_CAP_RUN_SWITCH))
+    if (want != this->mode_)
       return Outcome::refuse(Result::NOT_OFF, "set the heater to off first, then start it in the other mode");
     this->mode_ = want;
     return Outcome::ok();

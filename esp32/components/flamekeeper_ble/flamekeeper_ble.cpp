@@ -374,7 +374,7 @@ void FlamekeeperBLE::update_values_(uint32_t now) {
   const uint32_t locked = this->limiter_.locked_ms(now);
   p.pairing_locked = locked != 0;
   p.pairing_wait_s = uint16_t((locked + 999) / 1000);
-  this->info_len_ = fk::ble::encode_info(this->hub_->board().board(), s.capabilities, p, this->info_);
+  this->info_len_ = fk::ble::encode_info(s.capabilities, p, this->info_);
   if ((this->info_len_ != this->last_info_len_ || memcmp(this->info_, this->last_info_, this->info_len_) != 0) &&
       now - this->last_info_ms_ >= 1000) {
     memcpy(this->last_info_, this->info_, this->info_len_);

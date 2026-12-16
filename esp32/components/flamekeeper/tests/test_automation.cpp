@@ -1136,7 +1136,6 @@ struct NoBoard : fk::BoardSettings {
   void wifi_status(fk::WifiStatus &) const override {}
   fk::Outcome wifi_set(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   fk::Outcome wifi_off() override { return fk::Outcome::ok(); }
-  bool ha_switchable() const override { return false; }
   fk::HaState ha_state() const override { return fk::HaState::OFF; }
   bool ha_key_set() const override { return false; }
   fk::Outcome ha_set(bool) override { return fk::Outcome::ok(); }

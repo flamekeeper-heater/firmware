@@ -1,7 +1,6 @@
 // The ESP32 side of the link to the safety MCU (DESIGN.md), as a heater backend. All parts above
 // heater.h (the controller, Home Assistant, the apps) use it as they use any other heater. It talks
-// to the safety MCU that answers on the transport: the Flamekeeper STM32 over UART1, or an
-// emulator in memory from a backend for another heater.
+// to the safety MCU (the Flamekeeper STM32) over UART1.
 //
 // Plain C++ on the shared C codec (link.h). Host tests are in tests/test_link_client.cpp.
 #pragma once
@@ -87,9 +86,6 @@ class LinkClient : public Heater {
 
   // The fuel and fan trims that the ESP32 adds (altitude trim, the user's live trims).
   void set_trims(int fuel_pct, int fan_pct) override;
-  // Whether a PARAM_APPLY reply raises the applied / saved event (default). An emulator that syncs
-  // parameters with its heater turns this off. Its sync raises the events when the heater has the values.
-  void set_apply_events(bool on) { this->apply_events_ = on; }
   // Clears a latched fault on the MCU (a user reset).
   Outcome reset_fault() override;
   Outcome glow_plug_fitted() override;
@@ -246,7 +242,6 @@ class LinkClient : public Heater {
   float target_c_{DEFAULT_TARGET_C};
   uint32_t now_{0};
   mutable char status_text_[48]{};
-  bool apply_events_{true};
 };
 
 }  // namespace flamekeeper

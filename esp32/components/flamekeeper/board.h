@@ -60,7 +60,6 @@ struct BoardInfo {
   bool pin_changed{false};
   bool configured{false};  // the heater was set up (Info flags bit 2)
   HaState ha{HaState::OFF};
-  bool ha_switchable{false};  // capability bit 6: the app can switch Home Assistant on and off
   bool can_update{false};     // capability bit 8: board firmware updates from the app
   bool has_relay{false};      // capability bit 9: the internet relay
   bool has_http_api{false};   // capability bit 12: the board's web page and HTTP API
@@ -198,7 +197,6 @@ class BoardSettings {
   virtual void wifi_status(WifiStatus &out) const = 0;
   virtual Outcome wifi_set(const uint8_t *ssid, size_t ssid_len, const uint8_t *password, size_t len) = 0;
   virtual Outcome wifi_off() = 0;
-  virtual bool ha_switchable() const = 0;
   virtual HaState ha_state() const = 0;
   virtual bool ha_key_set() const = 0;
   virtual Outcome ha_set(bool on) = 0;  // restarts the board when it changes

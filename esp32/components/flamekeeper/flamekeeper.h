@@ -176,7 +176,6 @@ class FlamekeeperHub : public Component {
 
   void set_failsafe_timeout(uint32_t ms) { this->failsafe_ms_ = ms; }
   // The board's own configuration sets its heater as set up (no SETUP needed). A factory reset keeps it.
-  void set_preconfigured(bool on) { this->preconfigured_ = on; }
   // The heater parameters with its pump and fan ranges (GAUGE_MARKS), from the YAML.
   void set_gauge_params(uint16_t pump_min, uint16_t pump_max, uint16_t pump_limit, uint16_t fan_min,
                         uint16_t fan_max, uint16_t fan_limit, uint16_t fan_only_min, uint16_t fan_only_max) {
@@ -228,7 +227,6 @@ class FlamekeeperHub : public Component {
   bool bluetooth_room_{false};
   ESPPreferenceObject tuning_pref_;
   ESPPreferenceObject setup_pref_;
-  bool preconfigured_{false};
   static const uint32_t SETUP_KEY = 0x464B5355UL;   // "FKSU"
   static const uint32_t SETUP_DONE = 0x53455431UL;  // "SET1"
   ESPPreferenceObject maintenance_pref_;

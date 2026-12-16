@@ -189,20 +189,6 @@ esp32/tools/provision.py label --serial FKA2-2650-0001   # a lost label (needs t
   header. The master key stays in the macOS keychain (`master-key create`, then `master-key backup`
   to an offline copy).
 
-## On a dev board, without the safety MCU
-
-`esp32/flamekeeper-c6-dev.yaml` is the rev A2 build for an ESP32-C6 dev board (DevKitC-1 pinout,
-8 MB, a USB serial bridge on UART0), with the link on UART0. `stm32/tools/standin/standin.sh`
-runs the safety MCU's core and the tests' heater model on the computer in real time, on that
-bridge's port, so the board can be set up, paired, started and stopped with only USB connected.
-Install over the native USB port (it also carries the logs); the PIN is printed in the log as
-"Development PIN". Not covered: the safety MCU's own update and the board's analog front end.
-
-```bash
-cd esp32 && uv run --with esphome==2026.10.2 esphome run flamekeeper-c6-dev.yaml --device <native USB port>
-stm32/tools/standin/standin.sh <bridge port>
-```
-
 ## Tests
 
 ```bash

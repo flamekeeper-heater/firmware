@@ -25,7 +25,7 @@ static const char *const SERVICE_UUID = "81ce1000-024c-414c-9ca7-e0972fed52ee";
 // The same UUID as the 16 bytes that Bluetooth sends (least significant byte first).
 void uuid_bytes(uint16_t short_id, uint8_t out[16]);
 
-enum Board : uint8_t { BOARD_FLAMEKEEPER_REV_A2 = 2 };  // other codes are for other boards
+enum Board : uint8_t { BOARD_FLAMEKEEPER_REV_A2 = 2 };
 
 // Info: the fixed part, u8 length and the heater's name (0 to HEATER_NAME_MAX bytes of UTF-8), then
 // the safety MCU's version (3 bytes).
@@ -152,7 +152,7 @@ static const uint8_t SUPPORT_SET = 0xA5;  // u8 hours: 0 off, 24 or 168 on -> as
 // Remote support access: may the support tool send this command? Reads only (PROTOCOL.md).
 bool support_allowed(uint8_t opcode);
 
-// Capability bit 6 (Info): the app can switch Home Assistant on and off.
+// Capability bit 6 (Info): the app can switch Home Assistant on and off. Always set.
 static const uint32_t CAP_HA_SWITCH = 1u << 6;
 // Capability bit 7: Bluetooth thermometers.
 static const uint32_t CAP_BLUETOOTH_ROOM = 1u << 7;
@@ -184,7 +184,7 @@ static const size_t SENSOR_MODEL_MAX = 16;
 static const uint8_t EVENT_WIFI_CHANGED = 0x05;
 
 // Writes Info (at most INFO_MAX bytes) and returns its length.
-size_t encode_info(uint8_t board, uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out);
+size_t encode_info(uint32_t heater_capabilities, const BoardInfo &info, uint8_t *out);
 // True for a name that SET_NAME accepts: at most HEATER_NAME_MAX bytes of valid UTF-8 (shortest
 // forms, no surrogates), without control characters (U+0000-001F, U+007F-009F).
 bool valid_name(const uint8_t *s, size_t len);

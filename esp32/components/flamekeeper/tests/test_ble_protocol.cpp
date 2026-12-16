@@ -107,7 +107,7 @@ struct FakeBoard : fk::BoardSettings {
   fk::RelayControl *relay() override { return rel; }
   uint32_t pin = 0;
   std::string ssid, wifi_pw;
-  bool switchable = true, ha_on = false, key_set = false;
+  bool ha_on = false, key_set = false;
   int resets = 0;
   fk::Outcome reset_result = fk::Outcome::ok();
   fk::Outcome factory_reset_from_app() override {
@@ -151,7 +151,6 @@ struct FakeBoard : fk::BoardSettings {
     wifi_offs++;
     return fk::Outcome::ok();
   }
-  bool ha_switchable() const override { return switchable; }
   fk::HaState ha_state() const override { return ha_on ? fk::HaState::WAITING : fk::HaState::OFF; }
   bool ha_key_set() const override { return key_set; }
   fk::Outcome ha_set(bool on) override {
@@ -255,14 +254,14 @@ static void test_info() {
   p.ha = fk::HaState::WAITING;
   p.version[0] = 1, p.version[1] = 2, p.version[2] = 3;
   p.build_utc = 1795000000u;
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 20);
+  CHECK_EQ(ble::encode_info(0xFFFFFFFFu, p, out), 20);
   CHECK_EQ(out[16], 0);  // no name
   CHECK(out[17] == 0 && out[18] == 0 && out[19] == 0);  // the safety MCU not known yet
   // The heater's name after the fixed part: u8 length, the UTF-8 bytes.
   // Then the safety MCU's version.
   std::strcpy(p.name, "Garage heater");
   p.safety_version[0] = 0, p.safety_version[1] = 1, p.safety_version[2] = 16;
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0xFFFFFFFFu, p, out), 17 + 13 + 3);
+  CHECK_EQ(ble::encode_info(0xFFFFFFFFu, p, out), 17 + 13 + 3);
   CHECK(out[16] == 13 && std::memcmp(out + 17, "Garage heater", 13) == 0);
   CHECK(out[30] == 0 && out[31] == 1 && out[32] == 16);
   p.name[0] = 0;
@@ -270,23 +269,22 @@ static void test_info() {
   CHECK_EQ(out[1], 2);
   CHECK_EQ(out[2], 0x22);  // the PIN changed; not set up (bit 2); records revision 2 (bits 4-7)
   // The heater's bits 0-3 and 5, bit 7 (Bluetooth thermometers), bit 10 (a Home Assistant room
-  // sensor), bit 11 (the heater's fault log); bit 6 is the board's.
-  CHECK_EQ(u16(out + 3), 0x0CAF);
+  // sensor), bit 11 (the heater's fault log); bit 6 (the board's) is always set.
+  CHECK_EQ(u16(out + 3), 0x0CEF);
   CHECK_EQ(out[5], 2);
   CHECK_EQ(out[6], 1);
   CHECK(out[7] == 1 && out[8] == 2 && out[9] == 3);
   CHECK_EQ(uint32_t(i32(out + 10)), 1795000000u);
   p.can_update = true;
-  ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0, p, out);
-  CHECK_EQ(u16(out + 3), 0x0100);  // bit 8: board firmware updates
+  ble::encode_info(0, p, out);
+  CHECK_EQ(u16(out + 3), 0x0140);  // bit 8: board firmware updates; bit 6 always
   p.can_update = false;
-  p.ha_switchable = true;
   p.pin_changed = true;
-  ble::encode_info(ble::Board(1), fk::cap::FAN_ONLY, p, out);
+  ble::encode_info(fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
   CHECK_EQ(out[2], 0x22);
   p.configured = true;  // set up: bit 2
-  ble::encode_info(ble::Board(1), 0, p, out);
+  ble::encode_info(0, p, out);
   CHECK_EQ(out[2], 0x26);
   p.configured = false;
   CHECK_EQ(u16(out + 14), 0);
@@ -294,11 +292,11 @@ static void test_info() {
   p.pin_changed = false;
   p.pairing_locked = true;
   p.pairing_wait_s = 300;
-  ble::encode_info(ble::Board(1), 0, p, out);
+  ble::encode_info(0, p, out);
   CHECK_EQ(out[2], 0x21);
   CHECK_EQ(u16(out + 14), 300);
   p.pairing_locked = false;  // the seconds count only while locked
-  ble::encode_info(ble::Board(1), 0, p, out);
+  ble::encode_info(0, p, out);
   CHECK_EQ(out[2], 0x20);  // bit 3 is not used and stays 0
   CHECK_EQ(u16(out + 14), 0);
 }
@@ -675,12 +673,6 @@ static void test_board_commands() {
   r.cmd({16, ble::op::SET_MODE, 0});
   r.cmd({17, ble::op::HA_SET, 0});
   CHECK(r.res() == Result::OK);
-  // Not on a board where Home Assistant is always on.
-  r.board.switchable = false;
-  r.cmd({18, ble::op::HA_SET, 1});
-  CHECK(r.res() == Result::NOT_SUPPORTED);
-  r.cmd({19, ble::op::HA_KEY});
-  CHECK(r.res() == Result::NOT_SUPPORTED);
 }
 
 // The factory reset from the app needs a paired phone over Bluetooth and the user's confirmation.
@@ -811,8 +803,8 @@ static void test_relay_commands() {
   fk::BoardInfo p;
   p.has_relay = true;
   uint8_t info[ble::INFO_MAX];
-  ble::encode_info(ble::Board(1), 0, p, info);
-  CHECK(u16(info + 3) == 0x0200);
+  ble::encode_info(0, p, info);
+  CHECK(u16(info + 3) == 0x0240);
   fk::Status s;
   s.relay_phones = 1;
   uint8_t st[ble::STATE_SIZE];
@@ -1044,7 +1036,7 @@ static void test_frozen_core() {
   p.can_update = true;
   std::strcpy(p.name, "H");
   uint8_t out[64];
-  CHECK_EQ(ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2, 0, p, out), 21);
+  CHECK_EQ(ble::encode_info(0, p, out), 21);
   CHECK(out[0] == 1 && out[1] == 2);                    // protocol major, board
   CHECK_EQ(out[2] >> 4, ble::RECORDS_REVISION);         // the records revision
   CHECK(u16(out + 3) & 0x0100);                         // board updates
@@ -1191,8 +1183,8 @@ static void test_http_api_commands() {
   fk::BoardInfo p;
   p.has_http_api = true;
   uint8_t info[ble::INFO_MAX];
-  ble::encode_info(ble::Board(1), 0, p, info);
-  CHECK_EQ(u16(info + 3), 0x1000);
+  ble::encode_info(0, p, info);
+  CHECK_EQ(u16(info + 3), 0x1040);
 }
 
 // Remote support access: only a phone turns it on, and the code goes only to a phone.
@@ -1230,8 +1222,8 @@ static void test_support_commands() {
   fk::BoardInfo p;
   p.has_support = true;
   uint8_t info[ble::INFO_MAX];
-  ble::encode_info(ble::Board(1), 0, p, info);
-  CHECK(u16(info + 3) == 0x2000);
+  ble::encode_info(0, p, info);
+  CHECK(u16(info + 3) == 0x2040);
   fk::Status st;
   st.support_on = true;
   uint8_t rec[ble::STATE_SIZE];

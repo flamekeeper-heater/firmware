@@ -520,8 +520,7 @@ void FlamekeeperNet::loop() {
       // The protocol major, as Info byte 0.
       static const char PROTOCOL[] = {char('0' + fk::ble::PROTOCOL_MAJOR), 0};
       static_assert(fk::ble::PROTOCOL_MAJOR < 10, "one digit");
-      static char board[4];  // Info byte 1, in decimal
-      snprintf(board, sizeof(board), "%u", unsigned(this->hub_->board().board()));
+      static const char board[] = {char('0' + fk::ble::BOARD_FLAMEKEEPER_REV_A2), 0};  // Info byte 1
       mdns_txt_item_t txt[2] = {{"protocol", PROTOCOL}, {"board", board}};
       if (mdns_service_add(nullptr, "_flamekeeper", "_tcp", this->port_, txt, 2) == ESP_OK)
         this->mdns_added_ = true;
@@ -694,7 +693,7 @@ void FlamekeeperNet::handle_(Inbox &in, uint32_t now) {
       this->hub_->board().info(info);
       uint8_t frame[1 + fk::ble::INFO_MAX];
       frame[0] = fk::wire::INFO;
-      size_t n = fk::ble::encode_info(this->hub_->board().board(), this->hub_->status().capabilities, info, frame + 1);
+      size_t n = fk::ble::encode_info(this->hub_->status().capabilities, info, frame + 1);
       memcpy(added.last_info, frame + 1, n);
       added.last_info_len = n;
       added.info_ms = now;
@@ -789,7 +788,7 @@ void FlamekeeperNet::update_(Client &c, uint32_t now) {
   fk::BoardInfo info;
   this->hub_->board().info(info);
   uint8_t rec[fk::ble::INFO_MAX];
-  size_t rec_len = fk::ble::encode_info(this->hub_->board().board(), this->hub_->status().capabilities, info, rec);
+  size_t rec_len = fk::ble::encode_info(this->hub_->status().capabilities, info, rec);
   if ((rec_len != c.last_info_len || memcmp(rec, c.last_info, rec_len) != 0) && now - c.info_ms >= 1000) {
     memcpy(c.last_info, rec, rec_len);
     c.last_info_len = rec_len;

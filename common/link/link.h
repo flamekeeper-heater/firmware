@@ -119,12 +119,10 @@ static inline uint32_t link_get32(const uint8_t *p) {
 #define LINK_CAP_PRIME (1u << 1)
 #define LINK_CAP_PRIME_STOP (1u << 2)
 #define LINK_CAP_PARAMETERS (1u << 3)
-#define LINK_CAP_TRIMS (1u << 4)
-/* Bits 5-13: unused. */
-#define LINK_CAP_RUN_SWITCH (1u << 14) /* heat <-> fan during a run, without a new start */
+/* Bits 4-14: unused. */
 #define LINK_CAP_FAULT_LOG (1u << 15)  /* FAULT_LOG and FAULT_LOG_CLEAR; Status log_seq */
 
-enum { LINK_KIND_EMULATOR = 1, LINK_KIND_STM32 = 2 };
+enum { LINK_KIND_STM32 = 2 };
 enum {
   LINK_RESET_UNKNOWN = 0,
   LINK_RESET_POWER_ON = 1,

@@ -25,7 +25,7 @@ struct ShrinkingHelp : LinkTransport {
       case LINK_OP_HELLO: {
         link_info info{};
         info.major = LINK_MAJOR;
-        info.kind = LINK_KIND_EMULATOR;
+        info.kind = LINK_KIND_STM32;
         info.capabilities = LINK_CAP_PARAMETERS;
         info.param_count = 1;
         len = link_encode_info(&info, out);

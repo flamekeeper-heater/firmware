@@ -154,7 +154,6 @@ struct FakeBoard : fk::BoardSettings {
   }
   fk::Outcome wifi_set(const uint8_t *, size_t, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
   fk::Outcome wifi_off() override { return fk::Outcome::ok(); }
-  bool ha_switchable() const override { return true; }
   fk::HaState ha_state() const override { return fk::HaState::OFF; }
   bool ha_key_set() const override { return false; }
   fk::Outcome ha_set(bool) override { return fk::Outcome::ok(); }
@@ -212,20 +211,20 @@ static void records() {
       uint32_t build;
       const char *heater_name;
     };
-    // Masks 0x2a, 0x4c and 0x60 give each of bits 1 to 6 its own on/off pattern. Flags bits 0 and 1
+    // Masks 0x2a, 0x4c and 0x60 give each of bits 1 to 5 its own on/off pattern. Bit 6 is always set. Flags bits 0 and 1
     // do the same. Flags bit 2 (set up) follows bit 0 of the mask. Flags bits 4-7 are the records revision.
     const V vs[] = {
         {"info, capabilities 0x16f, flags bits 0 and 1, pairing locked 300 s", 0x16F, true, true, 300,
          fk::WifiState::CONNECTED, fk::HaState::WAITING, {1, 2, 3}, 1795000000u, "Garage heater"},
-        {"info, capabilities 0x2a, no flags", 0x2A, false, false, 0, fk::WifiState::FAILED,
+        {"info, capabilities 0x6a, no flags", 0x6A, false, false, 0, fk::WifiState::FAILED,
          fk::HaState::CONNECTED, {0, 10, 255}, 1, ""},
         {"info, capabilities 0x14c, flags bits 0 and 1, pairing locked 65535 s", 0x14C, true, true,
          65535, fk::WifiState::CONNECTING, fk::HaState::OFF, {255, 0, 7}, 0xFFFFFFFEu, "Chalet \u2013 S\u00fcd \u2744"},
         {"info, capabilities 0x60, no flags", 0x60, false, false, 0, fk::WifiState::OFF,
          fk::HaState::WAITING, {0, 0, 0}, 0, "abcdefghijklmnopqrstuvwxyz012"},
-        {"info, capabilities 0x801, the heater's fault log, pairing locked 10 s", 0x801, true, false, 10,
+        {"info, capabilities 0x841, the heater's fault log, pairing locked 10 s", 0x841, true, false, 10,
          fk::WifiState::CONNECTED, fk::HaState::CONNECTED, {0, 2, 0}, 1795000000u, "flamekeeper-a1b2c3"},
-        {"info, capabilities 0x1001, the web page and HTTP API", 0x1001, false, false, 0, fk::WifiState::CONNECTED,
+        {"info, capabilities 0x1041, the web page and HTTP API", 0x1041, false, false, 0, fk::WifiState::CONNECTED,
          fk::HaState::OFF, {0, 3, 0}, 1795000000u, "Cabin heater"},
     };
     for (const V &v : vs) {
@@ -235,7 +234,6 @@ static void records() {
       p.wifi = v.wifi;
       p.pin_changed = v.pin;
       p.ha = v.ha;
-      p.ha_switchable = (v.mask & 0x40) != 0;
       uint8_t out[ble::INFO_MAX];
       std::strncpy(p.name, v.heater_name, fk::HEATER_NAME_MAX);
       p.can_update = (v.mask & 0x100) != 0;
@@ -248,8 +246,7 @@ static void records() {
       if (mcu)
         p.safety_version[0] = 0, p.safety_version[1] = 1, p.safety_version[2] = 16;
       // The heater also reports bit 4 (parameters): Info leaves it out.
-      size_t n = ble::encode_info(ble::BOARD_FLAMEKEEPER_REV_A2,
-                                  (v.mask & 0xBF) | 0x10 | ((v.mask & 0x800) ? fk::cap::FAULT_LOG : 0), p, out);
+      size_t n = ble::encode_info((v.mask & 0xBF) | 0x10 | ((v.mask & 0x800) ? fk::cap::FAULT_LOG : 0), p, out);
       CHECK_EQ(n, 17 + std::strlen(v.heater_name) + 3);
       uint32_t caps = v.mask;
       auto bit = [&](int i) { return std::string((caps >> i) & 1 ? "true" : "false"); };
@@ -979,9 +976,11 @@ static void records() {
       record("result, SET_MODE refused: low battery cut-off mismatch (2E)", "result", rf.data(), rf.size(), result_expect(rf));
     }
 
-    // --- the AUX wires: a record set and read back, the status with and without wires ---
+    // --- the AUX wires: a record set and read back, the status ---
     {
       Rig ar;
+      VectorWires hw;
+      ar.x.set_hardware(&hw);
       // AUX2: a thermostat contact, dry contact, hold 0.5 s (threshold unused, 6.0 V)
       Bytes set = ar.run({60, ble::op::AUX_SET, 1, 1, 0x40, 5, 0, 60, 0, 0, 0});
       CHECK(set.size() == 3 && set[2] == 0);
@@ -990,16 +989,11 @@ static void records() {
       CHECK(bad[2] == uint8_t(fk::Result::OUT_OF_RANGE));
       record("result, AUX_SET refused: a dry contact on AUX1 (12)", "result", bad.data(), bad.size(), result_expect(bad));
       Bytes get = ar.run({62, ble::op::AUX_GET, 1});
-      CHECK(get.size() == 3 + 10 && get[4] == 0);
-      record("result, AUX_GET AUX2 on a board without wires (wires 0)", "result", get.data(), get.size(), result_expect(get));
-      Bytes st0 = ar.run({63, ble::op::AUX_STATUS});
-      CHECK(st0.size() == 3 + 9 && st0[3] == 0);
-      record("result, AUX_STATUS on a board without wires", "result", st0.data(), st0.size(), result_expect(st0));
+      CHECK(get.size() == 3 + 10 && get[4] == 2);
+      record("result, AUX_GET AUX2 (wires 2)", "result", get.data(), get.size(), result_expect(get));
       Bytes sw = ar.run({64, ble::op::AUX_SWITCH, 0, 1});
       CHECK(sw[2] == uint8_t(fk::Result::NOT_SUPPORTED));
-      record("result, AUX_SWITCH refused: no wires (13)", "result", sw.data(), sw.size(), result_expect(sw));
-      VectorWires hw;
-      ar.x.set_hardware(&hw);
+      record("result, AUX_SWITCH refused: AUX1 is not a switch (13)", "result", sw.data(), sw.size(), result_expect(sw));
       Bytes v1 = ar.run({65, ble::op::AUX_SET, 0, 5, 0, 0, 0, 0, 0, 0, 0});  // AUX1: a voltage reading
       CHECK(v1[2] == 0);
       ar.c.tick(1000, false);

@@ -375,8 +375,8 @@ void BoardServices::setup() {
   }
 #endif
 
-  // Home Assistant: off until the app switches it on (Flamekeeper board), or always on.
-  if (this->ha_mode_ == HaMode::HA_FROM_APP) {
+  // Home Assistant: off until the app switches it on.
+  {
     uint8_t on = 0;
     this->ha_on_ = this->ha_pref_.load(&on) && on == 1;
 #ifdef USE_API
@@ -390,50 +390,41 @@ void BoardServices::setup() {
 }
 
 void BoardServices::load_pin_() {
-  switch (this->pin_source_) {
-    case PinSource::PIN_FIXED:
-      this->label_pin_ = this->configured_pin_;
-      break;
-    case PinSource::PIN_EFUSE: {
+  bool from_key = false;
 #if SOC_HMAC_SUPPORTED
-      esp_efuse_block_t block = esp_efuse_block_t(EFUSE_BLK_KEY0 + this->efuse_key_);
-      if (esp_efuse_get_key_purpose(block) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP) {
-        hmac_key_id_t key = hmac_key_id_t(HMAC_KEY0 + this->efuse_key_);
-        const PinHmac hmac = [key](const uint8_t *msg, size_t len, uint8_t out[32]) {
-          return esp_hmac_calculate(key, msg, len, out) == ESP_OK;
-        };
-        uint32_t pin = 0;
-        if (label_pin(hmac, &pin)) {
-          this->label_pin_ = pin;
-          this->key_check_valid_ = key_check(hmac, &this->key_check_);
-          break;
-        }
-        ESP_LOGE(TAG, "The HMAC peripheral failed: falling back to a random PIN");
-      } else {
-        ESP_LOGW(TAG, "eFuse key %u holds no board key (not provisioned): using a random PIN", this->efuse_key_);
-      }
+  esp_efuse_block_t block = esp_efuse_block_t(EFUSE_BLK_KEY0 + this->efuse_key_);
+  if (esp_efuse_get_key_purpose(block) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP) {
+    hmac_key_id_t key = hmac_key_id_t(HMAC_KEY0 + this->efuse_key_);
+    const PinHmac hmac = [key](const uint8_t *msg, size_t len, uint8_t out[32]) {
+      return esp_hmac_calculate(key, msg, len, out) == ESP_OK;
+    };
+    uint32_t pin = 0;
+    if (label_pin(hmac, &pin)) {
+      this->label_pin_ = pin;
+      this->key_check_valid_ = key_check(hmac, &this->key_check_);
+      from_key = true;
+    } else {
+      ESP_LOGE(TAG, "The HMAC peripheral failed: falling back to a random PIN");
+    }
+  } else {
+    ESP_LOGW(TAG, "eFuse key %u holds no board key (not provisioned): using a random PIN", this->efuse_key_);
+  }
 #else
-      ESP_LOGE(TAG, "This chip has no HMAC peripheral: using a random PIN");
+  ESP_LOGE(TAG, "This chip has no HMAC peripheral: using a random PIN");
 #endif
+  if (!from_key) {
+    // A board without a board key (not provisioned yet) keeps a random PIN.
+    uint32_t key;
+    if (this->random_pin_pref_.load(&key) && passkey_valid(key)) {
+      this->label_pin_ = key;
+    } else {
+      this->label_pin_ = passkey_from_random([] { return random_uint32(); });
+      this->random_pin_pref_.save(&this->label_pin_);
+      settings::write();
     }
-      // a board without provisioning also needs a PIN
-      [[fallthrough]];
-    case PinSource::PIN_RANDOM: {
-      uint32_t key;
-      if (this->random_pin_pref_.load(&key) && passkey_valid(key)) {
-        this->label_pin_ = key;
-      } else {
-        this->label_pin_ = passkey_from_random([] { return random_uint32(); });
-        this->random_pin_pref_.save(&this->label_pin_);
-        settings::write();
-      }
-      if (this->pin_source_ == PinSource::PIN_EFUSE) {
-        char s[7];
-        format_passkey(this->label_pin_, s);
-        ESP_LOGW(TAG, "Development PIN: %s", s);  // only on boards without a board key
-      }
-      break;
-    }
+    char s[7];
+    format_passkey(this->label_pin_, s);
+    ESP_LOGW(TAG, "Development PIN: %s", s);
   }
   PinPref p{};
   this->user_pin_valid_ = this->pin_pref_.load(&p) && p.magic == PIN_MAGIC && passkey_valid(p.pin);
@@ -442,10 +433,7 @@ void BoardServices::load_pin_() {
 
 void BoardServices::dump_config() {
   ESP_LOGCONFIG(TAG, "Board services:");
-  ESP_LOGCONFIG(TAG, "  PIN: %s%s",
-                this->pin_source_ == PinSource::PIN_EFUSE      ? "from the eFuse board key"
-                : this->pin_source_ == PinSource::PIN_FIXED ? "from the configuration"
-                                                             : "random, kept on the board",
+  ESP_LOGCONFIG(TAG, "  PIN: %s%s", this->key_check_valid_ ? "from the eFuse board key" : "random, kept on the board",
                 this->user_pin_valid_ ? " (changed by the user)" : "");
   if (this->key_check_valid_)
     ESP_LOGCONFIG(TAG, "  Board key check: %08" PRIx32, this->key_check_);  // tools/provision.py
@@ -472,7 +460,7 @@ void BoardServices::dump_config() {
                   this->history_flash_ ? ", and a flash ring" : "", unsigned(this->history_->oldest_seq()),
                   unsigned(this->history_->next_seq()));
   ESP_LOGCONFIG(TAG, "  Home Assistant: %s",
-                this->ha_mode_ == HaMode::HA_ALWAYS_ON ? "always on" : (this->ha_on_ ? "on (from the app)" : "off"));
+                this->ha_on_ ? "on (from the app)" : "off");
 }
 
 void BoardServices::loop(uint32_t now) {
@@ -645,7 +633,6 @@ void BoardServices::info(BoardInfo &out) const {
   out.pin_changed = this->user_pin_valid_;
   out.configured = this->controller_->configured();
   out.ha = this->ha_state();
-  out.ha_switchable = this->ha_switchable();
 #ifdef USE_OTA_SIGNED_VERIFICATION
   out.can_update = true;
 #endif
@@ -724,11 +711,8 @@ bool BoardServices::board_ids(BoardIds &out) const {
   out = BoardIds{};
   esp_read_mac(out.wifi_mac, ESP_MAC_WIFI_STA);
   esp_read_mac(out.bluetooth_mac, ESP_MAC_BT);
-  // The serial: production writes it into the eFuse user-data block (BLOCK3) of a board that gets a
-  // board key (PROTOCOL.md, The PIN). It is printable ASCII with zero padding. Other boards have no serial,
-  // and their block can hold other data. Thus the board reads it only when it is set up for the key.
-  if (this->pin_source_ != PinSource::PIN_EFUSE)
-    return true;
+  // The serial: production writes it into the eFuse user-data block (BLOCK3) with the board key
+  // (PROTOCOL.md, The PIN). It is printable ASCII with zero padding.
   uint8_t raw[SERIAL_MAX] = {};
   if (esp_efuse_read_block(EFUSE_BLK3, raw, 0, SERIAL_MAX * 8) != ESP_OK)
     return true;

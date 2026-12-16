@@ -117,14 +117,11 @@ void FlamekeeperHub::setup() {
     this->tuning_pref_.save(st);
     delete st;
   });
-  // Set up (SETUP), kept until a factory reset; or set up by the board's own configuration.
+  // Set up (SETUP), kept until a factory reset.
   this->setup_pref_ = global_preferences->make_preference<uint32_t>(SETUP_KEY);
   {
     uint32_t stored = 0;
-    const bool set_up = this->setup_pref_.load(&stored) && stored == SETUP_DONE;
-    c.load_configured(set_up || this->preconfigured_);
-    if (this->preconfigured_)
-      ESP_LOGCONFIG(TAG, "Set up by the board's configuration");
+    c.load_configured(this->setup_pref_.load(&stored) && stored == SETUP_DONE);
   }
   c.on_configured_changed([this](bool on) {
     uint32_t v = on ? SETUP_DONE : 0;
@@ -181,10 +178,8 @@ void FlamekeeperHub::setup() {
     if (this->aux_pref_.load(&saved))
       this->aux_->load(saved);
     this->aux_->on_save([this](const AuxIo::Saved &s) { this->aux_pref_.save(&s); });
-    if (this->aux_wires_.wires() > 0) {
-      this->aux_wires_.setup();
-      this->aux_->set_hardware(&this->aux_wires_);
-    }
+    this->aux_wires_.setup();
+    this->aux_->set_hardware(&this->aux_wires_);
   }
   // Snapshots: one flash slot each, written (and synced) only for a logged alert or fault.
   for (size_t i = 0; i < Automation::SNAPSHOTS; i++)
