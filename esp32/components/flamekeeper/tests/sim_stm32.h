@@ -478,14 +478,37 @@ struct SimStm32 : public fk::BootPort {
   link_parser parser{};
   uint8_t client_major = 0;
   bool no_starts = false;
+  bool cool_param = false;  // the application has one parameter: "Cooldown to" (0x41), 50.0 C
+
+  static int on_param_describe(void *ctx, uint8_t index, link_param_desc *o) {
+    (void) ctx;
+    if (index != 0)
+      return LINK_REFUSED;
+    *o = link_param_desc{};
+    o->index = 0, o->count = 1, o->id = 0x41, o->decimals = 1, o->min = 300, o->max = 800, o->step = 50;
+    return LINK_OK;
+  }
+  static int on_param_get(void *ctx, uint16_t id, link_param_value *o) {
+    (void) ctx;
+    if (id != 0x41)
+      return LINK_REFUSED;
+    *o = link_param_value{};
+    o->id = 0x41, o->value = o->staged = 500;
+    return LINK_OK;
+  }
+  static int on_param_help(void *ctx, uint16_t id, const char **text) {
+    (void) ctx, (void) id;
+    *text = "";
+    return LINK_OK;
+  }
 
   static void on_info(void *ctx, link_info *o) {
     SimStm32 *s = static_cast<SimStm32 *>(ctx);
     s->hellos++;
     o->kind = LINK_KIND_STM32;
     std::memcpy(o->version, s->flash + 0x100, 3);
-    o->capabilities = LINK_CAP_FAN_ONLY;
-    o->param_count = 0;
+    o->capabilities = LINK_CAP_FAN_ONLY | (s->cool_param ? LINK_CAP_PARAMETERS : 0);
+    o->param_count = s->cool_param ? 1 : 0;
     std::strcpy(o->text, "sim safety");
   }
   static void on_poll(void *ctx, const link_desired *want, link_status *o) {
@@ -513,6 +536,9 @@ struct SimStm32 : public fk::BootPort {
     m.info = on_info;
     m.poll = on_poll;
     m.update_prepare = on_prepare;
+    m.param_describe = on_param_describe;
+    m.param_get = on_param_get;
+    m.param_help = on_param_help;
     m.client_major = &this->client_major;
     uint8_t reply[LINK_FRAME_MAX];
     size_t n = link_server_handle(&m, this->parser.buf, reply);

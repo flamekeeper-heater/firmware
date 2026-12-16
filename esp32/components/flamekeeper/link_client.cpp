@@ -678,7 +678,11 @@ Outcome LinkClient::retry_firmware_update() {
     return Outcome::refuse(Result::BUSY, "the board is installing a firmware update");
   if (this->runs_image_())
     return Outcome::refuse(Result::REFUSED, "the safety chip already runs the board's version");
-  if (this->up_ ? !this->off_() : !this->mcu_->may_take(this->now_ - this->heard_ms_))
+  // Hot by the MCU's "Cooldown to", as read: refused at once. The MCU judges again at UPDATE_PREPARE.
+  const Param *cool = this->param_(COOLDOWN_TO_ID);
+  const bool hot = cool != nullptr && int16_t(this->status_.heat_exchanger) != LINK_UNKNOWN_I16 &&
+                   int16_t(this->status_.heat_exchanger) >= cool->value.value;
+  if (this->up_ ? !this->off_() || hot : !this->mcu_->may_take(this->now_ - this->heard_ms_))
     return this->up_ ? Outcome::refuse(Result::NOT_OFF, "turn the heater off and let it cool down first")
                      : Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
   Outcome o = this->start_mcu_job(McuJob::UPDATE);

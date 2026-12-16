@@ -159,6 +159,7 @@ class LinkClient : public Heater {
   void relink_();
   void auto_step_(uint32_t now);
   bool off_() const;
+  static const uint16_t COOLDOWN_TO_ID = 0x41;  // the MCU's "Cooldown to" (0.1 C): at or above it the heater is hot
   bool runs_image_() const;
   Param *param_(uint16_t id);
   const Param *param_(uint16_t id) const;

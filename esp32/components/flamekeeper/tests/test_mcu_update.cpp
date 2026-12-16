@@ -751,16 +751,16 @@ static void test_try_again() {
   }
   Rig r;
   r.mcu.pid = 0x460;
+  r.mcu.cool_param = true;
   r.client.set_auto_update(true);
   r.run(13u * 60u * 1000u);  // three tries, then given up
   CHECK(r.st().update_failed);
   CHECK_EQ(r.mcu.prepares, 3);
   r.mcu.pid = 0x466;
-  r.mcu.app_hot = true;  // not cold: the MCU answers "not off"
+  r.mcu.app_hot = true;  // 90 C, at or above "Cooldown to" as read: refused at once
   r.run(1000);
-  CHECK(r.client.retry_firmware_update().accepted());
-  r.run(2000);
-  CHECK(!r.upd.running() && r.mcu.prepares == 4);
+  CHECK(r.client.retry_firmware_update().result == Result::NOT_OFF);
+  CHECK_EQ(r.mcu.prepares, 3);
   r.mcu.app_hot = false;
   r.run(1000);
   r.client.set_board_updating(true);
