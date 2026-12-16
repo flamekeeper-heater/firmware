@@ -234,6 +234,8 @@ typedef struct {
   uint8_t running_power;   /* power the heater runs at now, %, before the overheat trim */
   uint8_t power_reason;    /* BURN_POWER_* */
   uint8_t overheat_trim;   /* OVH-15: the fuel trim in effect, % */
+  int8_t fuel_trim;        /* PMP-20: the board's fuel trim (setting plus altitude), %, -30..30 */
+  int8_t fan_trim;         /* FAN-12: the board's fan trim, %, -30..30 */
   uint8_t fault, why;
   uint8_t attempt;
   uint8_t rise_seen;       /* OVH-7: an ignition attempt of this start raised the heat exchanger reading */
@@ -287,6 +289,8 @@ void burn_set_params(burn *b, const burn_params *p);
 int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_inputs *in);
 void burn_stop(burn *b, uint8_t why, uint32_t now);
 void burn_set_power(burn *b, uint8_t power);
+void burn_set_fuel_trim(burn *b, int8_t pct);
+void burn_set_fan_trim(burn *b, int16_t pct);
 int burn_fault_reset(burn *b, const burn_inputs *in);
 /* Gives the causes in `in` that latch a fault, in the order that the sequencer checks them. Each
  * cause is the fault and reason that it latches alone. Returns the number of causes. While latched,

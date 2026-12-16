@@ -345,6 +345,37 @@ static void test_flame_out_after_cut(void) {
   CHECK_EQ(q.b.fault, BURN_FAULT_FLAME_OUT);
 }
 
+/* PMP-20, FAN-12: the board's fuel trim scales the pump rate of the asked power and never takes it
+ * past the pump's maximum. The fan trim scales the fan speed; the fuel is not held back by the slower
+ * fan (FAN-11 reads the measured speed on the untrimmed line). */
+static void test_board_trims(void) {
+  rig r;
+  rig_init(&r, 0, 30);
+  CHECK_EQ(start(&r, HEAT, 50), 0);
+  CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
+  for (int i = 0; i < 3000; i++)
+    tick(&r);
+  uint16_t pump = r.b.out.pump_cHz, fan = r.b.out.fan_rpm;
+  burn_set_fuel_trim(&r.b, -20);
+  tick(&r);
+  CHECK_EQ(r.b.out.pump_cHz, pump * 80 / 100);
+  CHECK_EQ(r.b.out.fan_rpm, fan);
+  CHECK_EQ(r.b.running_power, 50);
+  burn_set_fuel_trim(&r.b, 0);
+  burn_set_fan_trim(&r.b, -20);
+  for (int i = 0; i < 3000; i++)
+    tick(&r);
+  CHECK_EQ(r.b.out.fan_rpm, fan * 80 / 100);
+  CHECK_EQ(r.b.out.pump_cHz, pump);
+  CHECK_EQ(r.b.power_reason, BURN_POWER_AT_ASKED);
+  burn_set_fan_trim(&r.b, 0);
+  burn_set_fuel_trim(&r.b, 30);
+  burn_set_power(&r.b, 100);
+  for (int i = 0; i < 3000; i++)
+    tick(&r);
+  CHECK_EQ(r.b.out.pump_cHz, r.b.p.pump_max_cHz);
+}
+
 /* OVH-15: a heater that runs too hot at full power. Above 245 C the fuel is trimmed on a line, up to
  * 30 % at 255 C, with no step; the fan keeps its full speed. It holds short of the stop. */
 static void test_overheat_derate_holds(void) {
@@ -1073,6 +1104,7 @@ int main(void) {
   test_no_temp_rise();
   test_flame_out();
   test_flame_out_after_cut();
+  test_board_trims();
   test_overheat_derate_holds();
   test_overheat_limit();
   test_overheat_latch();

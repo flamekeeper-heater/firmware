@@ -146,6 +146,14 @@ static uint32_t air_carried_mp(const burn_params *p, uint16_t rpm) {
   return (uint32_t) (rpm - p->fan_min_rpm) * 100000u / (uint32_t) (p->fan_max_rpm - p->fan_min_rpm);
 }
 
+/* FAN-12: a fan speed of the burn with the board's fan trim, between the fan's minimum and maximum. */
+static uint16_t trimmed_fan(const burn *b, uint16_t rpm) {
+  uint32_t t = (uint32_t) rpm * (uint32_t) (100 + b->fan_trim) / 100u;
+  if (t > b->p.fan_max_rpm)
+    t = b->p.fan_max_rpm;
+  return (uint16_t) (t > b->p.fan_min_rpm ? t : b->p.fan_min_rpm);
+}
+
 /* The ramp of ignition and cooldown: 0.001 % of the power line after ms. */
 static uint32_t ramp_mp(uint32_t ms) { return ms * BURN_RAMP_PERCENT_MIN / 60u; }
 
@@ -184,9 +192,14 @@ static uint32_t overheat_trim_permille(const burn_params *p, int16_t hx_c10) {
          (uint32_t) (p->overheat_stop_c10 - p->overheat_derate_c10);
 }
 
-/* The pump rate less the trim, never below the pump's minimum. The fan keeps its speed. */
-static uint16_t trimmed_pump(const burn_params *p, uint16_t cHz, int16_t hx_c10) {
-  uint32_t t = (uint32_t) cHz - (uint32_t) cHz * overheat_trim_permille(p, hx_c10) / 1000u;
+/* The pump rate with the board's fuel trim (PMP-20), then less the overheat trim (OVH-15), between
+ * the pump's minimum and maximum. The fan keeps its speed. */
+static uint16_t trimmed_pump(const burn *b, uint16_t cHz, int16_t hx_c10) {
+  const burn_params *p = &b->p;
+  uint32_t t = (uint32_t) cHz * (uint32_t) (100 + b->fuel_trim) / 100u;
+  t -= t * overheat_trim_permille(p, hx_c10) / 1000u;
+  if (t > p->pump_max_cHz)
+    t = p->pump_max_cHz;
   return (uint16_t) (t > p->pump_min_cHz ? t : p->pump_min_cHz);
 }
 
@@ -447,6 +460,10 @@ static void fan_stalled(burn *b, uint8_t why, uint32_t now, const burn_inputs *i
 
 void burn_set_power(burn *b, uint8_t power) { b->power = power > 100 ? 100 : power; }
 
+void burn_set_fuel_trim(burn *b, int8_t pct) { b->fuel_trim = (int8_t) (pct < -30 ? -30 : pct > 30 ? 30 : pct); }
+
+void burn_set_fan_trim(burn *b, int16_t pct) { b->fan_trim = (int8_t) (pct < -30 ? -30 : pct > 30 ? 30 : pct); }
+
 int burn_latch_causes(const burn_inputs *in, burn_cause out[BURN_CAUSES_MAX]) {
   /* The same as checks() latches them (a CO alarm hides the sensor fault). A fan stall (fan_fault 1)
    * gets a retry, so it is not here. */
@@ -689,8 +706,8 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       uint32_t mp = ramp_mp(in_step), top = (uint32_t) p->ignition_pct * 1000u;
       if (mp > top)
         mp = top;
-      o->fan_rpm = lerp16(p->fan_min_rpm, p->fan_max_rpm, mp, 100000u);
-      o->pump_cHz = lerp16(p->pump_min_cHz, p->pump_max_cHz, mp, 100000u);
+      o->fan_rpm = trimmed_fan(b, lerp16(p->fan_min_rpm, p->fan_max_rpm, mp, 100000u));
+      o->pump_cHz = trimmed_pump(b, lerp16(p->pump_min_cHz, p->pump_max_cHz, mp, 100000u), in->hx_c10);
       want_glow = 1;
       /* OVH-7: the reading must rise by a share of the flame rise in some attempt of the start. Each
        * rise counts only when it holds RISE_HOLD_MS. */
@@ -734,9 +751,9 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       uint8_t target = capped_power(b, in);
       /* From where the ignition ramp was to the asked power, up or down. */
       uint32_t from = b->ignition_mp / 1000u;
-      o->fan_rpm = lerp16(lerp16(p->fan_min_rpm, p->fan_max_rpm, b->ignition_mp, 100000u), fan_for(p, target),
-                          in_step, ramp);
-      o->pump_cHz = trimmed_pump(p,
+      o->fan_rpm = trimmed_fan(b, lerp16(lerp16(p->fan_min_rpm, p->fan_max_rpm, b->ignition_mp, 100000u),
+                                         fan_for(p, target), in_step, ramp));
+      o->pump_cHz = trimmed_pump(b,
                                  lerp16(lerp16(p->pump_min_cHz, p->pump_max_cHz, b->ignition_mp, 100000u),
                                         pump_for(p, target), in_step, ramp),
                                  in->hx_c10);
@@ -765,7 +782,9 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       else if (b->fuel_mp > want)
         b->fuel_mp = b->fuel_mp > want + step ? b->fuel_mp - step : want;
       else {
-        uint32_t carried = air_carried_mp(p, in->fan_rpm) + CARRIED_MARGIN_MP;
+        /* The measured speed on the untrimmed fan line (FAN-12). */
+        uint16_t untrimmed = (uint16_t) ((uint32_t) in->fan_rpm * 100u / (uint32_t) (100 + b->fan_trim));
+        uint32_t carried = air_carried_mp(p, untrimmed) + CARRIED_MARGIN_MP;
         uint32_t top = want < carried ? want : carried;
         fan_behind = carried < want && b->fuel_mp + step >= carried;
         if (b->fuel_mp < top)
@@ -779,8 +798,8 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
         b->air_mp = b->fuel_mp;
       /* OVH-15: the trim of a hot heat exchanger follows the temperature: a slope, not a cut. The
        * running power is the one before the trim, the fan's. */
-      o->fan_rpm = fan_for(p, (uint8_t) ((b->air_mp + 999u) / 1000u));
-      o->pump_cHz = trimmed_pump(p, pump_for(p, (uint8_t) (b->fuel_mp / 1000u)), in->hx_c10);
+      o->fan_rpm = trimmed_fan(b, fan_for(p, (uint8_t) ((b->air_mp + 999u) / 1000u)));
+      o->pump_cHz = trimmed_pump(b, pump_for(p, (uint8_t) (b->fuel_mp / 1000u)), in->hx_c10);
       b->fuel_sent_mp = pump_mp(p, o->pump_cHz);
       /* OVH-11: the flame-out allowance runs from the end of a fuel decrease. */
       if (b->fuel_sent_mp < sent_before)

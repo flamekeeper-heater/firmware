@@ -254,7 +254,7 @@ every 10 s otherwise.
 | 12 | u16 | glow plug power, W |
 | 14 | u16 | glow plug voltage, 0.01 V |
 | 16 | u16 | glow plug current, 0.01 A |
-| 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale; 0 while it is not starting, heating or running the fan only. Under an overheat fuel trim (byte 46 = 8), the power before the trim: the fan's |
+| 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale; 0 while it is not starting, heating or running the fan only. Always the power before the fuel trims (bytes 42 and 47): the fan's |
 | 19 | u8 | fault code as the heater's panel shows it (E-number), 0 none |
 | 20 | u16 | CO, ppm |
 | 22 | i16 | altitude, m: the heater's own, else the board's pressure sensor plus the Altitude offset setting (0x121) |
@@ -266,7 +266,7 @@ every 10 s otherwise.
 | 37 | i16 | room temperature from Home Assistant, 0.1 °C, its offset added (`0x8000`: none, or Home Assistant not connected) |
 | 39 | i16 | room temperature from the chosen Bluetooth thermometer, 0.1 °C, its offset added (`0x8000`: none, or more than 10 minutes old) |
 | 41 | i8 | the altitude's fuel trim, % (negative = less fuel; `0x80`: Altitude fuel trim off, or no altitude yet) |
-| 42 | i8 | the fuel trim in effect, %: the Fuel trim setting plus the altitude's, held to ±30 (what the heater is sent) |
+| 42 | i8 | the fuel trim in effect, %: the Fuel trim setting plus the altitude's, held to ±30 (what the heater is sent; it scales the pump rate of a heat run, before the overheat trim of byte 47) |
 | 43 | i16 | the smoothed altitude the trim follows, m (`0x8000`: none yet) |
 | 45 | u8 | the power the board asks of the heater now, on byte 18's scale: the set power, the thermostat's choice in temperature mode, the fan speed in fan only; 0 when off or priming |
 | 46 | u8 | why byte 18 is, or is not, byte 45: the power reason, below |

@@ -125,6 +125,8 @@ static void on_poll(void *ctx, const link_desired *want, link_status *out) {
   } else {
     burn_set_power(b, want->power);
   }
+  burn_set_fuel_trim(b, want->fuel_trim);
+  burn_set_fan_trim(b, want->fan_trim);
   faultlog_note(&s->log, s->now, b->fault, b->why, step, &s->in); /* a refused start */
   fill_status(s, out);
 }
