@@ -35,6 +35,10 @@ struct SimMcu {
   int polls = 0, deadman_stops = 0, resets = 0;
   uint8_t fault = 0;
   uint8_t client_major = 0;  // from the client's HELLO (the server refuses POLL without it)
+  // LNK-13: the two snapshot slots; old_build answers SNAPSHOT as an older MCU build does.
+  link_snapshot snap[2]{};
+  bool old_build = false;
+  int snap_asks = 0;
   struct P {
     uint16_t id;
     int32_t value, staged;
@@ -251,6 +255,14 @@ static int s_fault_log_clear(void *c) {
   m->log_clears++;
   return LINK_OK;
 }
+static int s_snapshot(void *c, uint8_t which, link_snapshot *out) {
+  SimMcu *m = static_cast<SimMcu *>(c);
+  m->snap_asks++;
+  if (which > 1 || m->snap[which].kind == 0)
+    return LINK_OUT_OF_RANGE;
+  *out = m->snap[which];
+  return LINK_OK;
+}
 static int s_fault_reset(void *c) {
   static_cast<SimMcu *>(c)->fault = 0;
   return LINK_OK;
@@ -278,6 +290,7 @@ struct Wire : fk::LinkTransport {
     ops.fault_reset = s_fault_reset;
     ops.fault_log = s_fault_log;
     ops.fault_log_clear = s_fault_log_clear;
+    ops.snapshot = s_snapshot;
     ops.client_major = &m->client_major;
   }
   void send(const uint8_t *data, size_t len) override {
@@ -287,7 +300,13 @@ struct Wire : fk::LinkTransport {
       if (!link_parser_feed(&rx, data[i]))
         continue;
       uint8_t reply[LINK_FRAME_MAX];
-      size_t n = link_server_handle(&ops, rx.buf, reply);
+      size_t n;
+      if (mcu->old_build && link_frame_op(rx.buf) == LINK_OP_SNAPSHOT) {  // its link.c has no such case
+        mcu->snap_asks++;
+        n = link_build_reply(link_frame_seq(rx.buf), LINK_OP_SNAPSHOT, LINK_UNKNOWN_OP, nullptr, 0, reply);
+      } else {
+        n = link_server_handle(&ops, rx.buf, reply);
+      }
       if (corrupt_next > 0) {
         corrupt_next--;
         reply[n - 1] ^= 0xFF;
@@ -744,6 +763,66 @@ static void test_fault_log() {
   CHECK(n.client.clear_fault_log().result == Result::NOT_SUPPORTED);
 }
 
+// LNK-14: the client reads the MCU's snapshot once for each new latched fault, and once for a failed
+// power-up test. An MCU of an older build answers UNKNOWN_OP: the client stops asking, and the
+// heater works as before.
+static void test_snapshots() {
+  uint8_t rec[fk::MCU_SNAPSHOT_SIZE];
+  {
+    Rig r;
+    r.mcu.log_add(4, 14);  // a fault from before the link came up: not read
+    r.mcu.fault = 4;
+    r.mcu.snap[0].kind = LINK_SNAP_RUN_FAULT;
+    r.mcu.snap[0].log_seq = r.mcu.log_seq;
+    r.run(1000);
+    CHECK_EQ(r.mcu.snap_asks, 0);
+    CHECK(!r.client.take_mcu_snapshot(0, rec));
+    // A new latched fault: one read, handed over once.
+    r.mcu.log_add(5, 17);
+    r.mcu.snap[0].log_seq = r.mcu.log_seq;
+    r.mcu.snap[0].failed = 3;  // open coil
+    r.run(500);
+    CHECK_EQ(r.mcu.snap_asks, 1);
+    CHECK(r.client.take_mcu_snapshot(0, rec) && rec[0] == LINK_SNAP_RUN_FAULT && rec[4] == 3 && rec[6] == r.mcu.log_seq);
+    CHECK(!r.client.take_mcu_snapshot(0, rec));
+    r.run(3000);
+    CHECK_EQ(r.mcu.snap_asks, 1);
+    // A new entry whose record is an older fault's (the entry did not latch a new one): not handed over.
+    r.mcu.log_add(8, 4);
+    r.run(500);
+    CHECK_EQ(r.mcu.snap_asks, 2);
+    CHECK(!r.client.take_mcu_snapshot(0, rec));
+    // A failed power-up test (HELLO): read once.
+    r.mcu.self_test_failed = 0x0010;
+    r.mcu.snap[1].kind = LINK_SNAP_POWER_UP;
+    r.mcu.snap[1].step = 7;
+    r.run(fk::LinkClient::INFO_REFRESH_MS + 1000);
+    CHECK(r.client.take_mcu_snapshot(1, rec) && rec[0] == LINK_SNAP_POWER_UP && rec[3] == 7);
+    r.run(fk::LinkClient::INFO_REFRESH_MS + 1000);
+    CHECK_EQ(r.mcu.snap_asks, 3);
+  }
+  {
+    // The old MCU: one SNAPSHOT, answered UNKNOWN_OP, then none; starts and the fault log go on.
+    Rig r;
+    r.mcu.old_build = true;
+    r.run(1000);
+    r.mcu.log_add(5, 17);
+    r.mcu.fault = 5;
+    r.run(500);
+    CHECK_EQ(r.mcu.snap_asks, 1);
+    r.mcu.log_add(5, 17);
+    r.mcu.self_test_failed = 0x0010;
+    r.run(fk::LinkClient::INFO_REFRESH_MS + 1000);
+    CHECK_EQ(r.mcu.snap_asks, 1);
+    CHECK(!r.client.take_mcu_snapshot(0, rec) && !r.client.take_mcu_snapshot(1, rec));
+    CHECK(r.client.up() && client_log(r.client).size() == 2);
+    r.mcu.fault = 0;
+    CHECK(r.client.set_mode(fk::Mode::HEAT).accepted());
+    r.run(500);
+    CHECK(r.mcu.state != 1);
+  }
+}
+
 static void test_fault_log_text() {
   // What Home Assistant shows for the newest entry.
   char t[200];
@@ -831,6 +910,7 @@ int main() {
   test_params();
   test_controller_on_top();
   test_fault_log();
+  test_snapshots();
   test_fault_log_text();
   return report("link_client");
 }

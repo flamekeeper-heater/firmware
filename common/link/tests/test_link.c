@@ -189,6 +189,20 @@ static void test_records(void) {
   /* A page of entries fills a reply: the total, then four entries. */
   CHECK_EQ(1 + LINK_FAULT_LOG_PAGE * LINK_FAULT_ENTRY_SIZE, LINK_REPLY_PAYLOAD_MAX);
 
+  /* SNAPSHOT: one record fills a reply; the first and the last fields sit where PROTOCOL.md says. */
+  CHECK(LINK_SNAPSHOT_SIZE <= LINK_REPLY_PAYLOAD_MAX);
+  link_snapshot sn, sn2;
+  memset(&sn, 0, sizeof(sn));
+  memset(&sn2, 0xAA, sizeof(sn2));
+  sn.kind = LINK_SNAP_POWER_UP, sn.step = 7, sn.failed = 0x0010, sn.lines = 0x1F, sn.uptime_ms = 1524;
+  sn.adc[2] = 781, sn.adc[9] = 4000, sn.pump_peak_ma = 20, sn.step_s = 0x0102, sn.vdda_mv = 3301;
+  CHECK_EQ(link_encode_snapshot(&sn, b), LINK_SNAPSHOT_SIZE);
+  CHECK(b[0] == 2 && b[3] == 7 && b[4] == 0x10 && b[7] == 0x1F && link_get16(b + 18) == 781);
+  CHECK(link_get16(b + 34) == 20 && link_get16(b + 50) == 0x0102 && link_get16(b + 52) == 3301);
+  CHECK(link_decode_snapshot(b, LINK_SNAPSHOT_SIZE, &sn2));
+  CHECK(sn2.kind == 2 && sn2.uptime_ms == 1524 && sn2.adc[9] == 4000 && sn2.vdda_mv == 3301 && sn2.lines == 0x1F);
+  CHECK(!link_decode_snapshot(b, LINK_SNAPSHOT_SIZE - 1, &sn2));
+
   link_param_value pv = {7, LINK_PARAM_KNOWN | LINK_PARAM_STAGED, 60, -70};
   CHECK_EQ(link_encode_param_value(&pv, b), 11);
   link_param_value pv2;

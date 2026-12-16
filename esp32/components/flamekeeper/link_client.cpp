@@ -129,6 +129,12 @@ void LinkClient::send_next_(uint32_t now) {
     this->send_(LINK_OP_FAULT_LOG, &from, 1, 0, now);
     return;
   }
+  // LNK-14: the snapshot of a new latched fault or a failed power-up test, once.
+  if (this->snap_want_ != 0 && !this->snap_unsupported_) {
+    const uint8_t which = (this->snap_want_ & (1u << LINK_SNAPSHOT_RUN)) ? LINK_SNAPSHOT_RUN : LINK_SNAPSHOT_TEST;
+    this->send_(LINK_OP_SNAPSHOT, &which, 1, which, now);
+    return;
+  }
   // Describe the parameter table once.
   if (this->param_count_ != 0 && !this->params_ready_()) {
     for (size_t i = 0; i < this->param_count_; i++) {
@@ -185,6 +191,9 @@ void LinkClient::down_(const char *why) {
   this->queue_cmds_.clear();
   this->log_known_ = false;  // read again when the link is up: the MCU can reset or change
   this->log_busy_ = false;
+  this->snap_want_ = 0;
+  this->snap_unsupported_ = false;  // the MCU can be another build when the link is up again
+  this->snap_log_known_ = false;
 }
 
 void LinkClient::on_reply_(const uint8_t *f) {
@@ -212,6 +221,12 @@ void LinkClient::on_reply_(const uint8_t *f) {
       }
       this->incompatible_ = false;
       this->hello_count_++;
+      if (info.self_test_failed == 0)
+        this->snap_test_seen_ = 0;  // a passed test, or one that still runs after an MCU reset
+      else if (info.self_test_failed != this->snap_test_seen_) {
+        this->snap_test_seen_ = info.self_test_failed;
+        this->snap_want_ |= 1u << LINK_SNAPSHOT_TEST;
+      }
       bool table_changed = info.param_count != this->param_count_ || info.kind != this->info_.kind;
       this->info_ = info;
       this->param_count_ = (info.capabilities & LINK_CAP_PARAMETERS) ? info.param_count : 0;
@@ -243,6 +258,12 @@ void LinkClient::on_reply_(const uint8_t *f) {
       }
       this->status_ = st;
       this->have_status_ = true;
+      // A new fault log entry with a latched fault: its snapshot. The first status only sets the
+      // baseline (a fault from before this link came up is not this client's to read).
+      if (this->snap_log_known_ && st.log_seq != this->snap_log_seq_ && (st.flags & LINK_STATUS_FAULT_LATCHED))
+        this->snap_want_ |= 1u << LINK_SNAPSHOT_RUN;
+      this->snap_log_seq_ = st.log_seq;
+      this->snap_log_known_ = true;
       if (st.state != uint8_t(HeaterState::UNKNOWN))
         this->stop_waiting_ = false;  // this POLL carried the stop, and the heater answers
       if (this->need_baseline_) {
@@ -350,6 +371,24 @@ void LinkClient::on_reply_(const uint8_t *f) {
         this->log_busy_ = false;
         this->log_known_ = true;
       }
+      break;
+    }
+    case LINK_OP_SNAPSHOT: {
+      const uint8_t which = uint8_t(this->out_id_);
+      this->snap_want_ &= uint8_t(~(1u << which));
+      if (result == LINK_UNKNOWN_OP || result == LINK_NOT_SUPPORTED) {
+        this->snap_unsupported_ = true;  // an older MCU build: its behaviour does not change
+        this->snap_want_ = 0;
+        return;
+      }
+      link_snapshot r;
+      if (result != LINK_OK || !link_decode_snapshot(p, n, &r))
+        return;
+      // A run fault's record belongs to the newest log entry; an older one is a fault already read.
+      if (which == LINK_SNAPSHOT_RUN && r.log_seq != this->snap_log_seq_)
+        return;
+      std::memcpy(this->snap_rec_[which], p, LINK_SNAPSHOT_SIZE);
+      this->snap_ready_ |= uint8_t(1u << which);
       break;
     }
     case LINK_OP_FAULT_RESET:
@@ -594,6 +633,16 @@ Outcome LinkClient::queue_(uint8_t op, const uint8_t *payload, size_t len, uint1
 }
 
 // Event 06 gives the answer later, with the heater's own result.
+static_assert(MCU_SNAPSHOT_SIZE == LINK_SNAPSHOT_SIZE, "the MCU snapshot's size");
+
+bool LinkClient::take_mcu_snapshot(uint8_t which, uint8_t *out) {
+  if (which > LINK_SNAPSHOT_TEST || !(this->snap_ready_ & (1u << which)))
+    return false;
+  this->snap_ready_ &= uint8_t(~(1u << which));
+  std::memcpy(out, this->snap_rec_[which], LINK_SNAPSHOT_SIZE);
+  return true;
+}
+
 Outcome LinkClient::reset_fault() {
   if (!this->up_ || !this->have_status_)
     return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");

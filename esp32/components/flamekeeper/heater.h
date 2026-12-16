@@ -121,6 +121,8 @@ enum class Reason : uint8_t {
   TICK = 23,            // the safety loop's clock and the second clock disagree
 };
 
+static const size_t MCU_SNAPSHOT_SIZE = 54;  // LINK_SNAPSHOT_SIZE
+
 // The alert a fault raises (automation.h maps it to the alert bit, push.h to the urgency).
 enum class FaultAlert : uint8_t {
   NONE = 0,       // shown, never an alert
@@ -415,6 +417,14 @@ class Heater {
   }
   // Empties it, in the heater too.
   virtual Outcome clear_fault_log() { return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no fault log"); }
+  // LNK-14: the safety MCU's record of the newest latched fault (which 0) or failed power-up test
+  // (which 1), MCU_SNAPSHOT_SIZE bytes as the link sends it (PROTOCOL.md, LOG_DETAIL part 2). True
+  // once for each new record; false when there is none (or this heater has no safety MCU).
+  virtual bool take_mcu_snapshot(uint8_t which, uint8_t *out) {
+    (void) which;
+    (void) out;
+    return false;
+  }
 
   // Parameters: an empty table by default.
   virtual size_t param_count() const { return 0; }

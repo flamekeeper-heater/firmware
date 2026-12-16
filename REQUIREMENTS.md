@@ -73,6 +73,8 @@ board design is final. These words mark the status of a figure:
 | LNK-10 | ESP | NOTE | ESPHome logs go to USB Serial/JTAG (logger hardware_uart: USB_SERIAL_JTAG). UART0 (TXD0, RXD0) stays free for J_DEBUG (ROM log, UART download). |
 | LNK-11 | ESP | FACT | The ESP32 has no connection to a heater power output. It can control them only through requests to the STM32 over the link. Its own outputs (panel, AUX) cannot start the burner. |
 | LNK-12 | STM | FACT | The ESP32 gets VIN_SENSE only from the STM32, which sends it over the link. |
+| LNK-13 | STM | REQ | When a fault latches or a self-test fails, the STM32 keeps a record of the inputs of that moment: the raw ADC scan, the input and output lines, the heartbeat's time, the pump and fan readings and VDDA. It keeps the newest of each kind (run fault, self-test) in RAM only, and sends it on the link's SNAPSHOT request. |
+| LNK-14 | ESP | REQ | The ESP32 reads the STM32's record once when the fault log number changes with a latched fault, and once when the power-up test reports failed checks. It keeps the record with the snapshot of that event (LOG_DETAIL part 2), and logs a failed power-up test as an event with a snapshot. An STM32 that does not know SNAPSHOT works as before. |
 
 ## 4. Supply and input current
 

@@ -165,6 +165,47 @@ void Automation::log_(LogKind kind, Source source, uint16_t a, uint32_t b) {
     this->snapshot_(this->log_book_.newest(), snap::HEATER_FAULT);
   else if (kind == LogKind::STOPPED_BY_ITSELF)
     this->snapshot_(this->log_book_.newest(), this->stop_snap_);
+  else if (kind == LogKind::SELF_TEST_FAILED)
+    this->snapshot_(this->log_book_.newest(), snap::SELF_TEST);
+}
+
+// LNK-14: a failed power-up test makes one event. The safety MCU's records join the snapshot of
+// the event they belong to: a run fault the newest snapshot of a fault or a stop, the power-up test
+// the newest of a failed test, each written in the last MCU_REC_WAIT_MS and holding none yet.
+void Automation::step_mcu_(uint32_t now, const Status &s) {
+  if (s.self_test_failed == 0)
+    this->self_test_logged_ = 0;
+  else if (s.self_test_failed != this->self_test_logged_) {
+    this->self_test_logged_ = s.self_test_failed;
+    this->log_(LogKind::SELF_TEST_FAILED, Source::NONE, s.self_test_failed, 0);
+  }
+  Heater *h = this->c_.heater();
+  for (uint8_t which = 0; which < 2; which++) {
+    if (h != nullptr && h->take_mcu_snapshot(which, this->mcu_rec_[which])) {
+      this->mcu_rec_held_[which] = true;
+      this->mcu_rec_ms_[which] = now;
+    }
+    if (!this->mcu_rec_held_[which])
+      continue;
+    if (uint32_t(now - this->mcu_rec_ms_[which]) >= MCU_REC_WAIT_MS) {
+      this->mcu_rec_held_[which] = false;
+      continue;
+    }
+    const int slot = this->snap_last_;
+    Snapshot snap;
+    if (slot < 0 || !this->snap_load_ || uint32_t(now - this->snap_last_ms_) >= MCU_REC_WAIT_MS ||
+        !this->snap_load_(size_t(slot), snap) || snap.check != SNAPSHOT_CHECK || snap.mcu)
+      continue;
+    const bool fits = which == 0 ? (snap.reason == snap::HEATER_FAULT || snap.reason == snap::STOPPED_BY_ITSELF ||
+                                    snap.reason == snap::HEATER_STOPPED)
+                                 : snap.reason == snap::SELF_TEST;
+    if (!fits)
+      continue;
+    snap.mcu = 1;
+    std::memcpy(snap.mcu_rec, this->mcu_rec_[which], MCU_SNAPSHOT_SIZE);
+    this->snap_save_(size_t(slot), snap);
+    this->mcu_rec_held_[which] = false;
+  }
 }
 
 // ---------------------------------------------------------------- snapshots
@@ -1215,6 +1256,7 @@ void Automation::step_(uint32_t now) {
   this->step_flame_out_(now, s);
   this->step_co_(s);
   this->step_update_(s);
+  this->step_mcu_(now, s);
   this->step_battery_(now, s);
   this->step_glow_(now, s);
   this->step_maintenance_(now, s, dt);

@@ -355,6 +355,46 @@ int link_decode_fault_entry(const uint8_t *in, size_t len, link_fault_entry *out
   return 1;
 }
 
+size_t link_encode_snapshot(const link_snapshot *in, uint8_t *out) {
+  out[0] = in->kind;
+  out[1] = in->code;
+  out[2] = in->why;
+  out[3] = in->step;
+  link_put16(out + 4, in->failed);
+  out[6] = in->log_seq;
+  out[7] = in->lines;
+  link_put32(out + 8, in->uptime_ms);
+  link_put16(out + 12, in->hb_ms);
+  for (int i = 0; i < LINK_SNAP_ADC; i++)
+    link_put16(out + 14 + 2 * i, in->adc[i]);
+  const uint16_t tail[] = {in->pump_peak_ma, in->hx_x16,  in->vin,        in->stroke_ma, in->decay_ma,
+                           in->low_strokes,  in->fan_rpm, in->fan_target, in->step_s,    in->vdda_mv};
+  for (int i = 0; i < 10; i++)
+    link_put16(out + 34 + 2 * i, tail[i]);
+  return LINK_SNAPSHOT_SIZE;
+}
+
+int link_decode_snapshot(const uint8_t *in, size_t len, link_snapshot *out) {
+  if (len < LINK_SNAPSHOT_SIZE)
+    return 0;
+  out->kind = in[0];
+  out->code = in[1];
+  out->why = in[2];
+  out->step = in[3];
+  out->failed = link_get16(in + 4);
+  out->log_seq = in[6];
+  out->lines = in[7];
+  out->uptime_ms = link_get32(in + 8);
+  out->hb_ms = link_get16(in + 12);
+  for (int i = 0; i < LINK_SNAP_ADC; i++)
+    out->adc[i] = link_get16(in + 14 + 2 * i);
+  uint16_t *tail[] = {&out->pump_peak_ma, &out->hx_x16,  &out->vin,        &out->stroke_ma, &out->decay_ma,
+                      &out->low_strokes,  &out->fan_rpm, &out->fan_target, &out->step_s,    &out->vdda_mv};
+  for (int i = 0; i < 10; i++)
+    *tail[i] = link_get16(in + 34 + 2 * i);
+  return 1;
+}
+
 void link_status_unknown(link_status *s) {
   memset(s, 0, sizeof(*s));
   s->detail = LINK_UNKNOWN_U8;
@@ -530,6 +570,14 @@ size_t link_server_handle(const link_mcu *m, const uint8_t *req, uint8_t *reply)
       }
       result = HAVE(fault_log_clear) ? m->fault_log_clear(m->ctx) : LINK_NOT_SUPPORTED;
       break;
+    case LINK_OP_SNAPSHOT: {
+      NEED(1);
+      link_snapshot sn;
+      result = HAVE(snapshot) ? m->snapshot(m->ctx, in[0], &sn) : LINK_NOT_SUPPORTED;
+      if (result == LINK_OK)
+        len = link_encode_snapshot(&sn, out);
+      break;
+    }
     case LINK_OP_UPDATE_PREPARE: {
       NEED(0);
       uint8_t method = 0;

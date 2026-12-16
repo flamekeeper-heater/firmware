@@ -83,6 +83,7 @@ high byte first. `seq` (1-255) is echoed in the reply, and result codes are the 
 | `31` GLOW_NEW_PLUG | | a new glow plug is fitted: its recorded type goes (Status flag bit 6 reports a start that ran with a plug-type warning) |
 | `32` FAULT_LOG | the first entry wanted, counted back from the newest (0) | the log's entry count, then up to 4 entries of 14 bytes, newest first |
 | `33` FAULT_LOG_CLEAR | `C` `L` | empties the fault log |
+| `34` SNAPSHOT | 0 the newest latched fault, 1 the newest failed self-test | the inputs of that moment, 54 bytes (PROTOCOL.md, Snapshots, part 2); `12` while there is none. RAM only (LNK-13) |
 | `40` UPDATE_PREPARE | | agrees to an update; refuses starts until reset |
 
 **Timing.** The ESP32 polls every 100 ms; the MCU replies within 20 ms. Three missed replies and the

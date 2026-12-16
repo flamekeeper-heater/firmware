@@ -1910,6 +1910,42 @@ static void test_snapshots() {
           out[2] == uint8_t(Result::OUT_OF_RANGE));
     fk::LogRecord rec;
     CHECK(r.a.log().read(last, &rec, 1) == 1 && rec.b == fk::snap::HEATER_FAULT);
+    // LNK-14: the safety MCU's record of that fault comes a little later: it joins the snapshot
+    // as part 2, once.
+    CHECK(cmd({2, ble::op::LOG_DETAIL, uint8_t(last), uint8_t(last >> 8), 0, 0, 2}) &&
+          out[2] == uint8_t(Result::OUT_OF_RANGE));
+    for (size_t i = 0; i < fk::MCU_SNAPSHOT_SIZE; i++)
+      r.h.mcu_snap[0][i] = uint8_t(i + 1);
+    r.h.mcu_snap_new[0] = true;
+    r.step(2 * SEC);
+    CHECK_EQ(cmd({3, ble::op::LOG_DETAIL, uint8_t(last), uint8_t(last >> 8), 0, 0, 2}), 3u + fk::MCU_SNAPSHOT_SIZE);
+    CHECK(out[2] == 0 && out[3] == 1 && out[3 + 53] == 54);
+    CHECK(cmd({4, ble::op::LOG_DETAIL, uint8_t(last - 1), uint8_t((last - 1) >> 8), 0, 0, 2}) && out[2] == 0);
+  }
+  // A failed power-up test of the safety MCU: event 19 once, its snapshot (reason 20) with the
+  // MCU's test record. A record with no snapshot of its kind joins none.
+  {
+    Rig r;
+    SnapStore store;
+    store.use(r.a);
+    auto cmd = [&](std::vector<uint8_t> in) { return ble::handle_command(in.data(), in.size(), r.c, link, board, out, sizeof(out)); };
+    r.step(MIN);
+    r.h.mcu_snap[0][0] = 1;
+    r.h.mcu_snap_new[0] = true;  // a run fault's record, and no fault snapshot: dropped
+    const uint32_t mark = r.a.log().newest();
+    r.h.st.self_test_failed = 0x0010;
+    r.h.mcu_snap[1][0] = 2;
+    r.h.mcu_snap_new[1] = true;
+    r.step(5 * SEC);
+    CHECK_EQ(r.logged(fk::LogKind::SELF_TEST_FAILED, mark), 1);
+    const uint32_t seq = r.a.log().newest();
+    fk::LogRecord rec;
+    CHECK(r.a.log().read(seq, &rec, 1) == 1 && rec.a == 0x0010 && rec.b == 0 && rec.source == 0);
+    fk::Automation::Snapshot s{};
+    CHECK(r.a.snapshot(seq, s) && s.reason == fk::snap::SELF_TEST && s.mcu == 1 && s.mcu_rec[0] == 2);
+    CHECK(cmd({1, ble::op::LOG_DETAIL, uint8_t(seq), uint8_t(seq >> 8), 0, 0, 2}) && out[2] == 0 && out[3] == 2);
+    r.step(2 * MIN);
+    CHECK_EQ(r.logged(fk::LogKind::SELF_TEST_FAILED, mark), 1);
   }
   // The ring keeps the 16 newest, over a restart (a new Automation on the same store).
   {

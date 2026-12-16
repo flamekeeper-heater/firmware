@@ -1420,6 +1420,7 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 16 | carbon buildup cleared (it reached 0) | 0 burnt off, 1 reset (`SOOT_RESET`) | |
 | 17 | [remote support access](#remote-support-access) | 0 turned on, 1 turned off, 2 ended by itself (its time is over), 3 a support session opened, 4 it closed | the hours (turned on) |
 | 18 | mode changed: off to fan only or priming, heat to fan only, or the heat mode while heating | the new mode (1 heat, 2 fan only, 3 priming) | heat mode when a is 1 (0 at power, 1 to temperature), else 0 |
+| 19 | the safety chip's power-up test failed (rev A2), once for each new result | its failed checks (the checks that `self_test` names in the [HTTP API](#http-api-and-the-boards-page)): bit 0 latch hold, 1 latch re-arm, 2 static heartbeat, 3 pump high-side fault, 4 pump no current, 5 pump high side on without the heartbeat, 6 pump high side off with it, 7 glow high side on with the enable low, 8 glow high side on without the heartbeat, 9 glow high side off, 10 glow low side stuck, 11 timeout | 0 |
 
 Each accepted change of mode makes one entry, with who asked: kind 1 (heat starts), 18 (any other
 change) or 2 (off); a stop the heater makes itself is kind 3. Power, target and thermostat cycles
@@ -1429,8 +1430,8 @@ An app shows unknown kinds as "event n".
 
 ### Snapshots
 
-When the board logs an alert (kind 5), a heater fault (kind 4) or "the heater stopped by itself"
-(kind 3), it also keeps a snapshot: why, and the readings at that moment. Entries logged in the same
+When the board logs an alert (kind 5), a heater fault (kind 4), "the heater stopped by itself"
+(kind 3) or a failed self-test (kind 19), it also keeps a snapshot: why, and the readings at that moment. Entries logged in the same
 step (a heater fault and the alert it raises) share one snapshot. The board keeps the last 16, over
 restarts, written to flash only on those events; a factory reset clears them.
 
@@ -1449,6 +1450,7 @@ restarts, written to flash only on those events; a factory reset clears them.
 | 8 | automatic starts disarmed (bit 3) | 17 | glow plug type (bit 12) |
 | 9 | the Bluetooth thermometer not heard (bit 4) | 18 | fan only or priming stopped with a fault (bit 13) |
 | | | 19 | safety chip update failed (bit 14) |
+| | | 20 | the safety chip's power-up test failed (event 19; no alert) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
 readings were kept for this entry"). Part 0, the readings, 95 bytes:
@@ -1476,6 +1478,39 @@ Part 1, the heat exchanger window the burn check judged, only for reasons 3, 4 a
 | 35 | u16 | the air reference, rpm (`0xFFFF` none) |
 | 37 | u16 | seconds the fuel and air had been steady |
 | 39 | u8 | 0 |
+
+Part 2, the safety chip's record (rev A2), for reasons 1, 2, 18 and 20 when the safety chip sent
+one (otherwise `12`, "no safety chip record was kept for this entry"), 54 bytes. The safety chip
+takes it in the millisecond a fault latches or a self-test fails, so it shows the inputs the
+decision was made on. It keeps the newest of each kind in RAM only; the board reads it once and
+keeps it here. The counts are raw:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u8 | kind: 1 run fault, 2 power-up test, 3 pre-start test |
+| 1 | u8 | run fault: the fault (State fault codes); test: 0 |
+| 2 | u8 | run fault: the reason (Telemetry byte 19); test: 0 |
+| 3 | u8 | run fault: the sequencer step (0 off, 1 fan check, 2 preheat, 3 ignition, 4 purge, 5 warm-up, 6 running, 7 burn-off, 8 cooldown, 9 fan only, 10 priming, 11 pre-start test, 12 fan retry); test: the stage that failed (1 latch hold, 2 wait for the latch re-arm, 3 latch pulse, 4 latch confirm, 5 static high, 6 static low, 7 heartbeat running; 8 pre-start stopped, 9 glow without the heartbeat, 10 heartbeat, 11 glow on) |
+| 4 | u16 | run fault: the pump stage's fault (0 none, 1 overcurrent, 2 low side, 3 open coil, 4 high side); test: its failed checks (event 19's a) |
+| 6 | u8 | run fault: the safety chip's fault log entry; test: 0 |
+| 7 | u8 | lines: bit 0 OVERHEAT_N (1 the latch armed), bit 1 PUMP_HS_FLT_N (1 no high-side fault), bits 2-3 the heartbeat asked (0 stopped, 1 static high, 2 static low, 3 running), bit 4 the pump command on, bit 5 GLOW_EN, bit 6 LATCH_RESET, bit 7 the CO sensor heater. The outputs are those of the millisecond before |
+| 8 | u32 | ms since the safety chip's reset |
+| 12 | u16 | ms the heartbeat had run without a break (60000 at most) |
+| 14 | u16 x 10 | that millisecond's ADC scan, 12-bit counts of VDDA: GLOW_V, GLOW_I, PUMP_V, FAN_I, PUMP_I, NTC, BOARD, VIN, VREFINT, CO |
+| 34 | u16 | the pump's peak, mA: the stroke in progress (run fault) or the test pulse (test) |
+| 36 | u16 | the heat exchanger NTC, its 1 s mean, 1/16 count |
+| 38 | u16 | VIN, the mean of 32 scans, counts |
+| 40 | u16 | the last full stroke's peak, mA (`0xFFFF` none yet) |
+| 42 | u16 | the current 30 ms after it, mA (`0xFFFF` none) |
+| 44 | u16 | strokes with no current since the reset |
+| 46 | u16 | the fan, rpm |
+| 48 | u16 | the fan's target, rpm |
+| 50 | u16 | run fault: seconds in that step; test: 0 |
+| 52 | u16 | VDDA, mV, as the safety chip read it |
+
+A count is volts as count / 4095 x VDDA. PUMP_V and GLOW_V are the + wires / 19; VIN is the supply x
+6.8 / 106.8; PUMP_I is 0.45 V/A, GLOW_I 9 mV/A (between pulses), FAN_I 15 mV/A. Example: PUMP_V
+near the supply / 19 with the heartbeat running says the pump's high side is up; near 0, it is off.
 
 ### History of readings
 

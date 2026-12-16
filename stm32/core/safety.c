@@ -393,6 +393,14 @@ static uint8_t on_fault_log(void *ctx, uint8_t from, link_fault_entry *out, uint
   return faultlog_read(&s->log, from, out, LINK_FAULT_LOG_PAGE);
 }
 
+static int on_snapshot(void *ctx, uint8_t which, link_snapshot *out) {
+  const safety *s = (const safety *) ctx;
+  if (which > LINK_SNAPSHOT_TEST || s->snap[which].kind == 0)
+    return LINK_OUT_OF_RANGE;
+  *out = s->snap[which];
+  return LINK_OK;
+}
+
 static int on_fault_log_clear(void *ctx) {
   faultlog_clear(&((safety *) ctx)->log);
   return LINK_OK;
@@ -472,6 +480,7 @@ void safety_init(safety *s, uint32_t now, const burn_inputs *in, uint8_t reset_r
   s->mcu.glow_new_plug = on_glow_new_plug;
   s->mcu.fault_log = on_fault_log;
   s->mcu.fault_log_clear = on_fault_log_clear;
+  s->mcu.snapshot = on_snapshot;
   faultlog_init(&s->log, now);
   s->mcu.client_major = &s->client_major;
 }

@@ -65,7 +65,8 @@ const uint8_t KNOWN_OPS[] = {LINK_OP_HELLO,         LINK_OP_POLL,           LINK
                              LINK_OP_PARAM_DESCRIBE, LINK_OP_PARAM_GET,     LINK_OP_PARAM_SET,
                              LINK_OP_PARAM_APPLY,    LINK_OP_PARAM_DISCARD, LINK_OP_PARAM_DEFAULTS,
                              LINK_OP_PARAM_HELP,     LINK_OP_FAULT_RESET,   LINK_OP_GLOW_NEW_PLUG,
-                             LINK_OP_UPDATE_PREPARE, LINK_OP_FAULT_LOG,     LINK_OP_FAULT_LOG_CLEAR};
+                             LINK_OP_UPDATE_PREPARE, LINK_OP_FAULT_LOG,     LINK_OP_FAULT_LOG_CLEAR,
+                             LINK_OP_SNAPSHOT};
 
 uint8_t pick_op(In &in) {
   uint8_t b = in.u8();
@@ -149,6 +150,9 @@ void check_reply(const uint8_t *req, const uint8_t *reply, size_t n) {
       REQUIRE(len >= 1 && (len - 1) % LINK_FAULT_ENTRY_SIZE == 0);
       REQUIRE((len - 1) / LINK_FAULT_ENTRY_SIZE <= LINK_FAULT_LOG_PAGE);
       break;
+    case LINK_OP_SNAPSHOT:
+      REQUIRE(len == LINK_SNAPSHOT_SIZE);
+      break;
     default:
       REQUIRE(len == 0);
       break;
@@ -171,7 +175,8 @@ bool refused_by_shape(const uint8_t *req) {
     case LINK_OP_PARAM_DEFAULTS:
       return n != 2 || link_request_payload(req)[0] != 'D' || link_request_payload(req)[1] != 'F';
     case LINK_OP_PARAM_HELP: return n != 3;
-    case LINK_OP_FAULT_LOG: return n != 1;
+    case LINK_OP_FAULT_LOG:
+    case LINK_OP_SNAPSHOT: return n != 1;
     case LINK_OP_FAULT_LOG_CLEAR:
       return n != 2 || link_request_payload(req)[0] != 'C' || link_request_payload(req)[1] != 'L';
     case LINK_OP_FAULT_RESET:
@@ -191,7 +196,8 @@ size_t make_request(In &in, uint8_t *frame) {
     case LINK_OP_HELLO:
     case LINK_OP_PARAM_DESCRIBE:
     case LINK_OP_PARAM_APPLY:
-    case LINK_OP_FAULT_LOG: len = 1; break;
+    case LINK_OP_FAULT_LOG:
+    case LINK_OP_SNAPSHOT: len = 1; break;
     case LINK_OP_PARAM_GET:
     case LINK_OP_PARAM_DEFAULTS:
     case LINK_OP_FAULT_LOG_CLEAR: len = 2; break;

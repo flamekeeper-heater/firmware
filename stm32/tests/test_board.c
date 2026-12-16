@@ -252,6 +252,18 @@ static void test_heartbeat_needs_the_loop(void) {
   CHECK(!hb_ok());
 }
 
+/* SNAPSHOT over the link: its result, and the record in *r when there is one. */
+static uint8_t read_snapshot(board *b, uint8_t which, link_snapshot *r) {
+  chip.rx_len = link_build_request(12, LINK_OP_SNAPSHOT, &which, 1, chip.rx);
+  chip.rx_pos = 0;
+  sim.tx_len = 0;
+  run(b, 2);
+  CHECK(sim.tx_len >= 7);
+  if (link_reply_result(sim.tx) == LINK_OK)
+    CHECK(link_decode_snapshot(link_reply_payload(sim.tx), link_reply_payload_len(sim.tx), r));
+  return link_reply_result(sim.tx);
+}
+
 /* PMP-7 through the board: the board arms the watchdog for every stroke, with the threshold in
  * counts. A cut that the chip reports latches the pump fault and stops the heartbeat. */
 static void test_pump_overcurrent(void) {
@@ -280,6 +292,15 @@ static void test_pump_overcurrent(void) {
   esp32_polls(&b, 100);
   CHECK(chip.hb_mode == HAL_HB_STOPPED && chip.pump_duty == 0); /* latched */
   CHECK(b.s.pump.fault == PUMP_FAULT_OVERCURRENT);
+  /* LNK-13: the latch left its snapshot; no self-test failed. */
+  link_snapshot r;
+  CHECK_EQ(read_snapshot(&b, LINK_SNAPSHOT_RUN, &r), LINK_OK);
+  CHECK(r.kind == LINK_SNAP_RUN_FAULT && r.code == BURN_FAULT_PUMP && r.why == BURN_WHY_PUMP_STAGE);
+  CHECK(r.failed == PUMP_FAULT_OVERCURRENT && r.log_seq == faultlog_newest_seq(&b.s.log) && r.log_seq != 0);
+  CHECK(r.vdda_mv >= 3250 && r.vdda_mv <= 3350 && r.adc[LINK_SNAP_ADC - 2] > 1400); /* VREFINT */
+  CHECK(r.vin > 700 && r.uptime_ms > 1500);
+  CHECK_EQ(read_snapshot(&b, LINK_SNAPSHOT_TEST, &r), LINK_OUT_OF_RANGE);
+  CHECK_EQ(read_snapshot(&b, 2, &r), LINK_OUT_OF_RANGE);
 
   /* A cut that the chip reports during a self-test (no stroke steps then) also latches at once. */
   chip_reset();
@@ -289,6 +310,29 @@ static void test_pump_overcurrent(void) {
   chip.oc_report = 1;
   run(&b, 1);
   CHECK(checks_busy(&b.s.chk) && b.s.pump.fault == PUMP_FAULT_OVERCURRENT);
+}
+
+/* LNK-13: an open pump coil fails the power-up test in its last stage. The snapshot shows the
+ * pump's + wire at the supply (the high side up) with the heartbeat running and the pulse sent. */
+static void test_self_test_snapshot(void) {
+  chip_reset();
+  chip.pump_open = 1;
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  link_snapshot r;
+  CHECK_EQ(read_snapshot(&b, LINK_SNAPSHOT_TEST, &r), LINK_OUT_OF_RANGE); /* the test still runs */
+  run(&b, 3000);
+  CHECK(b.s.power_up_failed & CHECK_FAIL_PUMP_NO_CURRENT);
+  CHECK_EQ(read_snapshot(&b, LINK_SNAPSHOT_TEST, &r), LINK_OK);
+  CHECK(r.kind == LINK_SNAP_POWER_UP && r.step == 7 && r.failed == b.s.power_up_failed && r.code == 0);
+  CHECK(r.lines & LINK_SNAP_OVERHEAT_N);
+  CHECK(r.lines & LINK_SNAP_PUMP_HS_FLT_N);
+  CHECK_EQ((r.lines >> LINK_SNAP_HB_SHIFT) & 3u, CHECKS_HB_RUNNING);
+  CHECK(r.lines & LINK_SNAP_PUMP_CMD);
+  CHECK(r.hb_ms >= PUMP_HS_ARM_MS && r.pump_peak_ma < 100);
+  CHECK(r.adc[HAL_ADC_PUMP_V] > 700); /* 12.6 V / 19 */
+  CHECK(r.uptime_ms > 500 && r.uptime_ms < 3000);
+  CHECK_EQ(read_snapshot(&b, LINK_SNAPSHOT_RUN, &r), LINK_OUT_OF_RANGE);
 }
 
 /* GLW-6 through the board: the planner steps once per glow period, on the readings of the timer.
@@ -994,6 +1038,7 @@ int main(void) {
   test_link();
   test_heartbeat_needs_the_loop();
   test_pump_overcurrent();
+  test_self_test_snapshot();
   test_glow_periods();
   test_flash_only_when_off();
   test_vdda();

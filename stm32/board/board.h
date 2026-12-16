@@ -73,6 +73,7 @@ typedef struct {
   uint16_t log_next;         /* the fault log's next free slot */
   uint32_t log_erased_s;     /* the last erase for the fault log, in uptime seconds (0: the reset) */
   uint32_t loops, bursts;    /* loop passes (each refreshes the watchdog) and heartbeat bursts */
+  uint8_t out_lines;         /* LNK-13: the outputs driven in the last millisecond (LINK_SNAP_* bits) */
 } board;
 
 /* Call after the start-up code (option bytes, clocks, peripherals). Reads the analog inputs once,

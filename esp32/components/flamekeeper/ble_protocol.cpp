@@ -346,6 +346,14 @@ size_t automation_command(uint8_t req, uint8_t opcode, const uint8_t *arg, size_
         std::memcpy(out + k + 5 + sizeof(s.state), s.telemetry, sizeof(s.telemetry));
         return k + 5 + sizeof(s.state) + sizeof(s.telemetry);
       }
+      if (arg[4] == 2) {  // LNK-14: the safety MCU's record
+        if (!s.mcu)
+          return result(req, opcode, Result::OUT_OF_RANGE, "no safety chip record was kept for this entry", out,
+                        cap);
+        k = result(req, opcode, Result::OK, nullptr, out, cap);
+        std::memcpy(out + k, s.mcu_rec, sizeof(s.mcu_rec));
+        return k + sizeof(s.mcu_rec);
+      }
       if (arg[4] != 1 || !s.burn)
         return result(req, opcode, Result::OUT_OF_RANGE, "no heat exchanger readings were kept for this entry",
                       out, cap);

@@ -41,6 +41,7 @@ enum {
   LINK_OP_GLOW_NEW_PLUG = 0x31, /* a new glow plug is fitted: clears the stored plug type check */
   LINK_OP_FAULT_LOG = 0x32,       /* the MCU's fault log, a page at a time, newest first */
   LINK_OP_FAULT_LOG_CLEAR = 0x33, /* empties the log ('C' 'L' as confirmation) */
+  LINK_OP_SNAPSHOT = 0x34,        /* the inputs at the newest latched fault or failed self-test (LNK-13) */
   LINK_OP_UPDATE_PREPARE = 0x40,
 };
 
@@ -253,6 +254,41 @@ typedef struct {
 #define LINK_FAULT_ENTRY_SIZE 14
 #define LINK_FAULT_LOG_PAGE 4 /* entries in one FAULT_LOG reply, after the entry count of the log */
 
+/* SNAPSHOT (LNK-13): the safety MCU's inputs in the millisecond a fault latched or a self-test
+ * failed. Request: u8 which (LINK_SNAPSHOT_RUN or LINK_SNAPSHOT_TEST). Reply: the record, or
+ * LINK_OUT_OF_RANGE while there is none. The counts are raw, of VDDA. */
+enum { LINK_SNAPSHOT_RUN = 0, LINK_SNAPSHOT_TEST = 1 };
+enum { LINK_SNAP_RUN_FAULT = 1, LINK_SNAP_POWER_UP = 2, LINK_SNAP_PRE_START = 3 };
+#define LINK_SNAP_ADC 10 /* GLOW_V, GLOW_I, PUMP_V, FAN_I, PUMP_I, NTC, BOARD, VIN, VREFINT, CO */
+#define LINK_SNAP_OVERHEAT_N (1u << 0)
+#define LINK_SNAP_PUMP_HS_FLT_N (1u << 1)
+#define LINK_SNAP_HB_SHIFT 2 /* bits 2-3: the heartbeat asked, 0 stopped, 1 static high, 2 static low, 3 running */
+#define LINK_SNAP_PUMP_CMD (1u << 4)
+#define LINK_SNAP_GLOW_EN (1u << 5)
+#define LINK_SNAP_LATCH_RESET (1u << 6)
+#define LINK_SNAP_CO_HEATER (1u << 7)
+typedef struct {
+  uint8_t kind;         /* LINK_SNAP_* */
+  uint8_t code;         /* run fault: link_status.fault; test: 0 */
+  uint8_t why;          /* run fault: link_status.fault_detail; test: 0 */
+  uint8_t step;         /* run fault: the sequencer step; test: the stage that failed */
+  uint16_t failed;      /* run fault: the pump stage's fault; test: the failed checks */
+  uint8_t log_seq;      /* run fault: its fault log entry; test: 0 */
+  uint8_t lines;        /* LINK_SNAP_* line bits */
+  uint32_t uptime_ms;   /* since the MCU reset */
+  uint16_t hb_ms;       /* the time the heartbeat ran without a break */
+  uint16_t adc[LINK_SNAP_ADC];
+  uint16_t pump_peak_ma; /* the stroke in progress, or the test pulse */
+  uint16_t hx_x16;      /* the heat exchanger's 1 s mean, 1/16 count */
+  uint16_t vin;         /* the supply's mean, counts */
+  uint16_t stroke_ma, decay_ma; /* the last full stroke's peak and the current 30 ms after it */
+  uint16_t low_strokes; /* PMP-15 */
+  uint16_t fan_rpm, fan_target;
+  uint16_t step_s;      /* run fault: the time in that step; test: 0 */
+  uint16_t vdda_mv;
+} link_snapshot;
+#define LINK_SNAPSHOT_SIZE 54
+
 /* encode: returns the length written into out (at least the record size). decode: returns 1 when
  * len is long enough. Decode ignores extra bytes at the end: a later minor version can add fields. */
 size_t link_encode_info(const link_info *in, uint8_t *out);
@@ -269,6 +305,8 @@ size_t link_encode_param_value(const link_param_value *in, uint8_t *out);
 int link_decode_param_value(const uint8_t *in, size_t len, link_param_value *out);
 size_t link_encode_fault_entry(const link_fault_entry *in, uint8_t *out);
 int link_decode_fault_entry(const uint8_t *in, size_t len, link_fault_entry *out);
+size_t link_encode_snapshot(const link_snapshot *in, uint8_t *out);
+int link_decode_snapshot(const uint8_t *in, size_t len, link_snapshot *out);
 
 /* Sets every field to unknown or zero, as an MCU fills them before it knows a value. */
 void link_status_unknown(link_status *s);
@@ -299,6 +337,8 @@ typedef struct {
    * newest) towards the oldest. Returns the count. *total gives the number of entries in the log. */
   uint8_t (*fault_log)(void *ctx, uint8_t from, link_fault_entry *out, uint8_t *total);
   int (*fault_log_clear)(void *ctx);
+  /* SNAPSHOT: LINK_OK with *out filled, or LINK_OUT_OF_RANGE when that slot is empty. */
+  int (*snapshot)(void *ctx, uint8_t which, link_snapshot *out);
   /* The server keeps here the link major of the ESP32 from its last HELLO (0 = no HELLO yet). When
    * this is set, the server refuses POLL with LINK_NOT_SUPPORTED until a HELLO of this major
    * (DESIGN.md). NULL = no check. */

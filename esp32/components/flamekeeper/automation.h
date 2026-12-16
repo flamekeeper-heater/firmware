@@ -51,6 +51,8 @@ static const uint8_t HEATER_FAULT = 1, STOPPED_BY_ITSELF = 2, FAST_FALL = 3, FAD
 constexpr uint8_t of_alert(uint8_t bit) { return bit < 2 ? uint8_t(6 + bit) : uint8_t(5 + bit); }
 // Fan only or priming stopped by itself with a fault or a reason (alert bit 13).
 static const uint8_t HEATER_STOPPED = of_alert(13);
+// The safety MCU's power-up test failed (LogKind::SELF_TEST_FAILED; no alert).
+static const uint8_t SELF_TEST = 20;
 }  // namespace snap
 
 namespace alert {
@@ -228,12 +230,13 @@ class Automation {
     uint8_t n;         // the entries it covers, from seq on
     uint8_t reason;    // snap:: reason code (the first entry's)
     uint8_t burn;      // 1: window holds the burn check's samples (reasons 3-5)
-    uint8_t reserved;
+    uint8_t mcu;       // 1: mcu holds the safety MCU's record (LNK-14)
     uint8_t state[40];      // State, as encoded then
     uint8_t telemetry[50];  // Telemetry, as encoded then
     uint8_t window[40];     // LOG_DETAIL part 1
+    uint8_t mcu_rec[MCU_SNAPSHOT_SIZE];  // LOG_DETAIL part 2
   };
-  static const uint32_t SNAPSHOT_CHECK = 0x534E5034UL;  // "SNP4"
+  static const uint32_t SNAPSHOT_CHECK = 0x534E5035UL;  // "SNP5"
   static const size_t SNAPSHOTS = 16;
   using SnapshotLoad = std::function<bool(size_t slot, Snapshot &out)>;
   using SnapshotSave = std::function<void(size_t slot, const Snapshot &in)>;
@@ -419,6 +422,14 @@ class Automation {
   uint8_t snap_n_[SNAPSHOTS]{};
   int snap_last_{-1};               // the slot written last, and the step it was written in
   uint32_t snap_last_ms_{0};
+  // LNK-14: the safety MCU's records (run fault, power-up test), each until it joins the snapshot
+  // of its event or MCU_REC_WAIT_MS passes.
+  static const uint32_t MCU_REC_WAIT_MS = 60 * 1000;
+  uint8_t mcu_rec_[2][MCU_SNAPSHOT_SIZE]{};
+  bool mcu_rec_held_[2]{};
+  uint32_t mcu_rec_ms_[2]{};
+  uint16_t self_test_logged_{0};  // the power-up test's failed checks already logged
+  void step_mcu_(uint32_t now, const Status &s);
 
   uint32_t meter_saved_ms_{0};
   std::function<void(const Maintenance &)> maint_cb_;

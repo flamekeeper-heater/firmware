@@ -97,6 +97,7 @@ class LinkClient : public Heater {
   // and when the log number in Status changes. Then it answers from its copy.
   size_t fault_log(size_t from, HeaterLogEntry *out, size_t max) const override;
   Outcome clear_fault_log() override;
+  bool take_mcu_snapshot(uint8_t which, uint8_t *out) override;
   // The safety MCU updater, if this board has one (the board's reset and boot lines, and an image).
   void set_mcu_updater(McuUpdater *updater) { this->mcu_ = updater; }
   // Starts a job of the updater, with the heater off, after UPDATE_PREPARE (see mcu_update.h).
@@ -224,6 +225,15 @@ class LinkClient : public Heater {
   bool log_busy_{false};   // a read is in progress
   bool has_log_() const { return this->up_ && (this->info_.capabilities & LINK_CAP_FAULT_LOG) != 0; }
   uint8_t log_newest_() const { return this->log_.empty() ? 0 : this->log_.front().seq; }
+
+  // LNK-14: the MCU's snapshots (SNAPSHOT), each read once when it can be new
+  uint8_t snap_want_{0};          // a bit per LINK_SNAPSHOT_*
+  uint8_t snap_ready_{0};         // ... read, not taken yet
+  bool snap_unsupported_{false};  // the MCU does not know SNAPSHOT (an older build): until the link comes up again
+  bool snap_log_known_{false};
+  uint8_t snap_log_seq_{0};       // Status log_seq when the client last looked
+  uint16_t snap_test_seen_{0};    // the power-up test's failed checks already read
+  uint8_t snap_rec_[2][LINK_SNAPSHOT_SIZE]{};
 
   // what the client requests
   uint8_t start_{0};

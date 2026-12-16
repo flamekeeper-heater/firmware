@@ -78,6 +78,16 @@ class FakeHeater : public fk::Heater {
     st.fault = fk::Fault::NONE;
     return fk::Outcome::ok();
   }
+  // LNK-14: the safety MCU's records a test hands over, each taken once.
+  uint8_t mcu_snap[2][fk::MCU_SNAPSHOT_SIZE]{};
+  bool mcu_snap_new[2]{};
+  bool take_mcu_snapshot(uint8_t which, uint8_t *out) override {
+    if (which > 1 || !mcu_snap_new[which])
+      return false;
+    mcu_snap_new[which] = false;
+    std::memcpy(out, mcu_snap[which], fk::MCU_SNAPSHOT_SIZE);
+    return true;
+  }
   // The heater's fault log (cap::FAULT_LOG when a test sets it), newest first.
   std::vector<fk::HeaterLogEntry> log;
   int log_clears = 0;

@@ -31,7 +31,7 @@ extern "C" {
 
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 22
+#define SAFETY_VERSION_PATCH 23
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -86,6 +86,9 @@ typedef struct {
   uint32_t run_ms;       /* lifetime burn time that run_time_s does not count yet */
   uint32_t run_time_s;
   faultlog log;          /* the fault log (faultlog.h); the board keeps it in flash */
+  /* LNK-13: the inputs at the newest latched fault and the newest failed self-test, by
+   * LINK_SNAPSHOT_*. The board fills them (it has the raw readings); kind 0 = none yet. RAM only. */
+  link_snapshot snap[2];
 #ifdef SAFETY_BENCH
   /* Only in the bring-up build (stm32/bringup/): single bench actions. The core accepts them only
    * while the burn is off and no self-test runs. They go through the same stage drivers as a run,
@@ -141,8 +144,8 @@ static inline void safety_new_glow_plug(safety *s) { plug_new_plug(&s->plug); }
 
 /* The CO alarm (common/co/). Once a second: the CO_ADC count, with CO_HEAT_EN as safety_co_heater
  * sets it, and the board temperature in 0.1 C (BURN_UNKNOWN_TEMP if not known). An alarm stops the
- * heater with the CO fault. A sensor fault stops it with the CO sensor fault (CO-2). Both latch
- * until FAULT_RESET finds that the cause is gone. */
+ * heater with the CO fault. A sensor fault is an alert only (CO-2). Both latch until FAULT_RESET
+ * finds that the cause is gone. */
 void safety_co_step(safety *s, uint32_t now, uint16_t adc, int16_t board_c10);
 /* What CO_HEAT_EN must be now: on from power-up, off for the heater check and when not fitted. */
 static inline uint8_t safety_co_heater(const safety *s) { return co_heater_on(&s->co); }

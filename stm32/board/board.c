@@ -235,6 +235,40 @@ static void fill_detail(board *b, const burn_inputs *in, uint16_t fan_ma, uint16
   d->vdda_mv = v;
 }
 
+/* LNK-13: this millisecond's inputs into a snapshot slot. The input lines are read now; the output
+ * lines are the ones driven in the last millisecond, while the inputs settled. */
+typedef char board_snap_adc_fits[(HAL_ADC_COUNT == LINK_SNAP_ADC) ? 1 : -1];
+static void snapshot(board *b, uint8_t which, uint8_t kind, uint8_t step, uint16_t failed, uint16_t peak_ma,
+                     uint16_t hb_ms) {
+  safety *s = &b->s;
+  link_snapshot *r = &s->snap[which];
+  memset(r, 0, sizeof(*r));
+  r->kind = kind;
+  r->step = step;
+  r->failed = failed;
+  if (kind == LINK_SNAP_RUN_FAULT) {
+    r->code = s->burn.fault;
+    r->why = s->burn.why;
+    r->log_seq = faultlog_newest_seq(&s->log);
+    uint32_t t = since(b->now, s->burn.step_ms) / 1000u;
+    r->step_s = (uint16_t) (t < 0xFFFFu ? t : 0xFFFFu);
+  }
+  r->lines = (uint8_t) ((b->out_lines & (uint8_t) ~(LINK_SNAP_OVERHEAT_N | LINK_SNAP_PUMP_HS_FLT_N)) |
+                        (hal_overheat_n() ? LINK_SNAP_OVERHEAT_N : 0u) | (hal_pump_hs_flt_n() ? LINK_SNAP_PUMP_HS_FLT_N : 0u));
+  r->uptime_ms = since(b->now, s->chk.boot_ms);
+  r->hb_ms = hb_ms;
+  memcpy(r->adc, b->raw, sizeof(r->adc));
+  r->pump_peak_ma = peak_ma;
+  r->hx_x16 = (uint16_t) (b->ntc_x32 / 2u);
+  r->vin = b->vin_raw;
+  r->stroke_ma = s->pump.end_ma;
+  r->decay_ma = s->pump.decay_ma;
+  r->low_strokes = s->pump.low_strokes;
+  r->fan_rpm = hal_hall_rpm();
+  r->fan_target = s->burn.out.fan_rpm;
+  r->vdda_mv = b->vdda_mv;
+}
+
 /* The board writes the parameters, the plug record, R0 and the fault log to flash only with the heater off.
  * A flash erase stalls the CPU for longer than a heartbeat burst lasts. */
 static __attribute__((noinline)) void save(board *b) {
@@ -301,7 +335,14 @@ void board_ms(board *b, uint32_t now) {
   pm.overcurrent = hal_pump_overcurrent(); /* PMP-7: the watchdog interrupt already cut the pump */
   pm.hs_ok = o.pump_hs_ok;
   pm.hb_running_ms = 0;
+  /* LNK-13: a test that fails in this step leaves the readings it judged, with the heartbeat's time
+   * before the step stopped it. */
+  const uint8_t test_kind = b->s.chk.kind, test_stage = b->s.chk.stage;
+  const uint16_t hb_ms = b->s.hb_running_ms;
   safety_io io = safety_ms(&b->s, now, &o, &pm);
+  if (test_kind != CHECKS_IDLE && !checks_busy(&b->s.chk) && b->s.chk.failed)
+    snapshot(b, LINK_SNAPSHOT_TEST, test_kind == CHECKS_POWER_UP ? LINK_SNAP_POWER_UP : LINK_SNAP_PRE_START,
+             test_stage, b->s.chk.failed, b->s.chk.peak_ma, hb_ms);
 
   /* The loop pass below re-arms a running heartbeat. A static level or a stop applies at once.
    * When the heartbeat goes from stopped to running, the first burst starts now: the last pass
@@ -371,7 +412,11 @@ void board_ms(board *b, uint32_t now) {
     }
     hal_co_heater(safety_co_heater(&b->s));
     safety_clock_check(&b->s, now, hal_second_clock()); /* GLW-1: a fault reaches this pass */
+    const uint8_t was_latched = b->s.burn.fault_latched;
     safety_step(&b->s, now, &in);
+    if (!was_latched && b->s.burn.fault_latched)
+      snapshot(b, LINK_SNAPSHOT_RUN, LINK_SNAP_RUN_FAULT, b->s.burn.step, b->s.pump.fault, b->s.pump.stroke_peak_ma,
+               b->s.hb_running_ms);
     fan_meas fm;
     fm.rpm = in.fan_rpm;
     fm.vin_cv = vin;
@@ -403,4 +448,7 @@ void board_ms(board *b, uint32_t now) {
     hal_iwdg_refresh();
     b->loops++;
   }
+  b->out_lines = (uint8_t) ((io.heartbeat << LINK_SNAP_HB_SHIFT) | (io.pump_duty || io.pump_pulse_us ? LINK_SNAP_PUMP_CMD : 0u) |
+                            (b->glow_en_test || b->glow_en_planner ? LINK_SNAP_GLOW_EN : 0u) |
+                            (io.latch_reset ? LINK_SNAP_LATCH_RESET : 0u) | (safety_co_heater(&b->s) ? LINK_SNAP_CO_HEATER : 0u));
 }

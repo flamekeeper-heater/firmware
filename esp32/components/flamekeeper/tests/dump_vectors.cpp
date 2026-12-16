@@ -21,6 +21,7 @@
 #include "../wifi_session.h"
 #include "fake_heater.h"
 #include "../history.h"
+#include "../link.h"
 
 namespace w = fk::wire;
 namespace cr = fk::crypto;
@@ -1097,6 +1098,65 @@ static void records() {
       Bytes no = sr.run({54, ble::op::LOG_DETAIL, uint8_t(seq - 1), uint8_t((seq - 1) >> 8), 0, 0, 0});
       CHECK(no[2] == uint8_t(fk::Result::OUT_OF_RANGE));
       record("result, LOG_DETAIL refused 12, no readings kept", "result", no.data(), no.size(), result_expect(no));
+    }
+
+    // --- LOG_DETAIL part 2: the safety MCU's record of a failed power-up test (event 19, reason 20).
+    // The record is the link codec's own bytes; the values are an open pump circuit with a supply of
+    // about 13.6 V and VDDA 3.3 V.
+    {
+      Rig sr;
+      fk::Automation::Snapshot slots[fk::Automation::SNAPSHOTS]{};
+      sr.a.use_snapshots([&](size_t i, fk::Automation::Snapshot &x) { x = slots[i]; return slots[i].check != 0; },
+                        [&](size_t i, const fk::Automation::Snapshot &x) { slots[i] = x; });
+      uint32_t t = 1000;
+      auto tick = [&](uint32_t ms) {
+        for (uint32_t end = t + ms; int32_t(end - t) > 0; t += 500) {
+          sr.c.tick(t, false);
+          sr.a.tick(t);
+        }
+      };
+      tick(60 * 1000);
+      link_snapshot m{};
+      m.kind = LINK_SNAP_POWER_UP;
+      m.step = 7;  // the heartbeat running
+      m.failed = 0x0010;  // pump no current
+      m.lines = LINK_SNAP_OVERHEAT_N | LINK_SNAP_PUMP_HS_FLT_N | (3u << LINK_SNAP_HB_SHIFT) | LINK_SNAP_PUMP_CMD;
+      m.uptime_ms = 1712;
+      m.hb_ms = 412;
+      const uint16_t adc[LINK_SNAP_ADC] = {3, 2, 888, 5, 4, 2050, 1980, 1075, 1489, 610};
+      std::memcpy(m.adc, adc, sizeof(adc));
+      m.pump_peak_ma = 12;
+      m.hx_x16 = 32800;
+      m.vin = 1075;
+      m.stroke_ma = 0xFFFF;
+      m.decay_ma = 0xFFFF;
+      m.vdda_mv = 3301;
+      CHECK(link_encode_snapshot(&m, sr.h.mcu_snap[1]) == fk::MCU_SNAPSHOT_SIZE);
+      sr.h.mcu_snap_new[1] = true;
+      sr.h.st.self_test_failed = m.failed;
+      tick(2000);
+      const uint32_t seq = sr.a.log().newest();
+      const uint8_t s0 = uint8_t(seq), s1 = uint8_t(seq >> 8);
+      Bytes p2 = sr.run({55, ble::op::LOG_DETAIL, s0, s1, 0, 0, 2});
+      CHECK(p2[2] == 0 && p2.size() == 3 + fk::MCU_SNAPSHOT_SIZE);
+      std::string a = "[";
+      for (int i = 0; i < LINK_SNAP_ADC; i++)
+        a += (i ? ", " : "") + num(m.adc[i]);
+      a += "]";
+      Obj d;
+      d.add("kind", num(m.kind)).add("code", num(m.code)).add("why", num(m.why)).add("step", num(m.step))
+          .add("failed", num(m.failed)).add("logSeq", num(m.log_seq)).add("lines", num(m.lines))
+          .add("uptimeMs", num(m.uptime_ms)).add("hbMs", num(m.hb_ms)).add("adc", a)
+          .add("pumpPeakMa", num(m.pump_peak_ma)).add("hxX16", num(m.hx_x16)).add("vin", num(m.vin))
+          .add("strokeMa", num(m.stroke_ma)).add("decayMa", num(m.decay_ma)).add("lowStrokes", num(m.low_strokes))
+          .add("fanRpm", num(m.fan_rpm)).add("fanTarget", num(m.fan_target)).add("stepS", num(m.step_s))
+          .add("vddaMv", num(m.vdda_mv));
+      Obj e = result_expect(p2);
+      e.add("safetyRecord", d.str());
+      record("result, LOG_DETAIL part 2 (the safety chip's record of a failed power-up test)", "result", p2.data(),
+             p2.size(), e);
+      Bytes none = sr.run({56, ble::op::LOG_DETAIL, uint8_t(seq - 1), uint8_t((seq - 1) >> 8), 0, 0, 2});
+      CHECK(none[2] == uint8_t(fk::Result::OUT_OF_RANGE));
     }
 
     fk::Automation::Maintenance m{};
