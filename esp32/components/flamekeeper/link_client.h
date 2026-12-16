@@ -157,6 +157,8 @@ class LinkClient : public Heater {
   void relink_();
   void auto_step_(uint32_t now);
   bool off_() const;
+  static const uint16_t FAN_COOLDOWN_ID = 0x15;     // the MCU's "Fan cooldown" (%): the fan's target when stopping
+  static const uint16_t IGNITION_POWER_ID = 0x26;  // the MCU's "Ignition power" (%): the target until the flame
   static const uint16_t COOLDOWN_TO_ID = 0x41;  // the MCU's "Cooldown to" (0.1 C): at or above it the heater is hot
   bool runs_image_() const;
   Param *param_(uint16_t id);

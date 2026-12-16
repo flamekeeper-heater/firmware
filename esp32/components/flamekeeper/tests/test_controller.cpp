@@ -331,6 +331,14 @@ static void test_thermostat_in_controller() {
   c.tick(t += 1000, true);
   CHECK_EQ(c.status().power_reason, 7);
   h.st.power_reason = 0;
+  // Before the flame the heater's target (its Ignition power) stays: not the thermostat's.
+  h.st.state = HeaterState::STARTING;
+  h.st.power_reason = 3;
+  h.st.target_pct = 25;
+  c.tick(t += 1000, true);
+  CHECK_EQ(c.status().target_pct, 25);
+  h.st.state = HeaterState::HEATING;
+  h.st.power_reason = 0;
   CHECK(c.status().heat_mode == fk::HeatMode::TEMPERATURE);
   // Warm: above the stop point, the thermostat switches the heater off after its minimum run time
   // (10 min). The run continues.

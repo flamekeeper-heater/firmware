@@ -110,7 +110,9 @@ struct SimMcu {
     o->supply = 1240;
     o->fan_rpm = state == 1 ? 0 : 2800;
     o->power = state == 3 ? uint8_t(1 + (w->power * 99 + 50) / 100) : 0;  // as burn_power_pct()
-    o->power_reason = 8, o->overheat_trim = 12;  /* the overheat trim */
+    // Ignition while starting, stopping while it stops, else the overheat trim.
+    o->power_reason = state == 2 ? 3 : state == 6 ? 11 : 8;
+    o->overheat_trim = 12;
     o->fuel_trim = -7;                           /* as the pump gets it */
     o->flags = uint8_t((no_starts ? LINK_STATUS_NO_STARTS : 0) | (fault != 0 ? LINK_STATUS_FAULT_LATCHED : 0));
     o->log_seq = log.empty() ? 0 : log.front().seq;
@@ -366,6 +368,25 @@ static void test_startup() {
   CHECK_EQ(r.mcu.help_asks, 3 + 1);
   r.run(5000);
   CHECK_EQ(r.mcu.help_asks, 4);
+}
+
+// The target by phase: the MCU's Ignition power until the flame, its Fan cooldown while it stops.
+static void test_phase_target() {
+  Rig r;
+  r.mcu.params.push_back({0x15, 30, 0, false, "Fan cooldown"});
+  r.mcu.params.push_back({0x26, 20, 0, false, "Ignition power"});
+  r.run(800);  // HELLO, the table and its values
+  CHECK(r.client.set_power_demand(60).accepted());
+  CHECK(r.client.set_mode(Mode::HEAT).accepted());
+  r.run(150);
+  CHECK(r.mcu.state == 2);
+  CHECK(r.st().state == HeaterState::STARTING && r.st().target_pct == 20 && r.st().power_reason == 3);
+  r.run(1000);
+  CHECK(r.mcu.state == 3 && r.st().target_pct == 60);
+  CHECK(r.client.set_mode(Mode::OFF).accepted());
+  r.run(150);
+  CHECK(r.mcu.state == 6);
+  CHECK(r.st().target_pct == 30 && r.st().power_reason == 11);
 }
 
 static void test_start_rule() {
@@ -842,6 +863,7 @@ static void test_controller_on_top() {
 int main() {
   test_startup();
   test_start_rule();
+  test_phase_target();
   test_resets();
   test_lost_link();
   test_hello_after_mcu_restart();

@@ -526,6 +526,12 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.power_pct = s.power == LINK_UNKNOWN_U8 ? NAN : float(s.power);
   out.target_pct = this->mode_ == LINK_MODE_HEAT || this->mode_ == LINK_MODE_FAN ? this->power_ : 0;
   out.power_reason = s.power_reason;
+  // The target by phase: the Ignition power until the flame; the Fan cooldown while it stops.
+  const bool lighting = out.state == HeaterState::STARTING && before_flame(s.power_reason);
+  const bool stopping = out.state == HeaterState::STOPPING || out.state == HeaterState::COOLING;
+  const Param *phase = lighting ? this->param_(IGNITION_POWER_ID) : stopping ? this->param_(FAN_COOLDOWN_ID) : nullptr;
+  if (phase != nullptr && (phase->value.flags & LINK_PARAM_KNOWN))
+    out.target_pct = uint8_t(phase->value.value);
   out.overheat_trim_pct = s.overheat_trim;
   out.pump_fuel_trim_pct = s.fuel_trim;
   out.run_time_s = s.run_time_s == LINK_UNKNOWN_U32 ? NAN : float(s.run_time_s);

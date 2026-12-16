@@ -268,7 +268,7 @@ every 10 s otherwise.
 | 41 | i8 | the altitude's fuel trim, % (negative = less fuel; `0x80`: Altitude fuel trim off, or no altitude yet) |
 | 42 | i8 | the fuel trim as the pump gets it, %: the Fuel trim setting plus the altitude's, held to ±30, then less what the pump's 6 Hz limit cuts off (it scales the pump rate of a heat run, before the overheat trim of byte 47). Outside a heat run, the trim the heater is sent |
 | 43 | i16 | the smoothed altitude the trim follows, m (`0x8000`: none yet) |
-| 45 | u8 | the target power, on byte 18's scale: the set power; in temperature mode the power the thermostat wants, before its ramp; the fan speed in fan only; 0 when off or priming |
+| 45 | u8 | the target power, on byte 18's scale, by phase: starting until the flame (reasons 2-4), the Ignition power setting; from the flame on, the set power, in temperature mode the power the thermostat wants, before its ramp; stopping and cooling down, the Fan cooldown setting (the fan heads for it); the fan speed in fan only; 0 when off or priming |
 | 46 | u8 | why byte 18 is, or is not, byte 45: the power reason, below |
 | 47 | u8 | the overheat fuel trim as applied, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting. It is less than the setting's line asks when Pump min holds the rate up |
 | 48 | i16 | board temperature (the safety MCU's thermistor), 0.1 °C (`0x8000` unknown) |

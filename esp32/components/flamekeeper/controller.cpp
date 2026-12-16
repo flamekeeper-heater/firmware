@@ -794,9 +794,12 @@ void Controller::refresh_() {
   s.thermo_paused = this->thermo_stopped_ && this->run_source_ != Source::NONE;
   if (s.thermo_paused && s.power_reason != uint8_t(PowerReason::FAULT))
     s.power_reason = uint8_t(PowerReason::THERMOSTAT_PAUSE);
-  // Temperature mode: the target is the thermostat's power before its ramp; while the ramp still
-  // moves the demand to it, the reason is the ramp's.
-  if (s.target_pct != 0 && this->heat_mode_ == HeatMode::TEMPERATURE && this->thermostat_.want_heat()) {
+  // Temperature mode: the target is the thermostat's power before its ramp (from the flame on, not
+  // while it stops); while the ramp still moves the demand to it, the reason is the ramp's.
+  const bool phase_target = s.state == HeaterState::STOPPING || s.state == HeaterState::COOLING ||
+                            (s.state == HeaterState::STARTING && before_flame(s.power_reason));
+  if (s.target_pct != 0 && !phase_target && this->heat_mode_ == HeatMode::TEMPERATURE &&
+      this->thermostat_.want_heat()) {
     s.target_pct = uint8_t(std::lround(this->thermostat_.wanted()));
     if (s.power_reason == uint8_t(PowerReason::AT_TARGET) && int(s.target_pct) != this->demand_sent_)
       s.power_reason = uint8_t(PowerReason::RAMPING);
