@@ -352,6 +352,8 @@ std::string HttpApi::status_json() const {
   j.maybe_int("pump_end_ma", s.pump_end_ma);
   j.maybe_int("pump_mid_ma", s.pump_mid_ma);
   j.maybe_int("pump_decay_ma", s.pump_decay_ma);
+  j.maybe_int("pump_low_strokes", s.pump_low_strokes);
+  j.number("pump_low_v", s.pump_low_v, 2);
   const float tank_l = this->controller_.tuning().tank_ml() / 1000.0f;
   const bool tank = s.fuel_left != 0xFF && tank_l > 0;
   if (tank) {

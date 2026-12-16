@@ -21,7 +21,7 @@ void pump_params_default(pump_params *p) {
 void pump_init(pump *pu, const pump_params *p) {
   memset(pu, 0, sizeof(*pu));
   pu->p = *p;
-  pu->end_ma = pu->mid_ma = pu->decay_ma = PUMP_NOT_READ;
+  pu->end_ma = pu->mid_ma = pu->decay_ma = pu->low_v_cv = PUMP_NOT_READ;
 }
 
 void pump_clear_fault(pump *pu) {
@@ -30,11 +30,15 @@ void pump_clear_fault(pump *pu) {
   pu->scheduled = 0;
   pu->after_stroke = 0;
   pu->gap_high = 0;
+  pu->low_in_a_row = 0;
   pu->rearms = 0;
   pu->rearming = 0;
 }
 
-void pump_new_run(pump *pu) { pu->rearms = 0; }
+void pump_new_run(pump *pu) {
+  pu->rearms = 0;
+  pu->low_in_a_row = 0;
+}
 
 static uint16_t stroke_duty(const pump *pu, uint16_t vin_cv) { return duty_permille_for(pu->p.stroke_v_cv, vin_cv); }
 
@@ -91,7 +95,7 @@ static pump_out step(pump *pu, uint32_t now, uint16_t rate_cHz, int priming, con
           return fault(pu, PUMP_FAULT_LOW_SIDE); /* no extension past the deadline */
       }
     } else if (m->i_ma > p->gap_ma) {
-      if (++pu->gap_high >= 2)
+      if (++pu->gap_high >= PUMP_IN_A_ROW)
         return fault(pu, PUMP_FAULT_LOW_SIDE);
     } else {
       pu->gap_high = 0;
@@ -103,6 +107,8 @@ static pump_out step(pump *pu, uint32_t now, uint16_t rate_cHz, int priming, con
   if (pu->stroking) {
     if (m->i_ma > pu->stroke_peak_ma)
       pu->stroke_peak_ma = m->i_ma;
+    if (m->v_cv < pu->stroke_v_min_cv)
+      pu->stroke_v_min_cv = m->v_cv;
     int full = since(now, pu->stroke_ms) >= p->stroke_ms;
     if (full || rate_cHz == 0) {
       pu->stroking = 0;
@@ -111,8 +117,16 @@ static pump_out step(pump *pu, uint32_t now, uint16_t rate_cHz, int priming, con
       pu->gap_high = 0;
       pu->end_ma = pu->stroke_peak_ma;
       pu->mid_ma = pu->decay_ma = PUMP_NOT_READ;
-      if (full && pu->stroke_peak_ma < p->rise_ma)
-        return fault(pu, PUMP_FAULT_OPEN_COIL); /* PMP-15 */
+      /* PMP-15: a full stroke with no current rise is counted; PUMP_IN_A_ROW of them is the fault.
+       * A stroke cut short counts neither way. */
+      if (full && pu->stroke_peak_ma < p->rise_ma) {
+        pu->low_strokes++;
+        pu->low_v_cv = pu->stroke_v_min_cv;
+        if (++pu->low_in_a_row >= PUMP_IN_A_ROW)
+          return fault(pu, PUMP_FAULT_OPEN_COIL);
+      } else if (full) {
+        pu->low_in_a_row = 0;
+      }
     } else {
       out.duty = stroke_duty(pu, m->vin_cv);
       return out;
@@ -137,6 +151,7 @@ static pump_out step(pump *pu, uint32_t now, uint16_t rate_cHz, int priming, con
     pu->stroking = 1;
     pu->stroke_ms = now;
     pu->stroke_peak_ma = 0;
+    pu->stroke_v_min_cv = 0xFFFFu;
     pu->strokes++;
     /* Spaced from the stroke itself: a delayed stroke never shortens the next gap. */
     pu->next_ms = now + 100000u / rate_cHz;

@@ -201,8 +201,10 @@ typedef struct {
   uint16_t pump_end_ma, pump_mid_ma, pump_decay_ma; /* the last stroke's peak, then the current half
                           the decay time and the decay time after it (PMP-8), mA */
   uint16_t fan_target; /* the fan speed the sequencer asks for, rpm (0: off) */
+  uint16_t pump_low_strokes; /* PMP-15: full strokes with no current rise since the MCU's power-up, wrapping */
+  uint16_t pump_low_v; /* the pump's + wire in the last of them (its lowest reading), 0.01 V */
 } link_detail;
-#define LINK_DETAIL_SIZE 32
+#define LINK_DETAIL_SIZE 36
 
 #define LINK_PARAM_NAME_MAX 24
 typedef struct {

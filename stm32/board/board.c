@@ -297,6 +297,7 @@ void board_ms(board *b, uint32_t now) {
   pump_meas pm;
   pm.vin_cv = vin;
   pm.i_ma = analog_pump_ma(b->raw[HAL_ADC_PUMP_I], v);
+  pm.v_cv = analog_div19_cv(b->raw[HAL_ADC_PUMP_V], v);
   pm.overcurrent = hal_pump_overcurrent(); /* PMP-7: the watchdog interrupt already cut the pump */
   pm.hs_ok = o.pump_hs_ok;
   pm.hb_running_ms = 0;

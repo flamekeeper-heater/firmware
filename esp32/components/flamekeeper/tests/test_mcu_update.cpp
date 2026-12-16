@@ -670,11 +670,12 @@ static void test_auto_update() {
   CHECK(!r.st().update_failed);
 }
 
-// An MCU of an older build whose status is shorter: the link comes up (HELLO), the status does not
-// decode, so the board neither controls the heater nor shows it answering. The update still goes
-// on: the MCU itself judges off and cold at UPDATE_PREPARE.
+// An MCU of an older build whose Status and Detail records are shorter: the link comes up (HELLO),
+// the records do not decode, so the board neither controls the heater nor shows it answering. The
+// update still goes on: the MCU itself judges off and cold at UPDATE_PREPARE.
 static void test_auto_update_across_status_size() {
   Rig r(10 * 1024 + 104, CONFIGURED_OPTR, LINK_STATUS_SIZE - 3);
+  r.mcu.app_detail_len = LINK_DETAIL_SIZE - 4;  // an older build's Detail record, too short to read
   r.mcu.app_hot = true;
   r.client.set_auto_update(true);
   r.run(2000);
@@ -687,7 +688,8 @@ static void test_auto_update_across_status_size() {
   CHECK(r.upd.running());
   r.run(100);
   CHECK_EQ(r.mcu.prepares, 2);
-  r.mcu.app_status_len = LINK_STATUS_SIZE;  // the new image sends the full status
+  r.mcu.app_status_len = LINK_STATUS_SIZE;  // the new image sends the full records
+  r.mcu.app_detail_len = LINK_DETAIL_SIZE;
   CHECK(r.finish());
   CHECK(r.upd.done());
   r.run(2000);

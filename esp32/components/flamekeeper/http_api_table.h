@@ -189,6 +189,12 @@ static const Field STATUS_FIELDS[] = {
     {"pump_mid_ma", Type::INTEGER, "mA", true, FK_DOC("The pump current 15 ms after the last stroke")},
     {"pump_decay_ma", Type::INTEGER, "mA", true,
      FK_DOC("The pump current 30 ms after the last stroke: above 100 mA is the low_side fault")},
+    {"pump_low_strokes", Type::INTEGER, "", true,
+     FK_DOC("Full pump strokes with no current rise (below 300 mA) since the safety MCU's power-up; two in "
+            "a row are the open_coil fault")},
+    {"pump_low_v", Type::NUMBER, "V", true,
+     FK_DOC("The pump's + wire in the last of those strokes: near supply_v, the coil or its wiring is open; "
+            "near 0, the pump's supply switch was off; null before one")},
     {"fuel_left_percent", Type::INTEGER, "%", true, FK_DOC("Fuel left; null with no tank size set in the app")},
     {"fuel_left_l", Type::NUMBER, "L", true, FK_DOC("Fuel left; null with no tank size set in the app")},
     {"tank_l", Type::NUMBER, "L", true, FK_DOC("The tank size set in the app; null with none")},

@@ -228,6 +228,8 @@ struct HeaterStatus {
   float pump_end_ma{NAN};   // the last stroke's peak current
   float pump_mid_ma{NAN};   // ... at half the decay time after it
   float pump_decay_ma{NAN}; // ... at the decay time after it (PMP-8)
+  float pump_low_strokes{NAN}; // full strokes with no current rise since the safety MCU's power-up (PMP-15)
+  float pump_low_v{NAN};    // the pump's + wire in the last of them
   float board_temp_c{NAN};  // the board thermistor
   float power_pct{NAN};
   uint8_t asked_pct{0};         // the power the board asks of the heater now, 1..100 %; 0 when off or priming

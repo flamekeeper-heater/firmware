@@ -77,7 +77,7 @@ high byte first. `seq` (1-255) is echoed in the reply, and result codes are the 
 |---|---|---|
 | `01` HELLO | the ESP32's link version | Info: version, MCU kind, firmware version, capabilities, parameter count, reset reason, start-up check results, the power-up test's failed checks and the peak current of its last test pulse |
 | `02` POLL | the desired state: start number, mode, power, fuel and fan trims, flags (a board firmware update holds starts) | Status: heater state, fault, flags, start number acted on, measurements, the fault log's newest entry number |
-| `03` DETAIL | | slower measurements: stage temperatures, glow and fan voltage and current, pump current, CO, the Hall edge count, the pump fault and the last stroke's peak and decay currents, the fan's target speed |
+| `03` DETAIL | | slower measurements: stage temperatures, glow and fan voltage and current, pump current, CO, the Hall edge count, the pump fault and the last stroke's peak and decay currents, the fan's target speed, the count of strokes with no current rise and the pump's + wire in the last of them |
 | `20`-`26` | parameters: describe, get, set, apply, discard, defaults, help | |
 | `30` FAULT_RESET | | clears a latched fault once its cause is gone |
 | `31` GLOW_NEW_PLUG | | a new glow plug is fitted: its recorded type goes (Status flag bit 6 reports a start that ran with a plug-type warning) |
@@ -215,8 +215,9 @@ and while priming.
 12 V equivalent duty whatever the supply, at most 6 Hz (10 Hz priming), the first only once the
 heartbeat has run 20 ms with the high side reporting no fault. It stops the pump and the heartbeat
 for the overcurrent cut, current still flowing 10 ms after a stroke or appearing between strokes,
-and a stroke with no current rise (an open coil). A high-side fault gets one heartbeat restart per
-run; a second locks out. The overcurrent cut is the ADC's watchdog, armed from a stroke's first
+and two full strokes in a row with no current rise (an open coil). It counts each such stroke and
+keeps the pump's + wire reading of the last one for DETAIL. A high-side fault gets one heartbeat
+restart per run; a second locks out. The overcurrent cut is the ADC's watchdog, armed from a stroke's first
 pulse until 10 ms after its last: above 3.3 A on two scans in a row (40 us), its interrupt sets
 PUMP_CMD low and stops the heartbeat itself, then the driver latches the fault.
 

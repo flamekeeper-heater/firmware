@@ -10,8 +10,9 @@
  * - The overcurrent watchdog (PMP-7) is armed from the first pulse of a stroke until decay_ms after
  *   its last pulse. The board's ADC watchdog does the cut itself and reports it here.
  * - Faults: the hardware overcurrent cut during a stroke; current not gone decay_ms after a stroke,
- *   or back between strokes; no current rise in a stroke (open coil). A high-side fault gets one
- *   heartbeat restart per run, then locks out.
+ *   or back between strokes; no current rise in PUMP_IN_A_ROW full strokes in a row (open coil). A
+ *   high-side fault gets one heartbeat restart per run, then locks out. Each full stroke with no
+ *   current rise is counted, and the pump's + wire in it is kept for the link.
  *
  * Figures are PROVISIONAL until measured on the first boards. */
 #ifndef FLAMEKEEPER_PUMP_H
@@ -26,6 +27,7 @@
 #define PUMP_STROKE_MS 38u       /* PMP-3 */
 #define PUMP_DECAY_MS 30u        /* the coil current decays in this time after a stroke */
 #define PUMP_HS_ARM_MS 20u       /* PMP-2, GLW-7: the heartbeat runs this long before the high sides count as up */
+#define PUMP_IN_A_ROW 2u         /* PMP-8, PMP-15: readings between strokes, or full strokes, in a row for a fault */
 typedef char pump_stroke_fits_the_prime_rate[(PUMP_STROKE_MS + PUMP_DECAY_MS < 100000u / PUMP_PRIME_MAX_CHZ) ? 1 : -1];
 
 #ifdef __cplusplus
@@ -51,6 +53,7 @@ void pump_params_default(pump_params *p);
 typedef struct {
   uint16_t vin_cv;
   uint16_t i_ma;       /* PUMP_ISENSE this millisecond */
+  uint16_t v_cv;       /* PUMP_VSENSE x 19: the pump's + wire this millisecond, 0.01 V */
   uint8_t overcurrent; /* the ADC watchdog cut a stroke (PMP-7: above about 3.3 A) */
   uint8_t hs_ok;       /* PUMP_HS_FLT_N high */
   uint16_t hb_running_ms; /* the time the heartbeat ran without a break (0: it does not run) */
@@ -79,7 +82,9 @@ typedef struct {
   uint32_t ended_ms;      /* when the last stroke ended */
   uint8_t after_stroke;   /* the decay window after a stroke is open */
   uint16_t stroke_peak_ma;
+  uint16_t stroke_v_min_cv; /* the lowest + wire reading in the current stroke */
   uint8_t gap_high;       /* consecutive samples above gap_ma between strokes */
+  uint8_t low_in_a_row;   /* PMP-15: consecutive full strokes below rise_ma */
   uint8_t rearms;         /* high-side re-arms used in this run */
   uint8_t rearming;
   uint32_t rearm_ms;
@@ -88,6 +93,10 @@ typedef struct {
   /* The last stroke, for the link's Detail record (PMP-8): its peak, then the current at half the
    * decay time and at the decay time after it (PUMP_NOT_READ until read). */
   uint16_t end_ma, mid_ma, decay_ma;
+  /* PMP-15: the full strokes below rise_ma since init (wrapping), and the lowest + wire reading in
+   * the last of them (PUMP_NOT_READ until one). Near the supply: the coil or its wiring is open;
+   * near 0: the high side was off. */
+  uint16_t low_strokes, low_v_cv;
 } pump;
 #define PUMP_NOT_READ 0xFFFFu
 
@@ -96,7 +105,8 @@ void pump_init(pump *pu, const pump_params *p);
 /* A user's fault reset: clears the fault and the stroke state. The parameters and the stroke count
  * stay. */
 void pump_clear_fault(pump *pu);
-/* A new run (a start): the high side gets its one re-arm again. */
+/* A new run (a start): the high side gets its one re-arm again, and the open-coil count of
+ * strokes in a row starts again. */
 void pump_new_run(pump *pu);
 /* The board reports its overcurrent cut (PMP-7): the fault latches at once. A fault that is
  * already latched stays. pump_ms does the same with pump_meas.overcurrent. */

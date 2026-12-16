@@ -41,6 +41,7 @@ static void ms(rig *r, uint16_t rate, int priming) {
   pump_meas m;
   m.vin_cv = (uint16_t) (r->vin * 100);
   m.i_ma = (uint16_t) (r->i * 1000);
+  m.v_cv = r->hb_running_ms >= 20 ? m.vin_cv : 0; /* the high side drives the + wire */
   m.overcurrent = (uint8_t) (r->shorted_coil && r->i > 3.3);
   m.hs_ok = (uint8_t) r->hs_ok;
   if (r->hs_flt_once_at > 0 && (int) r->ms_run == r->hs_flt_once_at)
@@ -138,10 +139,28 @@ static void test_faults(void) {
   rig r;
   rig_init(&r, 12.6);
   r.open_coil = 1;
-  run(&r, 1000, 160, 0);
+  run(&r, 1000, 160, 0); /* PMP-15: the second full stroke in a row with no current */
   CHECK(r.pu.fault == PUMP_FAULT_OPEN_COIL);
-  CHECK(r.strokes == 1);
+  CHECK(r.strokes == 2);
   CHECK(r.hb_held);
+  CHECK(r.pu.low_strokes == 2);
+  CHECK(r.pu.low_v_cv == 1260); /* the + wire at the supply: the open is past the high side */
+
+  /* One stroke with no current among good ones: counted and kept for the link, no fault. */
+  rig r4;
+  rig_init(&r4, 12.6);
+  r4.open_coil = 1;
+  run(&r4, 100, 160, 0); /* the first stroke ends at 58 ms */
+  r4.open_coil = 0;
+  run(&r4, 3000, 160, 0);
+  CHECK(r4.pu.fault == PUMP_FAULT_NONE);
+  CHECK(r4.strokes == 5);
+  CHECK(r4.pu.low_strokes == 1);
+  CHECK(r4.pu.low_v_cv == 1260);
+  r4.open_coil = 1; /* a single low stroke again: a good stroke between them clears the row */
+  run(&r4, 625, 160, 0);
+  CHECK(r4.pu.fault == PUMP_FAULT_NONE);
+  CHECK(r4.pu.low_strokes == 2);
 
   rig r2;
   rig_init(&r2, 12.6);

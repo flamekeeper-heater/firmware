@@ -141,6 +141,8 @@ static void on_detail(void *ctx, link_detail *out) {
   out->pump_end_ma = s->pump.end_ma;
   out->pump_mid_ma = s->pump.mid_ma;
   out->pump_decay_ma = s->pump.decay_ma;
+  out->pump_low_strokes = s->pump.low_strokes;
+  out->pump_low_v = s->pump.low_v_cv;
   out->fan_target = s->fan.target == 0xFFFFu ? LINK_UNKNOWN_U16 : s->fan.target;
   out->co_state = c->state;
   out->co_ppm = s->co_shown_n ? (uint16_t) ((s->co_shown_sum + s->co_shown_n / 2u) / s->co_shown_n)

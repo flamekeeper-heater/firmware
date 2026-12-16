@@ -85,6 +85,7 @@ struct SimStm32 : public fk::BootPort {
   bool app_hot = false;        // the application refuses UPDATE_PREPARE (the heater is not cold)
   uint8_t app_state = 1;       // the heater state the application reports (1 off)
   size_t app_status_len = LINK_STATUS_SIZE;  // shorter: an application of an older build
+  size_t app_detail_len = LINK_DETAIL_SIZE;  // ... the same for the Detail record
   bool option_write_ignored = false;  // the bootloader ACKs an option write but changes nothing
   int in_count = 0, out_count = 0, commands = 0, write_count = 0;
 
@@ -549,6 +550,13 @@ struct SimStm32 : public fk::BootPort {
       uint8_t p[LINK_STATUS_SIZE];
       link_encode_status(&st, p);
       n = link_build_reply(link_frame_seq(this->parser.buf), LINK_OP_POLL, LINK_OK, p, this->app_status_len, reply);
+    }
+    if (link_frame_op(this->parser.buf) == LINK_OP_DETAIL && this->app_detail_len < LINK_DETAIL_SIZE) {
+      link_detail d;
+      link_detail_unknown(&d);
+      uint8_t p[LINK_DETAIL_SIZE];
+      link_encode_detail(&d, p);
+      n = link_build_reply(link_frame_seq(this->parser.buf), LINK_OP_DETAIL, LINK_OK, p, this->app_detail_len, reply);
     }
     for (size_t i = 0; i < n; i++)
       this->emit(reply[i]);
