@@ -44,7 +44,8 @@ struct Rig {
   std::vector<int> saves;
   uint32_t t = 1000;
 
-  explicit Rig(uint32_t size = 10 * 1024 + 104, uint32_t optr = CONFIGURED_OPTR) {
+  explicit Rig(uint32_t size = 10 * 1024 + 104, uint32_t optr = CONFIGURED_OPTR, size_t status_len = LINK_STATUS_SIZE) {
+    mcu.app_status_len = status_len;
     mcu.fill_saved_pages();
     mcu.program_app(old_image);
     mcu.set_optr(optr);
@@ -669,6 +670,30 @@ static void test_auto_update() {
   CHECK(!r.st().update_failed);
 }
 
+// An MCU of an older build whose status is shorter: the link comes up (HELLO), the status does not
+// decode, so the board neither controls the heater nor shows it answering. The update still goes
+// on: the MCU itself judges off and cold at UPDATE_PREPARE.
+static void test_auto_update_across_status_size() {
+  Rig r(10 * 1024 + 104, CONFIGURED_OPTR, LINK_STATUS_SIZE - 3);
+  r.mcu.app_hot = true;
+  r.client.set_auto_update(true);
+  r.run(2000);
+  CHECK(!r.st().answering);
+  CHECK_EQ(r.mcu.prepares, 1);  // refused while hot: "not off", asked again later
+  CHECK(!r.upd.running());
+  r.mcu.app_hot = false;
+  for (int i = 0; i < 70000 && !r.upd.running(); i++)
+    r.run(1);
+  CHECK(r.upd.running());
+  r.run(100);
+  CHECK_EQ(r.mcu.prepares, 2);
+  r.mcu.app_status_len = LINK_STATUS_SIZE;  // the new image sends the full status
+  CHECK(r.finish());
+  CHECK(r.upd.done());
+  r.run(2000);
+  CHECK(r.runs(2) && r.st().answering);
+}
+
 // Three tries, 1 and 10 minutes apart, then it gives up (alert bit 14) until an update works.
 static void test_auto_gives_up() {
   Rig r;
@@ -790,6 +815,7 @@ int main() {
   test_controller();
   test_home_assistant_texts();
   test_auto_update();
+  test_auto_update_across_status_size();
   test_auto_gives_up();
   test_auto_power_loss();
   test_try_again();

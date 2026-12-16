@@ -84,6 +84,7 @@ struct SimStm32 : public fk::BootPort {
   bool go_nack = false;        // Go is NACKed at its address
   bool app_hot = false;        // the application refuses UPDATE_PREPARE (the heater is not cold)
   uint8_t app_state = 1;       // the heater state the application reports (1 off)
+  size_t app_status_len = LINK_STATUS_SIZE;  // shorter: an application of an older build
   bool option_write_ignored = false;  // the bootloader ACKs an option write but changes nothing
   int in_count = 0, out_count = 0, commands = 0, write_count = 0;
 
@@ -542,6 +543,13 @@ struct SimStm32 : public fk::BootPort {
     m.client_major = &this->client_major;
     uint8_t reply[LINK_FRAME_MAX];
     size_t n = link_server_handle(&m, this->parser.buf, reply);
+    if (link_frame_op(this->parser.buf) == LINK_OP_POLL && this->app_status_len < LINK_STATUS_SIZE) {
+      link_status st;
+      on_poll(this, nullptr, &st);
+      uint8_t p[LINK_STATUS_SIZE];
+      link_encode_status(&st, p);
+      n = link_build_reply(link_frame_seq(this->parser.buf), LINK_OP_POLL, LINK_OK, p, this->app_status_len, reply);
+    }
     for (size_t i = 0; i < n; i++)
       this->emit(reply[i]);
   }

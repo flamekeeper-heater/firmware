@@ -177,6 +177,7 @@ class LinkClient : public Heater {
   bool up_{false};
   bool incompatible_{false};
   bool have_status_{false};
+  bool status_unread_{false};  // POLL answers with a status this build cannot read: another MCU build
   bool need_baseline_{true};
   uint8_t misses_{0};
   bool outstanding_{false};

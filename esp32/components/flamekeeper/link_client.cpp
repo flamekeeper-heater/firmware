@@ -179,6 +179,7 @@ void LinkClient::down_(const char *why) {
   (void) why;
   this->up_ = false;
   this->have_status_ = false;
+  this->status_unread_ = false;
   this->need_baseline_ = true;
   this->misses_ = 0;
   this->queue_cmds_.clear();
@@ -231,8 +232,15 @@ void LinkClient::on_reply_(const uint8_t *f) {
         this->polled_once_ = false;
         return;
       }
-      if (result != LINK_OK || !link_decode_status(p, n, &st))
+      if (result != LINK_OK)
         return;
+      // A status this build cannot read comes from an MCU of another build (a status of another
+      // length, same link major): no control, only its update (auto_step_).
+      this->status_unread_ = !link_decode_status(p, n, &st);
+      if (this->status_unread_) {
+        this->have_status_ = false;
+        return;
+      }
       this->status_ = st;
       this->have_status_ = true;
       if (st.state != uint8_t(HeaterState::UNKNOWN))
@@ -608,9 +616,9 @@ Outcome LinkClient::start_mcu_job(McuJob job) {
     return Outcome::refuse(Result::BUSY, McuUpdater::BUSY_TEXT);
   if (this->mode_ != LINK_MODE_OFF)
     return Outcome::refuse(Result::NOT_OFF, "turn the heater off first");
-  if (this->up_ && this->have_status_) {
+  if (this->up_ && (this->have_status_ || this->status_unread_)) {
     // The MCU decides: UPDATE_PREPARE only with the heater off and cold.
-    if (this->status_.state != uint8_t(HeaterState::OFF))
+    if (this->have_status_ && this->status_.state != uint8_t(HeaterState::OFF))
       return Outcome::refuse(Result::NOT_OFF, "the heater is not off yet (wait for the cooldown)");
     if (this->queue_full_())
       return Outcome::refuse(Result::BUSY, QUEUE_FULL_TEXT);
@@ -666,7 +674,10 @@ bool LinkClient::runs_image_() const {
 
 bool LinkClient::off_() const {
   // Cold is the MCU's own judgment ("Cooldown to"): it answers UPDATE_PREPARE with "not off" while hot.
-  return this->have_status_ && this->mode_ == LINK_MODE_OFF && this->status_.state == uint8_t(HeaterState::OFF);
+  // An MCU whose status this build cannot read judges off and cold the same way.
+  if (this->mode_ != LINK_MODE_OFF)
+    return false;
+  return this->have_status_ ? this->status_.state == uint8_t(HeaterState::OFF) : this->status_unread_;
 }
 
 Outcome LinkClient::retry_firmware_update() {
@@ -680,7 +691,7 @@ Outcome LinkClient::retry_firmware_update() {
     return Outcome::refuse(Result::REFUSED, "the safety chip already runs the board's version");
   // Hot by the MCU's "Cooldown to", as read: refused at once. The MCU judges again at UPDATE_PREPARE.
   const Param *cool = this->param_(COOLDOWN_TO_ID);
-  const bool hot = cool != nullptr && int16_t(this->status_.heat_exchanger) != LINK_UNKNOWN_I16 &&
+  const bool hot = cool != nullptr && this->have_status_ && int16_t(this->status_.heat_exchanger) != LINK_UNKNOWN_I16 &&
                    int16_t(this->status_.heat_exchanger) >= cool->value.value;
   if (this->up_ ? !this->off_() || hot : !this->mcu_->may_take(this->now_ - this->heard_ms_))
     return this->up_ ? Outcome::refuse(Result::NOT_OFF, "turn the heater off and let it cool down first")
