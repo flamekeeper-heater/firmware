@@ -57,7 +57,16 @@ static void test_stage_apply(void) {
   CHECK(params_set(&ps, 0x02, 650) == LINK_OUT_OF_RANGE); /* above 6 Hz */
   CHECK(params_set(&ps, 0x02, 452) == LINK_OUT_OF_RANGE); /* not on a step */
   CHECK(params_set(&ps, 0x7777, 1) == LINK_OUT_OF_RANGE); /* no such parameter */
-  CHECK(params_apply(&ps, 0, 0) == LINK_NOT_OFF);         /* the heater runs */
+  CHECK(params_apply(&ps, PARAM_NOW_NONE, 0) == LINK_NOT_OFF); /* the heater starts or stops */
+  CHECK(params_set(&ps, 0x20, 30) == LINK_STORED);          /* with an off-only row: */
+  CHECK(params_apply(&ps, PARAM_NOW_LIVE, 0) == LINK_NOT_OFF); /* refused while it runs */
+  CHECK(ps.live.pump_max_cHz == 550);
+  params_discard(&ps);
+  CHECK(params_set(&ps, 0x02, 450) == LINK_STORED);
+  CHECK(params_apply(&ps, PARAM_NOW_LIVE, 0) == LINK_OK);   /* FAN-13: pump max alone, while it runs */
+  CHECK(ps.live.pump_max_cHz == 450);
+  CHECK(params_set(&ps, 0x02, 550) == LINK_STORED && params_apply(&ps, PARAM_NOW_LIVE, 0) == LINK_OK);
+  CHECK(params_set(&ps, 0x02, 450) == LINK_STORED);
   CHECK(ps.live.pump_max_cHz == 550 && ps.staged_mask != 0);
   CHECK(params_apply(&ps, 1, 0) == LINK_OK);
   CHECK(ps.live.pump_max_cHz == 450 && ps.staged_mask == 0 && !ps.save_pending);

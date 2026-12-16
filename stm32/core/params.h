@@ -25,7 +25,7 @@ enum { PARAM_UNIT_NONE = 0, PARAM_UNIT_S = 1, PARAM_UNIT_PERCENT = 2, PARAM_UNIT
 enum { PARAM_GROUP_PUMP = 2, PARAM_GROUP_FAN = 3, PARAM_GROUP_START = 4, PARAM_GROUP_GLOW = 5,
        PARAM_GROUP_STOP = 6, PARAM_GROUP_OTHER = 0 };
 enum { PARAM_LEVEL_BASIC = 0, PARAM_LEVEL_ADVANCED = 1, PARAM_LEVEL_EXPERT = 2 };
-#define PARAM_FLAG_HEATER_OFF (1u << 0) /* applied only while the heater is off */
+#define PARAM_FLAG_HEATER_OFF (1u << 0) /* applied only while the heater is off (else FAN-13) */
 /* Set at the factory only (the bring-up console): read-only over the link, and kept by a parameter
  * reset. The app protocol's flag bit 2. */
 #define PARAM_FLAG_READ_ONLY (1u << 2)
@@ -66,7 +66,10 @@ int32_t params_staged(const params *ps, size_t index);
 
 /* The link's requests. They return the app protocol's result codes. */
 int params_set(params *ps, uint16_t id, int32_t value);        /* stage */
-int params_apply(params *ps, int heater_off, int save);       /* the staged changes, together */
+/* What may apply now: nothing (starting, stopping), every row (the heater off), or only the rows
+ * without PARAM_FLAG_HEATER_OFF (running, fan only, priming). */
+enum { PARAM_NOW_NONE = 0, PARAM_NOW_ALL = 1, PARAM_NOW_LIVE = 2 };
+int params_apply(params *ps, int now, int save);              /* the staged changes, together */
 void params_discard(params *ps);
 void params_defaults(params *ps);                             /* every table value to default, saved */
 

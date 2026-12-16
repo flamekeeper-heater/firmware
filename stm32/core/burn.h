@@ -265,6 +265,8 @@ typedef struct {
   uint8_t glow_on;
   uint32_t fuel_mp, air_mp; /* running: the pump's and the fan's power, milli-percent */
   uint32_t fuel_sent_mp;     /* the pump rate sent, on the power line, after the trim (OVH-15) */
+  uint16_t fan_cmd, pump_cmd; /* running: the fan speed and pump rate asked, before the trims */
+  uint8_t reshape;           /* FAN-13: running toward a changed fan or pump curve */
   uint32_t level_ma[10];   /* the fan current recorded at each power level 1..10 (from p) */
   held board_hot;          /* the board too hot even at the lowest power */
   uint16_t fan_budget_ma;  /* PWR-2: the fan current the input budget leaves, as for a hot board

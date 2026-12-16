@@ -259,6 +259,15 @@ static int on_param_set(void *ctx, uint16_t id, int32_t value) {
 /* The sequencer takes new parameters only while the heater is off. */
 static int heater_off(const safety *s) { return burn_is_off(&s->burn); }
 
+/* FAN-13: every row with the heater off; the rows without the off flag while it runs, runs fan only
+ * or primes; none while it starts or stops. */
+static int params_now(const safety *s) {
+  uint8_t step = s->burn.step;
+  return heater_off(s)                                                                       ? PARAM_NOW_ALL
+         : step == BURN_STEP_RUNNING || step == BURN_STEP_FAN_ONLY || step == BURN_STEP_PRIMING ? PARAM_NOW_LIVE
+                                                                                             : PARAM_NOW_NONE;
+}
+
 /* 1 when the staged changes mark a fitted CO sensor as not fitted. */
 static int co_unfit_staged(const safety *s) {
   for (size_t i = 0; i < PARAM_COUNT; i++)
@@ -275,7 +284,7 @@ static int on_param_apply(void *ctx, uint8_t save) {
    * is set (CO-1). */
   if (s->co.alarm && co_unfit_staged(s))
     return LINK_REFUSED;
-  int r = params_apply(&s->params, heater_off(s), save);
+  int r = params_apply(&s->params, params_now(s), save);
   if (r == LINK_OK)
     take_params(s);
   return r;

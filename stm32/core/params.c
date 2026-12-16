@@ -11,19 +11,20 @@
 
 /* id, name, unit, decimals, group, level, flags, min, max, step, field (offset, size), signed, help */
 /* Pump min and max take any rate up to the PMP-4 limit. Fan min and max take any speed from the glow
- * airflow minimum (GLW-14) up; the 10 V cap (FAN-1) sets the speed that the fan really gets to. */
+ * airflow minimum (GLW-14) up; the 10 V cap (FAN-1) sets the speed that the fan really gets to. These
+ * four also apply while the heater runs (FAN-13). */
 const param_def PARAM_TABLE[] = {
-    {0x01, "Pump min", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, PUMP_MAX_CHZ, 5, F(pump_min_cHz), 0,
+    {0x01, "Pump min", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, 0, 5, PUMP_MAX_CHZ, 5, F(pump_min_cHz), 0,
      "Fuel pump rate at the lowest power"},
-    {0x02, "Pump max", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, OFF, 5, PUMP_MAX_CHZ, 5, F(pump_max_cHz), 0,
+    {0x02, "Pump max", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_BASIC, 0, 5, PUMP_MAX_CHZ, 5, F(pump_max_cHz), 0,
      "Fuel pump rate at the highest power"},
     {0x04, "Prime rate", PARAM_UNIT_HZ, 2, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 100, PUMP_PRIME_MAX_CHZ, 10,
      F(pump_prime_cHz), 0, "Fuel pump rate when priming an empty fuel line, at most 10 Hz."},
     {0x05, "Prime time", PARAM_UNIT_S, 0, PARAM_GROUP_PUMP, PARAM_LEVEL_ADVANCED, OFF, 10, 180, 5, F(prime_s), 0,
      "How long one priming runs."},
-    {0x10, "Fan min", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1200, 6000, 50, F(fan_min_rpm), 0,
+    {0x10, "Fan min", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, 0, 1200, 6000, 50, F(fan_min_rpm), 0,
      "Fan speed at the lowest power"},
-    {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, OFF, 1200, 6000, 50, F(fan_max_rpm), 0,
+    {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, 0, 1200, 6000, 50, F(fan_max_rpm), 0,
      "Fan speed at the highest power"},
     {0x14, "Fan speed at 10 V", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_EXPERT, OFF, 3000, 15000, 50,
      F(fan_rpm_at_10v), 0, "How fast this fan turns at 10 V. The fan control starts from it: too low makes the fan overshoot."},
@@ -133,14 +134,18 @@ int params_set(params *ps, uint16_t id, int32_t value) {
   return LINK_STORED;
 }
 
-int params_apply(params *ps, int heater_off, int save) {
+int params_apply(params *ps, int now, int save) {
   if (ps->staged_mask == 0) {
     if (save)
       ps->save_pending = 1;
     return LINK_OK;
   }
-  if (!heater_off)
-    return LINK_NOT_OFF; /* every parameter here applies only with the heater off */
+  if (now == PARAM_NOW_NONE)
+    return LINK_NOT_OFF;
+  if (now == PARAM_NOW_LIVE)
+    for (size_t i = 0; i < PARAM_COUNT; i++)
+      if ((ps->staged_mask & (1u << i)) && (PARAM_TABLE[i].flags & PARAM_FLAG_HEATER_OFF))
+        return LINK_NOT_OFF;
   burn_params next = ps->live;
   for (size_t i = 0; i < PARAM_COUNT; i++)
     if (ps->staged_mask & (1u << i))

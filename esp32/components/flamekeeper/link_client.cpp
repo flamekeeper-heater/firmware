@@ -408,8 +408,11 @@ void LinkClient::on_reply_(const uint8_t *f) {
       break;
     case LINK_OP_PARAM_APPLY:
       // The PARAM_GET sweep picks up the new values.
-      this->emit_(Event::PARAMS_APPLIED, result == LINK_OK ? Result::OK : Result::REFUSED, 0,
-                  result == LINK_OK ? "saved in the heater" : "the heater refused the changes");
+      this->emit_(Event::PARAMS_APPLIED,
+                  result == LINK_OK ? Result::OK : result == LINK_NOT_OFF ? Result::NOT_OFF : Result::REFUSED, 0,
+                  result == LINK_OK       ? "saved in the heater"
+                  : result == LINK_NOT_OFF ? "wait until the heater runs or is off (most settings: until it is off)"
+                                           : "the heater refused the changes");
       break;
     default:
       break;

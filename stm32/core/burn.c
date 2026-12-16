@@ -116,6 +116,7 @@ static void enter(burn *b, uint8_t step, uint32_t now) {
     b->stop_fan_rpm = b->fan_prev, b->cool_boost = 0;
   b->step = step;
   b->step_ms = now;
+  b->reshape = 0;
 }
 
 /* OVH-16: the heat exchanger too hot for a start (at or above "Cooldown to"): it cools down first. */
@@ -153,6 +154,13 @@ static uint16_t trimmed_fan(const burn *b, uint16_t rpm) {
   if (t > b->p.fan_rpm_at_10v)
     t = b->p.fan_rpm_at_10v;
   return (uint16_t) (t > b->p.glow_min_fan_rpm ? t : b->p.glow_min_fan_rpm);
+}
+
+/* v moved toward to by at most by. */
+static uint16_t toward16(uint16_t v, uint16_t to, uint32_t by) {
+  if (v < to)
+    return (uint32_t) (to - v) <= by ? to : (uint16_t) (v + by);
+  return (uint32_t) (v - to) <= by ? to : (uint16_t) (v - by);
 }
 
 /* The ramp of ignition and cooldown: 0.001 % of the power line after ms. */
@@ -295,6 +303,11 @@ static void cool_if_hot(burn *b, const burn_inputs *in, uint32_t now) {
 }
 
 void burn_set_params(burn *b, const burn_params *p) {
+  /* FAN-13: a new fan or pump curve during a run is reached at the FAN-11 rate, not at once. */
+  if (b->step == BURN_STEP_RUNNING &&
+      (p->fan_min_rpm != b->p.fan_min_rpm || p->fan_max_rpm != b->p.fan_max_rpm ||
+       p->pump_min_cHz != b->p.pump_min_cHz || p->pump_max_cHz != b->p.pump_max_cHz))
+    b->reshape = 1;
   b->p = *p;
   for (uint32_t n = 1; n <= 10; n++)
     b->level_ma[n - 1u] = level_fan_ma(p, n);
@@ -809,8 +822,26 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
         b->air_mp = b->fuel_mp;
       /* OVH-15: the trim of a hot heat exchanger follows the temperature: a slope, not a cut. The
        * running power is the one before the trim, the fan's. */
-      o->fan_rpm = trimmed_fan(b, fan_for(p, (uint8_t) ((b->air_mp + 999u) / 1000u)));
-      o->pump_cHz = trimmed_pump(b, pump_for(p, (uint8_t) (b->fuel_mp / 1000u)), in->hx_c10);
+      uint16_t fan = fan_for(p, (uint8_t) ((b->air_mp + 999u) / 1000u));
+      uint16_t pump = pump_for(p, (uint8_t) (b->fuel_mp / 1000u));
+      if (b->reshape) {
+        /* FAN-13: to the new curve at the FAN-11 rate of each line. Air first: the pump goes up only
+         * once the fan is on its curve, and the fan goes down only once the pump is on its curve. */
+        uint32_t fan_step = (uint32_t) (p->fan_max_rpm - p->fan_min_rpm) * step / 100000u + 1u;
+        uint32_t pump_step = (uint32_t) (p->pump_max_cHz - p->pump_min_cHz) * step / 100000u + 1u;
+        int fan_there = b->fan_cmd >= fan, pump_there = b->pump_cmd <= pump;
+        if (b->pump_cmd > pump || fan_there)
+          b->pump_cmd = toward16(b->pump_cmd, pump, pump_step);
+        if (b->fan_cmd < fan || pump_there)
+          b->fan_cmd = toward16(b->fan_cmd, fan, fan_step);
+        b->reshape = b->fan_cmd != fan || b->pump_cmd != pump;
+        fan = b->fan_cmd;
+        pump = b->pump_cmd;
+      }
+      b->fan_cmd = fan;
+      b->pump_cmd = pump;
+      o->fan_rpm = trimmed_fan(b, fan);
+      o->pump_cHz = trimmed_pump(b, pump, in->hx_c10);
       b->fuel_sent_mp = pump_mp(p, o->pump_cHz);
       /* OVH-11: the flame-out allowance runs from the end of a fuel decrease. */
       if (b->fuel_sent_mp < sent_before)

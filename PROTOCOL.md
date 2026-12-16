@@ -492,7 +492,7 @@ the same for one parameter found by its id, `12` for an unknown id):
 | 0 | u8 | index |
 | 1 | u8 | count (parameters in the table) |
 | 2 | u16 | id (stable for this board; used by GET and SET) |
-| 4 | u8 | flags: bit 0 the heater must be off to apply it; bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only; bit 3 the default is known (offset 21) |
+| 4 | u8 | flags: bit 0 the heater must be off to apply it (a heater setting without it also applies while the heater runs, runs fan only or primes, never while it starts or stops: FAN-13); bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only; bit 3 the default is known (offset 21) |
 | 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W), 16 panel type (0 Off, 1 Automatic, 2 Type A, 3 Type B: an app shows these names). An app shows an unknown unit as a plain number |
 | 6 | u8 | decimals (display value = raw / 10^decimals) |
 | 7 | u8 | group, below (the settings menu it is in) |

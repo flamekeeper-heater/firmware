@@ -1,5 +1,6 @@
 /* The burn sequencer against the heater model: whole cycles, every way a run can end, and the
  * board's rules (glow only with airflow, glow on-time caps, nothing restarts by itself). */
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -154,6 +155,37 @@ static void test_full_cycle(uint32_t t0) {
   CHECK_EQ(r.b.running_power, 20);
   CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 20 / 100);
   CHECK_EQ(r.air_below_fuel, 0);
+
+  /* FAN-13: a higher fan and pump curve while it runs: no jump, the fan first, then the fuel, each at
+   * the FAN-11 rate of its line. */
+  {
+    burn_params q = r.b.p;
+    uint16_t fan0 = r.b.out.fan_rpm, pump0 = r.b.out.pump_cHz;
+    q.fan_min_rpm = (uint16_t) (q.fan_min_rpm + 600);
+    q.pump_min_cHz = (uint16_t) (q.pump_min_cHz + 60);
+    burn_set_params(&r.b, &q);
+    int jumps = 0, fuel_first = 0;
+    uint16_t fan_was = fan0, pump_was = pump0;
+    for (int i = 0; i < (int) (10 * SEC / TICK); i++) {
+      run(&r, TICK);
+      jumps += abs((int) r.b.out.fan_rpm - fan_was) > 100 || abs((int) r.b.out.pump_cHz - pump_was) > 10;
+      fuel_first += r.b.out.pump_cHz > pump0 && r.b.out.fan_rpm < 1800 + 600 + (4500 - 1800 - 600) * 20 / 100;
+      fan_was = r.b.out.fan_rpm, pump_was = r.b.out.pump_cHz;
+    }
+    CHECK_EQ(jumps, 0);
+    CHECK_EQ(fuel_first, 0);
+    CHECK_EQ(r.b.out.fan_rpm, 1800 + 600 + (4500 - 1800 - 600) * 20 / 100);
+    CHECK(!r.b.reshape && r.b.out.pump_cHz > pump0);
+    /* Back down: the fuel first, then the fan. */
+    q.fan_min_rpm = (uint16_t) (q.fan_min_rpm - 600);
+    q.pump_min_cHz = (uint16_t) (q.pump_min_cHz - 60);
+    burn_set_params(&r.b, &q);
+    run(&r, TICK);
+    CHECK(r.b.out.fan_rpm == fan_was && r.b.out.pump_cHz < pump_was);
+    run(&r, 10 * SEC);
+    CHECK(r.b.out.fan_rpm == fan0 && r.b.out.pump_cHz == pump0 && !r.b.reshape);
+    CHECK_EQ(r.air_below_fuel, 0);
+  }
   burn_set_power(&r.b, 100);
   run(&r, 25 * SEC);
 
