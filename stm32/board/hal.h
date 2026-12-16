@@ -37,6 +37,7 @@ uint16_t hal_pump_peak_raw(void);   /* the highest PUMP_ISENSE during the last t
 typedef struct {
   uint16_t pulse_i; /* GLOW_ISENSE inside this period's pulse, 105-125 us after it began; 0 when no
                        pulse was on then */
+  uint16_t pulse_v; /* GLOW_VSENSE from the same scan; 0 when no pulse was on then */
   uint16_t gap_i;   /* GLOW_ISENSE at the end of the gap before that pulse */
   uint16_t gap_vin; /* VIN_SENSE then */
 } hal_glow_sample;

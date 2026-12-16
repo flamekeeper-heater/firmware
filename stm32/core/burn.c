@@ -74,8 +74,9 @@ void burn_params_default(burn_params *p) {
   p->preheat_s = 30;
   p->ignition_s = 90;
   p->glow_after_flame_s = 20;
-  p->glow_attempt_max_s = 120;
-  p->glow_window_max_s = 240;
+  p->glow_at_stop_s = 30;
+  p->glow_attempt_max_s = 280;
+  p->glow_window_max_s = 300;
   p->attempts = 2;
   p->purge_s = 60;
   p->flame_rise_c10 = 150;
@@ -296,6 +297,7 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
   b->power = power > 100 ? 100 : power;
   b->attempt = 1;
   b->rise_seen = 0;
+  b->stop_glow = 0;
   b->fan_low.on = 0;
   b->supply_bad.on = 0;
   b->glow_attempt_ms = 0;
@@ -341,6 +343,10 @@ void burn_stop(burn *b, uint8_t why, uint32_t now) {
    * because the pump and the glow planner use these outputs every millisecond and every 5 ms. */
   b->out.pump_cHz = 0;
   b->out.glow_w = 0;
+  /* An asked stop after the flame glows the plug in burn-off (GLW-24), as the stock controller
+   * does: it burns the fuel left on the plug. A stop for any other cause does not glow. */
+  if (why == BURN_WHY_ASKED && (b->step == BURN_STEP_WARM_UP || b->step == BURN_STEP_RUNNING))
+    b->stop_glow = 1, b->stop_ms = now;
   stop_now(b, now);
 }
 
@@ -732,9 +738,15 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
   /* A step change above may have ended the run: nothing may burn in the pass that stopped it. */
   if (b->step == BURN_STEP_OFF || b->step == BURN_STEP_FAN_RETRY)
     o->fan_rpm = 0, o->pump_cHz = 0, want_glow = 0;
+  uint32_t glow_w = p->glow_pct * BURN_GLOW_FULL_W / 100u;
   if (b->step == BURN_STEP_BURN_OFF || b->step == BURN_STEP_COOLDOWN) {
     o->pump_cHz = 0;
-    want_glow = 0;
+    /* The glow at an asked stop: from a tenth of the set power up to all of it over glow_at_stop_s,
+     * counted from the stop, whatever the burn-off time. A fault ends it. */
+    uint32_t t = since(now, b->stop_ms);
+    want_glow = b->stop_glow && b->fault == BURN_FAULT_NONE && t < MS(p->glow_at_stop_s);
+    if (want_glow)
+      glow_w = glow_w / 10u + (uint32_t) ((uint64_t) (glow_w - glow_w / 10u) * t / MS(p->glow_at_stop_s));
     if (o->fan_rpm == 0)
       o->fan_rpm = p->fan_burn_off_rpm;
   }
@@ -742,7 +754,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
   /* Glow: only with measured airflow (GLW-14) and inside both on-time caps (GLW-1). */
   int glow = want_glow && in->fan_rpm >= p->glow_min_fan_rpm &&
              b->glow_attempt_ms < MS(p->glow_attempt_max_s) && glow_window_ms(b) < MS(p->glow_window_max_s);
-  o->glow_w = glow ? (uint16_t) (p->glow_pct * BURN_GLOW_FULL_W / 100u) : 0;
+  o->glow_w = glow ? (uint16_t) glow_w : 0;
   b->glow_on = (uint8_t) glow;
 }
 

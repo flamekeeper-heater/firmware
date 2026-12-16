@@ -153,6 +153,12 @@ static void test_full_cycle(uint32_t t0) {
   run(&r, TICK);
   CHECK_EQ(r.b.out.pump_cHz, 0);
   CHECK(r.b.out.fan_rpm > 0);
+  /* The glow at an asked stop: from low up to the set power over 30 s, then off. */
+  uint16_t w0 = r.b.out.glow_w;
+  run(&r, 25 * SEC);
+  CHECK(w0 > 0 && w0 <= 12 && r.b.out.glow_w > 70);
+  run(&r, 6 * SEC);
+  CHECK_EQ(r.b.out.glow_w, 0);
   CHECK(run_until_step(&r, BURN_STEP_COOLDOWN, 40 * SEC));
   CHECK_EQ(burn_state(&r.b), BURN_STATE_COOLING);
   CHECK(run_until_step(&r, BURN_STEP_OFF, 20 * MIN));
@@ -165,6 +171,19 @@ static void test_full_cycle(uint32_t t0) {
   run(&r, 5 * MIN);
   CHECK_EQ(r.b.step, BURN_STEP_OFF);
   CHECK_EQ(r.b.out.pump_cHz, 0);
+}
+
+/* A stop for any cause other than the user's (here the link's dead-man) burns off with no glow. */
+static void test_no_stop_glow_unasked(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  CHECK_EQ(start(&r, HEAT, 50), 0);
+  CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
+  burn_stop(&r.b, BURN_WHY_DEADMAN, r.now);
+  uint32_t glow_ms = r.glow_ms;
+  run(&r, 40 * SEC);
+  CHECK_EQ(r.b.step, BURN_STEP_COOLDOWN);
+  CHECK_EQ(r.glow_ms, glow_ms);
 }
 
 static void test_glow_needs_airflow(void) {
@@ -201,12 +220,13 @@ static void test_no_ignition(void) {
   CHECK(run_until_step(&r, BURN_STEP_BURN_OFF, 3 * MIN));
   CHECK_EQ(r.b.fault, BURN_FAULT_START);
   CHECK_EQ(r.b.why, BURN_WHY_NO_FLAME);
-  CHECK(r.max_glow_attempt_ms <= 120 * SEC);
-  CHECK(r.glow_ms <= 240 * SEC);
+  CHECK(r.max_glow_attempt_ms <= r.b.p.glow_attempt_max_s * SEC);
+  CHECK(r.glow_ms <= r.b.p.glow_window_max_s * SEC);
   CHECK(run_until_step(&r, BURN_STEP_OFF, 5 * MIN));
   CHECK_EQ(r.b.fault, BURN_FAULT_START); /* the fault shows until the next start */
 
-  /* The plug has used its 10-minute allowance: a new start waits. */
+  /* What is left of the plug's 10-minute allowance does not hold a full preheat: a new start waits. */
+  r.b.p.preheat_s = 90;
   CHECK_EQ(start(&r, HEAT, 50), 0x2F);
   run(&r, 10 * MIN);
   CHECK_EQ(start(&r, HEAT, 50), 0);
@@ -995,6 +1015,7 @@ static void test_dead_man_stop(void) {
 int main(void) {
   test_full_cycle(0);
   test_full_cycle(0xFFFF0000u); /* across the 49-day wrap of the millisecond clock */
+  test_no_stop_glow_unasked();
   test_glow_needs_airflow();
   test_no_ignition();
   test_no_temp_rise();

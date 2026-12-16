@@ -28,7 +28,7 @@ extern "C" {
 /* Plain decimal numbers: SAFETY_VERSION_TEXT spells them out. */
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 7
+#define SAFETY_VERSION_PATCH 10
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -200,7 +200,7 @@ int safety_bench_tune(safety *s, const param_def *d, int32_t value);
 #endif
 
 /* A heat start waits while more than this share of the glow plug's heat budget is used (a start
- * straight after a long glow; the budget drains in 240 s). PROVISIONAL. */
+ * straight after a long glow; the budget drains at 40.5 A2s each second, GLW-21). PROVISIONAL. */
 #define SAFETY_GLOW_START_FREE_PERCENT 50u
 
 #ifdef __cplusplus

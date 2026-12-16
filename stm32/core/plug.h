@@ -8,7 +8,8 @@
  *   in a record that the hardware layer keeps in flash.
  * - Warm plug: checked against the recorded type. A 12 V plug that reads above r12_warm_max, or a
  *   24 V plug below r24_warm_min, does not fit it. No recorded type, or no fit: no start on a 24 V
- *   supply, a warning on a 12 V supply.
+ *   supply, a warning on a 12 V supply. On a 12 V supply with no recorded type, a reading below
+ *   r24_min is a 12 V plug: no warning (no 24 V plug reads that low).
  * - A 24 V plug on a 12 V supply heats less: a warning. A plug outside every range never starts.
  *
  * Every figure is PROVISIONAL until the first boards measure real plugs. */

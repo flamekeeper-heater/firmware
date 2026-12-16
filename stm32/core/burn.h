@@ -133,8 +133,9 @@ typedef struct {
   uint16_t preheat_s;
   uint16_t ignition_s;        /* fuel and glow: the time to wait for the flame */
   uint16_t glow_after_flame_s; /* the glow stays on this long after the sequencer sees the flame */
-  uint16_t glow_attempt_max_s; /* glow on-time cap per attempt (GLW-1: 120 s) */
-  uint16_t glow_window_max_s;  /* glow on-time cap in any 10 minutes (GLW-1: 240 s) */
+  uint16_t glow_at_stop_s;     /* an asked stop after the flame: the glow ramps up over this time */
+  uint16_t glow_attempt_max_s; /* glow on-time cap per attempt (GLW-1) */
+  uint16_t glow_window_max_s;  /* glow on-time cap in any 10 minutes (GLW-1) */
   uint8_t attempts;            /* ignition attempts per start */
   uint16_t purge_s;
 
@@ -222,6 +223,8 @@ typedef struct {
   uint32_t fuel_cut_ms;    /* the last cut of the running fuel (0 = not in this run) */
   uint32_t follow_acc;     /* the peak's fall after a cut, below one step (0.1 C x ms / min) */
   uint32_t flame_ms;       /* when the sequencer saw the flame */
+  uint8_t stop_glow;       /* an asked stop after the flame: glow_at_stop_s from stop_ms */
+  uint32_t stop_ms;
   /* Glow on-time: this attempt's, and the last 10 minutes' in one-minute buckets (ms): the
    * current minute and the ten before it. */
   uint32_t glow_attempt_ms;

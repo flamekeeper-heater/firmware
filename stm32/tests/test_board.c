@@ -23,7 +23,7 @@ static struct {
   uint32_t stroke_ms, stroke_ms_unguarded; /* PUMP_CMD on, and on without the watchdog armed */
   /* The glow timer (TIM3): a period every 5 ms with its readings, while it runs. */
   uint8_t tim3_stopped;
-  double glow_pulse_a, glow_gap_a;
+  double glow_pulse_a, glow_pulse_v, glow_gap_a;
   /* The CO sensor (co_sensor.h): the air as Rs / R0 (x 1000); co_adc >= 0 holds the pin there
    * (open, or no sensor). */
   uint32_t co_ratio;
@@ -41,6 +41,7 @@ uint8_t hal_glow_period(hal_glow_sample *g) {
     return 0;
   chip.glow_next_ms += 5;
   g->pulse_i = counts(sim.glow_pulse_a * 0.009);
+  g->pulse_v = counts(sim.glow_pulse_v / 19.0);
   g->gap_i = counts(sim.glow_gap_a * 0.009);
   g->gap_vin = vin_counts(chip.vin);
   return 1;
@@ -310,9 +311,14 @@ static void test_glow_periods(void) {
   run(&b, 10);
   /* The in-pulse reading reaches the planner for the pulse it planned. */
   sim.glow_pulse_a = 40.0;
+  sim.glow_pulse_v = 10.5;
   b.s.glow.last_width_us = 150; /* as if a probe went out this period */
   run(&b, 5);
   CHECK(b.s.glow.i_ca >= 3950 && b.s.glow.i_ca <= 4050);
+  /* Detail shows the in-pulse readings, whatever the phase of the 10 ms pass. */
+  run(&b, 10);
+  CHECK(b.s.detail.glow_a >= 3950 && b.s.detail.glow_a <= 4050);
+  CHECK(b.s.detail.glow_v >= 1030 && b.s.detail.glow_v <= 1070);
   /* Current in the gap with the high side on: the low side is stuck on (GLW-6). */
   sim.glow_gap_a = 10.0;
   b.s.glow.on = 1;

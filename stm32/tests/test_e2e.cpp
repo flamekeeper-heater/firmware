@@ -125,11 +125,12 @@ static void test_heat_cycle() {
   CHECK(b.latch_armed);
   CHECK(b.max_heartbeat_gap_in_burn == 0);
   CHECK(b.s.pump.fault == PUMP_FAULT_NONE);
-  // A start two minutes after power-on: not cold, nothing in memory, a 12 V supply: a warning.
-  CHECK(b.s.plug_judged && b.s.plug_refused == 0 && b.s.plug_warning);
+  // A start two minutes after power-on: not cold, nothing in memory, but a 12 V plug on a 12 V
+  // supply reads below any 24 V plug: no warning (GLW-11).
+  CHECK(b.s.plug_judged && b.s.plug_refused == 0 && !b.s.plug_warning);
   esphome::flamekeeper::HeaterStatus hs;
   b.client.read_status(hs);
-  CHECK(hs.plug_warning);  // the flag reached the ESP32
+  CHECK(!hs.plug_warning);
   CHECK(b.s.pump.strokes > 100);  // real strokes through the run
   CHECK(b.stroke_ms_total == b.s.pump.strokes * 38);
   CHECK(b.stroke_ms_unguarded == 0);  // PMP-7: the watchdog is on for every stroke

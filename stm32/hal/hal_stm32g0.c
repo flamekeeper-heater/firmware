@@ -423,6 +423,7 @@ void TIM3_IRQHandler(void) {
   }
   if (sr & TIM_SR_CC2IF) { /* inside the pulse */
     glow_ready.pulse_i = pulse_on ? adc_buf[HAL_ADC_GLOW_I] : 0u;
+    glow_ready.pulse_v = pulse_on ? adc_buf[HAL_ADC_GLOW_V] : 0u;
     glow_ready.gap_i = gap_i;
     glow_ready.gap_vin = gap_vin;
     glow_fresh = 1;
@@ -434,6 +435,7 @@ uint8_t hal_glow_period(hal_glow_sample *g) {
     return 0;
   uint32_t m = irq_off();
   g->pulse_i = glow_ready.pulse_i;
+  g->pulse_v = glow_ready.pulse_v;
   g->gap_i = glow_ready.gap_i;
   g->gap_vin = glow_ready.gap_vin;
   glow_fresh = 0;

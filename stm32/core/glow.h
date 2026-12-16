@@ -36,7 +36,7 @@ typedef struct {
   uint16_t low_supply_cv;    /* below it, p_low_supply_w */
   uint16_t start_v_cv;       /* gentle start: the plug's rms voltage at the beginning, 0.01 V */
   uint16_t ramp_ms;          /* ... rises to the requested power over this time */
-  uint32_t bucket_cap_a2s;   /* heat budget (provisional) */
+  uint32_t bucket_cap_a2s;   /* heat budget (GLW-21) */
   uint32_t bucket_drain_ma2s_per_s; /* drains only while the plug is off, milli-A2s per s */
   uint16_t gap_fault_ca;     /* current between pulses above this: the low side is stuck on */
   uint16_t trip_hold_ms;     /* after a high-side trip: enable low this long to clear it */

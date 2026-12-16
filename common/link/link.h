@@ -190,7 +190,7 @@ typedef struct {
 
 typedef struct {
   int16_t board, ts_fan, ts_glow; /* 0.1 C */
-  uint16_t glow_v, glow_a, fan_v, fan_a; /* 0.01 V / A */
+  uint16_t glow_v, glow_a, fan_v, fan_a; /* 0.01 V / A; glow: inside the plug's pulse */
   uint16_t pump_ma, co_ppm, vdda_mv;
   uint8_t co_state; /* the CO sensor state of the app protocol (0 not fitted .. 6 too cold) */
   uint16_t hall_edges; /* the fan's Hall edges since the MCU's power-up, wrapping */

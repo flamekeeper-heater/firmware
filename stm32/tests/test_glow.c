@@ -248,25 +248,34 @@ static void test_airflow_and_board(void) {
 }
 
 static void test_heat_budget(void) {
-  /* A 0.4 Ohm plug at 12.6 V: 90 W comes at about 15 A rms, so the budget lasts under a minute,
-   * then the glow stops. */
+  /* A 280 s glow at the full 90 W into a 12 V plug (0.3 Ohm cold, 0.9 Ohm hot) at 11.4 V is not cut:
+   * the budget is sized for it (GLW-1, GLW-21). */
   rig r;
+  rig_init(&r, 0.3, 0.9, 11.4);
+  run(&r, 279000, 90);
+  uint32_t late = r.pulses;
+  run(&r, 1000, 90);
+  CHECK(r.pulses - late >= 150); /* still a pulse in most periods at 279-280 s */
+  CHECK(r.max_bucket < 32000);
+
+  /* A 0.4 Ohm plug at 12.6 V: 90 W comes at about 15 A rms, so the budget lasts under three minutes,
+   * then the glow stops. */
   rig_init(&r, 0.4, 0.4, 12.6);
   uint32_t t = 0;
-  while (t < 120000 && !(r.pulses > 0 && glow_bucket_a2s(&r.g) >= 9700)) {
+  while (t < 300000 && !(r.pulses > 0 && glow_bucket_a2s(&r.g) >= 31980)) {
     period(&r, 400); /* ask for more than the plug can take */
     t += PERIOD_MS;
   }
-  CHECK(t > 30000 && t < 60000);
+  CHECK(t > 120000 && t < 180000);
   uint32_t pulses = r.pulses;
   run(&r, 5000, 400);
   CHECK(r.pulses - pulses <= 40); /* the last few A2s, then nothing fits */
   pulses = r.pulses;
   run(&r, 5000, 400);
   CHECK(r.pulses == pulses);
-  CHECK(r.max_bucket <= 9720);
-  /* Off for 240 s: empty again. */
-  run(&r, 240000, 0);
+  CHECK(r.max_bucket <= 32000);
+  /* Off for 800 s: empty again (40.5 A2s each second). */
+  run(&r, 800000, 0);
   CHECK(glow_bucket_a2s(&r.g) == 0);
 }
 

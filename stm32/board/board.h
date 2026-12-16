@@ -61,6 +61,8 @@ typedef struct {
   uint16_t vdda_mv, vrefint_cal;
   uint8_t want_burst;        /* the core wants the heartbeat running */
   uint8_t glow_en_test, glow_en_planner;
+  uint16_t glow_pulse_i, glow_pulse_v; /* the last in-pulse readings, in counts (Detail) */
+  uint32_t glow_pulse_ms;              /* when they were taken */
   uint32_t last_glow_ms, last_loop_ms, last_co_ms;
   uint16_t oc_raw;           /* the pump's overcurrent threshold, as last armed */
   uint16_t fan_zero;         /* FAN_ISENSE at rest (no duty, not turning), in counts */

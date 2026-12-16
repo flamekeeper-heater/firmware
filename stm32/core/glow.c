@@ -21,7 +21,7 @@ void glow_params_default(glow_params *p) {
   p->low_supply_cv = 1100;
   p->start_v_cv = 250;
   p->ramp_ms = 5000;
-  p->bucket_cap_a2s = 9720;
+  p->bucket_cap_a2s = 32000;
   p->bucket_drain_ma2s_per_s = 40500;
   p->gap_fault_ca = 200;
   p->trip_hold_ms = 500;
