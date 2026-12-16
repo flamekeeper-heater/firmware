@@ -321,6 +321,16 @@ static void test_thermostat_in_controller() {
   for (int i = 0; i < 5; i++)
     c.tick(t += 1000, true);
   CHECK(h.st.power > 10);  // 3 degrees cold: the demand rises
+  // The target shown is the thermostat's (full power, 3 degrees cold), not the ramped demand; the
+  // reason is the ramp until the demand gets there. A reason of the heater's own still wins.
+  h.st.target_pct = h.st.power;  // what the heater reports: the demand it was sent
+  c.tick(t += 1000, true);
+  CHECK_EQ(c.status().target_pct, 100);
+  CHECK_EQ(c.status().power_reason, uint8_t(fk::PowerReason::RAMPING));
+  h.st.power_reason = 7;  // the fan is behind
+  c.tick(t += 1000, true);
+  CHECK_EQ(c.status().power_reason, 7);
+  h.st.power_reason = 0;
   CHECK(c.status().heat_mode == fk::HeatMode::TEMPERATURE);
   // Warm: above the stop point, the thermostat switches the heater off after its minimum run time
   // (10 min). The run continues.

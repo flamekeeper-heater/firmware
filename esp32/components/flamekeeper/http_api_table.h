@@ -138,6 +138,8 @@ static const Field STATUS_FIELDS[] = {
     {"heat_mode", Type::STRING, "", false, FK_DOC("power or temperature")},
     {"power_percent", Type::INTEGER, "%", false, FK_DOC("The power level set (also the fan speed in fan-only mode)")},
     {"running_power_percent", Type::INTEGER, "%", true, FK_DOC("The power the heater is running at")},
+    {"target_power_percent", Type::INTEGER, "%", false,
+     FK_DOC("The power the heater heads for: the set power, or in temperature mode the thermostat's, before its ramp; 0 when off or priming")},
     {"target_c", Type::NUMBER, "degC", false, FK_DOC("The target temperature")},
     {"room_c", Type::NUMBER, "degC", true, FK_DOC("The room temperature in use")},
     {"room_source", Type::STRING, "", false, FK_DOC("board, home_assistant or bluetooth: where room_c comes from")},

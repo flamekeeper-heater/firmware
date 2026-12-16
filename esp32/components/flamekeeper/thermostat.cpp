@@ -36,6 +36,7 @@ void Thermostat::enable(uint32_t now_ms, float room, float target, float initial
   enabled_ = true;
   integral_ = 0.0f;
   demand_ = clamp_power(std::isnan(initial_demand) ? s_.min_power : initial_demand);
+  wanted_ = demand_;
   last_ms_ = now_ms;
   want_heat_ = true;
   heat_since_ms_ = now_ms;
@@ -104,6 +105,7 @@ ThermostatOutput Thermostat::update(uint32_t now_ms, float room, float target, b
     wanted = clamp_power(s_.fallback_power);
   }
 
+  wanted_ = wanted;
   if (burning) {
     float ramp = wanted > demand_ ? s_.ramp_up : s_.ramp_down;
     if (ramp <= 0.0f) {

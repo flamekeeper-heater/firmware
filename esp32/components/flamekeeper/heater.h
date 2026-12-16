@@ -181,9 +181,10 @@ static const uint32_t FAULT_LOG = 1u << 9;        // the heater keeps a fault lo
 }  // namespace cap
 
 // Everything the heater reports. NAN / 0xFF... = not reported by this heater.
-// Why the running power is, or is not, the asked power (Telemetry byte 46). 1-12 come from the
-// safety MCU (link_status.power_reason); 1 also when it does not answer; 13 is the thermostat's.
-enum class PowerReason : uint8_t { AT_ASKED = 0, NOT_HEATING = 1, FAULT = 12, THERMOSTAT_PAUSE = 13 };
+// Why the running power is, or is not, the target power (Telemetry byte 46). 1-12 come from the
+// safety MCU (link_status.power_reason); 1 also when it does not answer; 13 is the thermostat's, and
+// 6 also when the thermostat's ramp still moves the running power to its target.
+enum class PowerReason : uint8_t { AT_TARGET = 0, NOT_HEATING = 1, RAMPING = 6, FAULT = 12, THERMOSTAT_PAUSE = 13 };
 
 struct HeaterStatus {
   // what is asked of it (held by the backend, which acts on it)
@@ -233,8 +234,8 @@ struct HeaterStatus {
   float pump_low_v{NAN};    // the pump's + wire in the last of them
   float board_temp_c{NAN};  // the board thermistor
   float power_pct{NAN};
-  uint8_t asked_pct{0};         // the power the board asks of the heater now, 1..100 %; 0 when off or priming
-  uint8_t power_reason{0};      // PowerReason: why power_pct is, or is not, asked_pct (Telemetry byte 46)
+  uint8_t target_pct{0};         // the target power, 1..100 % (the thermostat's, before its ramp); 0 when off or priming
+  uint8_t power_reason{0};      // PowerReason: why power_pct is, or is not, target_pct (Telemetry byte 46)
   uint8_t overheat_trim_pct{0}; // OVH-15: the share a hot heat exchanger takes off the pump, as applied
   int8_t pump_fuel_trim_pct{INT8_MIN};  // the fuel trim as the pump gets it (INT8_MIN: the heater does not say)
   float co_ppm{NAN};

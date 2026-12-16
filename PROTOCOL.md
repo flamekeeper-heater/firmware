@@ -268,7 +268,7 @@ every 10 s otherwise.
 | 41 | i8 | the altitude's fuel trim, % (negative = less fuel; `0x80`: Altitude fuel trim off, or no altitude yet) |
 | 42 | i8 | the fuel trim as the pump gets it, %: the Fuel trim setting plus the altitude's, held to ±30, then less what the pump's 6 Hz limit cuts off (it scales the pump rate of a heat run, before the overheat trim of byte 47). Outside a heat run, the trim the heater is sent |
 | 43 | i16 | the smoothed altitude the trim follows, m (`0x8000`: none yet) |
-| 45 | u8 | the power the board asks of the heater now, on byte 18's scale: the set power, the thermostat's choice in temperature mode, the fan speed in fan only; 0 when off or priming |
+| 45 | u8 | the target power, on byte 18's scale: the set power; in temperature mode the power the thermostat wants, before its ramp; the fan speed in fan only; 0 when off or priming |
 | 46 | u8 | why byte 18 is, or is not, byte 45: the power reason, below |
 | 47 | u8 | the overheat fuel trim as applied, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting. It is less than the setting's line asks when Pump min holds the rate up |
 | 48 | i16 | board temperature (the safety MCU's thermistor), 0.1 °C (`0x8000` unknown) |
@@ -278,13 +278,13 @@ Power reasons (byte 46). When more than one applies, the first in this order is 
 
 | Code | Meaning |
 |---|---|
-| 0 | at the asked power |
+| 0 | at the target power |
 | 1 | not heating: off, priming, or the heater does not answer |
 | 2 | starting: self-test, checks and preheat, before any fuel |
 | 3 | ignition: fuel at the ignition power until the flame |
 | 4 | purge between two ignition attempts |
-| 5 | warm-up: from the ignition point to the asked power |
-| 6 | ramping to the asked power, up or down |
+| 5 | warm-up: from the ignition point to the target power |
+| 6 | ramping to the target power, up or down; in temperature mode also the thermostat's own ramp (the Thermostat ramp up and ramp down settings) |
 | 7 | the fan is behind: the fuel is held to what the measured fan speed carries |
 | 8 | overheat fuel trim: the heat exchanger is above the Overheat derate setting (the trim in byte 47) |
 | 9 | the board is too hot: the power is capped to cool it |

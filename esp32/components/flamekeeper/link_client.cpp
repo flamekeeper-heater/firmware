@@ -525,7 +525,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.pump_hz = fixed(s.pump, LINK_UNKNOWN_U16, 100.0f);
   out.glow_w = fixed(s.glow_w, LINK_UNKNOWN_U16, 1.0f);
   out.power_pct = s.power == LINK_UNKNOWN_U8 ? NAN : float(s.power);
-  out.asked_pct = this->mode_ == LINK_MODE_HEAT || this->mode_ == LINK_MODE_FAN ? this->power_ : 0;
+  out.target_pct = this->mode_ == LINK_MODE_HEAT || this->mode_ == LINK_MODE_FAN ? this->power_ : 0;
   out.power_reason = s.power_reason;
   out.overheat_trim_pct = s.overheat_trim;
   out.pump_fuel_trim_pct = s.fuel_trim;

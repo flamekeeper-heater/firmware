@@ -271,6 +271,7 @@ std::string HttpApi::status_json() const {
   j.str("heat_mode", s.heat_mode == HeatMode::TEMPERATURE ? "temperature" : "power");
   j.integer("power_percent", s.power);
   j.maybe_int("running_power_percent", s.power_pct);
+  j.integer("target_power_percent", s.target_pct);
   j.number("target_c", s.target_c, 1);
   j.number("room_c", s.room_c, 1);
   j.str("room_source", room_word(s.room_source));

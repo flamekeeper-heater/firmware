@@ -185,7 +185,7 @@ typedef struct {
   uint16_t prime_left_s;
   uint32_t run_time_s;    /* lifetime */
   uint8_t log_seq;        /* the seq of the newest fault log entry, 0 when the log is empty */
-  uint8_t power_reason;   /* why the running power is, or is not, the asked power: the app protocol's code */
+  uint8_t power_reason;   /* why the running power is, or is not, the target power: the app protocol's code */
   uint8_t overheat_trim;  /* OVH-15: the share of the pump rate a hot heat exchanger takes off, as applied, % */
   int8_t fuel_trim;       /* PMP-20: the board's fuel trim as the pump gets it, % */
 } link_status;

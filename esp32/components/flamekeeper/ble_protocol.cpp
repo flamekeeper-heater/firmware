@@ -563,7 +563,7 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   out[41] = uint8_t(s.altitude_trim_pct);  // 0x80: altitude trim off, or no altitude yet
   out[42] = uint8_t(s.fuel_trim_pct);      // the fuel trim as the pump gets it, % signed
   put_fixed_i16(out + 43, s.altitude_smoothed_m, 1.0f);
-  out[45] = s.asked_pct;
+  out[45] = s.target_pct;
   out[46] = s.power_reason;
   out[47] = s.overheat_trim_pct;
   put_fixed_i16(out + 48, s.board_temp_c, 10.0f);  // the safety MCU's board thermistor

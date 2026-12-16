@@ -48,6 +48,8 @@ class Thermostat {
   bool enabled() const { return enabled_; }
   bool want_heat() const { return want_heat_; }
   float demand() const { return demand_; }
+  // The power the controller heads for, before the ramp (min_power..max_power).
+  float wanted() const { return wanted_; }
 
  protected:
   float clamp_power(float p) const;
@@ -58,6 +60,7 @@ class Thermostat {
   bool off_expired_{false};  // min_off_s already satisfied (enable() above the stop threshold)
   float integral_{0.0f};     // 0..1
   float demand_{0.0f};
+  float wanted_{0.0f};
   uint32_t last_ms_{0};
   uint32_t heat_since_ms_{0};  // want_heat last became true
   uint32_t off_since_ms_{0};   // want_heat last became false

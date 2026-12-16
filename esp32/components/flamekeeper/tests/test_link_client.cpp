@@ -407,7 +407,7 @@ static void test_start_rule() {
   r.run(300);
   CHECK_EQ(r.mcu.last.power, 100);
   CHECK(std::fabs(r.st().power_pct - 100.0f) < 1e-3f);
-  CHECK(r.st().asked_pct == 100 && r.st().power_reason == 8 && r.st().overheat_trim_pct == 12);
+  CHECK(r.st().target_pct == 100 && r.st().power_reason == 8 && r.st().overheat_trim_pct == 12);
   CHECK_EQ(r.st().pump_fuel_trim_pct, -7);  // the fuel trim as the pump gets it
   // Heat -> fan: no new start.
   uint8_t start = r.mcu.last.start;
