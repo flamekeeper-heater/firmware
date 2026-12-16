@@ -10,7 +10,8 @@ void co_default_config(co_config *cfg) {
   memset(cfg, 0, sizeof(*cfg));
   cfg->fitted = 1;
   cfg->warmup_ms = 3u * 60u * 1000u;
-  cfg->learn_ms = 10u * 60u * 1000u;
+  cfg->learn_ms = CO_LEARN_MS;
+  cfg->check_after_ms = CO_LEARN_MS;
   cfg->alarm_ratio = 30;
   cfg->alarm_ms = 60u * 1000u;
   cfg->alarm_fast_ratio = 10;
@@ -134,9 +135,12 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
     return;
   }
 
-  /* The heater check, once per warm-up: the heater goes off for a few seconds, and the reading
-   * must fall. */
-  if (!c->checked && !c->fault) {
+  /* The sensor checks are judged only from check_after_ms on. Before that the alarm acts on the
+   * readings, and a reading that looks open shows "warming up". */
+  int judged = (uint32_t) (now - c->start_ms) >= k->check_after_ms;
+
+  /* The heater check, once: the heater goes off for a few seconds, and the reading must fall. */
+  if (judged && !c->checked && !c->fault) {
     if (!c->checking) {
       c->checking = 1;
       c->check_start_ms = now;
@@ -159,12 +163,12 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
   c->heater_on = 1;
 
   /* Plausibility: an open reading for open_ms is a sensor fault. The fault latches. */
-  if (held(&c->open, &c->open_since_ms, adc < CO_OPEN_ADC, now, k->open_ms))
+  if (held(&c->open, &c->open_since_ms, judged && adc < CO_OPEN_ADC, now, k->open_ms))
     c->fault = 1;
   if (adc < CO_OPEN_ADC) {
     c->ratio = 0xFFFFu;
     c->ppm = CO_UNKNOWN_PPM;
-    c->state = c->fault ? CO_SENSOR_FAULT : (c->alarm ? CO_ALARM : c->state);
+    c->state = c->fault ? CO_SENSOR_FAULT : c->alarm ? CO_ALARM : judged ? c->state : CO_WARMING_UP;
     return;
   }
 

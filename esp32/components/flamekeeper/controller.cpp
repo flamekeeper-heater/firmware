@@ -916,7 +916,6 @@ const FaultRow FAULTS[] = {
     {Fault::CO, "Carbon monoxide too high", FaultAlert::CO_ALARM},
     {Fault::INTAKE_SENSOR, "Intake air sensor problem", FaultAlert::BURN},
     {Fault::COMMS, "Heater not answering", FaultAlert::BURN},
-    {Fault::CO_SENSOR, "Carbon monoxide sensor fault", FaultAlert::CO_SENSOR},
     {Fault::CONTROLLER, "Heater controller fault", FaultAlert::BURN},
 };
 
@@ -947,7 +946,6 @@ const ReasonRow REASONS[] = {
     {Reason::PUMP_STAGE, "the fuel pump circuit failed", FaultAlert::BURN, false},
     {Reason::BOARD_HOT, "the heater electronics stayed too hot, even at the lowest power", FaultAlert::BURN, false},
     {Reason::PLUG_TYPE, "glow plug not recognised: let it cool 10 minutes, or check its wires", FaultAlert::BURN, false},
-    {Reason::CO_SENSOR, "the CO sensor reads open or failed its check", FaultAlert::CO_SENSOR, false},
     {Reason::VDDA_HIGH, "the controller's 3.3 V supply is too high", FaultAlert::BURN, false},
     {Reason::VDDA_LOW, "the controller's 3.3 V supply is too low", FaultAlert::BURN, false},
     {Reason::TICK, "the controller's clock check failed", FaultAlert::BURN, false},

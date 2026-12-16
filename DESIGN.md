@@ -9,7 +9,7 @@
 | Thermostat | owns: sends power and starts or stops | follows |
 | Altitude fuel trim | owns: adds it to the fuel trim | applies it |
 | Room temperature, barometer, apps, Home Assistant | owns | |
-| CO alarm | alerts and refuses starts | reads and judges the sensor, stops the heater |
+| CO alarm | alerts and refuses starts on an alarm | reads and judges the sensor, stops the heater on an alarm |
 
 The safety MCU is the only way to the heater. A hardware heartbeat from its safety loop enables
 the glow plug and pump outputs, so a hung MCU switches them off whatever the ESP32 does.
@@ -346,18 +346,18 @@ on; each board's report is named by its unique id.
 
 `common/co/` judges the MiCS-5524 metal-oxide sensor on the safety MCU, with integer maths only.
 It warms the sensor up, learns its clean-air resistance, and alarms on the resistance ratio. On an
-alarm the MCU stops the heater and latches the fault; an implausible reading latches a sensor fault
-and refuses starts. It is not a certified CO alarm.
+alarm the MCU stops the heater and latches the fault; an implausible reading latches a sensor fault,
+an alert only (CO-2): the heater runs on without CO protection. It is not a certified CO alarm.
 
 The safety core owns it and the board feeds it a reading a second, with the sensor's heater on from
-power-up (off a few seconds once per warm-up, to check it). Whether a sensor is fitted is the
+power-up (off a few seconds once, 10 minutes after power-up, to check it). Whether a sensor is fitted is the
 "CO sensor fitted" parameter alone, on by default and set at the factory. It is a factory value,
 not a setting: the link does not list it (index and count skip the read-only entries), so no app,
 Home Assistant or the HTTP API sees or changes it, and a parameter reset keeps it. The apps show
 it as the CO sensor state (Telemetry byte 30, 0 not fitted). Only the bring-up console writes it
 (`par 0x52 0`, apply, save, on a board built without the sensor). A
-sensor fault (an unplugged or broken sensor on a board that has one) ends a run like the alarm,
-with its own fault code, and is never read as "no sensor". Setting it to "not fitted" is refused
+sensor fault (an open or broken sensor on a board that has one) is judged from 10 minutes after
+power-up, raises alert bit 11, stops nothing, and is never read as "no sensor". Setting it to "not fitted" is refused
 while the alarm is on. Below -30 C the state reads "too cold" and the alarm still acts. The learnt
 clean-air resistance is kept in a small log in the plug record's flash page, so the page is rarely
 erased. DETAIL carries the state and a rough ppm reading.

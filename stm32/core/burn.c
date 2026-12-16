@@ -329,10 +329,6 @@ static int start_blocked(burn *b, const burn_inputs *in) {
     b->fault = BURN_FAULT_CO, b->why = BURN_WHY_CO, b->fault_latched = 1;
     return 1;
   }
-  if (in->co_fault) {
-    b->fault = BURN_FAULT_CO_SENSOR, b->why = BURN_WHY_CO_SENSOR, b->fault_latched = 1;
-    return 1;
-  }
   if (in->supply_cv < b->p.supply_low_cv) {
     b->fault = BURN_FAULT_SUPPLY_LOW, b->why = BURN_WHY_SUPPLY;
     return 1;
@@ -503,7 +499,6 @@ int burn_latch_causes(const burn_inputs *in, burn_cause out[BURN_CAUSES_MAX]) {
       {in->fan_fault > 1, BURN_FAULT_FAN, BURN_WHY_FAN_STAGE},
       {in->pump_fault, BURN_FAULT_PUMP, BURN_WHY_PUMP_STAGE},
       {in->co_alarm, BURN_FAULT_CO, BURN_WHY_CO},
-      {in->co_fault && !in->co_alarm, BURN_FAULT_CO_SENSOR, BURN_WHY_CO_SENSOR},
   };
   int n = 0;
   for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]) && n < BURN_CAUSES_MAX; i++)
@@ -515,7 +510,7 @@ int burn_latch_causes(const burn_inputs *in, burn_cause out[BURN_CAUSES_MAX]) {
 int burn_fault_reset(burn *b, const burn_inputs *in) {
   if (!b->fault_latched)
     return R_REFUSED;
-  if (in->overheat_latch || in->co_alarm || in->co_fault || in->glow_fault || in->fan_fault || in->pump_fault ||
+  if (in->overheat_latch || in->co_alarm || in->glow_fault || in->fan_fault || in->pump_fault ||
       in->mcu_fault)
     return R_REFUSED; /* the cause is still there */
   b->fault_latched = 0;
@@ -577,9 +572,6 @@ static void checks(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
   if (latch(b, in->pump_fault, BURN_FAULT_PUMP, BURN_WHY_PUMP_STAGE, now))
     return;
   if (latch(b, in->co_alarm, BURN_FAULT_CO, BURN_WHY_CO, now))
-    return;
-  /* CO-2: a sensor fault is an alarm too: the same heater-safe action. */
-  if (latch(b, in->co_fault && !in->co_alarm, BURN_FAULT_CO_SENSOR, BURN_WHY_CO_SENSOR, now))
     return;
   if (b->step == BURN_STEP_OFF)
     return;

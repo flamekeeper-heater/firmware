@@ -597,7 +597,8 @@ Outcome LinkClient::queue_(uint8_t op, const uint8_t *payload, size_t len, uint1
 Outcome LinkClient::reset_fault() {
   if (!this->up_ || !this->have_status_)
     return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
-  if (!(this->status_.flags & LINK_STATUS_FAULT_LATCHED))
+  // A CO sensor fault latches in the MCU's CO alarm only, not as a heater fault (CO-2).
+  if (!(this->status_.flags & LINK_STATUS_FAULT_LATCHED) && this->detail_.co_state != uint8_t(CoState::SENSOR_FAULT))
     return Outcome::refuse(Result::REFUSED, "the heater has no latched fault to reset");
   return this->queue_(LINK_OP_FAULT_RESET, nullptr, 0);
 }

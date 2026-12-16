@@ -15,8 +15,8 @@ static burn_inputs read_inputs(board *b, uint16_t vin_cv) {
   in.hx_c10 = analog_hx_c10_x32(b->ntc_x32);
   in.fan_rpm = hal_hall_rpm();
   in.supply_cv = vin_cv;
-  /* The core sets overheat_latch from the latch readings (OVH-1). It sets co_alarm and co_fault
-   * from its own CO alarm (safety_co_step). */
+  /* The core sets overheat_latch from the latch readings (OVH-1). It sets co_alarm from its own CO
+   * alarm (safety_co_step). */
   in.board_c10 = analog_board_c10(b->raw[HAL_ADC_BOARD]);
   return in;
 }

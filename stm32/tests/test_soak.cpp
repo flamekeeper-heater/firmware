@@ -347,12 +347,12 @@ struct Bench : HeaterBench<Bench> {
         return fail("no_self_start", "a start without a new start number");
       if (latched_before)
         return fail("no_self_start", "a start with a latched fault");
-      if (s.co.alarm || s.co.fault)
-        return fail("co", "a start with a CO alarm or sensor fault");
+      if (s.co.alarm)
+        return fail("co", "a start with a CO alarm");
     }
     if (latched_shadow && !s.burn.fault_latched && !reset_ok)
       return fail("latch", "a latched fault cleared without a fault reset");
-    if (latched_shadow && !s.burn.fault_latched && (s.co.alarm || s.co.fault))
+    if (latched_shadow && !s.burn.fault_latched && s.co.alarm)
       return fail("co", "a fault reset cleared the latch while the CO module still holds one");
     check_latched_shown(reset_ok);
     latched_shadow = s.burn.fault_latched;
@@ -558,11 +558,11 @@ struct Bench : HeaterBench<Bench> {
     HeaterBench::pass_out(in);
   }
 
-  // CO (CO-1, CO-2): an alarm or a sensor fault ends a run as any fault does, with a burn-off and
-  // a cooldown if fuel went in, and latches. Nothing starts while either is on. With no sensor
-  // fitted, neither comes.
+  // CO (CO-1, CO-2): an alarm ends a run as any fault does, with a burn-off and a cooldown if fuel
+  // went in, and latches. Nothing starts while it is on. A sensor fault is an alert only. With no
+  // sensor fitted, neither comes.
   void check_co(bool fuel_before) {
-    bool co_now = s.co.alarm || s.co.fault;
+    bool co_now = s.co.alarm;
     // The alarm clears only after a minute of clean air, the sensor fault only with a plausible
     // reading (the bench's own view of the air and the sensor, not the CO module's).
     if (co_alarm_shadow && !s.co.alarm && (co_ratio < s.co.cfg.clear_ratio || now - co_clean_ms < s.co.cfg.clear_ms))
@@ -572,15 +572,15 @@ struct Bench : HeaterBench<Bench> {
     st.co_alarms += s.co.alarm && !co_alarm_shadow;
     st.co_faults += s.co.fault && !co_fault_shadow;
     co_alarm_shadow = s.co.alarm, co_fault_shadow = s.co.fault;
-    if (!s.co.cfg.fitted && co_now)
+    if (!s.co.cfg.fitted && (s.co.alarm || s.co.fault))
       fail("co", "a CO alarm or sensor fault with no sensor fitted");
     if (s.co.cfg.fitted != (s.burn.p.co_fitted ? 1 : 0))
       fail("co", "the CO alarm does not follow the CO-fitted parameter");
     if (co_now) {
       if (!s.burn.fault_latched)
-        fail("co", "a CO alarm or sensor fault without a latched fault");
+        fail("co", "a CO alarm without a latched fault");
       if (burn_active(&s.burn))
-        fail("co", "still running with a CO alarm or sensor fault");
+        fail("co", "still running with a CO alarm");
       if (!co_shadow && fuel_before && s.burn.step != BURN_STEP_BURN_OFF && s.burn.step != BURN_STEP_COOLDOWN)
         fail("co", "a CO stop after fuel without a burn-off and cooldown");
     }

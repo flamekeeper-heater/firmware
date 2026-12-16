@@ -579,7 +579,9 @@ static void test_co_heater_and_alarm(void) {
   CHECK(b.s.co.state == CO_WARMING_UP && !b.s.co.alarm);
   CHECK(b.s.burn.fault == BURN_FAULT_NONE);
   sim.co_ratio = 1000;
-  /* The heater check (CO-4): CO_HEAT_EN off for about 5 s once the warm-up is over, then on. */
+  run(&b, 420000);
+  CHECK(b.s.co.state == CO_LEARNING && chip.co_heater == 1);
+  /* The heater check (CO-4): CO_HEAT_EN off for about 5 s from CO_LEARN_MS on, then on. */
   uint32_t off_ms = 0, first_off = 0;
   for (int i = 0; i < 30000; i++) {
     run(&b, 1);
@@ -589,7 +591,7 @@ static void test_co_heater_and_alarm(void) {
         first_off = chip.now;
     }
   }
-  CHECK(first_off >= 180000 && first_off <= 181100);
+  CHECK(first_off >= 600000 && first_off <= 601100);
   CHECK(off_ms >= 4900 && off_ms <= 6100);
   CHECK(chip.co_heater == 1 && b.s.co.checked && !b.s.co.fault);
   link_detail d = read_detail(&b);
@@ -613,11 +615,11 @@ static void test_co_sensor_fault(void) {
   chip_reset();
   board b;
   board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
-  run(&b, 190000);
+  run(&b, 610000); /* the sensor checks from CO_LEARN_MS on */
   CHECK(b.s.co.checked && b.s.burn.fault == BURN_FAULT_NONE);
-  sim.co_adc = 10; /* open (CO-3) */
+  sim.co_adc = 10; /* open (CO-3): an alert only (CO-2) */
   run(&b, 7000);
-  CHECK(b.s.burn.fault == BURN_FAULT_CO_SENSOR && b.s.burn.fault_latched);
+  CHECK(b.s.co.fault && b.s.burn.fault == BURN_FAULT_NONE);
   link_detail d = read_detail(&b);
   CHECK(d.co_state == CO_SENSOR_FAULT && d.co_ppm == LINK_UNKNOWN_U16);
 }
@@ -647,7 +649,9 @@ static void test_co_not_fitted(void) {
   board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
   CHECK(chip.co_heater == 1);
   run(&b, 200000);
-  CHECK(b.s.burn.fault == BURN_FAULT_CO_SENSOR);
+  CHECK(!b.s.co.fault && b.s.co.state == CO_WARMING_UP);
+  run(&b, 420000);
+  CHECK(b.s.co.fault && b.s.burn.fault == BURN_FAULT_NONE);
 }
 
 /* The R0 log's slots in use. */

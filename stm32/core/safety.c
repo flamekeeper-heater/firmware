@@ -349,9 +349,12 @@ void safety_clock_check(safety *s, uint32_t now, uint32_t count) { monitor_clock
 static int on_fault_reset(void *ctx) {
   safety *s = (safety *) ctx;
   /* The CO alarm's latches first. An alarm clears after a minute of clean air. A sensor fault
-   * clears when the reading is plausible, and its heater check runs again. */
+   * (CO-2: an alert only, it stops nothing) clears when the reading is plausible, and its heater
+   * check runs again. */
+  int co_sensor_cleared = s->co.fault;
   if (s->co.alarm || s->co.fault)
     (void) co_reset(&s->co, s->now);
+  co_sensor_cleared = co_sensor_cleared && !s->co.fault;
   /* The MCU's own supply or tick: when its cause is gone. */
   if (s->mon.fault != MONITOR_OK)
     (void) monitor_clear(&s->mon);
@@ -359,7 +362,6 @@ static int on_fault_reset(void *ctx) {
   burn_inputs in = s->in;
   in.mcu_fault = mcu_why(&s->mon);
   in.co_alarm = s->co.alarm;
-  in.co_fault = s->co.fault;
   in.glow_fault = 0;
   in.fan_fault = 0;
   in.pump_fault = 0;
@@ -375,12 +377,12 @@ static int on_fault_reset(void *ctx) {
     s->in.fan_fault = 0;
     s->in.pump_fault = 0;
     s->in.co_alarm = 0;
-    s->in.co_fault = 0;
     s->in.mcu_fault = 0;
   }
   /* The fault that the reset cleared can come back at once: that makes a new entry. */
   faultlog_note(&s->log, s->now, s->burn.fault, s->burn.why, s->burn.step, &s->in);
-  return r;
+  /* A reset that cleared only the CO sensor fault, with no fault latched, did its work. */
+  return co_sensor_cleared && !s->burn.fault_latched ? LINK_OK : r;
 }
 
 /* ---------------------------------------------------------------- the fault log */
@@ -497,7 +499,6 @@ void safety_step(safety *s, uint32_t now, const burn_inputs *in) {
   /* OVH-1: after every power-up, the latch reads tripped until the self-test re-arms it. Only a
    * fall after that is a hardware overheat trip. */
   s->in.overheat_latch = (uint8_t) (in->overheat_latch || (s->latch_was_armed && !s->latch_armed));
-  s->in.co_fault = (uint8_t) (in->co_fault || s->co.fault);
   s->in.mcu_fault = in->mcu_fault ? in->mcu_fault : mcu_why(&s->mon);
   if (burn_burning(&s->burn)) {
     s->run_ms += dt;

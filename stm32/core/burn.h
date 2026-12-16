@@ -63,7 +63,7 @@ enum {
   BURN_FAULT_START = 10,
   BURN_FAULT_CO = 11,
   BURN_FAULT_INTAKE_SENSOR = 12, /* TS-1: BOARD_NTC (the intake air) reads outside -40..125 C */
-  BURN_FAULT_CO_SENSOR = 14, /* CO-2: the CO sensor's reading is not plausible */
+  /* 14: not used. A CO sensor fault is an alert only (CO-2) */
   BURN_FAULT_MCU = 15,       /* the safety MCU's own supply or clock (PWR-5, GLW-1): the board needs a check */
 };
 
@@ -89,7 +89,7 @@ enum {
   BURN_WHY_PUMP_STAGE = 17,     /* overcurrent, current between strokes, open coil, high side */
   BURN_WHY_BOARD_HOT = 18,      /* the board stayed too hot even at the lowest power */
   BURN_WHY_PLUG_TYPE = 19,      /* the glow plug is not the type set, or its check is missing */
-  BURN_WHY_CO_SENSOR = 20,      /* the CO sensor reads open, or failed its heater check */
+  /* 20: not used (CO-2) */
   BURN_WHY_VDDA_HIGH = 21,      /* PWR-5: the MCU's 3.3 V supply above 3.6 V */
   BURN_WHY_VDDA_LOW = 22,       /* PWR-5: ... below 3.0 V, or never up after a reset */
   BURN_WHY_TICK = 23,           /* GLW-1: the safety loop's tick and the second clock disagree */
@@ -198,7 +198,6 @@ typedef struct {
   uint16_t supply_cv;      /* 0.01 V */
   uint8_t overheat_latch;  /* 1: the hardware overheat latch has tripped (OVERHEAT_N low) */
   uint8_t co_alarm;        /* 1: the CO alarm is on */
-  uint8_t co_fault;        /* 1: the CO sensor has a fault (CO-2: an alarm, the same action) */
   uint8_t glow_fault;      /* 1: the glow stage failed (low side stuck on, repeated trips) */
   uint8_t fan_fault;       /* the fan stage's fault (fan.h FAN_FAULT_*), 0 none */
   uint8_t precheck;        /* the pre-start self-test: BURN_PRECHECK_* */

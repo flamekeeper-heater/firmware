@@ -33,11 +33,15 @@ enum {
 #define CO_OPEN_ADC 21u            /* CO_OPEN_FRAC_MAX 0.5 % of full scale */
 #define CO_UNKNOWN_PPM 0xFFFFu
 #define CO_UNKNOWN_TEMP ((int16_t) -32768)
+/* CO-7: the clean-air learning time. CO-3, CO-4: the sensor checks are judged first this long after
+ * power-up, so a sensor that warms up slowly (a cold board) is no fault. */
+#define CO_LEARN_MS (10u * 60u * 1000u)
 
 typedef struct {
   uint8_t fitted;             /* CO_FITTED: the only authority on presence */
   uint32_t warmup_ms;         /* readings ignored after power-up (ASSUMED 3 min) */
-  uint32_t learn_ms;          /* clean-air learning time before "ok" (10 min; 24 h: hand-fitted part) */
+  uint32_t learn_ms;          /* clean-air learning time before "ok" (CO_LEARN_MS; 24 h: hand-fitted part) */
+  uint32_t check_after_ms;    /* the heater check and the open check from this long after power-up (CO_LEARN_MS) */
   uint16_t alarm_ratio;       /* Rs / R0 in 1/1000 at or below which... (30: about 300 ppm) */
   uint32_t alarm_ms;          /* ...for this long raises the alarm (ASSUMED 60 s) */
   uint16_t alarm_fast_ratio;  /* (10: about 1000 ppm) */
@@ -45,7 +49,7 @@ typedef struct {
   uint16_t clear_ratio;       /* a reset clears the alarm only at or above this (300: clean-ish air) */
   uint32_t clear_ms;          /* ...held this long (ASSUMED 60 s) */
   uint32_t open_ms;           /* an implausible (open) reading this long is a sensor fault (5 s) */
-  uint32_t check_off_ms;      /* heater check: the heater is off this long, once per warm-up (5 s) */
+  uint32_t check_off_ms;      /* heater check: the heater is off this long, once after power-up (5 s) */
   uint16_t check_drop_pct;    /* ...and the ADC reading must fall at least this much (ASSUMED 30 %) */
   int16_t cold_c10;           /* CO-8: below this board temperature the state is "too cold". The
                                  code still uses the readings and the alarm still acts (-30 C) */
@@ -61,8 +65,8 @@ typedef struct {
   uint8_t state;        /* CO_* */
   uint8_t heater_on;    /* what CO_HEAT_EN should be now */
   uint8_t alarm;        /* latched: needs co_reset() */
-  uint8_t fault;        /* latched sensor fault: needs co_reset() */
-  uint8_t checked;      /* the heater check passed in this warm-up */
+  uint8_t fault;        /* latched sensor fault: needs co_reset(). An alert only: it stops nothing (CO-2) */
+  uint8_t checked;      /* the heater check passed since power-up */
   uint8_t checking;     /* the heater is off for the check */
   uint32_t check_start_ms;
   uint16_t check_adc_before;

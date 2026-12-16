@@ -86,7 +86,7 @@ enum class Fault : uint8_t {
   CO = 11,
   INTAKE_SENSOR = 12,
   COMMS = 13,
-  CO_SENSOR = 14,  // the CO sensor's reading is not plausible (open, unheated)
+  // 14: not used. A CO sensor fault is alert bit 11 only (CO-2)
   CONTROLLER = 15, // the safety MCU's own supply or clock failed (PWR-5, GLW-1)
   OTHER = 255,
 };
@@ -115,7 +115,7 @@ enum class Reason : uint8_t {
   PUMP_STAGE = 17,      // the pump's circuit (overcurrent, open coil, high side)
   BOARD_HOT = 18,       // the heater electronics stayed too hot even at the lowest power
   PLUG_TYPE = 19,       // the glow plug not recognised, or (24 V supply) its type not found yet
-  CO_SENSOR = 20,       // the CO sensor reads open, or failed its heater check
+  // 20: not used (CO-2)
   VDDA_HIGH = 21,       // the safety MCU's 3.3 V supply above 3.6 V
   VDDA_LOW = 22,        // the safety MCU's 3.3 V supply below 3.0 V, or never up after a reset
   TICK = 23,            // the safety loop's clock and the second clock disagree
@@ -126,7 +126,6 @@ enum class FaultAlert : uint8_t {
   NONE = 0,       // shown, never an alert
   BURN = 1,       // "burn problem" (alert bit 2)
   CO_ALARM = 2,   // the CO alarm (alert bit 10)
-  CO_SENSOR = 3,  // the CO sensor fault (alert bit 11)
 };
 
 // The outcome of a request. Codes are the BLE result codes (PROTOCOL.md).

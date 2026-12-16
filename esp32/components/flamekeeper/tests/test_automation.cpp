@@ -1649,13 +1649,13 @@ static void test_co() {
   CHECK(!(r.c.status().alerts & fk::alert::CO_ALARM));
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   r.heater_follows();
-  // A sensor fault: alert 11, starts refused.
+  // A sensor fault: alert 11, starts work (CO-2).
   CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
   r.heater_follows();
   r.h.st.co_state = uint8_t(fk::CoState::SENSOR_FAULT);
   r.step(2 * SEC);
   CHECK(r.c.status().alerts & fk::alert::CO_SENSOR);
-  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).result == Result::REFUSED);
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   // No sensor fitted: nothing.
   r.h.st.co_state = uint8_t(fk::CoState::NOT_FITTED);
   r.step(2 * SEC);
@@ -2188,8 +2188,8 @@ static void test_fan_only_stopped() {
   }
 }
 
-// The CO sensor fault (fault 14, reason 20) and the CO alarm (fault 11, reason 13) each raise
-// only their own alert: no "burn problem" and no "stopped by itself" on top.
+// The CO sensor fault (CO state 5) and the CO alarm (fault 11, reason 13) each raise only their own
+// alert: no "burn problem" and no "stopped by itself" on top. A sensor fault stops nothing (CO-2).
 static void test_co_fault_alerts() {
   using fk::Fault;
   using fk::Reason;
@@ -2199,19 +2199,17 @@ static void test_co_fault_alerts() {
     r.heater_follows();
     r.step(3 * SEC);
     const size_t mark = r.alerts.size();
-    r.fault(Fault::CO_SENSOR, Reason::CO_SENSOR);
     r.h.st.co_state = uint8_t(fk::CoState::SENSOR_FAULT);
-    r.h.st.state = HeaterState::STOPPING;
-    r.step(2 * SEC);
-    r.h.st.state = HeaterState::OFF;
-    r.h.st.mode = Mode::OFF;
-    r.step(3 * SEC);
+    r.step(5 * SEC);
     CHECK_EQ(r.count(11, mark), 1);
     CHECK_EQ(r.count(10, mark), 0);
     CHECK_EQ(r.count(2, mark), 0);
     CHECK(r.c.status().alerts & al::CO_SENSOR);
     CHECK(!(r.c.status().alerts & (al::CO_ALARM | al::BURN)));
-    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).result == Result::REFUSED);
+    CHECK(r.c.status().mode == Mode::HEAT);
+    CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+    r.heater_follows();
+    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   }
   {
     Rig r;

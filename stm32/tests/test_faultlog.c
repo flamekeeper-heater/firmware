@@ -135,7 +135,7 @@ static void test_resets(void) {
   faultlog_reset(&l, LINK_RESET_WATCHDOG, BURN_STEP_OFF, &in);
   faultlog_reset(&l, LINK_RESET_WATCHDOG, BURN_STEP_COOLDOWN, &in);
   CHECK_EQ(l.count, 2);
-  faultlog_note(&l, 0, BURN_FAULT_CO_SENSOR, BURN_WHY_CO_SENSOR, BURN_STEP_OFF, &in);
+  faultlog_note(&l, 0, BURN_FAULT_CO, BURN_WHY_CO, BURN_STEP_OFF, &in);
   faultlog_reset(&l, LINK_RESET_WATCHDOG, BURN_STEP_OFF, &in);
   faultlog_reset(&l, LINK_RESET_SOFTWARE, BURN_STEP_OFF, &in);
   faultlog_reset(&l, LINK_RESET_PIN, BURN_STEP_OFF, &in);
@@ -395,7 +395,7 @@ static void test_safety_fault_reset(void) {
 }
 
 static void test_safety_second_cause(void) {
-  /* The overheat latch latches the fault. Then a CO sensor fault and the MCU's own fault arrive. The
+  /* The overheat latch latches the fault. Then a glow stage fault and the MCU's own fault arrive. The
    * fault shown stays the overheat, and each later cause gets its own entry, once. */
   burn_inputs in = readings(200, 1250, 250);
   safety s;
@@ -404,7 +404,7 @@ static void test_safety_second_cause(void) {
   in.overheat_latch = 1;
   safety_step(&s, 10, &in);
   CHECK_EQ(s.log.count, 1);
-  in.co_fault = 1;
+  in.glow_fault = 1;
   in.mcu_fault = BURN_WHY_TICK;
   for (uint32_t t = 20; t < 1000; t += 10)
     safety_step(&s, t, &in);
@@ -414,7 +414,7 @@ static void test_safety_second_cause(void) {
   CHECK_EQ(faultlog_read(&s.log, 0, e, 3), 3);
   CHECK(e[2].code == BURN_FAULT_OVERHEAT && e[2].why == BURN_WHY_OVERHEAT_LATCH);
   CHECK(e[1].code == BURN_FAULT_MCU && e[1].why == BURN_WHY_TICK);
-  CHECK(e[0].code == BURN_FAULT_CO_SENSOR && e[0].why == BURN_WHY_CO_SENSOR);
+  CHECK(e[0].code == BURN_FAULT_GLOW && e[0].why == BURN_WHY_GLOW_STAGE);
   /* A change of the MCU's reason makes a new entry too, once. */
   in.mcu_fault = BURN_WHY_VDDA_LOW;
   for (uint32_t t = 1000; t < 1500; t += 10)

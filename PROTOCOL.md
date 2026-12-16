@@ -235,7 +235,7 @@ Telemetry):
 | 4 | glow plug | 11 | CO above limit |
 | 5 | fuel pump | 12 | intake air sensor |
 | 6 | overheat | 13 | heater ↔ board communication |
-| 7 | fan | 14 | CO sensor fault |
+| 7 | fan | 14 | not used (a CO sensor fault is alert bit 11 only) |
 | | | 255 | other (see the panel code) |
 
 ### Telemetry (`1003`)
@@ -1191,7 +1191,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 8 | the glow plug's resistance has drifted: it may be wearing out | `ALERTS_CLEAR`, or `GLOW_NEW_PLUG` |
 | 9 | the carbon buildup reached 100 %: "carbon buildup is high: run the heater above 220 °C for about 20 min" (the two settings' values) | the buildup at 0 again: burning hot, or `SOOT_RESET`; "Track carbon buildup" off |
 | 10 | CO alarm: the heater was stopped | the heater's fault reset, once the air is clean |
-| 11 | CO sensor fault: starts refused | the sensor reading plausible again, and the fault reset |
+| 11 | CO sensor fault: the heater runs without CO protection. It stops nothing and refuses no start | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started with a plug warning, on a 12 V supply: a 24 V plug (it heats less), or a plug not checked cold since it was fitted (on 24 V such a start is refused) | `GLOW_NEW_PLUG` |
 | 13 | fan-only or priming fault: fan only or priming stopped by itself with a heater fault or a reason, such as a lost link to the heater (nothing burns in either, so no burn problem); the text "fan only stopped by itself (reason)" or "priming stopped by itself (fault)", or a heater fault's text. A stop by itself with no fault and no reason raises no alert (the log has it) | `ALERTS_CLEAR` |
 | 14 | safety chip update failed: the board's own update of the heater's safety chip, the safety MCU (below), failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
@@ -1368,11 +1368,13 @@ live card never has kind 3.
 
 ### CO
 
-The rev A2 board's CO sensor (MiCS-5524) is read and judged by the safety MCU, which stops the
-heater itself and latches the fault: CO above limit (fault 11) or CO sensor fault (fault 14),
-cleared only by `FAULT_RESET` once the air is clean (or the reading plausible) again. The ESP32
-reports it (Telemetry byte 30, CO in ppm), raises alert bit 10 or 11, refuses starts while either
-fault is latched, and asks for off itself if the MCU reports a CO alarm and the heater still runs.
+The rev A2 board's CO sensor (MiCS-5524) is read and judged by the safety MCU. On CO above limit
+it stops the heater itself and latches fault 11, cleared only by `FAULT_RESET` once the air is
+clean again. A CO sensor fault (Telemetry byte 30 = 5: an open reading, or a failed heater check,
+judged from 10 minutes after power-up) is an alert only: the heater runs without CO protection.
+It stays until the reading is plausible again and a `FAULT_RESET`. The ESP32 reports it
+(Telemetry byte 30, CO in ppm), raises alert bit 10 or 11, refuses starts while the CO alarm is
+latched, and asks for off itself if the MCU reports a CO alarm and the heater still runs.
 A board without a CO sensor reports Telemetry byte 30 as 0 (not fitted) and CO as unknown.
 
 Alarm thresholds: 300 ppm for 60 s, or 1000 ppm for 10 s (from the sensor's curve, Rs/R0 about

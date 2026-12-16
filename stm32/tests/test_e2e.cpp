@@ -344,32 +344,41 @@ static void test_co_alarm_stops_and_latches() {
 
 static void test_co_sensor_fault() {
   Bench b;
-  b.run(14 * MIN);
+  // A sensor that reads open from power-up (a cold board): no fault before CO_LEARN_MS (CO-3).
+  b.co_adc = 10;
+  b.run(9 * MIN);
+  CHECK(co_state(b) == CO_WARMING_UP && !b.s.co.fault);
+  b.co_adc = -1;
+  b.run(11 * MIN);  // the learning time counts plausible readings only
   CHECK(co_state(b) == CO_OK);
   b.client.set_power_demand(50);
   CHECK(b.client.set_mode(Mode::HEAT).accepted());
   CHECK(b.run_until_state(BURN_STATE_HEATING, 5 * MIN));
-  // The sensor goes open (CO-3): a sensor fault after 5 s, with the heater-safe action (CO-2).
+  // The sensor goes open: a sensor fault after 5 s, an alert only (CO-2). The run goes on.
   b.co_adc = 10;
   b.run(7 * SEC);
-  CHECK(b.s.burn.fault == BURN_FAULT_CO_SENSOR && b.s.burn.fault_latched);
-  CHECK(b.s.burn.step == BURN_STEP_BURN_OFF);
-  b.run(1 * SEC);
-  CHECK(co_state(b) == CO_SENSOR_FAULT);
+  CHECK(b.s.co.fault && co_state(b) == CO_SENSOR_FAULT);
   CHECK(b.client.raw_detail().co_ppm == LINK_UNKNOWN_U16);
-  esphome::flamekeeper::HeaterStatus hs;
-  b.client.read_status(hs);
-  CHECK(hs.fault == esphome::flamekeeper::Fault::CO_SENSOR);
+  CHECK(b.s.burn.fault == BURN_FAULT_NONE && !b.s.burn.fault_latched);
+  b.run(1 * MIN);
+  CHECK(b.s.burn.step == BURN_STEP_RUNNING && safety_outputs(&b.s)->pump_cHz > 0);
+  // A stop and a new start: no refusal.
+  b.client.set_mode(Mode::OFF);
   CHECK(b.run_until_state(BURN_STATE_OFF, 25 * MIN));
+  CHECK(b.client.set_mode(Mode::HEAT).accepted());
+  CHECK(b.run_until_state(BURN_STATE_STARTING, 2 * SEC));
+  b.client.set_mode(Mode::OFF);
+  CHECK(b.run_until_state(BURN_STATE_OFF, 25 * MIN));
+  // A reset with the sensor still open keeps the fault; plausible again, a reset clears it and
+  // runs the heater check again.
   b.client.reset_fault();
   b.run(2 * SEC);
-  CHECK(b.s.burn.fault_latched);  // still open
+  CHECK(b.s.co.fault);
   b.co_adc = -1;
   b.run(3 * SEC);
   b.client.reset_fault();
   b.run(2 * SEC);
-  CHECK(!b.s.burn.fault_latched);
-  // The reset runs the heater check again (heater off 5 s), then the sensor continues to read.
+  CHECK(!b.s.co.fault);
   b.run(10 * SEC);
   CHECK(b.s.co.checked && co_state(b) == CO_OK);
 }
@@ -434,9 +443,9 @@ static void test_co_not_fitted() {
   b.client.param_apply();
   b.run(1 * SEC);
   CHECK(safety_co_heater(&b.s));
-  b.run(4 * MIN);
+  b.run(11 * MIN);
   CHECK(co_state(b) == CO_SENSOR_FAULT);
-  CHECK(b.s.burn.fault == BURN_FAULT_CO_SENSOR);
+  CHECK(b.s.burn.fault == BURN_FAULT_NONE);  // an alert only (CO-2)
 }
 
 static void test_co_warm_up_and_cold() {

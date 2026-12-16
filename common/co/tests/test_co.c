@@ -61,14 +61,15 @@ static void test_start_up(void) {
   run(&s, 2 * MIN);
   CHECK_EQ(s.c.state, CO_WARMING_UP);
   CHECK_EQ(co_heater_on(&s.c), 1);
-  run(&s, 61 * SEC);                 /* end of warm-up: the heater check switches it off */
+  run(&s, 61 * SEC); /* end of warm-up: the readings count, the heater stays on */
+  CHECK_EQ(co_heater_on(&s.c), 1);
+  CHECK_EQ(s.c.state, CO_LEARNING);
+  run(&s, 7 * MIN); /* CO-4: the heater check at CO_LEARN_MS switches it off */
   CHECK_EQ(co_heater_on(&s.c), 0);
   run(&s, 6 * SEC);
   CHECK_EQ(co_heater_on(&s.c), 1);
   CHECK(s.c.checked);
-  run(&s, 2 * SEC);
-  CHECK_EQ(s.c.state, CO_LEARNING);
-  run(&s, 10 * MIN);
+  run(&s, 4 * MIN);
   CHECK_EQ(s.c.state, CO_OK);
   CHECK_EQ(s.c.r0, co_rs_ohm(adc_for(300000)));
   CHECK_EQ(s.c.ratio, 1000);
@@ -167,7 +168,9 @@ static void test_heater_check_fails(void) {
   sim s;
   sim_init(&s, 1);
   s.stuck_adc = adc_for(300000); /* the reading does not move with the heater: broken heater */
-  run(&s, 3 * MIN + 10 * SEC);
+  run(&s, 10 * MIN - 2 * SEC);
+  CHECK(!s.c.fault); /* no check before CO_LEARN_MS */
+  run(&s, 10 * SEC);
   CHECK(s.c.fault);
   CHECK_EQ(s.c.state, CO_SENSOR_FAULT);
   run(&s, 30 * SEC);
@@ -178,6 +181,20 @@ static void test_heater_check_fails(void) {
   run(&s, 8 * SEC);
   CHECK(s.c.checked);
   CHECK(!s.c.fault);
+}
+
+/* A slow sensor on a cold board reads open for minutes after power-up: no fault before CO_LEARN_MS,
+ * the state stays "warming up". Still open then: a fault. */
+static void test_open_while_warming(void) {
+  sim s;
+  sim_init(&s, 1);
+  s.stuck_adc = 10;
+  run(&s, 10 * MIN - 2 * SEC);
+  CHECK(!s.c.fault);
+  CHECK_EQ(s.c.state, CO_WARMING_UP);
+  run(&s, 12 * SEC);
+  CHECK(s.c.fault);
+  CHECK_EQ(s.c.state, CO_SENSOR_FAULT);
 }
 
 static void test_cold_and_r0(void) {
@@ -242,9 +259,9 @@ static void test_set_fitted(void) {
   CHECK_EQ(s.c.r0, r0);
   CHECK_EQ(s.c.cfg.warmup_ms, 3u * MIN); /* the configuration is kept */
   run(&s, 3 * MIN + 10 * SEC);
+  CHECK_EQ(s.c.state, CO_OK); /* the learnt R0 counts at once */
+  run(&s, 7 * MIN);
   CHECK(s.c.checked);
-  run(&s, 2 * SEC);
-  CHECK_EQ(s.c.state, CO_OK);
 }
 
 int main(void) {
@@ -253,6 +270,7 @@ int main(void) {
   test_alarm_levels();
   test_noise_at_the_level();
   test_rail_and_open();
+  test_open_while_warming();
   test_heater_check_fails();
   test_cold_and_r0();
   test_curve();

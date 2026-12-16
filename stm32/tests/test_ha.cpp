@@ -166,19 +166,17 @@ static void test_co_sensor_fault_and_states() {
   CHECK(b.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   CHECK(b.until([&] { return b.st().state == HeaterState::HEATING; }, 5 * MIN));
   const size_t mark = b.alerts.size();
-  b.co_adc = 10;  // the sensor goes open
-  CHECK(b.until([&] { return b.st().fault == Fault::CO_SENSOR; }, 10 * SEC));
+  b.co_adc = 10;  // the sensor goes open: an alert only (CO-2), the run goes on
+  CHECK(b.until([&] { return b.st().co_state == uint8_t(fk::CoState::SENSOR_FAULT); }, 10 * SEC));
   b.run(2 * SEC);
-  CHECK_EQ(b.st().panel_fault, BURN_WHY_CO_SENSOR);
   CHECK(std::string(fk::co_state_name(b.st())) == "Sensor fault");
-  CHECK(b.reason() == "The CO sensor reads open or failed its check");
   CHECK(std::isnan(b.st().co_ppm));
   uint8_t rec[64];
   fk::ble::encode_telemetry(b.st(), rec);
-  CHECK_EQ(rec[19], BURN_WHY_CO_SENSOR);
+  CHECK_EQ(rec[19], 0);
   CHECK_EQ(rec[30], uint8_t(fk::CoState::SENSOR_FAULT));
-  CHECK(b.until([&] { return b.st().state == HeaterState::OFF; }, 25 * MIN));
-  b.run(2 * SEC);
+  b.run(1 * MIN);
+  CHECK(b.st().fault == Fault::NONE && b.st().state == HeaterState::HEATING);
   // Its own alert (11), not the CO alarm (10), and no burn problem (2) on top.
   CHECK(b.st().alerts & fk::alert::CO_SENSOR);
   CHECK(!(b.st().alerts & (fk::alert::CO_ALARM | fk::alert::BURN)));
@@ -187,7 +185,10 @@ static void test_co_sensor_fault_and_states() {
     (b.alerts[i].first == 11 ? sensor : others)++;
   CHECK_EQ(sensor, 1);
   CHECK_EQ(others, 0);
-  CHECK(b.c.set_mode(Mode::HEAT, Source::PHONE).result == fk::Result::REFUSED);
+  // A stop and a new start: no refusal.
+  CHECK(b.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  CHECK(b.until([&] { return b.st().state == HeaterState::OFF; }, 25 * MIN));
+  CHECK(b.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
 }
 
 static void test_firmware_shown() {

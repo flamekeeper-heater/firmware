@@ -544,6 +544,8 @@ static void test_fault_table() {
   using fk::FaultAlert;
   using fk::Reason;
   for (unsigned r = 0; r <= uint8_t(Reason::TICK); r++) {
+    if (r == 20)
+      continue;  // not used (CO-2)
     const char *t = fk::reason_text(uint8_t(r));
     CHECK(t != nullptr);
     if (t != nullptr) {
@@ -562,12 +564,10 @@ static void test_fault_table() {
   CHECK(fk::fault_alert(Fault::CO, 0) == FaultAlert::CO_ALARM);
   CHECK(fk::fault_alert(Fault::CONTROLLER, uint8_t(Reason::TICK)) == FaultAlert::BURN);
   CHECK(fk::fault_alert(Fault::CONTROLLER, 0) == FaultAlert::BURN);
-  CHECK(fk::fault_alert(Fault::CO_SENSOR, uint8_t(Reason::CO_SENSOR)) == FaultAlert::CO_SENSOR);
-  CHECK(fk::fault_alert(Fault::CO_SENSOR, 0) == FaultAlert::CO_SENSOR);
-  CHECK(fk::fault_alert(Fault::CO_SENSOR, 0xEE) == FaultAlert::CO_SENSOR);  // an unknown reason: by fault
+  CHECK(fk::fault_alert(Fault::CO, 0xEE) == FaultAlert::CO_ALARM);  // an unknown reason: by fault
   CHECK(fk::fault_alert(Fault::GLOW_PLUG, uint8_t(Reason::PLUG_TYPE)) == FaultAlert::BURN);
   CHECK(fk::fault_alert(Fault(99), 0) == FaultAlert::BURN);  // a fault code not in the table
-  CHECK(std::strcmp(fk::fault_name(Fault::CO_SENSOR), "Carbon monoxide sensor fault") == 0);
+  CHECK(std::strcmp(fk::fault_name(Fault::CO), "Carbon monoxide too high") == 0);
   CHECK(std::strcmp(fk::fault_name(Fault(99)), "Other fault") == 0);
 
   // The fan stall retry: only while it starts or runs fan only.
@@ -595,10 +595,10 @@ static void test_fault_table() {
   s.panel_fault = uint8_t(Reason::GLOW_STAGE);
   s.state = HeaterState::STARTING;
   CHECK(!fk::fault_retrying(s));
-  s.fault = Fault::CO_SENSOR;
-  s.panel_fault = uint8_t(Reason::CO_SENSOR);
+  s.fault = Fault::CO;
+  s.panel_fault = uint8_t(Reason::CO);
   fk::fault_reason_text(s, text, sizeof(text));
-  CHECK(std::strcmp(text, "The CO sensor reads open or failed its check") == 0);
+  CHECK(std::strcmp(text, "Carbon monoxide alarm") == 0);
   s.panel_fault = 0;
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "None") == 0);

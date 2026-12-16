@@ -148,8 +148,6 @@ Outcome Automation::start_check_() const {
     return Outcome::refuse(Result::REFUSED, "fuel too low to run: fill the tank, then tap Tank filled");
   if (s.fault == Fault::CO || s.co_state == uint8_t(CoState::ALARM))
     return Outcome::refuse(Result::REFUSED, "CO alarm: ventilate the space. Reset the heater fault only once the air is clean");
-  if (s.fault == Fault::CO_SENSOR || s.co_state == uint8_t(CoState::SENSOR_FAULT))
-    return Outcome::refuse(Result::REFUSED, "CO sensor fault: the heater will not start. Check the sensor's plug, then reset the heater fault");
   const float cutoff = this->c_.tuning().extra(B_CUTOFF) / 10.0f;
   if (cutoff > 0.0f && s.answering && std::isfinite(s.supply_v) && s.supply_v < cutoff + CUTOFF_START_V) {
     static char why[64];
@@ -758,7 +756,7 @@ void Automation::step_fault_(const Status &s) {
       else
         this->raise_(alert::BURN, text, snap::HEATER_FAULT);
     }
-    // CO_ALARM and CO_SENSOR: step_co_ raises them. NONE: shown only.
+    // CO_ALARM: step_co_ raises it. NONE: shown only.
     this->fault_alerted_ = route != FaultAlert::NONE;
   }
   this->fault_retried_ = retrying || (this->fault_retried_ && !changed);
@@ -1495,14 +1493,14 @@ void Automation::step_update_(const Status &s) {
 
 void Automation::step_co_(const Status &s) {
   const bool alarm = s.fault == Fault::CO || s.co_state == uint8_t(CoState::ALARM);
-  const bool sensor = s.fault == Fault::CO_SENSOR || s.co_state == uint8_t(CoState::SENSOR_FAULT);
+  // CO-2: a sensor fault is an alert only; the heater runs on.
+  const bool sensor = s.co_state == uint8_t(CoState::SENSOR_FAULT);
   this->set_alert_(alert::CO_ALARM, alarm,
                    "CO alarm: the heater was stopped. Ventilate the space. Reset only once the air is clean");
-  this->set_alert_(alert::CO_SENSOR, sensor,
-                   "CO sensor fault: the heater will not start. Check the sensor's plug, then reset the heater fault");
+  this->set_alert_(alert::CO_SENSOR, sensor, "CO sensor fault: the heater runs without CO protection");
   // The safety MCU stops the heater itself; this is the second layer.
-  if ((alarm || sensor) && s.mode != Mode::OFF && !this->stop_asked_)
-    this->stop_(Source::BOARD, alarm ? "CO alarm" : "CO sensor fault");
+  if (alarm && s.mode != Mode::OFF && !this->stop_asked_)
+    this->stop_(Source::BOARD, "CO alarm");
 }
 
 }  // namespace flamekeeper

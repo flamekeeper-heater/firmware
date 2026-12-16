@@ -16,7 +16,7 @@ typedef struct {
   burn b;
   heater_model m;
   uint32_t now;
-  uint8_t latch, co, co_fault, glow_fault, fan_fault, pump_fault, plug_refused, mcu_fault;
+  uint8_t latch, co, glow_fault, fan_fault, pump_fault, plug_refused, mcu_fault;
   uint8_t precheck; /* what the pre-start self-test reports (passes by default) */
   int16_t board_c10; /* the board thermistor */
   int hx_stuck;      /* 1: the heat exchanger sensor reads hx_stuck_c10, whatever the heater does */
@@ -34,7 +34,6 @@ static burn_inputs inputs(const rig *r) {
   in.supply_cv = r->m.supply_cv;
   in.overheat_latch = r->latch;
   in.co_alarm = r->co;
-  in.co_fault = r->co_fault;
   in.glow_fault = r->glow_fault;
   in.fan_fault = r->fan_fault;
   in.precheck = r->precheck;
@@ -538,12 +537,12 @@ static void test_latched_fault_stays(void) {
   CHECK_EQ(burn_fault_reset(&r.b, &in), 0);
   CHECK(r.b.fault == BURN_FAULT_NONE && !r.b.fault_latched);
   /* One cause latches with the heater off, and a second cause comes later: the first stays. */
-  r.co_fault = 1;
+  r.co = 1;
   tick(&r);
-  CHECK(r.b.fault_latched && r.b.fault == BURN_FAULT_CO_SENSOR);
+  CHECK(r.b.fault_latched && r.b.fault == BURN_FAULT_CO);
   r.latch = 1;
   run(&r, 10 * TICK);
-  CHECK(r.b.fault == BURN_FAULT_CO_SENSOR && r.b.why == BURN_WHY_CO_SENSOR);
+  CHECK(r.b.fault == BURN_FAULT_CO && r.b.why == BURN_WHY_CO);
 }
 
 /* burn_latch_causes names each latched cause present as the fault and reason latch() gives it alone. */
@@ -551,14 +550,14 @@ static void test_latch_causes(void) {
   struct {
     uint8_t *flag;
     uint8_t value;
-  } one[7];
+  } one[6];
   rig r;
-  uint8_t *flags[] = {&r.latch, &r.glow_fault, &r.fan_fault, &r.pump_fault, &r.co, &r.co_fault, &r.mcu_fault};
-  const uint8_t values[] = {1, 1, 2, 1, 1, 1, BURN_WHY_VDDA_LOW};
-  for (unsigned k = 0; k < 7; k++)
+  uint8_t *flags[] = {&r.latch, &r.glow_fault, &r.fan_fault, &r.pump_fault, &r.co, &r.mcu_fault};
+  const uint8_t values[] = {1, 1, 2, 1, 1, BURN_WHY_VDDA_LOW};
+  for (unsigned k = 0; k < 6; k++)
     one[k].flag = flags[k], one[k].value = values[k];
   burn_cause c[BURN_CAUSES_MAX];
-  for (unsigned k = 0; k < 7; k++) {
+  for (unsigned k = 0; k < 6; k++) {
     rig_init(&r, 0, 10);
     *one[k].flag = one[k].value;
     burn_inputs in = inputs(&r);
@@ -566,13 +565,13 @@ static void test_latch_causes(void) {
     tick(&r);
     CHECK(r.b.fault_latched && c[0].fault == r.b.fault && c[0].why == r.b.why);
   }
-  /* None, and all at once (a CO alarm hides the sensor fault, as in checks()). */
+  /* None, and all at once. */
   rig_init(&r, 0, 10);
   burn_inputs in = inputs(&r);
   CHECK_EQ(burn_latch_causes(&in, c), 0);
   in.fan_fault = 1; /* a stall: the sequencer retries it and does not latch it */
   CHECK_EQ(burn_latch_causes(&in, c), 0);
-  for (unsigned k = 0; k < 7; k++)
+  for (unsigned k = 0; k < 6; k++)
     *one[k].flag = one[k].value;
   in = inputs(&r);
   CHECK_EQ(burn_latch_causes(&in, c), 6);
@@ -592,40 +591,6 @@ static void test_co_alarm(void) {
   r.co = 0;
   CHECK(run_until_step(&r, BURN_STEP_OFF, 25 * MIN));
   CHECK_EQ(start(&r, HEAT, 50), 0x2F); /* latched until a user reset */
-}
-
-/* CO-2: a CO sensor fault is an alarm with the heater-safe action: the run ends as for CO, and the
- * fault stays until the sensor reads again and the user resets it. */
-static void test_co_sensor_fault(void) {
-  rig r;
-  rig_init(&r, 0, 10);
-  CHECK_EQ(start(&r, HEAT, 50), 0);
-  CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
-  r.co_fault = 1;
-  run(&r, TICK);
-  CHECK_EQ(r.b.fault, BURN_FAULT_CO_SENSOR);
-  CHECK_EQ(r.b.why, BURN_WHY_CO_SENSOR);
-  CHECK(r.b.fault_latched);
-  CHECK_EQ(r.b.step, BURN_STEP_BURN_OFF);
-  CHECK_EQ(r.b.out.pump_cHz, 0);
-  CHECK(run_until_step(&r, BURN_STEP_OFF, 25 * MIN));
-  burn_inputs in = inputs(&r);
-  CHECK_EQ(burn_fault_reset(&r.b, &in), 0x2F); /* still faulty */
-  CHECK_EQ(start(&r, FAN, 50), 0x2F);
-  r.co_fault = 0;
-  CHECK_EQ(start(&r, HEAT, 50), 0x2F); /* latched until a user reset */
-  in = inputs(&r);
-  CHECK_EQ(burn_fault_reset(&r.b, &in), 0);
-  CHECK_EQ(start(&r, HEAT, 50), 0);
-
-  /* With the heater off: latched at once, and no start. */
-  rig_init(&r, 0, 10);
-  r.co_fault = 1;
-  run(&r, TICK);
-  CHECK_EQ(r.b.fault, BURN_FAULT_CO_SENSOR);
-  CHECK(r.b.fault_latched);
-  CHECK_EQ(r.b.step, BURN_STEP_OFF);
-  CHECK_EQ(start(&r, HEAT, 50), 0x2F);
 }
 
 /* PWR-5, GLW-1: the supply or the clock of the safety MCU fails. The run ends at once: fuel and
@@ -1121,7 +1086,6 @@ int main(void) {
   test_latched_fault_stays();
   test_latch_causes();
   test_co_alarm();
-  test_co_sensor_fault();
   test_mcu_fault();
   test_glow_stage_fault();
   test_fan_stage_faults();
