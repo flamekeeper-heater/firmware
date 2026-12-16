@@ -102,8 +102,10 @@ class PanelLog {
   PanelListener &listener() { return this->listener_; }
   const PanelListener &listener() const { return this->listener_; }
   void tick(uint32_t now_ms);
-  // A byte from the port. True when it ends a good frame that differs from the last one.
+  // A byte from the port. True when it ends a good frame; fresh() tells whether that frame differs
+  // from the last one.
   bool feed(uint8_t b, uint32_t now_ms);
+  bool fresh() const { return this->fresh_; }
   uint32_t frames() const { return this->frames_; }
   // Raw bytes from the port while it listened for this type (good frames or not).
   uint32_t bytes(PanelType t) const { return this->bytes_[size_t(t) % 3]; }
@@ -117,6 +119,7 @@ class PanelLog {
   size_t count_{0};  // entries in the ring
   size_t head_{0};   // the newest entry
   uint32_t frames_{0};
+  bool fresh_{false};
   uint32_t bytes_[3]{};
   uint32_t now_ms_{0};
 };

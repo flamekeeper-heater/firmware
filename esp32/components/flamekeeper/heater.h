@@ -37,6 +37,7 @@ enum class Source : uint8_t {
   HTTP_API = 9,   // the HTTP API, the board's own web page included
   WIRED = 10,     // an AUX input (aux_io.h): a person's switch or a thermostat's contact
   SUPPORT = 11,   // the support tool, with the temporary support key (support.h)
+  PANEL = 12,     // a control panel on the panel port (panel_answer.h)
 };
 inline bool is_automatic(Source s) { return s == Source::FROST || s == Source::TIMER; }
 

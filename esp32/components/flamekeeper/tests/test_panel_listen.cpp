@@ -51,7 +51,7 @@ static int feed(PanelListener &l, const std::vector<uint8_t> &bytes, uint32_t &t
 static int feed_log(PanelLog &l, const std::vector<uint8_t> &bytes, uint32_t &t) {
   int fresh = 0;
   for (uint8_t b : bytes)
-    fresh += l.feed(b, t++) ? 1 : 0;
+    fresh += l.feed(b, t++) && l.fresh() ? 1 : 0;
   return fresh;
 }
 

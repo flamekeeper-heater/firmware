@@ -18,6 +18,7 @@ void PanelPort::setup() {
   this->power_->setup();
   this->power_->digital_write(false);
   this->hub_->controller().set_panel(&this->log_);
+  this->answer_ = new flamekeeper::PanelBAnswer(this->hub_->controller());
 }
 
 void PanelPort::loop() {
@@ -39,9 +40,24 @@ void PanelPort::loop() {
   }
   uint8_t b;
   while (this->available() > 0 && this->read_byte(&b)) {
-    if (this->log_.feed(b, now))
+    if (!this->log_.feed(b, now))
+      continue;
+    if (this->log_.fresh())
       this->frame_();
+    if (l.listening() == PanelType::B) {
+      uint8_t reply[flamekeeper::PanelBAnswer::REPLY_SIZE];
+      const size_t n = this->answer_->on_frame(l.frame(), l.size(), now, reply);
+      if (n > 0)
+        this->write_array(reply, n);
+      if (this->answer_->refused()[0] == 0)
+        this->logged_refusal_ = nullptr;
+      else if (this->answer_->refused() != this->logged_refusal_) {
+        this->logged_refusal_ = this->answer_->refused();
+        ESP_LOGW(TAG, "Type B panel: refused: %s", this->logged_refusal_);
+      }
+    }
   }
+  this->answer_->tick(now);
   if (l.found() != this->found_) {
     this->found_ = l.found();
     if (this->found_ == PanelType::NONE)
@@ -65,7 +81,7 @@ void PanelPort::frame_() {
 }
 
 void PanelPort::dump_config() {
-  ESP_LOGCONFIG(TAG, "Panel port (listen only):");
+  ESP_LOGCONFIG(TAG, "Panel port (answers type B, listens to type A):");
   LOG_PIN("  5 V switch: ", this->power_);
 }
 

@@ -1,8 +1,10 @@
-// The panel port, listen only (see __init__.py): the "Panel" setting selects what to listen for,
-// the port's 5 V follows it, and each frame the panel sends goes to the log.
+// The panel port (see __init__.py): the "Panel" setting selects the panel type, the port's 5 V
+// follows it, each new frame goes to the log, and a type B panel gets the heater's answers
+// (panel_answer.h).
 #pragma once
 
 #include "esphome/components/flamekeeper/flamekeeper.h"
+#include "esphome/components/flamekeeper/panel_answer.h"
 #include "esphome/components/flamekeeper/panel_listen.h"
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/component.h"
@@ -25,6 +27,8 @@ class PanelPort : public Component, public uart::UARTDevice {
   flamekeeper::FlamekeeperHub *hub_{nullptr};
   GPIOPin *power_{nullptr};
   flamekeeper::PanelLog log_;
+  flamekeeper::PanelBAnswer *answer_{nullptr};  // made in setup(), once the hub's controller exists
+  const char *logged_refusal_{nullptr};
   flamekeeper::PanelType baud_type_{flamekeeper::PanelType::NONE};  // the UART is set for this type
   flamekeeper::PanelType found_{flamekeeper::PanelType::NONE};      // as last logged
 };

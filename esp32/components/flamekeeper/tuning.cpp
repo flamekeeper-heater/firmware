@@ -109,7 +109,7 @@ constexpr Entry TABLE[] = {
     {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Flame-out temperature", G::FUEL_PUMP, L::ADVANCED},
      "After a run passes it, the heat exchanger falling under this stops the heater as a flame-out. The lowest setting is off."},
     {{P_PANEL, BOARD, Unit::PANEL_TYPE, 0, 0, 3, 1, "Panel", G::OTHER, L::BASIC},
-     "The control panel on the panel port. Off: the port has no power. The board listens only; it does not answer yet."},
+     "The control panel on the panel port. Off: no power on the port. A type B panel works like the app; type A: listen only."},
 };
 constexpr bool helps_fit() {
   for (const Entry &e : TABLE)

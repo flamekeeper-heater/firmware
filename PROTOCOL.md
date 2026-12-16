@@ -199,7 +199,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
-| 12 | u8 | the run (a heat run) was started from, kept while it stops and cools down: 0 no run (also fan only and priming), 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API, 10 a wired input (AUX1 or AUX2; [AUX wires](#aux-wires)) (8 is not used) |
+| 12 | u8 | the run (a heat run) was started from, kept while it stops and cools down: 0 no run (also fan only and priming), 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API, 10 a wired input (AUX1 or AUX2; [AUX wires](#aux-wires)), 12 a control panel on the panel port (8 is not used) |
 | 13 | u8 | heater parameter changes staged and not applied yet; board settings apply at once and never count |
 | 14 | u16 | priming seconds left (0 when not priming) |
 | 16 | u16 | failsafe seconds left before it stops the heater; `0xFFFF` while Home Assistant is connected, the heater is off, or the run was not started from Home Assistant |
@@ -1309,8 +1309,32 @@ answers `00` with no data.
 | `0x180` | Panel | panel type | 0-3, 0 Off | Other, basic |
 
 **Panel** switches the panel port's 5 V on and listens for that control panel; Automatic tries type
-A, then type B, 3 s each, until one is heard. The board writes what the panel asks to its log and
-sends nothing on the port.
+A, then type B, 3 s each, until one is heard. The board writes each new frame to its log. To a type A
+panel it sends nothing.
+
+**A type B panel** (4800 baud, `AA 66` requests of 16 bytes) gets the heater's answers, and works
+next to the app; the last command from either one wins:
+
+- Each request gets a status reply: `AA 77`, the request's command, `34`, 52 bytes, the sum of the
+  bytes from the command on. It carries the run step (0 off, 1 self-test, 2 igniting or priming,
+  3 heating, 4 stopping or cooling down, 6 fan only), the level, the fault as an E-code (E01
+  voltage, E03 glow plug, E04 pump, E05 overheat, E06 fan, E07 intake sensor, E08 flame-out, E09
+  temperature sensor, E11 CO, E10 any other fault), the supply, the altitude, the fan current and
+  speed, the heat exchanger, the run time, the pump rate, the glow plug and the burner time.
+- A request acts only when its content changes (or after 5 s without requests). The first request
+  after a stop opens a session: heat at a level (mode `06`) sets power mode and the power, heat with
+  the temperature flag sets temperature mode and the panel's target, fan (mode `14`) sets the fan
+  speed; each then starts that run if the heater is off. An opening request of the other kind than
+  the run in progress is refused (heat and fan only change through off), and its session takes
+  nothing until a stop. Within the session a new level or target
+  changes only the setting: the panel sends level changes with mode `06` also in fan only, so they
+  never start a run. Level 0 (sent just before a stop) does nothing; stop stops and ends the
+  session. Each goes through the same checks as the app's, with run source 12. A prime request is
+  not taken, and nothing after it acts until a stop.
+- Level n is n x 10 % power (in fan only, fan speed). The reply shows a power as the nearest level,
+  a half up, and level 1 below 15 %. In temperature mode the panel's level is not used: the board's
+  thermostat sets the power from the room temperature source in use.
+- A run started from the panel (heat or fan only) stops when the panel sends nothing for 30 s.
 
 The app asks for the pump size (`0x130`) at onboarding, from the heater's size: 2 kW heaters come
 with a 16 mL pump, 5 kW and 8 kW heaters with a 22 mL pump. A pump's size is what it moves in 1000

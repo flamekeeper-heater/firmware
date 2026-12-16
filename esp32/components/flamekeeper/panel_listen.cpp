@@ -134,7 +134,8 @@ bool PanelLog::feed(uint8_t b, uint32_t now_ms) {
     if (e.type == t && e.size == n && memcmp(e.frame, f, n) == 0) {
       e.count++;
       e.last_ms = now_ms;
-      return false;
+      this->fresh_ = false;
+      return true;
     }
     this->head_ = (this->head_ + 1) % RING;
   }
@@ -146,6 +147,7 @@ bool PanelLog::feed(uint8_t b, uint32_t now_ms) {
   memcpy(e.frame, f, n);
   e.last_ms = now_ms;
   e.count = 1;
+  this->fresh_ = true;
   return true;
 }
 

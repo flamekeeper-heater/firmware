@@ -1,0 +1,70 @@
+// The panel port's type B answer (PROTOCOL.md, "Panel port"): the board answers a type B panel as
+// its heater. Each request gets a status reply; a start, a level or target change and a stop from
+// the panel go to the controller as source PANEL, with the same checks as from an app. The app and
+// the panel work side by side: a request acts only when its content changes, so the last command
+// from either one wins. Only the first frame after a stop starts a run, and only from off.
+//
+// Plain C++, no ESPHome or ESP-IDF headers. The host tests are in tests/test_panel_answer.cpp.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "controller.h"
+
+namespace esphome {
+namespace flamekeeper {
+
+// A type B request: AA 66 <command> 0B <payload of 11> <sum>.
+struct PanelBRequest {
+  uint8_t command{0};  // 02 poll, 06 start, stop or a change of mode
+  uint8_t level{0};    // 1..10, 0 with no level
+  uint8_t mode{0};     // 06 heat, 05 stop, 14 fan, 03 prime
+  bool temperature{false};  // temperature mode (payload byte 6 = 02), else power level
+  uint8_t target{0};   // the target in temperature mode, C (0: none yet)
+  bool same_as(const PanelBRequest &o) const {
+    return level == o.level && mode == o.mode && temperature == o.temperature && target == o.target;
+  }
+};
+bool panel_b_parse(const uint8_t *f, size_t n, PanelBRequest &out);
+
+// Level n is n x 10 % power; a power shows as the nearest level, 1 below 15 %.
+int panel_b_percent(uint8_t level);
+uint8_t panel_b_level(int percent);
+
+class PanelBAnswer {
+ public:
+  static const size_t REPLY_SIZE = 57;
+  static const uint8_t MODE_HEAT = 0x06, MODE_STOP = 0x05, MODE_FAN = 0x14;
+  static const uint32_t BURST_GAP_MS = 5000;  // a pause this long ends a panel's run of requests
+  static const uint32_t SILENT_STOP_MS = 30000;  // a run the panel started stops this long after its last request
+
+  explicit PanelBAnswer(Controller &c) : c_(c) {}
+  // A good type B frame from the panel. Acts on it and writes the reply; returns the reply's size
+  // (0 when the frame is not a request).
+  size_t on_frame(const uint8_t *f, size_t n, uint32_t now_ms, uint8_t out[REPLY_SIZE]);
+  // Stops a run the panel started once the panel is silent for SILENT_STOP_MS.
+  void tick(uint32_t now_ms);
+  // The last refusal from the controller ("" when the last action was accepted), for the log.
+  const char *refused() const { return this->refused_; }
+
+ protected:
+  enum class Session : uint8_t { NONE, HEAT, FAN, NOT_TAKEN };  // NOT_TAKEN: prime or another mode
+  void act_(const PanelBRequest &r);
+  void settings_(const PanelBRequest &r);
+  void note_(const Outcome &o);
+  void reply_(uint8_t command, uint8_t out[REPLY_SIZE]) const;
+
+  Controller &c_;
+  PanelBRequest last_{};
+  bool have_last_{false};
+  // What the panel's opening frame asked (heat or fan only), until its stop. The panel sends later
+  // level changes with mode 06 also in fan only: they change the level, and never start a run.
+  Session session_{Session::NONE};
+  bool heard_{false};
+  uint32_t heard_ms_{0};
+  const char *refused_{""};
+};
+
+}  // namespace flamekeeper
+}  // namespace esphome

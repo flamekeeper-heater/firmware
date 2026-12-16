@@ -835,6 +835,7 @@ const char *source_name(Source s) {
     case Source::TIMER: return "Timer";
     case Source::WIRED: return "A wired input";
     case Source::SUPPORT: return "Remote support";
+    case Source::PANEL: return "Control panel";
     default: return "None";
   }
 }
