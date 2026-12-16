@@ -317,9 +317,11 @@ static int fuel_delivered(const burn *b) { return (STEPS[b->step].flags & FUEL) 
 /* The step for a stop from here: a burn-off after fuel went in, off before that. A step that is
  * off, or that is already a stop step, does not change. This includes a retry that goes to a
  * cooldown. */
+/* The preheat of a later attempt follows an attempt with fuel: the chamber can hold fuel, and the
+ * plug is hot. A stop there burns off and cools down as from an attempt with fuel. */
 static uint8_t stop_route(const burn *b) {
   uint8_t s = effective_step(b);
-  if (fuel_delivered(b))
+  if (fuel_delivered(b) || (b->step == BURN_STEP_PREHEAT && b->attempt > 1))
     return BURN_STEP_BURN_OFF;
   if (s == BURN_STEP_OFF || s == BURN_STEP_BURN_OFF || s == BURN_STEP_COOLDOWN)
     return b->step;

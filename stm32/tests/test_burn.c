@@ -194,6 +194,10 @@ static void test_no_ignition(void) {
   CHECK_EQ(r.b.out.glow_w, 0);
   CHECK(run_until_step(&r, BURN_STEP_PREHEAT, 2 * MIN));
   CHECK_EQ(r.b.attempt, 2);
+  rig s = r; /* a stop in the second preheat: burn-off and cooldown, not straight to off */
+  burn_stop(&s.b, BURN_WHY_ASKED, s.now);
+  CHECK_EQ(s.b.step, BURN_STEP_BURN_OFF);
+  CHECK(run_until_step(&s, BURN_STEP_COOLDOWN, 3 * MIN));
   CHECK(run_until_step(&r, BURN_STEP_BURN_OFF, 3 * MIN));
   CHECK_EQ(r.b.fault, BURN_FAULT_START);
   CHECK_EQ(r.b.why, BURN_WHY_NO_FLAME);
