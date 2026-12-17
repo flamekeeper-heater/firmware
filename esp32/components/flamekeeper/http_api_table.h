@@ -142,8 +142,10 @@ static const Field STATUS_FIELDS[] = {
      FK_DOC("The power the heater heads for: the set power, or in temperature mode the thermostat's, before its ramp; 0 when off or priming")},
     {"target_c", Type::NUMBER, "degC", false, FK_DOC("The target temperature")},
     {"room_c", Type::NUMBER, "degC", true, FK_DOC("The room temperature in use")},
-    {"room_source", Type::STRING, "", false, FK_DOC("home_assistant, bluetooth or panel: where room_c comes from")},
+    {"room_source", Type::STRING, "", false, FK_DOC("wired, bluetooth or home_assistant: where room_c comes from")},
     {"room_fallback", Type::BOOLEAN, "", false, FK_DOC("True when another source stands in for the chosen one")},
+    {"room_automatic", Type::BOOLEAN, "", false,
+     FK_DOC("True while no source was chosen: the first of wired, bluetooth, home_assistant with a reading is used")},
     {"heat_exchanger_c", Type::NUMBER, "degC", true, FK_DOC("Heat exchanger temperature")},
     {"intake_c", Type::NUMBER, "degC", true, FK_DOC("Intake air temperature")},
     {"board_c", Type::NUMBER, "degC", true, FK_DOC("Board temperature (the safety MCU's thermistor)")},
@@ -215,11 +217,6 @@ static const Field STATUS_FIELDS[] = {
     {"limits", Type::OBJECT, "", false,
      FK_DOC("What the board enforces: target_min_c, target_max_c, target_step_c, power_min_percent, "
             "power_max_percent, power_step_percent, minutes_max")},
-    {"panel", Type::OBJECT, "", true,
-     FK_DOC("The panel port, listen only: setting (off, automatic, type_a, type_b), heard (type_a, type_b or "
-            "null), frames and bad_frames since start-up, bytes_type_a and bytes_type_b (raw bytes heard while it listened at each "
-            "type's baud, good frames or not), and recent: the last distinct frames, newest first, "
-            "each with age_s, count (in a row), text and hex. null on a board without the panel port")},
 };
 static const size_t STATUS_FIELD_COUNT = sizeof(STATUS_FIELDS) / sizeof(STATUS_FIELDS[0]);
 

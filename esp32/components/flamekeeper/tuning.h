@@ -49,7 +49,7 @@ enum TuningId : uint16_t {
   FR_POWER,             // %: a frost run burns at this fixed power
   O_HOME_ASSISTANT = 0x151,  // C x10 (0x150 is not used)
   O_BLUETOOTH,
-  O_PANEL,
+  O_WIRED,
   B_CUTOFF = 0x160,  // V x10, 0 = off (0x161 to 0x163 are not used)
   M_REMINDER = 0x170,  // "Full after": h under the soot floor for 100 %
   M_LENGTH,            // "Time to burn off": min at the burn-off temperature for a full drain
@@ -59,7 +59,6 @@ enum TuningId : uint16_t {
   M_FLAME_OUT = 0x177,   // C, 0 = off
   M_SOOT_TRACK,          // on/off: track the soot buildup
   M_GLOW_TRACK,          // on/off: watch the glow plug's drift
-  P_PANEL = 0x180,       // PanelSetting (panel_listen.h)
 };
 
 class Tuning {
@@ -78,7 +77,7 @@ class Tuning {
     StoredValue items[STORE_MAX];
   };
   // The settings kept in extra_ (all but the thermostat, altitude and trims).
-  static const size_t EXTRA = 21;
+  static const size_t EXTRA = 20;
 
   static size_t count();
   static bool info(size_t index, ParamInfo &out);
@@ -113,7 +112,7 @@ class Tuning {
   int fuel_trim_{0};
   int fan_trim_{0};
   int32_t extra_[EXTRA] = {220, 0, 20, 10, 0, 50, 30, 0, 0, 0,  // in EXTRA_IDS order
-                           115, 50, 20, 30, 160, 220, 100, 1, 1, 50, 0};
+                           115, 50, 20, 30, 160, 220, 100, 1, 1, 50};
 };
 
 }  // namespace flamekeeper

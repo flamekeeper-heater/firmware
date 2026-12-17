@@ -72,7 +72,7 @@ board design is final. These words mark the status of a figure:
 | LNK-8 | ESP | FACT | Keep LINK_RX (STM32 PA3) high when the STM32 can be in the bootloader. On bootloader versions 5.1 and 5.2, a PA3 held low stops the detection of USART2. |
 | LNK-9 | ESP | FACT | IO14 (STM_BOOT) has no pull resistor at ESP32 reset. The 10 k pull-down at the STM32 holds the line while the ESP32 resets, thus the STM32 starts its application. |
 | LNK-10 | ESP | NOTE | ESPHome logs go to USB Serial/JTAG (logger hardware_uart: USB_SERIAL_JTAG). UART0 (TXD0, RXD0) stays free for J_DEBUG (ROM log, UART download). |
-| LNK-11 | ESP | FACT | The ESP32 has no connection to a heater power output. It can control them only through requests to the STM32 over the link. Its own outputs (panel, AUX) cannot start the burner. |
+| LNK-11 | ESP | FACT | The ESP32 has no connection to a heater power output. It can control them only through requests to the STM32 over the link. Its own outputs (the harness 5 V and DATA, AUX) cannot start the burner. |
 | LNK-12 | STM | FACT | The ESP32 gets VIN_SENSE only from the STM32, which sends it over the link. |
 | LNK-13 | STM | REQ | When a fault latches or a self-test fails, the STM32 keeps a record of the inputs of that moment: the raw ADC scan, the input and output lines, the heartbeat's time, the pump and fan readings and VDDA. It keeps the newest of each kind (run fault, self-test) in RAM only, and sends it on the link's SNAPSHOT request. |
 | LNK-14 | ESP | REQ | The ESP32 reads the STM32's record once when the fault log number changes with a latched fault, and once when the power-up test reports failed checks. It keeps the record with the snapshot of that event (LOG_DETAIL part 2), and logs a failed power-up test as an event with a snapshot. An STM32 that does not know SNAPSHOT works as before. |
@@ -219,7 +219,7 @@ second-level stop) is in `esp32/components/flamekeeper/automation.cpp`. The link
 | CO-9 | STM | FACT | CO_ADC is a divider from V3V3 (Rs over R_CO_LOAD, 47 k), read on PA11, IN15, ratiometric. CO_HEAT_EN (PC6) switches the sensor heater from V5 (on USB power, about 22 mA if on). |
 | CO-10 | STM | REQ | Each CO reading (one each second) is the mean of the CO_ADC scans of that second. The alarm thresholds and hold times act on these readings. The ppm shown on the link is the mean of the last 30 readings; the alarm does not use it. |
 
-## 11. ESP32 peripherals: AUX, thermostat, panel, external buzzer, barometer
+## 11. ESP32 peripherals: AUX, thermostat, wired room sensor, external buzzer, barometer
 
 | ID | On | Kind | Requirement |
 |---|---|---|---|
@@ -232,9 +232,10 @@ second-level stop) is in `esp32/components/flamekeeper/automation.cpp`. The link
 | AUX-7 | ESP | REQ | AUX2_SENSE is on IO6 (ADC1_CH6). AUX1_SENSE is on IO0 (ADC1_CH0, no pull at reset). IO6 has a pull-up at reset (about 45 k), which holds AUX2_SENSE at about 1.2-1.3 V through the divider. Disable the pull of IO6 before you read the ADC, and ignore AUX2_SENSE until then. |
 | AUX-8 | ESP | NOTE | On an output, the read-back verifies the load: switch on, AUX2_CONTACT low. Switch off, with a load to VIN, high. With no load on the wire, AUX2_SENSE reads about 0.25 V, not 0. |
 | AUX-9 | ESP | NOTE | Use the average or the median of some ADC samples of AUX1_SENSE and AUX2_SENSE: their traces are adjacent to digital lines. |
-| PNL-1 | ESP | NOTE | The panel UART TX must be INVERTED (open-drain N-FET driver: pin high = line low). |
-| PNL-2 | ESP | FACT | Panel bus: one wire, half duplex, 25000 baud, 5 V logic. TX on IO3, RX on IO2 through a divider. PANEL_PWR_EN (IO5) switches the 5 V of the panel. The bus also carries 1-Wire devices. |
-| PNL-3 | ESP | REQ | The panel pins carry the stock panel OR a custom remote: one device on the bus at a time. |
+| WIR-1 | ESP | FACT | Harness pin 3 (DATA) is a 1-Wire bus: an open-drain N-FET from IO3 (pin high = line low), a 4.7 k pull-up to the harness 5 V, read on IO2 through a 10 k / 18 k divider. The firmware bit-bangs it on the two pins, with interrupts off for one bit slot at most (about 70 us). A read slot is sampled 13 us after its start. |
+| WIR-2 | ESP | REQ | The harness 5 V (pin 2, switched by PANEL_PWR_EN on IO5) is on at all times from the firmware's start. On USB-only power the switch's undervoltage lockout keeps it off. |
+| WIR-3 | ESP | REQ | The board reads one DS18B20, powered from pin 2 (no parasite power). With more than one device it reads the first of a ROM search (the 0 branch at each difference). It searches every 5 s while none is found, reads every 5 s, and searches again after 3 failed reads in a row. It drops a reading with a bad CRC, an all-zero reading and the power-on value 85.0 C. |
+| WIR-4 | ESP | REQ | Room source order: the wired sensor, a Bluetooth thermometer, Home Assistant. While no source was chosen (a new board, or after a factory reset), the first with a reading is used. A chosen source stays; with no reading, the first other source in that order stands in. A wired reading is valid for 10 minutes, as a Bluetooth thermometer's. The chosen wired sensor with no reading for 10 minutes raises the alert "sensor lost" (bit 4). |
 | BUZ-1 | ESP | REQ | The board has no buzzer. An external self-driven 12 V or 12-24 V buzzer goes on an AUX output (+ to the fused supply, - to AUX1 or AUX2), 0.1 A maximum. Drive it on and off only, with beeps of 50 ms or more. No kHz tone PWM. The 2 s between turn-offs of AUX-2 is for coils: a buzzer keeps almost no energy, thus short beeps are permitted. A transducer without its own oscillator is NOT supported. |
 | BUZ-2 | ESP | NOTE | The AUX sense divider shows that the buzzer is connected (the wire is near the supply voltage when off). |
 | BAR-1 | ESP | NOTE | The barometer is a Tokmas "BMP388(TOKMAS)", NOT a Bosch part. It has DPS310-type registers (ID 0x0D reads 0x11), I2C address 0x76. The ESPHome bmp581 and bmp3xx components do not apply. |
@@ -279,7 +280,7 @@ ESP32-C6-MINI-1-H8 (8 MB flash):
 | PIN-E4 | AUX1_SENSE / AUX2_SENSE | IO0 / IO6 | ADC1_CH0 / CH6. IO6 has a pull-up at reset: turn it off before you read (AUX-7) |
 | PIN-E5 | AUX1_OUT / AUX2_OUT | IO7 / IO1 | Outputs, no pull at reset |
 | PIN-E6 | PANEL_PWR_EN | IO5 | Strapping pin, 100 k pull-down |
-| PIN-E7 | PANEL_DATA_TX / PANEL_DATA_RX | IO3 / IO2 | Panel UART (TX inverted). IO2 is an input, no pull, not a strapping pin |
+| PIN-E7 | PANEL_DATA_TX / PANEL_DATA_RX | IO3 / IO2 | 1-Wire, bit-banged (IO3 high = line low; WIR-1). IO2 is an input, no pull, not a strapping pin |
 | PIN-E8 | (not used) | | No RF_DATA line (RF-1) |
 | PIN-E9 | ESP_TX / ESP_RX | TXD0 / RXD0 | UART0 to J_DEBUG (ROM log, download) |
 | PIN-E10 | USB_DN / USB_DP | IO12 / IO13 | Native USB Serial/JTAG |

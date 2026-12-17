@@ -372,6 +372,7 @@ class Automation {
   bool person_off_{false};    // a person did
   bool own_stop_{false};      // this stops it (low fuel), not a person
   uint32_t sensor_chosen_ms_{0};
+  uint32_t wired_chosen_ms_{0};  // the wired sensor is the chosen room source since (or now, while not)
   Restore saved_settings_;
   bool disarmed_{false};
   uint16_t alerts_{0};

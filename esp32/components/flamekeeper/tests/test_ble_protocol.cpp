@@ -268,9 +268,10 @@ static void test_info() {
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
   CHECK_EQ(out[2], 0x22);  // the PIN changed; not set up (bit 2); records revision 2 (bits 4-7)
-  // The heater's bits 0-3 and 5, bit 7 (Bluetooth thermometers), bit 10 (a Home Assistant room
-  // sensor), bit 11 (the heater's fault log); bit 6 (the board's) is always set.
-  CHECK_EQ(u16(out + 3), 0x0CEF);
+  // The heater's bits 0-3 and 5, bit 4 (the wired sensor port), bit 7 (Bluetooth thermometers),
+  // bit 10 (a Home Assistant room sensor), bit 11 (the heater's fault log); bit 6 (the board's) is
+  // always set.
+  CHECK_EQ(u16(out + 3), 0x0CFF);
   CHECK_EQ(out[5], 2);
   CHECK_EQ(out[6], 1);
   CHECK(out[7] == 1 && out[8] == 2 && out[9] == 3);
@@ -319,7 +320,7 @@ static void test_state_and_telemetry() {
   CHECK_EQ(u16(out + 18), 0);  // no alerts, nothing automatic, no tank
   CHECK_EQ(out[20], 0);
   CHECK_EQ(out[21], 0xFF);
-  CHECK_EQ(out[22], 0);       // no stop waits for the heater
+  CHECK_EQ(out[22], 0x02);    // no stop waits for the heater; no room source chosen
   CHECK_EQ(out[23], 0xFF);    // no timer run
   CHECK_EQ(i32(out + 24), 0);
   CHECK_EQ(i32(out + 28), 0);  // no run
@@ -342,13 +343,13 @@ static void test_state_and_telemetry() {
   CHECK_EQ(i32(out + 31), 0);  // no run
   for (int at : {35, 37, 39})
     CHECK_EQ(u16(out + at), 0x8000);  // no room reading from any source
-  s.room_panel_c = 18.25f;
+  s.room_wired_c = 18.25f;
   s.room_ha_c = -2.0f;
   ble::encode_telemetry(s, out);
   CHECK_EQ(int16_t(u16(out + 35)), 183);
   CHECK_EQ(int16_t(u16(out + 37)), -20);
   CHECK_EQ(u16(out + 39), 0x8000);
-  s.room_panel_c = NAN;
+  s.room_wired_c = NAN;
   s.room_ha_c = NAN;
   s.board_temp_c = 41.26f;
   ble::encode_telemetry(s, out);
@@ -380,7 +381,7 @@ static void test_state_and_telemetry() {
   s.power = 70;
   s.target_c = 21.5f;
   s.room_c = -3.24f;
-  s.room_source = fk::RoomSource::PANEL;
+  s.room_source = fk::RoomSource::WIRED;
   s.state = fk::HeaterState::HEATING;
   s.control = fk::ControlStatus::RUNNING;
   s.fault = fk::Fault::FLAME_OUT;
@@ -527,8 +528,11 @@ static void test_commands() {
   r.cmd({10, ble::op::SET_ROOM_SOURCE, 0});
   CHECK(r.res() == Result::OUT_OF_RANGE);
   r.cmd({10, ble::op::SET_ROOM_SOURCE, 3});
+  CHECK(r.res() == Result::NOT_SUPPORTED);  // no wired sensor port
+  r.c.set_wired_room(true);
+  r.cmd({10, ble::op::SET_ROOM_SOURCE, 3});
   CHECK(r.res() == Result::OK);
-  CHECK(r.c.status().room_source == fk::RoomSource::PANEL);
+  CHECK(r.c.status().room_source == fk::RoomSource::WIRED);
 
   r.cmd({11, ble::op::FORGET_ME});
   CHECK_EQ(r.link.me, 1);

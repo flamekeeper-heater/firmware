@@ -7,7 +7,6 @@
 
 #include "../ble_protocol.h"
 #include "../http_api.h"
-#include "../panel_listen.h"
 #include "fake_heater.h"
 
 namespace ble = esphome::flamekeeper::ble;
@@ -267,23 +266,6 @@ static void test_status() {
   r.c.refresh();
   s = r.a.status_json();
   CHECK(has(s, "\"fault\":{\"code\":6,") && has(s, "\"retrying\":false"));
-  // The panel port: null without one; else the setting, the type heard and the last frame.
-  CHECK(has(s, "\"panel\":null"));
-  fk::PanelLog panel;
-  r.c.set_panel(&panel);
-  panel.listener().set_setting(fk::PanelSetting::TYPE_B, 1000);
-  std::vector<uint8_t> f = {0xAA, 0x66, 0x02, 0x0B, 0, 0, 0, 0, 5, 0x06, 0x02, 21, 0, 0, 0};
-  uint8_t sum = 0;
-  for (size_t i = 2; i < f.size(); i++)
-    sum = uint8_t(sum + f[i]);
-  f.push_back(sum);
-  uint32_t t = 1000;
-  for (uint8_t b : f)
-    panel.feed(b, t++);
-  panel.tick(4000);
-  s = r.a.status_json();
-  CHECK(has(s, "\"panel\":{\"setting\":\"type_b\",\"heard\":\"type_b\",\"frames\":1,\"bad_frames\":0,\"bytes_type_a\":0,\"bytes_type_b\":16,"));
-  CHECK(has(s, "\"recent\":[{\"age_s\":2,\"count\":1,\"text\":\"") && has(s, "\"hex\":\"AA 66 02 0B"));
 }
 
 int main() {

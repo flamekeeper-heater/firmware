@@ -514,7 +514,7 @@ static void test_live_card() {
   }
   // A room change waits for the 20 s window.
   mark = r.sent.size();
-  r.c.room().panel(18.0f, r.now);
+  r.c.room().wired(18.0f, r.now);
   r.step(10 * SEC);
   CHECK(r.lives(mark).empty());
   r.step(11 * SEC);
@@ -640,9 +640,9 @@ static void test_live_card_pause() {
   CHECK(r.c.param_set(fk::T_CYCLE, 1, Source::PHONE).accepted());
   CHECK(r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
   CHECK(r.c.set_target(21.0f, Source::PHONE).accepted());
-  auto hold = [&](float room, uint32_t ms) {  // the panel read every 5 s
+  auto hold = [&](float room, uint32_t ms) {  // the wired sensor read every 5 s
     for (uint32_t t = 0; t < ms; t += 5 * SEC) {
-      r.c.room().panel(room, r.now);
+      r.c.room().wired(room, r.now);
       r.step(5 * SEC);
     }
   };

@@ -21,17 +21,18 @@
 namespace esphome {
 namespace flamekeeper {
 
-// Room temperature from a Home Assistant sensor, a Bluetooth thermometer and the control panel's
-// sensor: the chosen source, else the first of Home Assistant, Bluetooth, panel that has a value.
+// Room temperature from the wired sensor (a DS18B20 on the harness), a Bluetooth thermometer and a
+// Home Assistant sensor (WIR-4). Until a source is chosen (automatic) the first of wired, Bluetooth,
+// Home Assistant that has a value is used; a chosen source with no value falls back in that order.
 // The board adds the offset of each source (a board setting) to its readings.
 class RoomTemperature {
  public:
-  static const uint32_t STALE_MS = RoomSensors::STALE_MS;  // Bluetooth and panel readings
+  static const uint32_t STALE_MS = RoomSensors::STALE_MS;  // Bluetooth and wired readings
 
-  // The room temperature that a type A panel sends, whole degrees.
-  void panel(float celsius, uint32_t now) {
-    this->panel_c_ = celsius;
-    this->panel_ms_ = now == 0 ? 1 : now;
+  // A good reading from the wired sensor.
+  void wired(float celsius, uint32_t now) {
+    this->wired_c_ = celsius;
+    this->wired_ms_ = now == 0 ? 1 : now;
   }
   // A Home Assistant sensor only updates on change, so it is valid while it has a number (HA sends
   // "unavailable" as NaN, and Controller::tick drops the value while the API is disconnected).
@@ -42,8 +43,14 @@ class RoomTemperature {
     this->bt_c_ = celsius;
     this->bt_ms_ = now == 0 ? 1 : now;
   }
-  void set_source(RoomSource source) { this->source_ = source; }
-  RoomSource source() const { return this->source_; }
+  // A source chosen by a person: it stays until a factory reset.
+  void set_source(RoomSource source) {
+    this->source_ = source;
+    this->chosen_ = true;
+  }
+  bool chosen() const { return this->chosen_; }
+  // The chosen source, else the automatic one: the first that has a reading (none: Bluetooth).
+  RoomSource source(uint32_t now) const;
   void set_offset(RoomSource source, float celsius) {
     if (uint8_t(source) < 4)
       this->offset_[uint8_t(source)] = celsius;
@@ -51,16 +58,18 @@ class RoomTemperature {
 
   // One source's reading now, offset added (NAN if it has none).
   float reading(RoomSource source, uint32_t now) const;
-  // The temperature to use now (NAN if no source has one); *fallback = it came from another source.
+  // The temperature to use now (NAN if no source has one); *fallback = a chosen source has no value
+  // and it came from another source.
   float value(uint32_t now, bool *fallback) const;
 
  protected:
-  RoomSource source_{RoomSource::HOME_ASSISTANT};
+  RoomSource source_{RoomSource::BLUETOOTH};
+  bool chosen_{false};
   float ha_c_{NAN};
   float bt_c_{NAN};
   uint32_t bt_ms_{0};
-  float panel_c_{NAN};
-  uint32_t panel_ms_{0};
+  float wired_c_{NAN};
+  uint32_t wired_ms_{0};
   float offset_[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // by source code
 };
 
@@ -68,10 +77,11 @@ class RoomTemperature {
 struct Status : HeaterStatus {
   uint32_t capabilities{0};
   float room_c{NAN};
-  RoomSource room_source{RoomSource::HOME_ASSISTANT};
+  RoomSource room_source{RoomSource::BLUETOOTH};
+  bool room_automatic{true};  // no source chosen yet (State byte 22 bit 1)
   float room_ha_c{NAN};  // each source's reading, offset added (Telemetry)
   float room_bt_c{NAN};
-  float room_panel_c{NAN};
+  float room_wired_c{NAN};
   bool room_fallback{false};
   float intake_c{NAN};
   // The session: from a start out of off until off again, in any mode. The automations use it.
@@ -108,7 +118,6 @@ struct Status : HeaterStatus {
 
 class Automation;
 class AuxIo;
-class PanelLog;
 
 class Controller : public HeaterListener {
  public:
@@ -215,6 +224,7 @@ class Controller : public HeaterListener {
   // The board can use Bluetooth thermometers (capability bit 7, room source 2).
   void set_bluetooth_room(bool on) { this->bluetooth_room_ = on; }
   void set_ha_room(bool on) { this->ha_room_ = on; }  // the build has a Home Assistant room sensor
+  void set_wired_room(bool on) { this->wired_room_ = on; }  // the build reads a wired room sensor
   // The Home Assistant entity that the room reading comes from: the "Room temperature sensor" text
   // setting in Home Assistant. "" when none is set. ha_entity_valid(): "", or the form
   // domain.object_id of lower-case letters, digits and '_', at most HA_ENTITY_MAX characters.
@@ -238,9 +248,6 @@ class Controller : public HeaterListener {
   // The board's automation (frost protection, timers, fuel, alerts), for the protocol; may be null.
   void set_automation(Automation *a) { this->automation_ = a; }
   Automation *automation() const { return this->automation_; }
-  // The panel port's listener, for GET /status (nullptr on a board without the panel component).
-  void set_panel(const PanelLog *p) { this->panel_ = p; }
-  const PanelLog *panel() const { return this->panel_; }
   // The AUX1/AUX2 wires (aux_io.h), for the protocol; may be null.
   void set_aux(AuxIo *a) { this->aux_ = a; }
   AuxIo *aux() const { return this->aux_; }
@@ -351,13 +358,13 @@ class Controller : public HeaterListener {
   int fuel_trim_() const;  // the set fuel trim plus the altitude's, held to +-30 %
   bool bluetooth_room_{false};
   bool ha_room_{false};
+  bool wired_room_{false};
   bool ha_connected_{false};
   char ha_entity_[HA_ENTITY_MAX + 1]{};
   bool board_updating_{false};
   std::vector<std::function<Outcome(Source, Mode)>> start_checks_;
   std::vector<std::function<void(Status &)>> refresh_cbs_;
   Automation *automation_{nullptr};
-  const PanelLog *panel_{nullptr};
   AuxIo *aux_{nullptr};
   std::vector<std::function<void(const Tuning &)>> tuning_cbs_;
   std::vector<std::function<void(Source, const char *, const Outcome &)>> request_cbs_;

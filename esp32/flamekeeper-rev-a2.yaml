@@ -52,7 +52,7 @@ external_components:
   - source:
       type: local
       path: components
-    components: [flamekeeper, flamekeeper_ble, flamekeeper_net, flamekeeper_panel, flamekeeper_thermo, safety_link]
+    components: [flamekeeper, flamekeeper_ble, flamekeeper_net, flamekeeper_thermo, flamekeeper_wired, safety_link]
 
 packages:
   flamekeeper: !include packages/flamekeeper.yaml
@@ -82,20 +82,14 @@ uart:
     rx_pin: GPIO20
     tx_pin: GPIO19
     baud_rate: 115200
-  # The panel port (PNL-1, PNL-2): one wire, RX on IO2 through a divider, TX on IO3 into an
-  # open-drain N-FET (pin high pulls the line low), so TX is inverted: idle releases the line.
-  # flamekeeper_panel sets the baud rate for the panel type.
-  - id: panel_uart
-    rx_pin: GPIO2
-    tx_pin:
-      number: GPIO3
-      inverted: true
-    baud_rate: 25000
 
-# The panel port, listen only: the "Panel" setting selects the type; PANEL_PWR_EN (IO5, a strapping
-# pin with a 100 k pull-down) switches the port's 5 V.
-flamekeeper_panel:
-  uart_id: panel_uart
+# The wired room sensor (WIR-1 to WIR-4): one DS18B20 on harness pins 1-3 (GND, 5 V, DATA). The
+# board drives DATA through an open-drain N-FET from IO3 (pin high pulls the line low) and reads it
+# on IO2 through a divider; PANEL_PWR_EN (IO5, a strapping pin with a 100 k pull-down) switches the
+# harness 5 V, which stays on.
+flamekeeper_wired:
+  tx_pin: GPIO3
+  rx_pin: GPIO2
   power_pin: GPIO5
 
 safety_link:

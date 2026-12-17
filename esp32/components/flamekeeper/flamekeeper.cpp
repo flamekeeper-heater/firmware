@@ -589,24 +589,28 @@ void AuxSwitch::write_state(bool state) {
 #ifdef USE_SELECT
 void FlamekeeperSelect::setup() {
   this->hub_->add_view(this);
-  // The preference keeps the choice's code: the heat mode's (0-1), the room source's (1-3).
-  this->pref_ = this->make_entity_preference<uint8_t>();
+  // The preference keeps the choice's code: the heat mode's (0-1), the room source's (version 1:
+  // 1-3, 0 none chosen yet).
+  const bool room = this->kind_ == SelectKind::ROOM_SOURCE;
+  this->pref_ = this->make_entity_preference<uint8_t>(room ? 1 : 0);
   uint8_t code;
   if (this->pref_.load(&code)) {
+    this->kept_code_ = code;
     if (code >= this->base_() && code - this->base_() < this->size())
       this->apply_(code - this->base_(), Source::BOARD);
-    else
+    else if (!(room && code == 0))
       ESP_LOGW(TAG, "%s: the kept choice %u is not an option; the default is used",
-               this->kind_ == SelectKind::HEAT_MODE ? "Heat mode" : "Room temperature source", code);
+               room ? "Room temperature source" : "Heat mode", code);
   }
   this->show(this->hub_->status());
 }
 
-bool FlamekeeperSelect::apply_(size_t index, Source source) {
+void FlamekeeperSelect::apply_(size_t index, Source source) {
   Controller &c = this->hub_->controller();
-  Outcome o = this->kind_ == SelectKind::HEAT_MODE ? c.set_heat_mode(HeatMode(index), source)
-                                                   : c.set_room_source(RoomSource(index + 1), source);
-  return o.accepted();
+  if (this->kind_ == SelectKind::HEAT_MODE)
+    c.set_heat_mode(HeatMode(index), source);
+  else
+    c.set_room_source(RoomSource(index + 1), source);
 }
 
 size_t FlamekeeperSelect::index_(const Status &s) const {
@@ -614,19 +618,25 @@ size_t FlamekeeperSelect::index_(const Status &s) const {
 }
 
 void FlamekeeperSelect::control(size_t index) {
-  if (this->apply_(index, Source::HOME_ASSISTANT)) {
-    uint8_t v = uint8_t(index + this->base_());
-    this->pref_.save(&v);
-  }
+  this->apply_(index, Source::HOME_ASSISTANT);
   this->publish_state(this->index_(this->hub_->status()));
+  this->keep_(this->hub_->status());
 }
 
 void FlamekeeperSelect::show(const Status &s) {
   size_t index = this->index_(s);
-  if (!this->has_state() || this->active_index() != index) {
+  if (!this->has_state() || this->active_index() != index)
     this->publish_state(index);
-    uint8_t v = uint8_t(index + this->base_());
-    this->pref_.save(&v);  // the board also keeps a change from the phone through a restart
+  this->keep_(s);
+}
+
+// Saves the choice when it changed: the board also keeps a change from the phone through a restart.
+// The room source's automatic choice is not a choice (code 0).
+void FlamekeeperSelect::keep_(const Status &s) {
+  uint8_t v = this->kind_ == SelectKind::ROOM_SOURCE && s.room_automatic ? 0 : uint8_t(this->index_(s) + this->base_());
+  if (v != this->kept_code_) {
+    this->kept_code_ = v;
+    this->pref_.save(&v);
   }
 }
 #endif

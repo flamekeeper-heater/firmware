@@ -88,9 +88,9 @@ constexpr Entry TABLE[] = {
     {{O_BLUETOOTH, BOARD, Unit::CELSIUS_DIFFERENCE, 1, -50, 50, 1, "Bluetooth thermometer offset", G::ROOM,
       L::ADVANCED},
      "Added to the Bluetooth thermometer's readings."},
-    {{O_PANEL, BOARD, Unit::CELSIUS_DIFFERENCE, 1, -50, 50, 1, "Control panel temperature offset", G::ROOM,
+    {{O_WIRED, BOARD, Unit::CELSIUS_DIFFERENCE, 1, -50, 50, 1, "Wired sensor temperature offset", G::ROOM,
       L::ADVANCED},
-     "Added to the room temperature from the control panel's sensor (type A panels)."},
+     "Added to the room temperature from the wired sensor."},
     {{B_CUTOFF, BOARD, Unit::VOLTS, 1, 0, 280, 1, "Low battery cut-off", G::BATTERY, L::BASIC},
      "Below this the heater stops and will not start, to keep the battery able to restart it. The lowest setting is off."},
     {{M_SOOT_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track carbon buildup", G::MAINTENANCE, L::BASIC},
@@ -109,8 +109,6 @@ constexpr Entry TABLE[] = {
      "Burning with the heat exchanger hotter than this takes carbon off, faster the hotter it runs."},
     {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Flame-out temperature", G::FUEL_PUMP, L::ADVANCED},
      "After a run passes it, the heat exchanger falling under this stops the heater as a flame-out. The lowest setting is off."},
-    {{P_PANEL, BOARD, Unit::PANEL_TYPE, 0, 0, 3, 1, "Panel", G::OTHER, L::BASIC},
-     "The control panel on the panel port. Off: no power on the port. A type B panel works like the app; type A: listen only."},
 };
 constexpr bool helps_fit() {
   for (const Entry &e : TABLE)
@@ -125,9 +123,9 @@ const size_t TABLE_SIZE = sizeof(TABLE) / sizeof(TABLE[0]);
 // The settings in extra_, in its order.
 const uint16_t EXTRA_IDS[Tuning::EXTRA] = {
     F_PUMP_SIZE, F_TANK,           F_LOW_ALERT, F_STOP_AT, FR_ENABLED, FR_TEMP,
-    FR_STOP_ABOVE, O_HOME_ASSISTANT, O_BLUETOOTH, O_PANEL,
+    FR_STOP_ABOVE, O_HOME_ASSISTANT, O_BLUETOOTH, O_WIRED,
     B_CUTOFF,    M_REMINDER,       M_LENGTH,    M_GLOW_DRIFT, M_SOOT_FLOOR,
-    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK, FR_POWER, P_PANEL};
+    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK, FR_POWER};
 int extra_index(uint16_t id) {
   for (size_t i = 0; i < Tuning::EXTRA; i++)
     if (EXTRA_IDS[i] == id)
@@ -289,7 +287,7 @@ float Tuning::offset(RoomSource source) const {
   switch (source) {
     case RoomSource::HOME_ASSISTANT: return this->extra(O_HOME_ASSISTANT) / 10.0f;
     case RoomSource::BLUETOOTH: return this->extra(O_BLUETOOTH) / 10.0f;
-    case RoomSource::PANEL: return this->extra(O_PANEL) / 10.0f;
+    case RoomSource::WIRED: return this->extra(O_WIRED) / 10.0f;
     default: return 0.0f;
   }
 }

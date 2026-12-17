@@ -90,6 +90,7 @@ class FlamekeeperBLE : public Component {
     bool result_sub{false};
     uint16_t mtu{23};
     bool indicating{false};
+    uint32_t sent{0}, confirmed{0};  // result indications in this connection, for the disconnect log
     std::vector<std::vector<uint8_t>> pending;  // results / events waiting for the indication slot
   };
 

@@ -19,8 +19,8 @@ safety MCU (the link protocol between the two, and the CO alarm).
 
 - Heat by power level or to a room temperature, fan only, and fuel priming.
 - Frost protection, timers, fuel and hour meters, maintenance reminders and an event log.
-- Room temperature from Home Assistant, a Bluetooth thermometer (BTHome, Xiaomi, Govee, SwitchBot,
-  RuuviTag) or a type A control panel's sensor.
+- Room temperature from a wired DS18B20 sensor, a Bluetooth thermometer (BTHome, Xiaomi, Govee,
+  SwitchBot, RuuviTag) or Home Assistant.
 - The Flamekeeper app over Bluetooth, or over Wi-Fi with every frame encrypted end to end; optional
   access from anywhere through an internet relay that cannot read the traffic.
 - Home Assistant through ESPHome's native API, off until switched on from the app.

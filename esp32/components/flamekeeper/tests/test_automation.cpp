@@ -50,7 +50,6 @@ struct Rig {
       last_saved = s;
     });
     a.on_meter_save([this](const fk::FuelMeter::Saved &) { meter_saves++; });
-    c.room().set_source(fk::RoomSource::PANEL);
     c.set_bluetooth_room(true);
     step(0);
   }
@@ -58,7 +57,7 @@ struct Rig {
     uint32_t end = now + ms;
     do {
       if (!std::isnan(probe))
-        c.room().panel(probe, now);
+        c.room().wired(probe, now);
       c.tick(now, false);
       a.tick(now);
       now += 500;
@@ -323,7 +322,7 @@ static void test_frost() {
   CHECK(r.c.status().mode == Mode::OFF);
   // No room temperature: no start, an alert.
   r.probe = NAN;
-  r.step(11 * MIN);  // the last panel reading goes stale
+  r.step(11 * MIN);  // the last wired reading goes stale
   r.set(fk::FR_ENABLED, 1);
   r.step(3 * SEC);
   CHECK(r.c.status().mode == Mode::OFF);
@@ -1116,11 +1115,20 @@ static void test_bluetooth_room() {
   rs.advert(addr, -61, nullptr, reading, r.now);
   r.step(2 * SEC);
   CHECK(!(r.c.status().alerts & al::SENSOR_LOST));
-  // The panel offset too.
-  r.set(fk::O_PANEL, 10);
-  r.c.set_room_source(fk::RoomSource::PANEL, Source::PHONE);
+  // The wired sensor's offset too.
+  r.set(fk::O_WIRED, 10);
+  r.c.set_wired_room(true);
+  r.c.set_room_source(fk::RoomSource::WIRED, Source::PHONE);
   r.step(2 * SEC);
   CHECK(std::fabs(r.c.status().room_c - 16.0f) < 0.01f);
+  // The chosen wired sensor silent for 10 minutes, the thermometer still heard: the same alert.
+  const size_t mark = r.alerts.size();
+  r.probe = NAN;
+  for (int i = 0; i < 3; i++) {
+    rs.advert(addr, -61, nullptr, reading, r.now);
+    r.step(4 * MIN);
+  }
+  CHECK(r.count(4, mark) == 1 && r.alerts.back().second.find("wired sensor") != std::string::npos);
   // Kept over a restart.
   CHECK(r.last_saved.sensor_address[3] == 0x01);
   CHECK(r.last_saved.sensor_kind == uint8_t(fk::ThermoKind::XIAOMI_CUSTOM));
@@ -2021,12 +2029,12 @@ static void test_automation_commands() {
   CHECK_EQ(u16(out + 7), 1);
   CHECK_EQ(out[9], 1);
   // BURNOFF_START: the board has no burn-off run. It refuses the command and starts nothing. State
-  // byte 22 stays 0.
+  // byte 22 bit 0 stays 0.
   CHECK(cmd({7, ble::op::BURNOFF_START, 12}) && out[2] == uint8_t(Result::NOT_SUPPORTED));
   CHECK(r.c.status().mode == Mode::OFF);
   uint8_t st[ble::STATE_SIZE];
   ble::encode_state(r.c.status(), st);
-  CHECK_EQ(st[22], 0);
+  CHECK_EQ(st[22] & 0x01, 0);
   // SOOT_RESET over the app protocol.
   CHECK(cmd({8, ble::op::SOOT_RESET}) && out[2] == 0);
   // Telemetry byte 30: the CO state.

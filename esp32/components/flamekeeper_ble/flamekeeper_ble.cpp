@@ -668,6 +668,18 @@ void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap
       // ESPHome sets its scan response each time it starts advertising. The board's replaces it.
       this->send_scan_response_(false);
       break;
+    case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT: {
+      const auto &u = param->update_conn_params;  // conn_int in 1.25 ms, timeout in 10 ms
+      ESP_LOGI(TAG, "Phone link update (status %u): interval %u.%02u ms, latency %u, timeout %u ms", unsigned(u.status),
+               unsigned(u.conn_int * 125 / 100), unsigned(u.conn_int * 125 % 100), unsigned(u.latency),
+               unsigned(u.timeout) * 10);
+      break;
+    }
+    case ESP_GAP_BLE_PHY_UPDATE_COMPLETE_EVT:
+      // 1: 1M, 2: 2M, 3: coded.
+      ESP_LOGI(TAG, "Phone link PHY (status %u): tx %u, rx %u", unsigned(param->phy_update.status),
+               unsigned(param->phy_update.tx_phy), unsigned(param->phy_update.rx_phy));
+      break;
     case ESP_GAP_BLE_SEC_REQ_EVT: {
       // A phone asks to pair. (A bonded phone that connects again only encrypts and never comes
       // here.) The rate limit sets the pace. A full bond table makes room when the pairing succeeds.
@@ -809,14 +821,23 @@ void FlamekeeperBLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if
                a[1], a[2], a[3], a[4], a[5], (unsigned) this->conns_.size(),
                (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT),
                (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+      const esp_gatt_conn_params_t &cp = param->connect.conn_params;  // units 1.25 ms and 10 ms
+      ESP_LOGI(TAG, "Phone link: interval %u.%02u ms, latency %u, timeout %u ms", unsigned(cp.interval * 125 / 100),
+               unsigned(cp.interval * 125 % 100), unsigned(cp.latency), unsigned(cp.timeout) * 10);
       break;
     }
     case ESP_GATTS_DISCONNECT_EVT: {
       uint16_t id = param->disconnect.conn_id;
+      if (const Conn *c = this->conn_(id))
+        ESP_LOGI(TAG, "Phone results: %u sent, %u confirmed, %s, %u queued", unsigned(c->sent), unsigned(c->confirmed),
+                 c->indicating ? "one waiting for its confirmation" : "none waiting", (unsigned) c->pending.size());
       this->conns_.erase(std::remove_if(this->conns_.begin(), this->conns_.end(),
                                         [id](const Conn &c) { return c.id == id; }),
                          this->conns_.end());
-      ESP_LOGI(TAG, "Phone disconnected (heap %u free, %u block)", (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT),
+      // The reason is the HCI code: 0x08 link timeout, 0x13 closed by the phone, 0x16 closed by the
+      // board, 0x3D an encrypted packet failed its integrity check here.
+      ESP_LOGI(TAG, "Phone disconnected, reason 0x%02X (heap %u free, %u block)", unsigned(param->disconnect.reason),
+               (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT),
                (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
       break;
     }
@@ -827,11 +848,13 @@ void FlamekeeperBLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if
       Conn *c = this->conn_(param->mtu.conn_id);
       if (c != nullptr)
         c->mtu = param->mtu.mtu;
+      ESP_LOGI(TAG, "Phone MTU %u", unsigned(param->mtu.mtu));
       break;
     }
     case ESP_GATTS_CONF_EVT: {
       Conn *c = this->conn_(param->conf.conn_id);
       if (c != nullptr && param->conf.handle == this->handles_[A_RESULT]) {
+        c->confirmed++;
         c->indicating = false;
         this->pump_indications_(*c);
       }
@@ -916,6 +939,8 @@ void FlamekeeperBLE::pump_indications_(Conn &c) {
   esp_err_t err = esp_ble_gatts_send_indicate(this->gatts_if_, c.id, this->handles_[A_RESULT], r.size(), r.data(), true);
   c.pending.erase(c.pending.begin());
   c.indicating = err == ESP_OK;
+  if (c.indicating)
+    c.sent++;
 }
 
 void FlamekeeperBLE::broadcast_event_(fk::Event e, fk::Result r, uint16_t id, const char *text) {

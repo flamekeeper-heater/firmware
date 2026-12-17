@@ -8,6 +8,8 @@
 namespace esphome {
 namespace flamekeeper {
 
+static const RoomSource ROOM_ORDER[] = {RoomSource::WIRED, RoomSource::BLUETOOTH, RoomSource::HOME_ASSISTANT};
+
 float RoomTemperature::reading(RoomSource source, uint32_t now) const {
   float v = NAN;
   switch (source) {
@@ -16,24 +18,32 @@ float RoomTemperature::reading(RoomSource source, uint32_t now) const {
       if (this->bt_ms_ != 0 && uint32_t(now - this->bt_ms_) < STALE_MS)
         v = this->bt_c_;
       break;
-    case RoomSource::PANEL:
-      if (this->panel_ms_ != 0 && uint32_t(now - this->panel_ms_) < STALE_MS)
-        v = this->panel_c_;
+    case RoomSource::WIRED:
+      if (this->wired_ms_ != 0 && uint32_t(now - this->wired_ms_) < STALE_MS)
+        v = this->wired_c_;
       break;
     default: return NAN;
   }
   return std::isnan(v) ? NAN : v + this->offset_[uint8_t(source)];
 }
 
+RoomSource RoomTemperature::source(uint32_t now) const {
+  if (this->chosen_)
+    return this->source_;
+  for (RoomSource s : ROOM_ORDER)
+    if (!std::isnan(this->reading(s, now)))
+      return s;
+  return RoomSource::BLUETOOTH;
+}
+
 float RoomTemperature::value(uint32_t now, bool *fallback) const {
-  float chosen = this->reading(this->source_, now);
+  const RoomSource in_use = this->source(now);
+  float v = this->reading(in_use, now);
   *fallback = false;
-  if (!std::isnan(chosen))
-    return chosen;
-  for (RoomSource s : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::PANEL}) {
-    if (s == this->source_)
-      continue;
-    float v = this->reading(s, now);
+  if (!std::isnan(v))
+    return v;
+  for (RoomSource s : ROOM_ORDER) {
+    v = this->reading(s, now);
     if (!std::isnan(v)) {
       *fallback = true;
       return v;
@@ -236,8 +246,11 @@ Outcome Controller::set_target(float celsius, Source source) {
 }
 
 Outcome Controller::set_room_source(RoomSource room, Source source) {
-  if (room != RoomSource::HOME_ASSISTANT && room != RoomSource::BLUETOOTH && room != RoomSource::PANEL)
+  if (room != RoomSource::HOME_ASSISTANT && room != RoomSource::BLUETOOTH && room != RoomSource::WIRED)
     return this->finish_("room temperature source", source, Outcome::refuse(Result::OUT_OF_RANGE, "unknown source"));
+  if (room == RoomSource::WIRED && !this->wired_room_)
+    return this->finish_("room temperature source", source,
+                         Outcome::refuse(Result::NOT_SUPPORTED, "this board has no wired sensor port"));
   if (room == RoomSource::BLUETOOTH && !this->bluetooth_room_)
     return this->finish_("room temperature source", source,
                          Outcome::refuse(Result::NOT_SUPPORTED, "this board has no Bluetooth thermometers"));
@@ -578,7 +591,7 @@ void Controller::load_tuning(const Tuning::Store &store) {
 
 void Controller::apply_tuning_() {
   this->thermostat_.set(this->tuning_.thermostat());
-  for (RoomSource r : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::PANEL})
+  for (RoomSource r : ROOM_ORDER)
     this->room_.set_offset(r, this->tuning_.offset(r));
   this->altitude_.set(this->tuning_.altitude());
   this->send_trims_();
@@ -764,11 +777,13 @@ void Controller::refresh_() {
   s.power = this->power_;
   s.target_c = this->target_c_;
   s.capabilities = this->heater_->capabilities() | cap::ROOM_SOURCE | cap::TEMPERATURE |
-                   (this->bluetooth_room_ ? cap::BLUETOOTH_ROOM : 0) | (this->ha_room_ ? cap::HA_ROOM : 0);
-  s.room_source = this->room_.source();
+                   (this->bluetooth_room_ ? cap::BLUETOOTH_ROOM : 0) | (this->ha_room_ ? cap::HA_ROOM : 0) |
+                   (this->wired_room_ ? cap::WIRED_ROOM : 0);
+  s.room_source = this->room_.source(this->now_);
+  s.room_automatic = !this->room_.chosen();
   s.room_ha_c = this->room_.reading(RoomSource::HOME_ASSISTANT, this->now_);
   s.room_bt_c = this->room_.reading(RoomSource::BLUETOOTH, this->now_);
-  s.room_panel_c = this->room_.reading(RoomSource::PANEL, this->now_);
+  s.room_wired_c = this->room_.reading(RoomSource::WIRED, this->now_);
   bool fallback = false;
   s.room_c = this->room_.value(this->now_, &fallback);
   s.room_fallback = fallback;
@@ -835,7 +850,6 @@ const char *source_name(Source s) {
     case Source::TIMER: return "Timer";
     case Source::WIRED: return "A wired input";
     case Source::SUPPORT: return "Remote support";
-    case Source::PANEL: return "Control panel";
     default: return "None";
   }
 }

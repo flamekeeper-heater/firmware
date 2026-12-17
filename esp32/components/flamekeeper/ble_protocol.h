@@ -152,6 +152,8 @@ static const uint8_t SUPPORT_SET = 0xA5;  // u8 hours: 0 off, 24 or 168 on -> as
 // Remote support access: may the support tool send this command? Reads only (PROTOCOL.md).
 bool support_allowed(uint8_t opcode);
 
+// Capability bit 4 (Info): a wired room sensor port, room source 3.
+static const uint32_t CAP_WIRED_ROOM = 1u << 4;
 // Capability bit 6 (Info): the app can switch Home Assistant on and off. Always set.
 static const uint32_t CAP_HA_SWITCH = 1u << 6;
 // Capability bit 7: Bluetooth thermometers.

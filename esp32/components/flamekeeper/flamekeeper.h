@@ -353,12 +353,14 @@ class FlamekeeperSelect : public select::Select, public Component, public Status
 
  protected:
   void control(size_t index) override;
-  bool apply_(size_t index, Source source);
+  void apply_(size_t index, Source source);
   size_t index_(const Status &s) const;
+  void keep_(const Status &s);
   size_t base_() const { return this->kind_ == SelectKind::ROOM_SOURCE ? 1 : 0; }  // option 0's code
   FlamekeeperHub *hub_{nullptr};
   SelectKind kind_{SelectKind::HEAT_MODE};
   ESPPreferenceObject pref_;
+  uint8_t kept_code_{0xFF};  // as last saved (0xFF: none)
 };
 #endif
 

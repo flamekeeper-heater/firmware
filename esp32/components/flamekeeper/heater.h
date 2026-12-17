@@ -19,7 +19,7 @@ static const uint16_t RUN_MINUTES_MAX = 1440;     // a run's length: at most a d
 // What is asked of the heater.
 enum class Mode : uint8_t { OFF = 0, HEAT = 1, FAN = 2, PRIME = 3 };
 enum class HeatMode : uint8_t { POWER = 0, TEMPERATURE = 1 };  // a fixed power, or the thermostat
-enum class RoomSource : uint8_t { HOME_ASSISTANT = 1, BLUETOOTH = 2, PANEL = 3 };  // PANEL: a type A panel's sensor
+enum class RoomSource : uint8_t { HOME_ASSISTANT = 1, BLUETOOTH = 2, WIRED = 3 };  // WIRED: the DS18B20 on the harness
 
 // Who asked. A run's source decides whether the Home Assistant failsafe covers it.
 // PHONE: an app over Bluetooth; WIFI_APP: a phone app signed in over Wi-Fi (PROTOCOL.md).
@@ -37,7 +37,6 @@ enum class Source : uint8_t {
   HTTP_API = 9,   // the HTTP API, the board's own web page included
   WIRED = 10,     // an AUX input (aux_io.h): a person's switch or a thermostat's contact
   SUPPORT = 11,   // the support tool, with the temporary support key (support.h)
-  PANEL = 12,     // a control panel on the panel port (panel_answer.h)
 };
 inline bool is_automatic(Source s) { return s == Source::FROST || s == Source::TIMER; }
 
@@ -179,6 +178,7 @@ static const uint32_t FIRMWARE_UPDATE = 1u << 6;  // not in the BLE capability w
 static const uint32_t BLUETOOTH_ROOM = 1u << 7;   // Bluetooth thermometers as a room source
 static const uint32_t HA_ROOM = 1u << 8;          // a Home Assistant room sensor is set up in this build
 static const uint32_t FAULT_LOG = 1u << 9;        // the heater keeps a fault log (fault_log, clear_fault_log)
+static const uint32_t WIRED_ROOM = 1u << 10;       // a wired room sensor port (room source 3)
 }  // namespace cap
 
 // Everything the heater reports. NAN / 0xFF... = not reported by this heater.
@@ -348,7 +348,6 @@ enum class Unit : uint8_t {
   VOLTS = 13,
   HOURS = 14,
   PERCENT_90W = 15,  // % of 90 W: an app may show the watts
-  PANEL_TYPE = 16,   // 0 off, 1 automatic, 2 type A, 3 type B: an app shows the names
 };  // long names: HZ and similar names are macros on some toolchains
 
 struct ParamInfo {

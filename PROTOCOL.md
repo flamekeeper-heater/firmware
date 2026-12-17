@@ -167,7 +167,7 @@ control and the matching command is refused with `13`):
 | 1 | temperature mode (thermostat) |
 | 2 | fuel priming |
 | 3 | stop priming early (without setting Off) |
-| 4 | unused (0) |
+| 4 | a wired room sensor port (a DS18B20 on the harness): room source 3 |
 | 5 | room temperature source can be chosen |
 | 6 | Home Assistant can be switched on and off from the app (always set) |
 | 7 | Bluetooth room thermometers: `SENSOR_*` and room source 2 |
@@ -195,18 +195,18 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
-| 8 | u8 | room temperature source: 1 Home Assistant (capability bit 10; the default), 2 a Bluetooth thermometer (capability bit 7), 3 the control panel's sensor (a type A panel only). With no reading from it, the first of these that has one is used (flag bit 2) |
+| 8 | u8 | room temperature source in use: 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4). While none was chosen (byte 22 bit 1), the first of 3, 2, 1 that has a reading (none: 2). A chosen source with no reading: the first of 3, 2, 1 that has one is used (flag bit 2) |
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
-| 12 | u8 | the run (a heat run) was started from, kept while it stops and cools down: 0 no run (also fan only and priming), 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API, 10 a wired input (AUX1 or AUX2; [AUX wires](#aux-wires)), 12 a control panel on the panel port (8 is not used) |
+| 12 | u8 | the run (a heat run) was started from, kept while it stops and cools down: 0 no run (also fan only and priming), 1 Home Assistant, 2 a phone over Bluetooth, 3 the board itself (its own controls, a low-fuel or low-battery action), 4 a phone app over Wi-Fi, 5 frost protection, 6 a timer, 7 a phone through the internet relay, 9 the web page or HTTP API, 10 a wired input (AUX1 or AUX2; [AUX wires](#aux-wires)) (8 and 12 are not used) |
 | 13 | u8 | heater parameter changes staged and not applied yet; board settings apply at once and never count |
 | 14 | u16 | priming seconds left (0 when not priming) |
 | 16 | u16 | failsafe seconds left before it stops the heater; `0xFFFF` while Home Assistant is connected, the heater is off, or the run was not started from Home Assistant |
 | 18 | u16 | alerts active, [below](#alerts) |
 | 20 | u8 | automatic starts: bit 0 frost protection on; bit 1 disarmed after a problem (`AUTO_REARM` arms them again); bit 2 the board knows the time from a real source (not an estimate after a power cut: timers can run); bit 3 at least one timer enabled |
 | 21 | u8 | fuel left, % of the tank; `0xFF` with no tank size set |
-| 22 | u8 | flags: bit 0 a stop waits for the heater: it was asked while the heater did not answer (`SET_MODE` off answered `01`), and the heater gets it when it answers again. The bit clears in the same State as the heater state leaves 0 (unknown). Bits 1-7 0 |
+| 22 | u8 | flags: bit 0 a stop waits for the heater: it was asked while the heater did not answer (`SET_MODE` off answered `01`), and the heater gets it when it answers again. The bit clears in the same State as the heater state leaves 0 (unknown). Bit 1 no room source chosen yet (a new board, or after a factory reset): byte 8 is the automatic one. Bits 2-7 0 |
 | 23 | u8 | the timer slot whose run this is, `0xFF` when the run is not a timer's |
 | 24 | u32 | when the current run stops by itself, UTC Unix seconds: its timer's end, or the end `RUN_UNTIL` set (0: no end) |
 | 28 | u32 | this run's identity, 0 with no run: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. **A run is a heat run**: it starts when the heater goes into heat (out of off) and lasts until the heater is really off, through stopping and cooling down, whatever changes on the way (power, target, heat mode, thermostat cycles). Fan only and priming are not runs (the id is 0). A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
@@ -262,7 +262,7 @@ every 10 s otherwise.
 | 26 | u32 | heater running time, lifetime, s |
 | 30 | u8 | CO sensor: 0 not fitted, 1 warming up, 2 learning clean air, 3 ok, 4 alarm, 5 sensor fault, 6 too cold to trust |
 | 31 | u32 | how long this run (State bytes 28-31) has run, s: it stops counting when the stop is asked, and holds through stopping and cooling down; 0 with no run |
-| 35 | i16 | room temperature from the control panel's sensor (whole degrees from a type A panel), 0.1 °C, its offset added (`0x8000`: none, or more than 10 minutes old) |
+| 35 | i16 | room temperature from the wired sensor, 0.1 °C, its offset added (`0x8000`: none found, or no good reading for 10 minutes). An app shows it in the room source list whenever it has one |
 | 37 | i16 | room temperature from Home Assistant, 0.1 °C, its offset added (`0x8000`: none, or Home Assistant not connected) |
 | 39 | i16 | room temperature from the chosen Bluetooth thermometer, 0.1 °C, its offset added (`0x8000`: none, or more than 10 minutes old) |
 | 41 | i8 | the altitude's fuel trim, % (negative = less fuel; `0x80`: Altitude fuel trim off, or no altitude yet) |
@@ -330,7 +330,7 @@ after the previous result:
 | `02` | SET_HEAT_MODE | u8 0 power level, 1 temperature | Heat mode select |
 | `03` | SET_POWER | u8 1-100 % (0: out of range) | Power number |
 | `04` | SET_TARGET | i16 0.1 °C | Heater climate target temperature |
-| `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the control panel's sensor (type A panels); another value: `OUT_OF_RANGE` | Room temperature source select |
+| `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4); a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone. `2F` at once when the heater has no latched fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
@@ -493,7 +493,7 @@ the same for one parameter found by its id, `12` for an unknown id):
 | 1 | u8 | count (parameters in the table) |
 | 2 | u16 | id (stable for this board; used by GET and SET) |
 | 4 | u8 | flags: bit 0 the heater must be off to apply it (a heater setting without it also applies while the heater runs, runs fan only or primes, never while it starts or stops: FAN-13); bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only; bit 3 the default is known (offset 21) |
-| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W), 16 panel type (0 Off, 1 Automatic, 2 Type A, 3 Type B: an app shows these names). An app shows an unknown unit as a plain number |
+| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W). An app shows an unknown unit as a plain number |
 | 6 | u8 | decimals (display value = raw / 10^decimals) |
 | 7 | u8 | group, below (the settings menu it is in) |
 | 8 | u8 | level: 0 basic (always shown), 1 advanced (in the Advanced menus), 2 expert (only with Expert mode on); an app shows an unknown level as expert |
@@ -766,8 +766,8 @@ Home Assistant is off on a new board and is switched on from the app (capability
 
 - **Off** means ESPHome's API does not listen and mDNS does not announce it, so Home Assistant
   neither finds nor reaches the board. The Home Assistant failsafe then never applies (no run can
-  start from Home Assistant), and the "Home Assistant" room temperature source falls back to a
-  Bluetooth thermometer or the control panel's sensor.
+  start from Home Assistant), and the "Home Assistant" room temperature source falls back to the
+  wired sensor or a Bluetooth thermometer.
 - **Switching on** creates the API key on the board if there is none and shows it in the app. The
   user adds the board in Home Assistant (it is announced over mDNS) and pastes the key there.
   Because the board already has a key, nobody else on the network can add it first.
@@ -965,8 +965,7 @@ are equal; there are no roles.
 
 The failsafe applies only to a run that was **started from Home Assistant**. Such a run stops when
 Home Assistant has been unreachable for 15 minutes. A run started from an app or from the board's
-own controls runs until someone stops it, like a stock panel, whether or not Home Assistant is
-there.
+own controls runs until someone stops it, whether or not Home Assistant is there.
 
 - A run's source is the source of the command that started it (off → heat, fan or priming). Later
   changes (power, target) from any source keep it. A new start after the heater is off
@@ -992,7 +991,7 @@ them.
 | `0x143` | Frost protection power | % | 1-100, 50 | Frost protection, basic |
 | `0x151` | Home Assistant temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
-| `0x153` | Control panel temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
+| `0x153` | Wired sensor temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 
 The pump size default is 22 mL per 1000 strokes (one stroke per Hz), the pump 5 kW and 8 kW heaters
 come with; 2 kW heaters come with a 16 mL pump. "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
@@ -1183,7 +1182,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop the heater at" |
 | 2 | burn problem: a heater fault, the heater stopped by itself, a flame-out under "Flame-out temperature" (the run stopped), or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
 | 3 | automatic starts disarmed after a problem | `AUTO_REARM` |
-| 4 | the Bluetooth thermometer has sent no reading for 10 minutes | when it sends one |
+| 4 | the Bluetooth thermometer has sent no reading for 10 minutes; or the wired sensor, the chosen room source, has none for 10 minutes (its own text) | when it sends one |
 | 5 | timers enabled, but the board does not know the time | when the time is set |
 | 6 | frost protection on, but no room temperature | when there is one |
 | 7 | battery low: the heater was stopped, starts refused | the supply 0.5 V above the cut-off |
@@ -1275,12 +1274,17 @@ needs the scan to run a minute.
 
 No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature falls back.
 
-**Room temperature with three sources:** the chosen one; if it has no value, the first that has
-one of Home Assistant, the Bluetooth thermometer, the control panel (State flags bit 2, "fallback").
-Each source's offset setting is added to its readings. The control panel's reading is the room
-temperature that a type A panel sends in each frame, in whole degrees (0 is no reading: a panel with
-no sensor sends 0); like a Bluetooth reading, it
-is dropped after 10 minutes with no frame. A type B panel's reading is not used.
+**Room temperature with three sources:** in the order the wired sensor, the Bluetooth thermometer,
+Home Assistant. While no source was chosen (State byte 22 bit 1: a new board, or after a factory
+reset), the first that has a reading. A chosen source (`SET_ROOM_SOURCE`, Home Assistant's select)
+stays; if it has no value, the first other one that has one (State flags bit 2, "fallback"). Each
+source's offset setting is added to its readings.
+
+**The wired sensor** is one DS18B20 on the harness: pin 1 GND, pin 2 5 V (on at all times), pin 3
+DATA (1-Wire, 4.7 k pull-up on the board). Three wires: no parasite power. The board searches for it
+every 5 s until it finds one (with more than one on the wire, the first of the search), then reads it
+every 5 s; after 3 failed reads in a row it searches again. Like a Bluetooth reading, a reading is
+dropped after 10 minutes; the chosen wired sensor with no reading for 10 minutes raises alert bit 4.
 
 **The Home Assistant sensor** is set in Home Assistant, on the heater's device page: the text
 setting "Room temperature sensor" takes an entity id such as `sensor.bedroom_temperature` (empty:
@@ -1308,71 +1312,6 @@ answers `00` with no data.
 | `0x174` | Carbon builds below | °C | 100-220, 160 | Maintenance, advanced |
 | `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
 | `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Fuel pump, advanced |
-
-| `0x180` | Panel | panel type | 0-3, 0 Off | Other, basic |
-
-**Panel** switches the panel port's 5 V on and listens for that control panel; Automatic tries type
-A, then type B, 3 s each, until one is heard. The board writes each new frame to its log.
-
-**A type A panel** (25000 baud, `76 16` requests of 24 bytes with a CRC-16/MODBUS, high byte first)
-gets the heater's answers, and works next to the app; the last command from either one wins:
-
-- Each request gets a reply 10 ms after it: `76 16`, the run state (0 off or priming, 1 self-test,
-  2 preheat or ignition, 3 purge between two attempts, 4 warm-up, 5 running, 7 burn-off, 8 cooldown;
-  fan only is 0, with its fan speed), the error (0 none, 1 a run with no fault, else the E-code + 1: E-01 voltage low,
-  E-02 voltage high, E-03 glow plug, E-04 pump, E-05 overheat, E-06 fan, E-07 comms, E-08
-  flame-out, E-09 temperature sensor, E-10 any other fault, CO included), the supply (0.1 V), the
-  fan speed (rpm), bytes 8-9 (0), the heat exchanger (whole °C, -40 at least), bytes 12-15 (0), the
-  pump rate (0.1 Hz), bytes 17-19 (0), `64`, 0, the CRC. The wire gives the reply back to the
-  board, which drops it.
-- The request's command (byte 2): `A0` start opens a session and starts heat if the heater is off
-  (refused while it runs fan only), `05` stop stops and ends the session, `00` none. A request acts
-  only when its content changes (or after 30 s without requests), and with no command only within a
-  session; a stop from the app ends the session too. A controller repeats `A0` until the run shows,
-  so only an `A0` after a request without it starts: a repeated, refused or interrupted `A0` (heard
-  first after an ESP32 restart or 30 s without requests) starts nothing, and neither does a panel that
-  still shows a run. While a request carries `A0` and no heat run goes on (refused, or stopped from
-  elsewhere), the reply's error is E-10 (start failure), so the controller ends its start; it ends
-  with the first request without `A0`. Each goes through the same checks as the app's, with run source 12.
-- Thermostat (byte 13 `32`) sets temperature mode with the panel's desired temperature (byte 4) as
-  the target; the board's thermostat runs on the room source chosen in the app. Fixed rate (byte 13
-  `CD`) sets power mode: the desired temperature's place between the panel's min and max
-  temperature (bytes 14 and 15) on the 1-100 % line.
-- The panel's room temperature (byte 3) is room source 3. Its pump, fan, voltage, glow and altitude
-  values, and its prime request, are not taken.
-- A run started from the panel stops when the panel sends nothing for 30 s.
-
-**A type B panel** (4800 baud, `AA 66` requests of 16 bytes) gets the heater's answers, and works
-next to the app; the last command from either one wins:
-
-- Each request gets a status reply: `AA 77`, the request's command, `34`, 52 bytes, the sum of the
-  bytes from the command on. It carries the run mode (the panel's last byte 6, `02` or `03`; 1 in
-  fan only), the run step (0 off, 1 self-test, 2 igniting or priming,
-  3 heating, 4 stopping or cooling down, 6 fan only), the level, the fault as an E-code (E01
-  voltage, E03 glow plug, E04 pump, E05 overheat, E06 fan, E07 intake sensor, E08 flame-out, E09
-  temperature sensor, E11 CO, E10 any other fault), the supply, the altitude, the fan current and
-  speed, the heat exchanger, the run time, the pump rate, the glow plug and the burner time.
-- A request acts only when its content changes (or after 30 s without requests). The first key press
-  (command `06`) after a stop opens a session; a poll (command `02`) never opens one or starts a run,
-  so a panel that still shows a run after an ESP32 restart or a stop from the app starts nothing. In
-  the opening request, heat (mode `06`) with no target (payload byte 7 = 0, byte 6 `00` or
-  `02`) sets power mode and the power; heat with a target, or in the panel's "Plus" mode (byte 6
-  `03`), sets temperature mode and the panel's target. The board's thermostat then runs on the room
-  source chosen in the app, and the panel's level is not used. Fan (mode `14`) sets the fan
-  speed; each then starts that run if the heater is off. An opening request of the other kind than
-  the run in progress is refused (heat and fan only change through off), and its session takes
-  nothing until a stop. Within the session a new level or target
-  changes only the setting: the panel sends level changes with mode `06` also in fan only, so they
-  never start a run. Level 0 (sent just before a stop) does nothing; stop stops and ends the
-  session. Each goes through the same checks as the app's, with run source 12. A prime request is
-  not taken, and nothing after it acts until a stop. The panel's temperature mode during a fan only
-  session is not taken.
-- Within a heat session a target that appears switches to temperature mode, and a target that goes
-  to 0 switches back to the level.
-- Level n is n x 10 % power (in fan only, fan speed). The reply shows a power as the nearest level,
-  a half up, and level 1 below 15 %. While the thermostat heats, the reply's level is the power the
-  thermostat wants.
-- A run started from the panel (heat or fan only) stops when the panel sends nothing for 30 s.
 
 The app asks for the pump size (`0x130`) at onboarding, from the heater's size: 2 kW heaters come
 with a 16 mL pump, 5 kW and 8 kW heaters with a 22 mL pump. A pump's size is what it moves in 1000

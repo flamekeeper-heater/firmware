@@ -461,6 +461,7 @@ size_t encode_info(uint32_t heater_capabilities, const BoardInfo &info, uint8_t 
   // Bits 0-3 and 5 come from the heater. The other bits come from the board.
   put_u16(out + 3, uint16_t((heater_capabilities & 0x2Fu) | CAP_HA_SWITCH |
                             ((heater_capabilities & cap::BLUETOOTH_ROOM) ? CAP_BLUETOOTH_ROOM : 0) |
+                            ((heater_capabilities & cap::WIRED_ROOM) ? CAP_WIRED_ROOM : 0) |
                             (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) | (info.has_http_api ? CAP_HTTP_API : 0) |
                             (info.has_support ? CAP_SUPPORT : 0) |
                             ((heater_capabilities & cap::HA_ROOM) ? CAP_HA_ROOM : 0) |
@@ -523,7 +524,7 @@ size_t encode_state(const Status &s, uint8_t *out) {
   put_u16(out + 18, s.alerts);
   out[20] = s.automatic;
   out[21] = s.fuel_left;
-  out[22] = s.stop_waiting ? 0x01 : 0x00;  // flags: bit 0 a stop waits for the heater
+  out[22] = (s.stop_waiting ? 0x01 : 0) | (s.room_automatic ? 0x02 : 0);  // bit 0 a stop waits; bit 1 no room source chosen
   out[23] = s.timer_slot;
   put_u32(out + 24, s.run_end_utc);  // the end of any run: from its timer, or from RUN_UNTIL
   put_u32(out + 28, s.run_id);
@@ -557,7 +558,7 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   }
   out[30] = s.co_state;
   put_u32(out + 31, s.run_s);  // in Telemetry, not State: it changes every second
-  put_fixed_i16(out + 35, s.room_panel_c, 10.0f);  // the reading of each room source, in use or not
+  put_fixed_i16(out + 35, s.room_wired_c, 10.0f);  // the reading of each room source, in use or not
   put_fixed_i16(out + 37, s.room_ha_c, 10.0f);
   put_fixed_i16(out + 39, s.room_bt_c, 10.0f);
   out[41] = uint8_t(s.altitude_trim_pct);  // 0x80: altitude trim off, or no altitude yet
