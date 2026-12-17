@@ -707,7 +707,7 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
       const bool no_burn = this->no_burn_run_(s);
       const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming" : "fan only";
       char text[ALERT_TEXT_MAX + 1];
-      const char *why = reason_text(s.panel_fault);
+      const char *why = reason_text(s.fault_reason);
       if (s.fault != Fault::NONE)
         std::snprintf(text, sizeof(text), "%s stopped by itself (%s)", what, FaultLower(s.fault).c);
       else if (why != nullptr && why[0] != '\0')
@@ -771,19 +771,19 @@ void Automation::step_fault_(const Status &s) {
     return;
   }
   const bool changed = s.fault != this->prev_fault_;
-  if (changed || s.panel_fault != this->prev_reason_)
-    this->log_(LogKind::FAULT, Source::NONE, uint16_t(s.fault), s.panel_fault);
+  if (changed || s.fault_reason != this->prev_reason_)
+    this->log_(LogKind::FAULT, Source::NONE, uint16_t(s.fault), s.fault_reason);
   const bool retrying = fault_retrying(s);
   const bool gave_up = this->fault_retried_ && !retrying && !this->stop_asked_ && s.state != HeaterState::OFF;
   if (changed)
     this->fault_alerted_ = false;
   if (!this->fault_alerted_ && !retrying && (changed || gave_up)) {
-    const FaultAlert route = fault_alert(s.fault, s.panel_fault);
+    const FaultAlert route = fault_alert(s.fault, s.fault_reason);
     if (route == FaultAlert::BURN) {
       char text[ALERT_TEXT_MAX + 1];
-      const char *why = reason_text(s.panel_fault);
+      const char *why = reason_text(s.fault_reason);
       // A retried fault that appears with the heater off is the one past the retries: the lockout.
-      const bool locked_out = changed && s.state == HeaterState::OFF && reason_retried(s.panel_fault);
+      const bool locked_out = changed && s.state == HeaterState::OFF && reason_retried(s.fault_reason);
       if (why == nullptr || why[0] == '\0')
         std::snprintf(text, sizeof(text), "heater fault: %s", FaultLower(s.fault).c);
       else if (locked_out)
@@ -802,7 +802,7 @@ void Automation::step_fault_(const Status &s) {
   }
   this->fault_retried_ = retrying || (this->fault_retried_ && !changed);
   this->prev_fault_ = s.fault;
-  this->prev_reason_ = s.panel_fault;
+  this->prev_reason_ = s.fault_reason;
 }
 
 // The burn check. A flame that goes out cools the heat exchanger fast: a fall of 30 C in 2 minutes

@@ -75,7 +75,7 @@ static void test_fan_stall_retry_and_lockout() {
   CHECK_EQ(b.client.raw_status().detail, BURN_STEP_FAN_RETRY);
   CHECK(!(b.client.raw_status().flags & LINK_STATUS_FAULT_LATCHED));
   CHECK(b.st().state == HeaterState::FAN_ONLY);
-  CHECK_EQ(b.st().panel_fault, BURN_WHY_FAN_STALL);
+  CHECK_EQ(b.st().fault_reason, BURN_WHY_FAN_STALL);
   CHECK(fk::fault_retrying(b.st()));
   CHECK(b.reason() == "The fan stalled: trying again");
   CHECK(std::string(fk::fault_name(b.st().fault)) == "Fan problem");

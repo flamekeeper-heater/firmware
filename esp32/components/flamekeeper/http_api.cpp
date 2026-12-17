@@ -319,10 +319,10 @@ std::string HttpApi::status_json() const {
     f.boolean("retrying", fault_retrying(s));
     j.raw("fault", f.done());
   }
-  if (s.panel_fault == 0)
-    j.null("panel_code");
+  if (s.fault_reason == 0)
+    j.null("fault_reason");
   else
-    j.integer("panel_code", s.panel_fault);
+    j.integer("fault_reason", s.fault_reason);
   std::string alerts = "[";
   for (uint8_t bit = 0; bit < 16; bit++) {
     if (!(s.alerts & (1u << bit)))

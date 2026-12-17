@@ -580,7 +580,7 @@ static void test_fault_table() {
   fk::HeaterStatus s;
   s.answering = true;
   s.fault = Fault::FAN;
-  s.panel_fault = uint8_t(Reason::FAN_STALL);
+  s.fault_reason = uint8_t(Reason::FAN_STALL);
   const HeaterState states[] = {HeaterState::OFF,      HeaterState::STARTING, HeaterState::HEATING,
                                 HeaterState::FAN_ONLY, HeaterState::STOPPING, HeaterState::COOLING};
   for (HeaterState st : states) {
@@ -591,37 +591,37 @@ static void test_fault_table() {
   s.state = HeaterState::STARTING;
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "The fan stalled: trying again") == 0);
-  s.panel_fault = uint8_t(Reason::FAN_SPIN_UP);
+  s.fault_reason = uint8_t(Reason::FAN_SPIN_UP);
   s.state = HeaterState::FAN_ONLY;
   CHECK(fk::fault_retrying(s));
   s.state = HeaterState::OFF;  // the lockout, or a stop during the wait
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "The fan did not reach its speed") == 0);
   s.fault = Fault::GLOW_PLUG;
-  s.panel_fault = uint8_t(Reason::GLOW_STAGE);
+  s.fault_reason = uint8_t(Reason::GLOW_STAGE);
   s.state = HeaterState::STARTING;
   CHECK(!fk::fault_retrying(s));
   s.fault = Fault::CO;
-  s.panel_fault = uint8_t(Reason::CO);
+  s.fault_reason = uint8_t(Reason::CO);
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "Carbon monoxide alarm") == 0);
-  s.panel_fault = 0;
+  s.fault_reason = 0;
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "None") == 0);
-  s.panel_fault = 42;
+  s.fault_reason = 42;
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "Reason 42") == 0);
   s.answering = false;
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "None") == 0);
   s.fault = Fault::FAN;
-  s.panel_fault = uint8_t(Reason::FAN_STALL);
+  s.fault_reason = uint8_t(Reason::FAN_STALL);
   s.state = HeaterState::STARTING;
   CHECK(!fk::fault_retrying(s));  // not answering: nothing is known
   // The text shows the reason for a normal stop. There is no alert, because there is no fault.
   s.answering = true;
   s.fault = Fault::NONE;
-  s.panel_fault = uint8_t(Reason::DEADMAN);
+  s.fault_reason = uint8_t(Reason::DEADMAN);
   s.state = HeaterState::OFF;
   fk::fault_reason_text(s, text, sizeof(text));
   CHECK(std::strcmp(text, "The board lost contact with the heater") == 0);

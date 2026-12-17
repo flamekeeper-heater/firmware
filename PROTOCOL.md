@@ -224,8 +224,7 @@ has not reported yet: it still says off), 2 running, 3 priming, 4 stopping, 5 no
 heater (normally also while the heater's firmware is being updated: heater state 8 says so). The Home Assistant "Controller status"
 text is the English name of this code.
 
-**Fault** (the backend maps the heater's own code; the code as the heater's panel shows it is in
-Telemetry):
+**Fault** (the reason, why the heater stopped or refused a start, is in Telemetry byte 19):
 
 | Code | Fault | Code | Fault |
 |---|---|---|---|
@@ -236,7 +235,7 @@ Telemetry):
 | 5 | fuel pump | 12 | intake air sensor |
 | 6 | overheat | 13 | heater ↔ board communication |
 | 7 | fan | 14 | not used (a CO sensor fault is alert bit 11 only) |
-| | | 255 | other (see the panel code) |
+| | | 255 | other (see the reason) |
 
 ### Telemetry (`1003`)
 
@@ -255,7 +254,7 @@ every 10 s otherwise.
 | 14 | u16 | glow plug voltage, 0.01 V |
 | 16 | u16 | glow plug current, 0.01 A |
 | 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale. Ignition: where its ramp is on the power line, up to the Ignition power. Warm-up and heating: the power of the fuel line, before the fuel trims (bytes 42 and 47). Fan only: the fan's own power, after the board-hot and budget caps. 0 in every other step (off, the start checks, preheat, purge, burn-off, cooldown, priming): nothing is on the power line |
-| 19 | u8 | fault code as the heater's panel shows it (E-number), 0 none |
+| 19 | u8 | reason: why the heater stopped or refused a start, the safety MCU's code (`stm32/core/burn.h` `BURN_WHY_*`), 0 none |
 | 20 | u16 | CO, ppm |
 | 22 | i16 | altitude, m: the heater's own, else the board's pressure sensor plus the Altitude offset setting (0x121) |
 | 24 | u16 | barometric pressure, 0.1 hPa, from the board's own sensor |

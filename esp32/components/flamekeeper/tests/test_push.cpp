@@ -383,7 +383,7 @@ static void test_payload_layout() {
   s.fuel_left = 12;
   s.supply_v = 12.34f;
   s.fault = fk::Fault::NONE;
-  s.panel_fault = 0;
+  s.fault_reason = 0;
   s.co_ppm = NAN;
   s.room_c = 4.8f;
   s.target_c = NAN;
@@ -411,7 +411,7 @@ static void test_fan_only_stop_reason() {
   r.h.st.state = HeaterState::FAN_ONLY;
   r.step(SEC);
   size_t mark = r.sent.size();
-  r.h.st.panel_fault = uint8_t(fk::Reason::DEADMAN);
+  r.h.st.fault_reason = uint8_t(fk::Reason::DEADMAN);
   r.h.st.state = HeaterState::OFF;
   r.h.st.mode = Mode::OFF;
   r.step(10 * SEC);
@@ -438,14 +438,14 @@ static void test_fan_retry_not_pushed() {
   r.step(SEC);
   size_t mark = r.sent.size();
   r.h.st.fault = fk::Fault::FAN;
-  r.h.st.panel_fault = uint8_t(fk::Reason::FAN_STALL);
+  r.h.st.fault_reason = uint8_t(fk::Reason::FAN_STALL);
   r.step(5 * SEC);
   r.h.st.fault = fk::Fault::NONE;
-  r.h.st.panel_fault = 0;
+  r.h.st.fault_reason = 0;
   r.step(5 * SEC);
   CHECK(r.pushes(mark).empty());
   r.h.st.fault = fk::Fault::FAN;
-  r.h.st.panel_fault = uint8_t(fk::Reason::FAN_STALL);
+  r.h.st.fault_reason = uint8_t(fk::Reason::FAN_STALL);
   r.h.st.state = HeaterState::OFF;
   r.h.st.mode = Mode::OFF;
   r.step(10 * SEC);

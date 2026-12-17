@@ -84,7 +84,7 @@ struct Rig {
   }
   void fault(fk::Fault f, fk::Reason why) {
     h.st.fault = f;
-    h.st.panel_fault = uint8_t(why);
+    h.st.fault_reason = uint8_t(why);
   }
   bool alerted(int bit) const {
     for (auto &x : alerts)

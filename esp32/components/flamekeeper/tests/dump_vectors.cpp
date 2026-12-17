@@ -406,7 +406,7 @@ static void records() {
     s.pump_hz = 2.8f;
     s.glow_w = 0.0f;
     s.power_pct = 55.4f;
-    s.panel_fault = 8;
+    s.fault_reason = 8;
     s.intake_c = -12.0f;
     s.co_ppm = 3.0f;
     s.altitude_m = 1712.4f;
@@ -1621,7 +1621,7 @@ static std::string relay_vectors() {
   s.fuel_left = 12;
   s.supply_v = 12.34f;
   s.fault = fk::Fault::NONE;
-  s.panel_fault = 0;
+  s.fault_reason = 0;
   s.co_ppm = NAN;
   s.room_c = 4.8f;
   s.target_c = 21.0f;
@@ -1728,7 +1728,7 @@ static std::string relay_vectors() {
   pv[2].name = "every value unknown";
   pv[2].lead = {0, 9, 0, 5700, 0};
   pv[2].s.alerts = 0x0200;
-  pv[2].s.panel_fault = 0xFF;
+  pv[2].s.fault_reason = 0xFF;
   pv[2].s.target_c = NAN;
   pv[2].text = nullptr;
   std::string pushes = "[";

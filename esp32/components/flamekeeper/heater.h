@@ -91,7 +91,7 @@ enum class Fault : uint8_t {
   OTHER = 255,
 };
 
-// Why the heater stopped or refused a start, beyond its fault code (HeaterStatus::panel_fault,
+// Why the heater stopped or refused a start, beyond its fault code (HeaterStatus::fault_reason,
 // Telemetry byte 19): the Flamekeeper safety MCU's codes (stm32/core/burn.h, BURN_WHY_*). Their text
 // and the alert each raises are in one table (controller.cpp, REASONS).
 enum class Reason : uint8_t {
@@ -215,7 +215,7 @@ struct HeaterStatus {
   HeaterState state{HeaterState::UNKNOWN};
   ControlStatus control{ControlStatus::NO_REPLY};
   Fault fault{Fault::NONE};
-  uint8_t panel_fault{0};  // why, beyond the fault: the safety MCU's reason code (Reason; Telemetry byte 19)
+  uint8_t fault_reason{0};  // why, beyond the fault: the safety MCU's reason code (Reason; Telemetry byte 19)
   uint16_t prime_left_s{0};
   uint8_t params_pending{0};
   bool plug_warning{false};  // the run started although the glow plug may not be the type set
@@ -273,7 +273,7 @@ struct HeaterStatus {
 struct HeaterLogEntry {
   uint8_t kind{0};   // HEATER_LOG_FAULT, HEATER_LOG_RESET
   uint8_t code{0};   // a fault: the Fault (0: a stop for a reason, the why); a reset: its reason
-  uint8_t why{0};    // a fault: why the run or start ended (the heater's own code, as panel_fault)
+  uint8_t why{0};    // a fault: why the run or start ended (the heater's own code, as fault_reason)
   uint8_t step{0};   // the heater's own step it happened in (a reset: the step after it)
   uint8_t seq{0};    // 1-255, one more for each entry, wrapping past 0
   int8_t board_c{-128};       // the board's temperature then, C (-128 unknown)

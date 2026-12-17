@@ -173,7 +173,8 @@ static const Field STATUS_FIELDS[] = {
     {"fault", Type::OBJECT, "", true,
      FK_DOC("The heater's fault: {\"code\", \"text\", \"retrying\"}; retrying is true while the heater is "
             "still trying again by itself. null with none. A fault is reset in the app, not here.")},
-    {"panel_code", Type::INTEGER, "", true, FK_DOC("The fault code as the heater's own panel shows it")},
+    {"fault_reason", Type::INTEGER, "", true,
+     FK_DOC("Why the heater stopped or refused a start: the safety MCU's reason code (as Telemetry byte 19). null with none")},
     {"alerts", Type::ARRAY, "", false, FK_DOC("The active alerts, by name")},
     {"mcu_checks", Type::INTEGER, "", true,
      FK_DOC("The safety MCU's start-up check bits: 1 option bytes, 2 self-test failed, 4 sensor open; null on a "

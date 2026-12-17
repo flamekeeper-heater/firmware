@@ -520,7 +520,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   if (!out.answering)
     return;
   out.fault = Fault(s.fault);
-  out.panel_fault = s.fault_detail;
+  out.fault_reason = s.fault_detail;
   out.prime_left_s = s.prime_left_s;
   uint8_t staged = 0;
   for (const Param &p : this->params_)

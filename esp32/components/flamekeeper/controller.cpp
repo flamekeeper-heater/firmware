@@ -990,16 +990,16 @@ FaultAlert fault_alert(Fault fault, uint8_t reason) {
 }
 
 bool fault_retrying(const HeaterStatus &s) {
-  return s.answering && s.fault != Fault::NONE && reason_retried(s.panel_fault) &&
+  return s.answering && s.fault != Fault::NONE && reason_retried(s.fault_reason) &&
          (s.state == HeaterState::STARTING || s.state == HeaterState::FAN_ONLY);
 }
 
 void fault_reason_text(const HeaterStatus &s, char *out, size_t size) {
   if (size == 0)
     return;
-  const char *t = s.answering ? reason_text(s.panel_fault) : "";
+  const char *t = s.answering ? reason_text(s.fault_reason) : "";
   if (t == nullptr)
-    std::snprintf(out, size, "Reason %u", unsigned(s.panel_fault));
+    std::snprintf(out, size, "Reason %u", unsigned(s.fault_reason));
   else if (t[0] == '\0')
     std::snprintf(out, size, "None");
   else

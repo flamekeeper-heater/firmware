@@ -546,7 +546,7 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   put_fixed_u16(out + 14, s.glow_v, 100.0f);
   put_fixed_u16(out + 16, s.glow_a, 100.0f);
   out[18] = fixed_u8(s.power_pct);
-  out[19] = s.panel_fault;
+  out[19] = s.fault_reason;
   put_fixed_u16(out + 20, s.co_ppm, 1.0f);
   put_fixed_i16(out + 22, s.altitude_m, 1.0f);
   put_fixed_u16(out + 24, s.pressure_hpa, 10.0f);

@@ -420,7 +420,7 @@ static void test_state_and_telemetry() {
   s.pump_hz = 2.8f;
   s.glow_w = 0.0f;
   s.power_pct = 55.4f;
-  s.panel_fault = 8;
+  s.fault_reason = 8;
   s.intake_c = -12.0f;
   s.co_ppm = 3.0f;
   s.altitude_m = 1712.4f;
