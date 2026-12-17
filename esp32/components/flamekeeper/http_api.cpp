@@ -275,8 +275,6 @@ std::string HttpApi::status_json() const {
   j.number("target_c", s.target_c, 1);
   j.number("room_c", s.room_c, 1);
   j.str("room_source", room_word(s.room_source));
-  j.boolean("room_fallback", s.room_fallback);
-  j.boolean("room_automatic", s.room_automatic);
   j.number("heat_exchanger_c", s.heat_exchanger_c, 1);
   j.number("intake_c", s.intake_c, 1);
   j.number("board_c", s.board_temp_c, 1);

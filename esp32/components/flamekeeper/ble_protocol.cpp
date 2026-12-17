@@ -505,9 +505,9 @@ bool valid_name(const uint8_t *s, size_t len) {
 }
 
 size_t encode_state(const Status &s, uint8_t *out) {
-  out[0] = (s.answering ? 0x01 : 0) | (s.failsafe_stopped ? 0x02 : 0) | (s.room_fallback ? 0x04 : 0) |
-           (s.board_updating ? 0x10 : 0) | (s.relay_phones != 0 ? 0x20 : 0) |
-           (s.soot_draining ? 0x08 : 0) | (s.thermo_paused ? 0x40 : 0) | (s.support_on ? 0x80 : 0);
+  out[0] = (s.answering ? 0x01 : 0) | (s.failsafe_stopped ? 0x02 : 0) | (s.soot_draining ? 0x08 : 0) |
+           (s.board_updating ? 0x10 : 0) | (s.relay_phones != 0 ? 0x20 : 0) | (s.thermo_paused ? 0x40 : 0) |
+           (s.support_on ? 0x80 : 0);
   out[1] = uint8_t(s.mode);
   out[2] = uint8_t(s.heat_mode);
   out[3] = s.power;
@@ -524,7 +524,7 @@ size_t encode_state(const Status &s, uint8_t *out) {
   put_u16(out + 18, s.alerts);
   out[20] = s.automatic;
   out[21] = s.fuel_left;
-  out[22] = (s.stop_waiting ? 0x01 : 0) | (s.room_automatic ? 0x02 : 0);  // bit 0 a stop waits; bit 1 no room source chosen
+  out[22] = s.stop_waiting ? 0x01 : 0;  // bit 0: a stop waits
   out[23] = s.timer_slot;
   put_u32(out + 24, s.run_end_utc);  // the end of any run: from its timer, or from RUN_UNTIL
   put_u32(out + 28, s.run_id);

@@ -55,15 +55,18 @@ constexpr Entry TABLE[] = {
     {{A_ENABLED, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Altitude fuel trim", G::ALTITUDE, L::BASIC},
      "Takes fuel away as the altitude rises (from the heater's pressure sensor), so the heater burns clean in thin air."},
     {{A_OFFSET, BOARD, Unit::METRES, 0, -2000, 2000, 10, "Altitude offset", G::ALTITUDE, L::BASIC},
-     "Added to the altitude the heater's pressure sensor reads, to make it the real one. The trim counts from sea level."},
+     "Added to the altitude the heater's pressure sensor reads, to make it the real one."},
     {{A_PER_1000, BOARD, Unit::PERCENT, 1, 0, 300, 5, "Altitude fuel reduction per 1000 m", G::ALTITUDE, L::ADVANCED},
-     "Fuel taken away for every 1000 m above sea level."},
+     "Fuel taken away for every 1000 m above the altitude trim minimum elevation."},
     {{A_MAX_REDUCTION, BOARD, Unit::PERCENT, 0, 0, 30, 1, "Altitude max fuel reduction", G::ALTITUDE, L::ADVANCED},
      "The most fuel the altitude trim may take away."},
     {{A_SMOOTHING, BOARD, Unit::SECONDS, 0, 0, 3600, 10, "Altitude smoothing time", G::ALTITUDE, L::EXPERT},
      "Averages the altitude over this long, so weather and gusts do not move the fuel. The lowest setting does not average."},
     {{A_DEADBAND, BOARD, Unit::PERCENT, 1, 5, 50, 5, "Altitude trim deadband", G::ALTITUDE, L::EXPERT},
      "The trim changes only once the ideal trim is this far from it, so the fuel does not step back and forth."},
+    {{A_MIN_ELEVATION, BOARD, Unit::METRES, 0, 0, 9000, 10, "Altitude trim minimum elevation", G::ALTITUDE,
+      L::BASIC},
+     "The altitude the heater's mixture is set for. The altitude trim takes fuel away only above it, counted from it."},
     {{F_PUMP_SIZE, BOARD, Unit::MILLILITRES, 1, 100, 800, 1, "Pump size", G::FUEL_USE,
       L::ADVANCED},
      "Fuel per 1000 strokes, marked on the pump: 16 mL on 2 kW heaters, 22 mL on 5 and 8 kW. Every fuel figure scales with it."},
@@ -191,6 +194,7 @@ int32_t Tuning::value_(uint16_t id) const {
     case A_MAX_REDUCTION: return int32_t(std::lround(a.max_reduction));
     case A_SMOOTHING: return int32_t(std::lround(a.smoothing_s));
     case A_DEADBAND: return int32_t(std::lround(a.deadband_pct * 10.0f));
+    case A_MIN_ELEVATION: return int32_t(std::lround(a.min_elevation_m));
     default: {
       int i = extra_index(id);
       return i >= 0 ? this->extra_[i] : 0;
@@ -222,6 +226,7 @@ void Tuning::put_(uint16_t id, int32_t v) {
     case A_MAX_REDUCTION: a.max_reduction = float(v); break;
     case A_SMOOTHING: a.smoothing_s = float(v); break;
     case A_DEADBAND: a.deadband_pct = v / 10.0f; break;
+    case A_MIN_ELEVATION: a.min_elevation_m = float(v); break;
     default: {
       int i = extra_index(id);
       if (i >= 0)

@@ -56,8 +56,10 @@ struct Rig {
   void step(uint32_t ms) {
     uint32_t end = now + ms;
     do {
-      if (!std::isnan(probe))
+      if (!std::isnan(probe)) {  // a probe reading makes the wired sensor the room source
+        c.room().set_source(fk::RoomSource::WIRED);
         c.room().wired(probe, now);
+      }
       c.tick(now, false);
       a.tick(now);
       now += 500;
@@ -1105,13 +1107,10 @@ static void test_bluetooth_room() {
   rs.advert(addr, -61, nullptr, reading, r.now);
   r.step(2 * SEC);
   CHECK(std::fabs(r.c.status().room_c - 18.0f) < 0.01f);
-  CHECK(!r.c.status().room_fallback);
-  // Not heard for 10 minutes: dropped, the probe takes over, an alert.
-  r.probe = 15.0f;
+  // Not heard for 10 minutes: dropped, an alert, and no other source stands in.
   r.step(11 * MIN);
   CHECK(r.c.status().alerts & al::SENSOR_LOST);
-  CHECK(std::fabs(r.c.status().room_c - 15.0f) < 0.01f);
-  CHECK(r.c.status().room_fallback);
+  CHECK(std::isnan(r.c.status().room_c));
   rs.advert(addr, -61, nullptr, reading, r.now);
   r.step(2 * SEC);
   CHECK(!(r.c.status().alerts & al::SENSOR_LOST));
@@ -1119,6 +1118,7 @@ static void test_bluetooth_room() {
   r.set(fk::O_WIRED, 10);
   r.c.set_wired_room(true);
   r.c.set_room_source(fk::RoomSource::WIRED, Source::PHONE);
+  r.probe = 15.0f;
   r.step(2 * SEC);
   CHECK(std::fabs(r.c.status().room_c - 16.0f) < 0.01f);
   // The chosen wired sensor silent for 10 minutes, the thermometer still heard: the same alert.

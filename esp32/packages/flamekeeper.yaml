@@ -446,6 +446,16 @@ number:
     unit_of_measurement: "%"
     mode: box
     icon: mdi:arrow-expand-horizontal
+  - platform: flamekeeper
+    type: parameter
+    name: Altitude trim minimum elevation
+    parameter: 0x127
+    min_value: 0
+    max_value: 9000
+    step: 10
+    unit_of_measurement: "m"
+    mode: box
+    icon: mdi:image-filter-hdr
 
 button:
   # Fuel priming with the heater off. Use it only when you are at the heater.

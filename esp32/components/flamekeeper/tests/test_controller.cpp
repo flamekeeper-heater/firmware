@@ -242,36 +242,24 @@ static void test_room() {
   c.set_bluetooth_room(true);
   uint32_t t = 1000;
   c.tick(t, true);
-  CHECK(std::isnan(c.status().room_c));
-  // No source chosen: automatic, Bluetooth while no source has a reading.
-  CHECK(c.status().room_automatic && c.status().room_source == fk::RoomSource::BLUETOOTH);
-  // Automatic: the first of wired, Bluetooth, Home Assistant that has a reading, with no fallback.
+  // Bluetooth until a source is chosen; no other source stands in for it.
+  CHECK(c.status().room_source == fk::RoomSource::BLUETOOTH);
   c.room().home_assistant(21.0f);
-  c.tick(t += 1000, true);
-  CHECK(c.status().room_source == fk::RoomSource::HOME_ASSISTANT && c.status().room_c == 21.0f);
   c.room().wired(19.0f, t);
   c.tick(t += 1000, true);
-  CHECK(c.status().room_source == fk::RoomSource::WIRED && c.status().room_c == 19.0f);
-  CHECK(!c.status().room_fallback);
+  CHECK(c.status().room_source == fk::RoomSource::BLUETOOTH && std::isnan(c.status().room_c));
   // The status reports the reading of every source, in use or not.
   CHECK(c.status().room_wired_c == 19.0f && c.status().room_ha_c == 21.0f && std::isnan(c.status().room_bt_c));
   // The wired sensor needs the port; 0 is not a source.
   CHECK(c.set_room_source(fk::RoomSource::WIRED, Source::PHONE).result == Result::NOT_SUPPORTED);
   CHECK(c.set_room_source(fk::RoomSource(0), Source::PHONE).result == Result::OUT_OF_RANGE);
-  CHECK(c.status().room_automatic);
-  // A chosen source stays; with no reading the wired sensor stands in first.
-  CHECK(c.set_room_source(fk::RoomSource::BLUETOOTH, Source::PHONE).result == Result::OK);
+  c.set_wired_room(true);
+  CHECK(c.set_room_source(fk::RoomSource::WIRED, Source::PHONE).result == Result::OK);
   c.tick(t += 1000, true);
-  CHECK(!c.status().room_automatic && c.status().room_source == fk::RoomSource::BLUETOOTH);
-  CHECK(c.status().room_c == 19.0f && c.status().room_fallback);
-  // The wired reading goes stale after 10 minutes: Home Assistant's value.
+  CHECK(c.status().room_source == fk::RoomSource::WIRED && c.status().room_c == 19.0f);
+  // The wired reading goes stale after 10 minutes: no room temperature, Home Assistant's stays unused.
   c.tick(t += 10 * MIN, true);
-  CHECK(c.status().room_c == 21.0f && c.status().room_fallback);
-  // Nothing at all.
-  c.room().home_assistant(NAN);
-  c.tick(t += 1000, true);
   CHECK(std::isnan(c.status().room_c));
-  CHECK(!c.status().room_fallback);
 }
 
 static void test_altitude_and_events() {
@@ -299,6 +287,7 @@ static void test_altitude_and_events() {
 static void test_thermostat_in_controller() {
   FakeHeater h;
   fk::Controller c(&h);
+  c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
   uint32_t t = 1000;
   c.tick(t, true);
   c.set_power(30, Source::PHONE);
@@ -368,6 +357,7 @@ static void test_thermostat_in_controller() {
   // Warm enough at the start: armed, not started.
   FakeHeater h2;
   fk::Controller c2(&h2);
+  c2.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
   c2.tick(1000, true);
   c2.param_set(fk::T_CYCLE, 1, Source::BOARD);
   c2.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::BOARD);
@@ -409,15 +399,12 @@ static void test_thermostat_safety() {
     CHECK(c.status().room_c == 17.0f);
     c.tick(2000, false);
     CHECK(std::isnan(c.status().room_c));
-    c.room().wired(19.0f, 3000);  // the wired sensor stands in
-    c.tick(3000, false);
-    CHECK(c.status().room_c == 19.0f);
-    CHECK(c.status().room_fallback);
   }
   // The controller accepts a held run only when the heater can start now.
   {
     FakeHeater h;
     fk::Controller c(&h);
+    c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
     c.tick(1000, true);
     c.param_set(fk::T_CYCLE, 1, Source::BOARD);
     c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::BOARD);
@@ -440,6 +427,7 @@ static void test_thermostat_safety() {
   {
     FakeHeater h;
     fk::Controller c(&h);
+    c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
     uint32_t t = 1000;
     held_run(h, c, t);
     h.st.fault = fk::Fault::OVERHEAT;
@@ -455,6 +443,7 @@ static void test_thermostat_safety() {
   for (int power = 0; power < 2; power++) {
     FakeHeater h;
     fk::Controller c(&h);
+    c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
     uint32_t t = 1000;
     held_run(h, c, t);
     c.add_start_check([](Source, Mode) { return fk::Outcome::refuse(Result::REFUSED, "battery low"); });
@@ -494,12 +483,12 @@ static void test_tuning_params() {
   CHECK_EQ(int(c.status().altitude_trim_pct), INT8_MIN);  // altitude trim off
   CHECK(c.param_set(fk::A_ENABLED, 1, Source::PHONE).accepted());
   CHECK(c.param_set(fk::A_OFFSET, 0, Source::PHONE).accepted());
-  c.set_altitude(1000.0f);  // 10 % less fuel per 1000 m by default
+  c.set_altitude(2000.0f);  // 10 % less fuel per 1000 m above 1000 m by default
   c.tick(5000, true);
   CHECK_EQ(h.fuel_trim, -15);
   CHECK_EQ(c.status().altitude_trim_pct, -10);
   CHECK_EQ(c.status().fuel_trim_pct, -15);
-  CHECK(c.status().altitude_smoothed_m == 1000.0f);
+  CHECK(c.status().altitude_smoothed_m == 2000.0f);
   // The offset corrects the board's reading: shown, sent to the heater and trimmed on.
   CHECK(c.param_set(fk::A_OFFSET, -500, Source::PHONE).accepted());
   c.set_altitude(1000.0f);

@@ -22,8 +22,7 @@ namespace esphome {
 namespace flamekeeper {
 
 // Room temperature from the wired sensor (a DS18B20 on the harness), a Bluetooth thermometer and a
-// Home Assistant sensor (WIR-4). Until a source is chosen (automatic) the first of wired, Bluetooth,
-// Home Assistant that has a value is used; a chosen source with no value falls back in that order.
+// Home Assistant sensor (WIR-4). Only the chosen source is used.
 // The board adds the offset of each source (a board setting) to its readings.
 class RoomTemperature {
  public:
@@ -43,14 +42,9 @@ class RoomTemperature {
     this->bt_c_ = celsius;
     this->bt_ms_ = now == 0 ? 1 : now;
   }
-  // A source chosen by a person: it stays until a factory reset.
-  void set_source(RoomSource source) {
-    this->source_ = source;
-    this->chosen_ = true;
-  }
-  bool chosen() const { return this->chosen_; }
-  // The chosen source, else the automatic one: the first that has a reading (none: Bluetooth).
-  RoomSource source(uint32_t now) const;
+  // The one source in use (Bluetooth until one is chosen): no other source stands in for it.
+  void set_source(RoomSource source) { this->source_ = source; }
+  RoomSource source() const { return this->source_; }
   void set_offset(RoomSource source, float celsius) {
     if (uint8_t(source) < 4)
       this->offset_[uint8_t(source)] = celsius;
@@ -58,13 +52,11 @@ class RoomTemperature {
 
   // One source's reading now, offset added (NAN if it has none).
   float reading(RoomSource source, uint32_t now) const;
-  // The temperature to use now (NAN if no source has one); *fallback = a chosen source has no value
-  // and it came from another source.
-  float value(uint32_t now, bool *fallback) const;
+  // The temperature to use now: the chosen source's reading (NAN if it has none).
+  float value(uint32_t now) const { return this->reading(this->source_, now); }
 
  protected:
   RoomSource source_{RoomSource::BLUETOOTH};
-  bool chosen_{false};
   float ha_c_{NAN};
   float bt_c_{NAN};
   uint32_t bt_ms_{0};
@@ -78,11 +70,9 @@ struct Status : HeaterStatus {
   uint32_t capabilities{0};
   float room_c{NAN};
   RoomSource room_source{RoomSource::BLUETOOTH};
-  bool room_automatic{true};  // no source chosen yet (State byte 22 bit 1)
   float room_ha_c{NAN};  // each source's reading, offset added (Telemetry)
   float room_bt_c{NAN};
   float room_wired_c{NAN};
-  bool room_fallback{false};
   float intake_c{NAN};
   // The session: from a start out of off until off again, in any mode. The automations use it.
   Source run_source{Source::NONE};  // who started the session (NONE while off)

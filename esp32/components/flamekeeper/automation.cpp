@@ -1247,7 +1247,7 @@ void Automation::step_(uint32_t now) {
   // The wired sensor, chosen as the room source, with no reading for 10 minutes (counted from the
   // choice or the board's start when it never had one; a reading stays valid for 10 minutes).
   const RoomTemperature &room = this->c_.room();
-  const bool wired_chosen = room.chosen() && room.source(now) == RoomSource::WIRED;
+  const bool wired_chosen = room.source() == RoomSource::WIRED;
   if (!wired_chosen)
     this->wired_chosen_ms_ = now;
   const bool wired_lost = wired_chosen && std::isnan(room.reading(RoomSource::WIRED, now)) &&

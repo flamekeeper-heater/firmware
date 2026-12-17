@@ -189,13 +189,13 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 room temperature from a fallback source; bit 3 carbon is burning off now (the heat exchanger above "Carbon burns off above" while the [carbon buildup](#carbon-buildup) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise; bit 7 [remote support access](#remote-support-access) is on |
+| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 0; bit 3 carbon is burning off now (the heat exchanger above "Carbon burns off above" while the [carbon buildup](#carbon-buildup) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise; bit 7 [remote support access](#remote-support-access) is on |
 | 1 | u8 | requested mode: 0 off, 1 heat, 2 fan only, 3 priming |
 | 2 | u8 | heat mode: 0 power level, 1 temperature |
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
-| 8 | u8 | room temperature source in use: 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4). While none was chosen (byte 22 bit 1), the first of 3, 2, 1 that has a reading (none: 2). A chosen source with no reading: the first of 3, 2, 1 that has one is used (flag bit 2) |
+| 8 | u8 | room temperature source in use: 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4). Until one is chosen: 2. No other source stands in for it |
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
@@ -206,7 +206,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 18 | u16 | alerts active, [below](#alerts) |
 | 20 | u8 | automatic starts: bit 0 frost protection on; bit 1 disarmed after a problem (`AUTO_REARM` arms them again); bit 2 the board knows the time from a real source (not an estimate after a power cut: timers can run); bit 3 at least one timer enabled |
 | 21 | u8 | fuel left, % of the tank; `0xFF` with no tank size set |
-| 22 | u8 | flags: bit 0 a stop waits for the heater: it was asked while the heater did not answer (`SET_MODE` off answered `01`), and the heater gets it when it answers again. The bit clears in the same State as the heater state leaves 0 (unknown). Bit 1 no room source chosen yet (a new board, or after a factory reset): byte 8 is the automatic one. Bits 2-7 0 |
+| 22 | u8 | flags: bit 0 a stop waits for the heater: it was asked while the heater did not answer (`SET_MODE` off answered `01`), and the heater gets it when it answers again. The bit clears in the same State as the heater state leaves 0 (unknown). Bits 1-7 0 |
 | 23 | u8 | the timer slot whose run this is, `0xFF` when the run is not a timer's |
 | 24 | u32 | when the current run stops by itself, UTC Unix seconds: its timer's end, or the end `RUN_UNTIL` set (0: no end) |
 | 28 | u32 | this run's identity, 0 with no run: a random number per board boot in the high 16 bits, the runs started since that boot (from 1) in the low 16. Opaque to the app: a different value is a different run. **A run is a heat run**: it starts when the heater goes into heat (out of off) and lasts until the heater is really off, through stopping and cooling down, whatever changes on the way (power, target, heat mode, thermostat cycles). Fan only and priming are not runs (the id is 0). A start during the cooldown is a new run. How long it has run is in [Telemetry](#telemetry-1003) (it changes every second, State does not) |
@@ -766,8 +766,7 @@ Home Assistant is off on a new board and is switched on from the app (capability
 
 - **Off** means ESPHome's API does not listen and mDNS does not announce it, so Home Assistant
   neither finds nor reaches the board. The Home Assistant failsafe then never applies (no run can
-  start from Home Assistant), and the "Home Assistant" room temperature source falls back to the
-  wired sensor or a Bluetooth thermometer.
+  start from Home Assistant), and the "Home Assistant" room temperature source has no reading.
 - **Switching on** creates the API key on the board if there is none and shows it in the app. The
   user adds the board in Home Assistant (it is announced over mDNS) and pastes the key there.
   Because the board already has a key, nobody else on the network can add it first.
@@ -1086,7 +1085,7 @@ frost protection temperature, and stops it again once the room is "stop above" w
 - The run is a power-mode heat run at "Frost protection power" (a fixed power, not the
   thermostat); it stops when the room reaches temperature + stop above, and the user's own heat
   mode, target and power are put back.
-- No room temperature (source and fallbacks all unknown): no start, alert bit 6.
+- No room temperature (the chosen source has no reading): no start, alert bit 6.
 - An Off from a person during a frost run turns frost protection off (the setting), so it does
   not start again at once; the app shows it.
 
@@ -1272,13 +1271,14 @@ needs the scan to run a minute.
   from its name (`SBHT-…`). A RuuviTag, a Qingping and a Xiaomi on custom firmware give none. A
   board without it answers `10`; the app then names the make from the kind alone.
 
-No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature falls back.
+No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature is unknown.
 
-**Room temperature with three sources:** in the order the wired sensor, the Bluetooth thermometer,
-Home Assistant. While no source was chosen (State byte 22 bit 1: a new board, or after a factory
-reset), the first that has a reading. A chosen source (`SET_ROOM_SOURCE`, Home Assistant's select)
-stays; if it has no value, the first other one that has one (State flags bit 2, "fallback"). Each
-source's offset setting is added to its readings.
+**Room temperature from one source:** the wired sensor, a Bluetooth thermometer or Home Assistant,
+chosen with `SET_ROOM_SOURCE` or Home Assistant's select; the Bluetooth thermometer until one is
+chosen (a new board, or after a factory reset). The app's setup chooses the first of the wired
+sensor, the Bluetooth thermometer and Home Assistant that it finds. Only the chosen source is used:
+while it has no reading the room temperature is unknown, and the thermostat runs the heater at
+"Power without room temperature" (`0x11B`). Each source's offset setting is added to its readings.
 
 **The wired sensor** is one DS18B20 on the harness: pin 1 GND, pin 2 5 V (on at all times), pin 3
 DATA (1-Wire, 4.7 k pull-up on the board). Three wires: no parasite power. The board searches for it

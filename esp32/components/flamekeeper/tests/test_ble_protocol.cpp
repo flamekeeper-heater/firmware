@@ -320,7 +320,7 @@ static void test_state_and_telemetry() {
   CHECK_EQ(u16(out + 18), 0);  // no alerts, nothing automatic, no tank
   CHECK_EQ(out[20], 0);
   CHECK_EQ(out[21], 0xFF);
-  CHECK_EQ(out[22], 0x02);    // no stop waits for the heater; no room source chosen
+  CHECK_EQ(out[22], 0);       // no stop waits for the heater
   CHECK_EQ(out[23], 0xFF);    // no timer run
   CHECK_EQ(i32(out + 24), 0);
   CHECK_EQ(i32(out + 28), 0);  // no run
@@ -374,7 +374,6 @@ static void test_state_and_telemetry() {
   s.answering = true;
   s.failsafe_stopped = true;
   s.params_pending = 3;
-  s.room_fallback = true;
   s.update_running = true;
   s.mode = Mode::HEAT;
   s.heat_mode = fk::HeatMode::TEMPERATURE;
@@ -389,10 +388,10 @@ static void test_state_and_telemetry() {
   s.failsafe_left_s = 600;
   s.heat_source = Source::HOME_ASSISTANT;
   ble::encode_state(s, out);
-  CHECK_EQ(out[0], 0x07);  // bit 3 stays 0: heater state 8 shows an update
+  CHECK_EQ(out[0], 0x03);  // bit 3 stays 0: heater state 8 shows an update
   s.thermo_paused = true;
   ble::encode_state(s, out);
-  CHECK_EQ(out[0], 0x47);  // bit 6: the thermostat holds the run off
+  CHECK_EQ(out[0], 0x43);  // bit 6: the thermostat holds the run off
   s.thermo_paused = false;
   ble::encode_state(s, out);
   CHECK_EQ(out[1], 1);

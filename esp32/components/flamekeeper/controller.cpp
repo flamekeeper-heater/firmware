@@ -8,8 +8,6 @@
 namespace esphome {
 namespace flamekeeper {
 
-static const RoomSource ROOM_ORDER[] = {RoomSource::WIRED, RoomSource::BLUETOOTH, RoomSource::HOME_ASSISTANT};
-
 float RoomTemperature::reading(RoomSource source, uint32_t now) const {
   float v = NAN;
   switch (source) {
@@ -25,31 +23,6 @@ float RoomTemperature::reading(RoomSource source, uint32_t now) const {
     default: return NAN;
   }
   return std::isnan(v) ? NAN : v + this->offset_[uint8_t(source)];
-}
-
-RoomSource RoomTemperature::source(uint32_t now) const {
-  if (this->chosen_)
-    return this->source_;
-  for (RoomSource s : ROOM_ORDER)
-    if (!std::isnan(this->reading(s, now)))
-      return s;
-  return RoomSource::BLUETOOTH;
-}
-
-float RoomTemperature::value(uint32_t now, bool *fallback) const {
-  const RoomSource in_use = this->source(now);
-  float v = this->reading(in_use, now);
-  *fallback = false;
-  if (!std::isnan(v))
-    return v;
-  for (RoomSource s : ROOM_ORDER) {
-    v = this->reading(s, now);
-    if (!std::isnan(v)) {
-      *fallback = true;
-      return v;
-    }
-  }
-  return NAN;
 }
 
 Controller::Controller(Heater *heater) : heater_(heater) {
@@ -148,8 +121,7 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   } else if (this->thermo_stopped_ && mode == Mode::HEAT) {
     // This is already a heat run: the thermostat holds the heater off.
   } else if (mode == Mode::HEAT && this->heat_mode_ == HeatMode::TEMPERATURE && before.mode == Mode::OFF) {
-    bool fallback = false;
-    float room = this->room_.value(this->now_, &fallback);
+    float room = this->room_.value(this->now_);
     this->thermostat_.enable(this->now_, room, this->target_c_, float(this->power_));
     if (!this->thermostat_.want_heat()) {
       // The room is warm enough: the run is on, and the heater starts when the room cools down. Only
@@ -591,7 +563,7 @@ void Controller::load_tuning(const Tuning::Store &store) {
 
 void Controller::apply_tuning_() {
   this->thermostat_.set(this->tuning_.thermostat());
-  for (RoomSource r : ROOM_ORDER)
+  for (RoomSource r : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::WIRED})
     this->room_.set_offset(r, this->tuning_.offset(r));
   this->altitude_.set(this->tuning_.altitude());
   this->send_trims_();
@@ -638,8 +610,7 @@ void Controller::thermostat_step_(uint32_t now) {
     }
     return;
   }
-  bool fallback = false;
-  float room = this->room_.value(now, &fallback);
+  float room = this->room_.value(now);
   if (!this->thermostat_.enabled())
     this->thermostat_.enable(now, room, this->target_c_, hs.power_pct >= 0.0f ? hs.power_pct : float(this->power_));
   ThermostatOutput out = this->thermostat_.update(now, room, this->target_c_, hs.state == HeaterState::HEATING);
@@ -779,14 +750,11 @@ void Controller::refresh_() {
   s.capabilities = this->heater_->capabilities() | cap::ROOM_SOURCE | cap::TEMPERATURE |
                    (this->bluetooth_room_ ? cap::BLUETOOTH_ROOM : 0) | (this->ha_room_ ? cap::HA_ROOM : 0) |
                    (this->wired_room_ ? cap::WIRED_ROOM : 0);
-  s.room_source = this->room_.source(this->now_);
-  s.room_automatic = !this->room_.chosen();
+  s.room_source = this->room_.source();
   s.room_ha_c = this->room_.reading(RoomSource::HOME_ASSISTANT, this->now_);
   s.room_bt_c = this->room_.reading(RoomSource::BLUETOOTH, this->now_);
   s.room_wired_c = this->room_.reading(RoomSource::WIRED, this->now_);
-  bool fallback = false;
-  s.room_c = this->room_.value(this->now_, &fallback);
-  s.room_fallback = fallback;
+  s.room_c = this->room_.value(this->now_);
   s.intake_c = this->intake_c_;
   if (std::isnan(s.altitude_m))
     s.altitude_m = this->altitude_m_;

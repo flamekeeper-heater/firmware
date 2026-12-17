@@ -590,7 +590,7 @@ void AuxSwitch::write_state(bool state) {
 void FlamekeeperSelect::setup() {
   this->hub_->add_view(this);
   // The preference keeps the choice's code: the heat mode's (0-1), the room source's (version 1:
-  // 1-3, 0 none chosen yet).
+  // 1-3; 0 is none chosen, so the default stays).
   const bool room = this->kind_ == SelectKind::ROOM_SOURCE;
   this->pref_ = this->make_entity_preference<uint8_t>(room ? 1 : 0);
   uint8_t code;
@@ -631,9 +631,8 @@ void FlamekeeperSelect::show(const Status &s) {
 }
 
 // Saves the choice when it changed: the board also keeps a change from the phone through a restart.
-// The room source's automatic choice is not a choice (code 0).
 void FlamekeeperSelect::keep_(const Status &s) {
-  uint8_t v = this->kind_ == SelectKind::ROOM_SOURCE && s.room_automatic ? 0 : uint8_t(this->index_(s) + this->base_());
+  uint8_t v = uint8_t(this->index_(s) + this->base_());
   if (v != this->kept_code_) {
     this->kept_code_ = v;
     this->pref_.save(&v);

@@ -39,6 +39,7 @@ enum TuningId : uint16_t {
   A_MAX_REDUCTION,
   A_SMOOTHING = 0x125,  // 0x124 is not used
   A_DEADBAND,
+  A_MIN_ELEVATION,
   F_PUMP_SIZE = 0x130,  // mL per 1000 strokes, x10
   F_TANK,               // L, x10; 0 = no tank tracking
   F_LOW_ALERT,          // %

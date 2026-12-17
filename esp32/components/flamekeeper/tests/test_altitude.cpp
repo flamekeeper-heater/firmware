@@ -32,6 +32,7 @@ static AltitudeSettings on() {
   AltitudeSettings s;
   s.enabled = true;
   s.smoothing_s = 0;
+  s.min_elevation_m = 0;
   return s;
 }
 
@@ -112,7 +113,7 @@ static void test_trim_scaling() {
   CHECK(a.trim() == -20);
   s.pct_per_1000m = 8;
   a.set(s);
-  CHECK_NEAR(a.ideal_trim(), -16.0, 1e-4);  // counted from sea level
+  CHECK_NEAR(a.ideal_trim(), -16.0, 1e-4);  // counted from the minimum (0 here)
   CHECK(a.trim() == -16);
 }
 
@@ -123,7 +124,7 @@ static void test_clamps() {
   a.set(s);
   a.sample(0, 5000.0f);  // wants -50
   CHECK(a.trim() == -15);
-  a.sample(1000, -500.0f);  // below sea level: never adds fuel
+  a.sample(1000, -500.0f);  // below the minimum: never adds fuel
   CHECK_NEAR(a.ideal_trim(), 0.0, 1e-6);
   CHECK(a.trim() == 0);
 }
@@ -151,6 +152,17 @@ static void test_deadband() {
   }
   a.sample(200000, 300.0f);  // ideal -3: 1 away from -2 -> changes
   CHECK(a.trim() == -3);
+}
+
+static void test_min_elevation() {
+  AltitudeTrim a;
+  AltitudeSettings s = on();
+  s.min_elevation_m = 1000;
+  a.set(s);
+  a.sample(0, 500.0f);  // below the minimum: no trim
+  CHECK(a.trim() == 0);
+  a.sample(1000, 3000.0f);  // counted from the minimum: 2000 m at 10 %/1000 m
+  CHECK(a.trim() == -20);
 }
 
 static void test_disabled() {
@@ -202,6 +214,7 @@ int main() {
   test_trim_scaling();
   test_clamps();
   test_deadband();
+  test_min_elevation();
   test_disabled();
   test_wrap();
   printf("%d checks passed, %d failed\n", checks - failures, failures);
