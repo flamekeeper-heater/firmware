@@ -11,9 +11,9 @@ air heaters. The board has two processors:
 This repository holds the ESP32 firmware (ESPHome on ESP-IDF) and the C code shared with the
 safety MCU (the link protocol between the two, and the CO alarm).
 
-> **Status: in development.** The rev A2 board has not been produced yet, the safety MCU firmware
-> has not run on a chip yet, and the app protocol may still change. The install steps below
-> have not been tried on a real board.
+> **Status: in development.** The first rev A2 boards are built and run a heater, with the safety
+> MCU firmware on their STM32. The app protocol may still change. The install steps below have
+> not been tried on a real board.
 
 ## What it does
 

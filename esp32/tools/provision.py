@@ -373,7 +373,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 def parse_log(lines: list[str]) -> dict:
     out = {"project_version": None, "pin_source": None, "key_check": None, "safety_mcu": None,
-           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None}
+           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None,
+           "development_pin": None}
     in_link = False
     for line in lines:
         if m := re.search(r"Project \S+ version (\S+)", line):
@@ -385,7 +386,10 @@ def parse_log(lines: list[str]) -> dict:
         elif "PIN: from the configuration" in line:
             out["pin_source"] = "fixed"
         elif "PIN: random, kept on the board" in line:
-            out["pin_source"] = "random"
+            out["pin_source"] = "development"  # the config dump's words for the same random PIN
+        # A board without a key: its random PIN, for the boards ledger (JSON only, never a note line).
+        if m := re.search(r"Development PIN: (\d{6})\b", line):
+            out["development_pin"] = m.group(1)
         if m := re.search(r"Board key check: ([0-9a-f]{8})", line):
             out["key_check"] = m.group(1)
         # The newest HELLO: the safety MCU's version and its own checks (bit 0: the option bytes, WDG-4).
@@ -666,12 +670,12 @@ def cmd_selftest(args) -> dict:
             problems.append({"code": "serial-check", "text": f"{bad!r} was accepted"})
         except Stop:
             pass
-    lg = parse_log(["[C][safety_link:080]: Safety MCU link:", "[C][safety_link:080]:   MCU: not answering",
+    lg = parse_log(["[W][board:427]: Development PIN: 012345", "[C][safety_link:080]: Safety MCU link:", "[C][safety_link:080]:   MCU: not answering",
                     "[I][safety_link:075]: HELLO: Flamekeeper safety 0.1.24, checks 0x01 (option bytes), "
                     "self-test 0x0000 (none), peak 0 mA"])
     if (lg["safety_mcu"], lg["safety_version"], lg["safety_checks"], lg["safety_options"]) != (
-            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong"):
-        problems.append({"code": "log", "text": f"the HELLO line is not read: {lg}"})
+            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["development_pin"] != "012345":
+        problems.append({"code": "log", "text": f"the boot log lines are not read: {lg}"})
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":
         problems.append({"code": "simulation", "text": sim["text"]})
