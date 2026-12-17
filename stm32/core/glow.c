@@ -85,12 +85,14 @@ glow_cmd glow_period(glow *g, uint32_t now_ms, uint16_t power_w, const glow_meas
   if (g->last_width_us > 0) {
     if (g->last_width_us >= p->min_pulse_us) {
       g->i_ca = m->pulse_ca;
+      g->v_cv = m->pulse_cv;
       /* A pulse with (almost) no current is not a reading. Otherwise, a dead sense line or a
        * missed sample causes long pulses for a plug that can draw 100 A. Only probes follow. */
       g->have_reading = m->pulse_ca >= p->min_reading_ca;
     }
     uint64_t add = pulse_a2us(g->i_ca, g->last_width_us);
     g->bucket_a2us += add;
+    g->energy += (uint64_t) m->pulse_cv * m->pulse_ca * g->last_width_us;
   }
   g->last_width_us = 0;
   if (!g->supply_24v)
@@ -180,7 +182,17 @@ glow_cmd glow_period(glow *g, uint32_t now_ms, uint16_t power_w, const glow_meas
   uint32_t p_lim = vin < p->low_supply_cv ? p->p_low_supply_w : p->p_max_w;
   if (p_set > p_lim)
     p_set = p_lim;
-  uint64_t d_power = (uint64_t) p_set * 10000000000ull / ((uint64_t) vin * i_now);
+  /* GLW-2: the plug's own voltage in the last pulse, scaled like the current: the supply read in the
+   * gap is higher, because the supply and its wires drop under the pulse. Held to 75-100 % of the
+   * supply then: a faulty reading raises the power by a third at most. */
+  uint32_t v_then = g->vin_then_cv ? g->vin_then_cv : 1;
+  uint32_t v_plug = g->v_cv > v_then ? v_then : g->v_cv;
+  if (v_plug < v_then * 3u / 4u)
+    v_plug = v_then * 3u / 4u;
+  uint64_t v_now = (uint64_t) v_plug * vin / v_then;
+  if (v_now == 0)
+    v_now = 1;
+  uint64_t d_power = (uint64_t) p_set * 10000000000ull / (v_now * i_now);
   uint64_t d_start = (uint64_t) 1000000u * p->start_v_cv * p->start_v_cv / ((uint64_t) vin * vin);
   uint64_t d = d_power;
   uint32_t t_on = since(now_ms, g->on_since_ms);

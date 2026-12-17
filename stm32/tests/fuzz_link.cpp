@@ -494,6 +494,7 @@ struct Core : CoreRig<Core> {
     std::memset(gm, 0, sizeof(*gm));
     gm->vin_cv = supply;
     gm->pulse_ca = 6000;
+    gm->pulse_cv = supply;
     gm->airflow_ok = rpm >= 1000;
     gm->board_c10 = board;
   }

@@ -526,6 +526,8 @@ sensor:
       name: Fuel pump frequency
     glow_plug_power:
       name: Glow plug power
+    glow_plug_target_power:
+      name: Glow plug target power
     glow_plug_voltage:
       name: Glow plug voltage
     glow_plug_current:

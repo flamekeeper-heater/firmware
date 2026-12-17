@@ -521,8 +521,16 @@ int burn_latch_causes(const burn_inputs *in, burn_cause out[BURN_CAUSES_MAX]) {
 }
 
 int burn_fault_reset(burn *b, const burn_inputs *in) {
-  if (!b->fault_latched)
-    return R_REFUSED;
+  if (!b->fault_latched) {
+    /* A fault that needs no reset (a refused start, a flame-out): the reset clears what is shown.
+     * A stop that the fault began goes on as it was, with no glow at the stop. */
+    if (b->fault == BURN_FAULT_NONE)
+      return R_REFUSED;
+    b->fault = BURN_FAULT_NONE;
+    b->why = BURN_WHY_NONE;
+    b->stop_glow = 0;
+    return R_OK;
+  }
   if (in->overheat_latch || in->co_alarm || in->glow_fault || in->fan_fault || in->pump_fault ||
       in->mcu_fault)
     return R_REFUSED; /* the cause is still there */

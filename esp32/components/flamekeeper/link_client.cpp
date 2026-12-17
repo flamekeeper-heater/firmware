@@ -531,7 +531,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.supply_v = fixed(s.supply, LINK_UNKNOWN_U16, 100.0f);
   out.fan_rpm = fixed(s.fan_rpm, LINK_UNKNOWN_U16, 1.0f);
   out.pump_hz = fixed(s.pump, LINK_UNKNOWN_U16, 100.0f);
-  out.glow_w = fixed(s.glow_w, LINK_UNKNOWN_U16, 1.0f);
+  out.glow_target_w = fixed(s.glow_w, LINK_UNKNOWN_U16, 1.0f);
   out.power_pct = s.power == LINK_UNKNOWN_U8 ? NAN : float(s.power);
   out.target_pct = this->mode_ == LINK_MODE_HEAT || this->mode_ == LINK_MODE_FAN ? this->power_ : 0;
   out.power_reason = s.power_reason;
@@ -545,6 +545,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.pump_fuel_trim_pct = s.fuel_trim;
   out.run_time_s = s.run_time_s == LINK_UNKNOWN_U32 ? NAN : float(s.run_time_s);
   const link_detail &d = this->detail_;
+  out.glow_w = fixed(d.glow_w, LINK_UNKNOWN_U16, 1.0f);
   out.glow_v = fixed(d.glow_v, LINK_UNKNOWN_U16, 100.0f);
   out.glow_a = fixed(d.glow_a, LINK_UNKNOWN_U16, 100.0f);
   out.fan_v = fixed(d.fan_v, LINK_UNKNOWN_U16, 100.0f);
@@ -660,9 +661,11 @@ bool LinkClient::take_mcu_snapshot(uint8_t which, uint8_t *out) {
 Outcome LinkClient::reset_fault() {
   if (!this->up_ || !this->have_status_)
     return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
-  // A CO sensor fault latches in the MCU's CO alarm only, not as a heater fault (CO-2).
-  if (!(this->status_.flags & LINK_STATUS_FAULT_LATCHED) && this->detail_.co_state != uint8_t(CoState::SENSOR_FAULT))
-    return Outcome::refuse(Result::REFUSED, "the heater has no latched fault to reset");
+  // A fault that is not latched (a refused start) clears too. A CO sensor fault latches in the MCU's
+  // CO alarm only, not as a heater fault (CO-2).
+  if (!(this->status_.flags & LINK_STATUS_FAULT_LATCHED) && this->status_.fault == 0 &&
+      this->detail_.co_state != uint8_t(CoState::SENSOR_FAULT))
+    return Outcome::refuse(Result::REFUSED, "the heater has no fault to reset");
   return this->queue_(LINK_OP_FAULT_RESET, nullptr, 0);
 }
 

@@ -231,6 +231,7 @@ template <class Bench> struct HeaterBench : CoreRig<Bench> {
   void glow_meas_now(glow_meas *gm) {
     gm->vin_cv = m.supply_cv;
     gm->pulse_ca = uint16_t(last_glow_i * 100 + 0.5);
+    gm->pulse_cv = last_glow_i > 0 ? m.supply_cv : 0;
     gm->gap_ca = glow_ls && s.glow.on ? uint16_t(plug_amps() * 100) : 0;
     gm->airflow_ok = m.fan_rpm >= s.burn.p.glow_min_fan_rpm;
     gm->board_c10 = board_c10;

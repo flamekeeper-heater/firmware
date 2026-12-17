@@ -39,6 +39,14 @@ uint16_t analog_div19_cv(uint16_t raw, uint16_t vdda_mv) { return clamp16(analog
 
 uint16_t analog_glow_ca(uint16_t raw, uint16_t vdda_mv) { return clamp16(analog_mv(raw, vdda_mv) * 100u / 9u); }
 
+uint16_t analog_glow_pulse_cv(uint16_t pulse_raw, uint16_t gap_raw, uint16_t vdda_mv) {
+  if (pulse_raw == 0)
+    return 0;
+  /* e^(-115 us / 142 us) = 0.445: 1 / 0.555 = 1.802, 0.445 / 0.555 = 0.802. */
+  int32_t v = (int32_t) analog_div19_cv(pulse_raw, vdda_mv) * 1802 - (int32_t) analog_div19_cv(gap_raw, vdda_mv) * 802;
+  return v <= 0 ? 0u : clamp16((uint32_t) (v + 500) / 1000u);
+}
+
 uint16_t analog_pump_ma(uint16_t raw, uint16_t vdda_mv) { return clamp16(analog_mv(raw, vdda_mv) * 1000u / 450u); }
 
 uint16_t analog_pump_oc_raw(uint16_t ma, uint16_t vdda_mv) {

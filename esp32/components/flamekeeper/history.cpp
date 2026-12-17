@@ -24,7 +24,7 @@ uint8_t i8_of(float v, float step) {
   float x = std::round(v / step);
   return uint8_t(int8_t(x < -127 ? -127 : (x > 127 ? 127 : x)));
 }
-const uint32_t MAGIC = 0x31484B46;  // "FKH1"
+const uint32_t MAGIC = 0x32484B46;  // "FKH2": the RAM ring's header and the flash pages' layout mark
 const uint32_t SALT = 0xA5C3E1F7;
 }  // namespace
 
@@ -58,6 +58,7 @@ void encode_sample(const Status &s, uint8_t out[RECORD]) {
   out[7] = i8_of(s.room_c, 0.5f);
   out[8] = u8_of(s.supply_v, 0.125f);
   out[9] = u8_of(s.power_pct, 1.0f);
+  out[10] = u8_of(s.glow_target_w, 1.0f);
 }
 
 void encode_marker(uint32_t utc, Mark why, bool estimated, uint32_t interval_s, uint8_t out[RECORD]) {
@@ -127,11 +128,13 @@ bool RamRing::read(uint32_t seq, uint8_t out[RECORD]) const {
 
 FlashRing::FlashRing(Flash &flash) : f_(flash) {}
 
-bool FlashRing::page_seq_(size_t page, uint32_t *seq) const {
-  uint8_t b[4];
-  if (!this->f_.read(page * PAGE, b, 4))
+bool FlashRing::page_seq_(size_t page, uint32_t *seq, bool *marked) const {
+  uint8_t b[PAGE_HEAD];
+  if (!this->f_.read(page * PAGE, b, PAGE_HEAD))
     return false;
   *seq = get_u32(b);
+  if (marked != nullptr)
+    *marked = get_u32(b + 4) == MAGIC;
   return *seq != 0xFFFFFFFFu;
 }
 
@@ -145,8 +148,13 @@ bool FlashRing::begin() {
   uint32_t hi = 0, lo = 0;
   for (size_t p = 0; p < this->pages_; p++) {
     uint32_t s;
-    if (!this->page_seq_(p, &s))
+    bool marked;
+    if (!this->page_seq_(p, &s, &marked))
       continue;
+    if (!marked) {  // written with another record layout
+      this->reset(0);
+      return true;
+    }
     if (!this->any_ || s > hi)
       hi = s, newest = p;
     if (!this->any_ || s < lo)
@@ -164,7 +172,7 @@ bool FlashRing::begin() {
   size_t used = 0;
   for (; used < PER_PAGE; used++) {
     uint8_t r[RECORD];
-    if (!this->f_.read(newest * PAGE + 4 + used * RECORD, r, RECORD))
+    if (!this->f_.read(newest * PAGE + PAGE_HEAD + used * RECORD, r, RECORD))
       break;
     bool blank = true;
     for (uint8_t b : r)
@@ -218,9 +226,10 @@ void FlashRing::flush_from(const Store &ram) {
           this->oldest_ += uint32_t(gone * PER_PAGE);
         }
       }
-      uint8_t head[4];
+      uint8_t head[PAGE_HEAD];
       put_u32(head, this->next_);
-      if (!this->f_.write(this->write_page_ * PAGE, head, 4))
+      put_u32(head + 4, MAGIC);
+      if (!this->f_.write(this->write_page_ * PAGE, head, PAGE_HEAD))
         return;  // the next flush tries again
       if (!this->any_) {
         this->oldest_ = this->next_;
@@ -228,8 +237,8 @@ void FlashRing::flush_from(const Store &ram) {
         this->any_ = true;
       }
     }
-    // Bytes 2-9 first, then bytes 0-1: a record that a power cut cuts short has no valid head.
-    const size_t at = this->write_page_ * PAGE + 4 + this->write_slot_ * RECORD;
+    // Bytes 2 on first, then bytes 0-1: a record that a power cut cuts short has no valid head.
+    const size_t at = this->write_page_ * PAGE + PAGE_HEAD + this->write_slot_ * RECORD;
     if (!this->f_.write(at + 2, rec + 2, RECORD - 2) || !this->f_.write(at, rec, 2))
       return;
     this->next_++;
@@ -248,7 +257,7 @@ bool FlashRing::read(uint32_t seq, uint8_t out[RECORD]) const {
   uint32_t first;
   if (!this->page_seq_(page, &first) || first != this->oldest_ + k * PER_PAGE)
     return false;
-  if (!this->f_.read(page * PAGE + 4 + ((seq - this->oldest_) % PER_PAGE) * RECORD, out, RECORD))
+  if (!this->f_.read(page * PAGE + PAGE_HEAD + ((seq - this->oldest_) % PER_PAGE) * RECORD, out, RECORD))
     return false;
   // The head (bytes 0-1) is written last. A head that is not a sample's or a marker's is a record that
   // a power cut cut short: it is lost, and the read answer skips it.

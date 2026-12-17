@@ -245,6 +245,7 @@ size_t link_encode_detail(const link_detail *in, uint8_t *out) {
   link_put16(out + 30, in->fan_target);
   link_put16(out + 32, in->pump_low_strokes);
   link_put16(out + 34, in->pump_low_v);
+  link_put16(out + 36, in->glow_w);
   return LINK_DETAIL_SIZE;
 }
 
@@ -270,6 +271,7 @@ int link_decode_detail(const uint8_t *in, size_t len, link_detail *out) {
   out->fan_target = link_get16(in + 30);
   out->pump_low_strokes = link_get16(in + 32);
   out->pump_low_v = link_get16(in + 34);
+  out->glow_w = link_get16(in + 36);
   return 1;
 }
 
@@ -415,7 +417,7 @@ void link_detail_unknown(link_detail *d) {
   d->hall_edges = LINK_UNKNOWN_U16;
   d->pump_fault = 0;
   d->pump_end_ma = d->pump_mid_ma = d->pump_decay_ma = d->fan_target = LINK_UNKNOWN_U16;
-  d->pump_low_strokes = d->pump_low_v = LINK_UNKNOWN_U16;
+  d->pump_low_strokes = d->pump_low_v = d->glow_w = LINK_UNKNOWN_U16;
 }
 
 /* ---------------------------------------------------------------- MCU side */

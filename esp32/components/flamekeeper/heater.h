@@ -237,7 +237,8 @@ struct HeaterStatus {
   float supply_v{NAN};
   float fan_rpm{NAN};
   float pump_hz{NAN};
-  float glow_w{NAN};
+  float glow_w{NAN};         // the power the plug took, the mean of the last second
+  float glow_target_w{NAN};  // the power the safety MCU asks of the plug
   float glow_v{NAN};
   float fan_v{NAN};  // the fan drive voltage
   float glow_a{NAN};

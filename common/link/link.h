@@ -202,8 +202,9 @@ typedef struct {
   uint16_t fan_target; /* the fan speed the sequencer asks for, rpm (0: off) */
   uint16_t pump_low_strokes; /* PMP-15: full strokes with no current rise since the MCU's power-up, wrapping */
   uint16_t pump_low_v; /* the pump's + wire in the last of them (its lowest reading), 0.01 V */
+  uint16_t glow_w;     /* GLW-2: the power the plug took, the mean of the last second, W */
 } link_detail;
-#define LINK_DETAIL_SIZE 36
+#define LINK_DETAIL_SIZE 38
 
 #define LINK_PARAM_NAME_MAX 24
 typedef struct {

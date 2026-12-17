@@ -40,6 +40,7 @@ typedef struct {
   uint16_t pulse_v; /* GLOW_VSENSE from the same scan; 0 when no pulse was on then */
   uint16_t gap_i;   /* GLOW_ISENSE at the end of the gap before that pulse */
   uint16_t gap_vin; /* VIN_SENSE then */
+  uint16_t gap_v;   /* GLOW_VSENSE then: where its filter starts when the pulse begins */
 } hal_glow_sample;
 /* Returns 1 once per glow period (5 ms), after the in-pulse reading, and gives that period's
  * readings in s. */

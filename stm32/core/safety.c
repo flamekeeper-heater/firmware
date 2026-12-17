@@ -143,6 +143,7 @@ static void on_detail(void *ctx, link_detail *out) {
   out->pump_decay_ma = s->pump.decay_ma;
   out->pump_low_strokes = s->pump.low_strokes;
   out->pump_low_v = s->pump.low_v_cv;
+  out->glow_w = s->glow_w;
   out->fan_target = s->fan.target == 0xFFFFu ? LINK_UNKNOWN_U16 : s->fan.target;
   out->co_state = c->state;
   out->co_ppm = s->co_shown_n ? (uint16_t) ((s->co_shown_sum + s->co_shown_n / 2u) / s->co_shown_n)
@@ -369,13 +370,14 @@ static int on_fault_reset(void *ctx) {
     (void) monitor_clear(&s->mon);
   /* A user reset also clears the stages' own faults, if the burn accepts the reset. */
   burn_inputs in = s->in;
+  const uint8_t was_latched = s->burn.fault_latched;
   in.mcu_fault = mcu_why(&s->mon);
   in.co_alarm = s->co.alarm;
   in.glow_fault = 0;
   in.fan_fault = 0;
   in.pump_fault = 0;
   int r = burn_fault_reset(&s->burn, &in);
-  if (r == LINK_OK) {
+  if (r == LINK_OK && was_latched) {
     if (s->glow.fault != GLOW_FAULT_NONE)
       glow_clear_fault(&s->glow); /* the heat budget stays as used (GLW-21) */
     if (s->fan.fault != FAN_FAULT_NONE)
@@ -462,6 +464,7 @@ void safety_init(safety *s, uint32_t now, const burn_inputs *in, uint8_t reset_r
   budget_params_default(&d.budget);
   budget_init(&s->budget, &d.budget, now);
   s->glow_limit_w = 0xFFFFu;
+  s->glow_w_ms = now;
   params_init(&s->params);
   burn_init(&s->burn, &s->params.live, now, in);
   s->chk.p.rearm_max_c10 = s->burn.p.overheat_derate_c10; /* until the stored settings are taken */
@@ -635,6 +638,13 @@ glow_cmd safety_glow_period(safety *s, uint32_t now, glow_meas *m) {
   glow_cmd c = glow_period(&s->glow, now, power_w, m);
   if (last_width > 0)
     budget_glow_pulse(&s->budget, m->pulse_ca, last_width); /* PWR-1: its share, as read in it */
+  uint32_t window = since(now, s->glow_w_ms);
+  if (window >= 1000u) { /* the delivered power: 0.01 V x 0.01 A x us per ms is 10^7 W */
+    uint64_t w = (s->glow.energy + 5000000ull * window) / (10000000ull * window);
+    s->glow_w = (uint16_t) (w > 0xFFFEu ? 0xFFFEu : w);
+    s->glow.energy = 0;
+    s->glow_w_ms = now;
+  }
 #ifdef SAFETY_BENCH
   if (bench_probe && c.width_us > 0)
     s->bench.glow_probe = 0; /* one pulse, then the plug is off again */

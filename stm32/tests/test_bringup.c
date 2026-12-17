@@ -61,9 +61,10 @@ uint8_t bringup_chip_glow_period(hal_glow_sample *g) {
   if ((int32_t) (chip.now - chip.glow_next_ms) < 0)
     return 0;
   chip.glow_next_ms = chip.now + 5;
-  g->pulse_i = 0;
+  g->pulse_i = g->pulse_v = 0;
   g->gap_i = 0;
   g->gap_vin = vin_counts(chip.vin);
+  g->gap_v = counts(chip.vin / 19.0);
   if (chip.glow_us) {
     sim.glow_pulses++;
     sim.glow_last_us = chip.glow_us;

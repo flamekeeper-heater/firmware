@@ -286,6 +286,7 @@ std::string HttpApi::status_json() const {
   j.maybe_int("hall_edges", s.hall_edges);
   j.number("pump_hz", s.pump_hz, 2);
   j.number("glow_w", s.glow_w, 0);
+  j.number("glow_target_w", s.glow_target_w, 0);
   j.number("glow_v", s.glow_v, 2);
   j.number("glow_a", s.glow_a, 2);
   j.maybe_int("co_ppm", s.co_ppm);

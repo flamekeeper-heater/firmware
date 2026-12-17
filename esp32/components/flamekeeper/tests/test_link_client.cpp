@@ -626,7 +626,7 @@ static void test_params() {
   // Factory reset of the MCU's parameters, and a fault reset.
   // For each, an event gives the MCU's own result later.
   CHECK(r.client.reset_parameters().accepted());
-  CHECK(r.client.reset_fault().result == Result::REFUSED);  // nothing latched
+  CHECK(r.client.reset_fault().result == Result::REFUSED);  // no fault
   r.mcu.fault = 4;
   r.run(200);
   CHECK(r.client.reset_fault().accepted());

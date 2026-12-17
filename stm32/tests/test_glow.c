@@ -10,27 +10,31 @@
 
 #define PERIOD_MS 5u
 
-/* A glow plug: resistance from cold to hot as it heats; 0.02 Ohm of wiring in series. */
+/* A glow plug: resistance from cold to hot as it heats; 0.02 Ohm of wiring in series. The supply
+ * has r_src of its own (and its cables): it drops under the pulse, and the board reads the plug's
+ * + side (GLOW_VSENSE) after that drop. */
 typedef struct {
   double r_cold, r_hot, heat; /* heat 0 cold .. 1 at full power */
-  double vin;
+  double vin, r_src;
 } plug;
 
 static double plug_r(const plug *pl) { return pl->r_cold + (pl->r_hot - pl->r_cold) * pl->heat; }
-static double plug_i(const plug *pl) { return pl->vin / (plug_r(pl) + 0.02); }
+static double plug_i(const plug *pl) { return pl->vin / (plug_r(pl) + 0.02 + pl->r_src); }
 
 typedef struct {
   glow g;
   plug pl;
   uint32_t now;
   uint16_t last_width;
-  double last_i;
+  double last_i, last_v;
+  double v_sense_scale; /* the GLOW_VSENSE reading against the true value (1: correct) */
   int airflow, trip;
   double gap_a;
   int16_t board_c10;
   /* Results. */
   int cap_violations, rms_violations;
   double energy_j, window_j; /* plug energy: total, and since the last window reset */
+  double sense_j;            /* energy at the plug's + side (as GLOW_VSENSE sees it) */
   double max_bucket;
   uint32_t pulses, probes;
   uint32_t last_pulse_ms;
@@ -45,12 +49,14 @@ static void rig_init(rig *r, double r_cold, double r_hot, double vin) {
   r->pl.r_cold = r_cold, r->pl.r_hot = r_hot, r->pl.vin = vin;
   r->airflow = 1;
   r->board_c10 = 300;
+  r->v_sense_scale = 1.0;
 }
 
 static void period(rig *r, uint16_t power_w) {
   glow_meas m;
   m.vin_cv = (uint16_t) (r->pl.vin * 100 + 0.5);
   m.pulse_ca = (uint16_t) (r->last_i * 100 + 0.5);
+  m.pulse_cv = (uint16_t) (r->last_v * r->v_sense_scale * 100 + 0.5);
   m.gap_ca = (uint16_t) (r->gap_a * 100 + 0.5);
   m.airflow_ok = (uint8_t) r->airflow;
   m.board_c10 = r->board_c10;
@@ -77,6 +83,8 @@ static void period(rig *r, uint16_t power_w) {
     r->last_pulse_ms = r->now;
   r->last_width = c.width_us;
   r->last_i = c.width_us > 0 ? i : 0;
+  r->last_v = c.width_us > 0 ? r->pl.vin - i * r->pl.r_src : 0;
+  r->sense_j += r->last_v * i * c.width_us / 1e6;
   double e = i * i * plug_r(&r->pl) * c.width_us / 1e6;
   r->energy_j += e;
   r->window_j += e;
@@ -176,6 +184,32 @@ static void test_supply_jump(void) {
   CHECK(r.rms_violations == 0);
 }
 
+static void test_sagging_supply(void) {
+  /* GLW-2: a supply that drops 1.2 V under each pulse. The duty follows the plug's voltage in the
+   * pulse, so the plug still gets the requested power, and the delivered energy the planner counts
+   * matches it. */
+  rig r;
+  rig_init(&r, 0.2, 1.0, 13.8);
+  r.pl.r_src = 0.1;
+  run(&r, 26000, 90);
+  r.sense_j = 0;
+  r.g.energy = 0;
+  run(&r, 2000, 90);
+  double delivered = r.sense_j / 2.0;
+  double counted = (double) r.g.energy / 1e7 / 2000.0;
+  CHECK(delivered > 90 * 0.97 && delivered < 90 * 1.03);
+  CHECK(fabs(counted - delivered) < delivered * 0.03);
+  CHECK(r.rms_violations == 0);
+  /* A dead GLOW_VSENSE line: the voltage counts as 75 % of the supply, no less. */
+  r.v_sense_scale = 0;
+  run(&r, 2000, 90);
+  r.sense_j = 0;
+  run(&r, 2000, 90);
+  CHECK(r.sense_j / 2.0 < 90 / 0.75 * 1.03);
+  if (check_failures)
+    printf("  sagging supply: delivered %.1f W, counted %.1f W\n", delivered, counted);
+}
+
 static void test_stuck_low_side(void) {
   rig r;
   rig_init(&r, 0.2, 1.0, 12.6);
@@ -233,7 +267,7 @@ static void test_airflow_and_board(void) {
   rig_init(&r, 0.2, 1.0, 12.6);
   run(&r, 2000, 90);
   r.airflow = 0;
-  glow_meas m = {1260, 0, 0, 0, 300, 0};
+  glow_meas m = {1260, 0, 0, 0, 0, 300, 0};
   glow_cmd c = glow_period(&r.g, r.now, 90, &m);
   CHECK(c.enable == 0 && c.width_us == 0); /* in the same period */
   r.airflow = 1;
@@ -309,7 +343,7 @@ static void test_no_reading_no_long_pulses(void) {
   g.bucket_a2us = 0;
   uint16_t longest = 0;
   for (uint32_t t = 0; t < 5000; t += 5) {
-    glow_meas m = {2600, 0, 0, 1, 300, 0}; /* 26 V, a reading of 0 A */
+    glow_meas m = {2600, 0, 0, 0, 1, 300, 0}; /* 26 V, a reading of 0 A */
     glow_cmd c = glow_period(&g, t, 90, &m);
     if (c.width_us > longest)
       longest = c.width_us;
@@ -324,7 +358,7 @@ static void test_reset_starts_empty(void) {
   glow_params_default(&p);
   glow_init(&g, &p, 1000);
   CHECK(glow_bucket_a2s(&g) == 0);
-  glow_meas m = {1260, 0, 0, 1, 300, 0};
+  glow_meas m = {1260, 0, 0, 0, 1, 300, 0};
   glow_cmd c = glow_period(&g, 1005, 90, &m);
   CHECK(c.width_us == 150); /* a probe at once */
 }
@@ -338,6 +372,7 @@ int main(void) {
   test_low_supply();
   test_probe_after_gap();
   test_supply_jump();
+  test_sagging_supply();
   test_stuck_low_side();
   test_high_side_trips();
   test_airflow_and_board();

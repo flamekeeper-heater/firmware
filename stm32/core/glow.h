@@ -3,12 +3,12 @@
  * readings. It returns whether the high side can be on, and the length of the next pulse. Plain
  * C99, integer maths, no hardware access. Host-tested in ../tests/test_glow.c against a plug model.
  *
- * The planner sets each width before the pulse starts: from the current read in the last pulse,
- * scaled by the supply change since then, plus a margin. Nothing cuts a pulse short. Limits per
- * pulse: the current caps (short pulses at high current), 15 A rms, at most 99 % duty. Limits per
- * run: the requested power, a gentle start, and a heat budget for the switching transistors. A
- * reading needs a pulse of at least 150 us, so a duty below that becomes 150 us pulses at a lower
- * rate.
+ * The planner sets each width before the pulse starts: from the current and the plug's voltage read
+ * in the last pulse, scaled by the supply change since then, plus a margin. Nothing cuts a pulse
+ * short. Limits per pulse: the current caps (short pulses at high current), 15 A rms, at most 99 %
+ * duty. Limits per run: the requested power, a gentle start, and a heat budget for the switching
+ * transistors. A reading needs a pulse of at least 150 us, so a duty below that becomes 150 us
+ * pulses at a lower rate.
  *
  * Figures marked provisional in the defaults wait for measurements on the first boards. */
 #ifndef FLAMEKEEPER_GLOW_H
@@ -62,6 +62,7 @@ void glow_params_default(glow_params *p);
 typedef struct {
   uint16_t vin_cv;      /* VIN_SENSE in the gap before this pulse, 0.01 V */
   uint16_t pulse_ca;    /* GLOW_ISENSE read inside the last pulse, 0.01 A (ignored if there was none) */
+  uint16_t pulse_cv;    /* GLOW_VSENSE from the same scan: the plug's voltage in that pulse, 0.01 V */
   uint16_t gap_ca;      /* GLOW_ISENSE in the gap before this pulse */
   uint8_t airflow_ok;   /* a fresh Hall speed at or above the glow's minimum (GLW-14) */
   int16_t board_c10;    /* board thermistor */
@@ -84,6 +85,7 @@ typedef struct {
   uint32_t last_pulse_ms;   /* when the last pulse with a reading went out */
   uint8_t have_reading;
   uint16_t i_ca;            /* current read in the last pulse */
+  uint16_t v_cv;            /* the plug's voltage read in the last pulse */
   uint16_t vin_then_cv;     /* supply when that pulse went out */
   uint32_t credit_us;       /* on-time owed (low duties become fewer pulses) */
   uint64_t bucket_a2us;     /* heat budget used, A2 x us */
@@ -92,6 +94,7 @@ typedef struct {
   uint8_t trips;
   uint32_t trip_ms;         /* when the last trip began its hold */
   uint8_t holding;
+  uint64_t energy;          /* delivered to the plug, 0.01 V x 0.01 A x us: the caller reads and clears it */
 } glow;
 
 /* At boot only. After a reset the heat budget starts empty; the burn runs the fan longer before the

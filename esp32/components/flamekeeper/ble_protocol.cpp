@@ -568,6 +568,7 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   out[46] = s.power_reason;
   out[47] = s.overheat_trim_pct;
   put_fixed_i16(out + 48, s.board_temp_c, 10.0f);  // the safety MCU's board thermistor
+  put_fixed_u16(out + 50, s.glow_target_w, 1.0f);
   return TELEMETRY_SIZE;
 }
 

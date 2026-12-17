@@ -4,6 +4,7 @@
 // replies, an MCU reset in the middle of a run or with a start in flight, the board update flag, the
 // CO alarm, and the glow derate of the input-current budget.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "../../common/test/check.h"
@@ -55,7 +56,7 @@ struct Bench : HeaterBench<Bench> {
 
 // PWR-1, PWR-2: on a low supply with a fan that draws 4 A, the glow gets only what the 11 A budget
 // leaves (11 A less 0.2 A headroom, the fan, the pump and 7.5 W of logic). The app sees the derated
-// power, and the run still lights.
+// power, asked and measured, and the run still lights.
 static void test_glow_derated_by_budget() {
   Bench b;
   b.m.supply_cv = 1150;
@@ -71,6 +72,8 @@ static void test_glow_derated_by_budget() {
   // 11 - 0.2 - 4.0 (and the model's few mA) - 0.65 = 6.1 A at 11.5 V: about 70 W.
   CHECK(b.s.glow_limit_w >= 66 && b.s.glow_limit_w <= 71);
   CHECK(b.client.raw_status().glow_w == b.s.glow_limit_w);
+  // The plug takes what it is asked: the measured power in Detail (GLW-2) is the derated target.
+  CHECK(std::abs(int(b.client.raw_detail().glow_w) - int(b.s.glow_limit_w)) <= 3);
   b.run(8 * SEC); /* a whole 10 s of preheat in the estimate's window: it stays at the budget */
   CHECK(budget_avg_ma(&b.s.budget) <= 11000 && budget_avg_ma(&b.s.budget) >= 10600);
   CHECK(b.run_until_state(BURN_STATE_HEATING, 5 * MIN));

@@ -145,7 +145,7 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper rev A2 |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 2. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 3. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -239,7 +239,7 @@ text is the English name of this code.
 
 ### Telemetry (`1003`)
 
-Measurements. 50 bytes. Notified at most once a second while the heater is not off, and at most
+Measurements. 52 bytes. Notified at most once a second while the heater is not off, and at most
 every 10 s otherwise.
 
 | Offset | Type | Field |
@@ -250,7 +250,7 @@ every 10 s otherwise.
 | 6 | u16 | fan speed, rpm |
 | 8 | u16 | fan voltage (the fan's drive), 0.01 V |
 | 10 | u16 | fuel pump frequency, 0.01 Hz |
-| 12 | u16 | glow plug power, W |
+| 12 | u16 | glow plug power, W: what the plug took, the mean of the last second (each pulse's width x the plug's voltage x its current, both read in the pulse) |
 | 14 | u16 | glow plug voltage, 0.01 V |
 | 16 | u16 | glow plug current, 0.01 A |
 | 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale. Ignition: where its ramp is on the power line, up to the Ignition power. Warm-up and heating: the power of the fuel line, before the fuel trims (bytes 42 and 47). Fan only: the fan's own power, after the board-hot and budget caps. 0 in every other step (off, the start checks, preheat, purge, burn-off, cooldown, priming): nothing is on the power line |
@@ -271,6 +271,7 @@ every 10 s otherwise.
 | 46 | u8 | why byte 18 is, or is not, byte 45: the power reason, below |
 | 47 | u8 | the overheat fuel trim as applied, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting. It is less than the setting's line asks when Pump min holds the rate up |
 | 48 | i16 | board temperature (the safety MCU's thermistor), 0.1 °C (`0x8000` unknown) |
+| 50 | u16 | glow plug target power, W: what the safety MCU asks of the plug, after the input budget (byte 46's reason 10). Byte 12 is less while the plug starts gently, and when the plug cannot take it (a 24 V plug on 12 V, the current limits) |
 
 Power reasons (byte 46). When more than one applies, the first in this order is given: 12, 13, 1,
 11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0.
@@ -332,7 +333,7 @@ after the previous result:
 | `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4); a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
-| `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone. `2F` at once when the heater has no latched fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
+| `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone, and clears a fault shown that needs no reset (a refused start) at once. `2F` at once when the heater shows no fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
 | `0A` | HEATER_LOG | u8 first entry wanted, counted back from the newest (0 = the newest) | (none), [The heater's fault log](#the-heaters-fault-log) |
 | `0B` | HEATER_LOG_CLEAR | | (none) |
 | `0F` | EXCHANGER_MARKS | | (none), [Exchanger marks](#exchanger-marks) |
@@ -897,9 +898,10 @@ below it a 12 V system's, and one for the other system (it would never trip, or 
 start) is refused with `2E`, naming both ("Low battery cut-off is 11.5 V but the supply reads 25.1 V:
 correct it in Settings"). With the cut-off off, or no supply reading, it does not check. A running
 heater is never affected. There is no glow plug voltage setting: a heater with a safety MCU finds
-the plug's type itself at a cold start. A plug it does not recognise refuses the start (fault reason
-19, "glow plug not recognised"); a 24 V plug on a 12 V supply, or a warm start on a 12 V supply
-before the type is found, starts with alert bit 12.
+the plug's type itself: at a cold start, or at any start that reads below 1.1 Ω (only a 12 V plug
+reads that low). A plug it does not recognise refuses the start (fault reason 19, "glow plug not
+recognised"); a 24 V plug on a 12 V supply, or a warm start on a 12 V supply before the type is
+found, starts with alert bit 12.
 
 ### Pump size
 
@@ -1460,14 +1462,14 @@ restarts, written to flash only on those events; a factory reset clears them.
 | | | 20 | the safety chip's power-up test failed (event 19; no alert) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
-readings were kept for this entry"). Part 0, the readings, 95 bytes:
+readings were kept for this entry"). Part 0, the readings, 97 bytes:
 
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u32 | the first log sequence number the snapshot covers |
 | 4 | u8 | reason, above (the first entry's) |
 | 5 | 40 bytes | [State](#state-1002), as it was then |
-| 45 | 50 bytes | [Telemetry](#telemetry-1003), as it was then |
+| 45 | 52 bytes | [Telemetry](#telemetry-1003), as it was then |
 
 For reasons 2 and 18 (and an alert logged with them) the State and Telemetry are the run's last
 ones before it stopped, not the stopped heater's.
@@ -1537,11 +1539,11 @@ bit for it.
 
 | Board | In memory | In flash |
 |---|---|---|
-| ESP32 (8,000 bytes of RTC slow memory) | 798 records: 3.3 h running, or 2.7 days off | none |
-| Rev A2 (16,000 bytes of LP SRAM; 1 MB partition) | 1,598 records, 6.6 h | 102,000 records: 425 h running, or 354 days off |
+| ESP32 (8,000 bytes of RTC slow memory) | 725 records: 3.0 h running, or 2.5 days off | none |
+| Rev A2 (16,000 bytes of LP SRAM; 1 MB partition) | 1,452 records, 6.0 h | 89,760 records: 374 h running, or 311 days off |
 
 The hour after a run takes 240 records of these: after one long run the ESP32 ring holds its last
-2.3 hours and the hour after it, and a day off takes 288 more. Markers take a few more: one per run,
+2.0 hours and the hour after it, and a day off takes 288 more. Markers take a few more: one per run,
 one where the slow rate starts, and a checkpoint every 200 samples (50 minutes running, 16.7 hours
 off), so that the oldest records the ring holds can always be placed in time.
 
@@ -1549,7 +1551,7 @@ off), so that the oldest records the ring holds can always be placed in time.
 link. Answers u32 first (the first record in this answer: the one asked for, or the oldest kept
 if that is gone) ‖ u32 next (the number the next record will get) ‖ u8 interval, s (15: a marker's
 interval when its bytes 8-9 are 0) ‖ u8 n ‖
-n records of 10 bytes, in order. n = 0 when nothing is newer. Ask again from first + n until first
+n records of 11 bytes, in order. n = 0 when nothing is newer. Ask again from first + n until first
 reaches next; one request at a time. A `first` above the number asked for means the records between
 are gone (dropped out, or lost to a power cut).
 
@@ -1560,18 +1562,19 @@ A record, little-endian:
 | 0 | u16 | bits 0-11: heat exchanger, 0.1 °C from -40.0 °C (value / 10 - 40; 4095 unknown); bits 12-15: the heater's state (as State's), or 15: a marker |
 | 2 | u8 | fan, 25 rpm steps |
 | 3 | u8 | fuel pump, 0.05 Hz steps |
-| 4 | u8 | glow plug, W |
+| 4 | u8 | glow plug, W: what it took (Telemetry byte 12) |
 | 5 | u8 | glow plug, 0.1 A steps |
 | 6 | i8 | intake air, °C |
 | 7 | i8 | room, 0.5 °C steps |
 | 8 | u8 | supply, 0.125 V steps |
 | 9 | u8 | power the heater runs at, % (Telemetry byte 18's scale) |
+| 10 | u8 | glow plug target power, W (Telemetry byte 50) |
 
 Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) gives
 the time of the sample that follows it: bytes 2-5 are its UTC time (u32, 0 while the board does not
 know the time), byte 6 why, byte 7 bit 0 the time is an estimate (the board's clock was not
 trusted: restored after a power cut), bytes 8-9 the segment's interval in s (u16; 0 for the
-answer's interval, 15; 300 at the slow rate). Every marker starts a segment: its first sample is at
+answer's interval, 15; 300 at the slow rate), byte 10 is 0. Every marker starts a segment: its first sample is at
 the marker's time, then one every interval exactly. Why:
 
 | why | Meaning |

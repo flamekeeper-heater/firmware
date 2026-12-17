@@ -404,7 +404,8 @@ static void records() {
     s.supply_v = 12.34f;
     s.fan_rpm = 3412.0f;
     s.pump_hz = 2.8f;
-    s.glow_w = 0.0f;
+    s.glow_w = 76.4f;
+    s.glow_target_w = 90.0f;
     s.power_pct = 55.4f;
     s.fault_reason = 8;
     s.intake_c = -12.0f;
@@ -429,16 +430,16 @@ static void records() {
     s.board_temp_c = 41.26f;
     uint8_t out[ble::TELEMETRY_SIZE];
     size_t n = ble::encode_telemetry(s, out);
-    CHECK_EQ(n, 50);
+    CHECK_EQ(n, 52);
     Obj e;
     e.add("exchangerC", "187.3").add("supplyV", "12.34").add("fanRpm", "3412").add("pumpHz", "2.8")
-        .add("glowW", "0").add("powerPercent", "55").add("panelFault", "8").add("intakeC", "-12")
+        .add("glowW", "76").add("powerPercent", "55").add("panelFault", "8").add("intakeC", "-12")
         .add("coPpm", "3").add("altitudeM", "1712").add("runningSeconds", "123456").add("fanV", "7.86")
         .add("glowV", "9.5").add("glowA", "8.04").add("pressureHpa", "1013.3").add("coState", "3")
         .add("runSeconds", "8040").add("roomWiredC", "19.4").add("roomHomeAssistantC", "21.1")
         .add("roomBluetoothC", "-4.5").add("altitudeTrimPercent", "-17").add("fuelTrimPercent", "-12")
         .add("altitudeSmoothedM", "1706").add("targetPercent", "55").add("powerReason", "8")
-        .add("overheatTrimPercent", "12").add("boardC", "41.3");
+        .add("overheatTrimPercent", "12").add("boardC", "41.3").add("glowTargetW", "90");
     record("telemetry, every value", "telemetry", out, n, e);
 
     fk::Status u;  // everything unknown
@@ -451,7 +452,7 @@ static void records() {
         .add("runSeconds", "0").add("roomWiredC", "null").add("roomHomeAssistantC", "null")
         .add("roomBluetoothC", "null").add("altitudeTrimPercent", "null").add("fuelTrimPercent", "0")
         .add("altitudeSmoothedM", "null").add("targetPercent", "0").add("powerReason", "0")
-        .add("overheatTrimPercent", "0").add("boardC", "null");
+        .add("overheatTrimPercent", "0").add("boardC", "null").add("glowTargetW", "null");
     record("telemetry, everything unknown", "telemetry", out, n, z);
   }
 
@@ -1294,11 +1295,13 @@ static void records() {
     st.answering = true;
     st.state = fk::HeaterState::STARTING;
     st.run_id = 0x00010001;  // a run the board started: why 0
-    st.heat_exchanger_c = 21.4f, st.fan_rpm = 1450, st.pump_hz = 1.2f, st.glow_w = 92, st.glow_a = 7.8f;
+    st.heat_exchanger_c = 21.4f, st.fan_rpm = 1450, st.pump_hz = 1.2f, st.glow_w = 84, st.glow_a = 7.8f;
+    st.glow_target_w = 90;
     st.room_c = 18.5f, st.supply_v = 12.25f, st.power_pct = 1;
     rec.tick(1000, 1768194000u, true, st);  // records 1000 (marker) and 1001
     st.state = fk::HeaterState::HEATING;
     st.heat_exchanger_c = 96.3f, st.fan_rpm = 2650, st.pump_hz = 2.35f, st.glow_w = 0, st.glow_a = 0, st.power_pct = 45;
+    st.glow_target_w = 0;
     rec.tick(16000, 1768194015u, true, st);  // 1002
     st.heat_exchanger_c = NAN, st.intake_c = -3.0f;
     rec.tick(31000, 1768194030u, true, st);  // 1003
@@ -1307,17 +1310,17 @@ static void records() {
     c.add("requestId", num(cmd[0])).add("opcode", num(cmd[1])).add("args", q(hex(cmd.data() + 2, cmd.size() - 2)));
     record("command HISTORY_READ from 1000, at most 11", "command", cmd.data(), cmd.size(), c);
     Bytes out = r.run(cmd);
-    CHECK(out[2] == 0 && out.size() == 3 + 10 + 4 * 10);
+    CHECK(out[2] == 0 && out.size() == 3 + 10 + 4 * fk::history::RECORD);
     Obj e = result_expect(out);
     e.add("history",
           "{\"first\": 1000, \"next\": 1004, \"intervalS\": 15, \"records\": ["
           "{\"marker\": true, \"utc\": 1768194000, \"why\": 0}, "
-          "{\"state\": 2, \"heatExchangerC\": 21.4, \"fanRpm\": 1450, \"pumpHz\": 1.2, \"glowW\": 92, "
-          "\"glowA\": 7.8, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 1}, "
+          "{\"state\": 2, \"heatExchangerC\": 21.4, \"fanRpm\": 1450, \"pumpHz\": 1.2, \"glowW\": 84, "
+          "\"glowA\": 7.8, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 1, \"glowTargetW\": 90}, "
           "{\"state\": 3, \"heatExchangerC\": 96.3, \"fanRpm\": 2650, \"pumpHz\": 2.35, \"glowW\": 0, "
-          "\"glowA\": 0, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45}, "
+          "\"glowA\": 0, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45, \"glowTargetW\": 0}, "
           "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2650, \"pumpHz\": 2.35, \"glowW\": 0, "
-          "\"glowA\": 0, \"intakeC\": -3, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45}]}");
+          "\"glowA\": 0, \"intakeC\": -3, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45, \"glowTargetW\": 0}]}");
     record("result, HISTORY_READ a marker and three samples", "result", out.data(), out.size(), e);
     Bytes none = r.run({0x58, ble::op::HISTORY_READ, 0xEC, 0x03, 0, 0, 11});  // from 1004: nothing newer
     CHECK(none[2] == 0 && none.size() == 13 && none[12] == 0);
@@ -1339,16 +1342,16 @@ static void records() {
     rec.tick(1000, 1768190001u, false, st);   // 2000 marker (estimated), 2001 sample
     rec.tick(10000, 1768194000u, true, st);  // 2002 marker (clock set), 2003 sample
     Bytes out = r.run({0x59, ble::op::HISTORY_READ, 0xD0, 0x07, 0, 0, 11});
-    CHECK(out[2] == 0 && out[12] == 4 && out[13 + 7] == 0x01 && out[13 + 20 + 7] == 0x00);
+    CHECK(out[2] == 0 && out[12] == 4 && out[13 + 7] == 0x01 && out[13 + 2 * fk::history::RECORD + 7] == 0x00);
     Obj e = result_expect(out);
     e.add("history",
           "{\"first\": 2000, \"next\": 2004, \"intervalS\": 15, \"records\": ["
           "{\"marker\": true, \"utc\": 1768190001, \"why\": 0, \"estimated\": true}, "
           "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
-          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}, "
+          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}, "
           "{\"marker\": true, \"utc\": 1768194000, \"why\": 1, \"estimated\": false}, "
           "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
-          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}]}");
+          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}]}");
     record("result, HISTORY_READ an estimated marker, then the clock set", "result", out.data(), out.size(), e);
   }
   {
@@ -1368,11 +1371,12 @@ static void records() {
     for (uint32_t t = 0; t <= 205 * 15000; t += 1000)
       rec.tick(t, 1768194000u + t / 1000, true, st);
     Bytes out = r.run({0x5A, ble::op::HISTORY_READ, 0x7E, 0x0C, 0, 0, 6});  // from 3198, at most 6
-    CHECK(out[2] == 0 && out[12] == 6 && out[13 + 30] == 0x00 && out[13 + 30 + 1] == 0xF0 && out[13 + 30 + 6] == 4);
+    CHECK(out[2] == 0 && out[12] == 6 && out[13 + 3 * fk::history::RECORD] == 0x00 &&
+          out[13 + 3 * fk::history::RECORD + 1] == 0xF0 && out[13 + 3 * fk::history::RECORD + 6] == 4);
     Obj e = result_expect(out);
     const char *sample =
         "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
-        "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20}";
+        "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}";
     std::string h = std::string("{\"first\": 3198, \"next\": 3208, \"intervalS\": 15, \"records\": [") + sample +
                     ", " + sample + ", " + sample +
                     ", {\"marker\": true, \"utc\": 1768197000, \"why\": 4, \"estimated\": false}, " + sample +
@@ -1401,11 +1405,12 @@ static void records() {
     for (uint32_t t = 15000; t <= 3915000; t += 1000)
       rec.tick(t, 1768194000u + t / 1000, true, st);
     Bytes out = r.run({0x5B, ble::op::HISTORY_READ, 0x92, 0x10, 0, 0, 11});  // from 4242
-    CHECK(out[2] == 0 && out[12] == 4 && out[13 + 10 + 6] == 5 && out[13 + 10 + 8] == 0x2C && out[13 + 10 + 9] == 0x01);
+    CHECK(out[2] == 0 && out[12] == 4 && out[13 + fk::history::RECORD + 6] == 5 &&
+          out[13 + fk::history::RECORD + 8] == 0x2C && out[13 + fk::history::RECORD + 9] == 0x01);
     Obj e = result_expect(out);
     const char *sample =
         "{\"state\": 1, \"heatExchangerC\": null, \"fanRpm\": 0, \"pumpHz\": null, \"glowW\": null, "
-        "\"glowA\": null, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.5, \"powerPercent\": 20}";
+        "\"glowA\": null, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}";
     std::string h = std::string("{\"first\": 4242, \"next\": 4246, \"intervalS\": 15, \"records\": [") + sample +
                     ", {\"marker\": true, \"utc\": 1768197615, \"why\": 5, \"estimated\": false, \"intervalS\": 300}, " +
                     sample + ", " + sample + "]}";

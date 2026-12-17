@@ -66,6 +66,11 @@ static void test_record() {
   CHECK_EQ(fk::get_u16(r) & 0x0FFF, 1425 + 400);  // 0.1 C from -40.0 C
   CHECK_EQ(fk::get_u16(r) >> 12, int(fk::HeaterState::HEATING));
   CHECK(r[2] == 126 && r[3] == 50 && r[4] == 0 && r[5] == 0);  // 3150 rpm / 25, 2.5 Hz / 0.05
+  CHECK_EQ(r[10], 0xFF);                                        // no glow target known
+  s.glow_w = 87.4f;
+  s.glow_target_w = 90;
+  h::encode_sample(s, r);
+  CHECK(r[4] == 87 && r[10] == 90);  // the glow plug: measured, then asked
   CHECK_EQ(r[6], 0x80);                                         // no intake sensor: unknown
   CHECK(int8_t(r[7]) == 39 && r[8] == 101 && r[9] == 60);       // 19.5 C x2, 12.625 V x8, 60 %
   s.heat_exchanger_c = NAN;
@@ -73,13 +78,14 @@ static void test_record() {
   h::encode_sample(s, r);
   CHECK_EQ(fk::get_u16(r), (int(fk::HeaterState::COOLING) << 12) | 0x0FFF);
   h::encode_marker(1768194000u, h::Mark::CLOCK_SET, false, h::INTERVAL_S, r);
-  CHECK(fk::get_u16(r) == 0xF000 && fk::get_u32(r + 2) == 1768194000u && r[6] == 1 && fk::get_u16(r + 8) == 0);
+  CHECK(fk::get_u16(r) == 0xF000 && fk::get_u32(r + 2) == 1768194000u && r[6] == 1 && fk::get_u16(r + 8) == 0 &&
+        r[10] == 0);
   h::encode_marker(1768194000u, h::Mark::IDLE, false, h::IDLE_INTERVAL_S, r);
   CHECK(r[6] == 5 && fk::get_u16(r + 8) == 300);
 }
 
 static void test_ram_ring() {
-  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 25, 0xDEADBEEF);  // 100 bytes: 10 records
+  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 28, 0xDEADBEEF);  // 112 bytes: 10 records
   h::RamRing ring(words.data(), words.size(), 500);
   CHECK(!ring.kept() && ring.capacity() == 10 && ring.next_seq() == 500 && ring.oldest_seq() == 500);
   uint8_t r[h::RECORD];
@@ -275,7 +281,7 @@ static void test_markers() {
     return fk::get_u16(r) >> 12 == h::MARKER ? int(r[6]) : -1;
   };
 
-  std::vector<uint32_t> w(h::RamRing::HEADER_WORDS + 400, 0);  // 160 records
+  std::vector<uint32_t> w(h::RamRing::HEADER_WORDS + 400, 0);  // 145 records
   h::RamRing ring(w.data(), w.size(), 0);
   h::Recorder rec(ring);
   run(rec, 0, 30000, U, s);            // run 1: marker, 2 samples
@@ -323,8 +329,15 @@ static void test_markers() {
 }
 
 static void test_flash_ring() {
-  FakeFlash flash(4 * 4096);  // 4 sectors: 3 x 400 records kept at most
-  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 400, 0);  // 160 records in RAM
+  // A ring written with another record layout (no layout mark in its pages) is erased at the start.
+  FakeFlash old(2 * 4096);
+  std::memset(old.mem.data(), 0, 4 + 25 * 10);  // the first page of a ring of 10-byte records
+  h::FlashRing fr_old(old);
+  CHECK(fr_old.begin() && fr_old.empty() && old.mem[0] == 0xFF && old.mem[4] == 0xFF);
+
+  FakeFlash flash(4 * 4096);  // 4 sectors: 3 x 352 records kept at most
+  const uint32_t per_sector = h::FlashRing::PAGES_PER_SECTOR * h::FlashRing::PER_PAGE;
+  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 400, 0);  // 145 records in RAM
   h::RamRing ram(words.data(), words.size(), 0);
   h::FlashRing fr(flash);
   CHECK(fr.begin() && fr.empty());
@@ -336,9 +349,9 @@ static void test_flash_ring() {
     store.flush();
   }
   CHECK_EQ(store.next_seq(), 2000);
-  CHECK_EQ(fr.next_seq(), 2000);  // 80 whole pages written
-  // Flash holds from the start of its oldest kept sector; RAM the last 160.
-  CHECK(store.oldest_seq() >= 2000 - 1600 && store.oldest_seq() <= 2000 - 1200);
+  CHECK_EQ(fr.next_seq(), 2000);
+  // Flash holds from the start of its oldest kept sector; RAM the last 145.
+  CHECK(store.oldest_seq() >= 2000 - 4 * per_sector && store.oldest_seq() <= 2000 - 3 * per_sector);
   CHECK(store.read(store.oldest_seq(), r) && val(r) == store.oldest_seq());
   CHECK(store.read(1700, r) && val(r) == 1700 && store.read(1999, r) && val(r) == 1999);
 
@@ -405,7 +418,7 @@ static void test_flash_ring() {
 }
 
 static void test_read_answer() {
-  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 250, 0);  // 100 records
+  std::vector<uint32_t> words(h::RamRing::HEADER_WORDS + 275, 0);  // 100 records
   h::RamRing ring(words.data(), words.size(), 0);
   uint8_t r[h::RECORD];
   for (uint32_t i = 0; i < 130; i++) {
@@ -413,10 +426,10 @@ static void test_read_answer() {
     ring.append(r);
   }
   uint8_t out[132];
-  size_t n = h::encode_read(ring, 0, 255, out, 129);  // too old: from the oldest; at most 11
+  size_t n = h::encode_read(ring, 0, 255, out, sizeof(out));  // too old: from the oldest; at most 11
   CHECK(n == 10 + 11 * h::RECORD && fk::get_u32(out) == 30 && fk::get_u32(out + 4) == 130);
   CHECK(out[8] == 15 && out[9] == 11 && val(out + 10) == 30 && val(out + 10 + 10 * h::RECORD) == 40);
-  n = h::encode_read(ring, 125, 11, out, 129);  // the last five
+  n = h::encode_read(ring, 125, 11, out, sizeof(out));  // the last five
   CHECK(n == 10 + 5 * h::RECORD && out[9] == 5 && val(out + 10) == 125);
   n = h::encode_read(ring, 500, 11, out, 129);  // nothing newer
   CHECK(n == 10 && fk::get_u32(out) == 130 && out[9] == 0);

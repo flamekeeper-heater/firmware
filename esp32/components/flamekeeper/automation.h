@@ -232,11 +232,11 @@ class Automation {
     uint8_t burn;      // 1: window holds the burn check's samples (reasons 3-5)
     uint8_t mcu;       // 1: mcu holds the safety MCU's record (LNK-14)
     uint8_t state[40];      // State, as encoded then
-    uint8_t telemetry[50];  // Telemetry, as encoded then
+    uint8_t telemetry[52];  // Telemetry, as encoded then
     uint8_t window[40];     // LOG_DETAIL part 1
     uint8_t mcu_rec[MCU_SNAPSHOT_SIZE];  // LOG_DETAIL part 2
   };
-  static const uint32_t SNAPSHOT_CHECK = 0x534E5035UL;  // "SNP5"
+  static const uint32_t SNAPSHOT_CHECK = 0x534E5036UL;  // "SNP6"
   static const size_t SNAPSHOTS = 16;
   using SnapshotLoad = std::function<bool(size_t slot, Snapshot &out)>;
   using SnapshotSave = std::function<void(size_t slot, const Snapshot &in)>;

@@ -267,7 +267,7 @@ static void test_info() {
   p.name[0] = 0;
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
-  CHECK_EQ(out[2], 0x22);  // the PIN changed; not set up (bit 2); records revision 2 (bits 4-7)
+  CHECK_EQ(out[2], 0x32);  // the PIN changed; not set up (bit 2); records revision 3 (bits 4-7)
   // The heater's bits 0-3 and 5, bit 4 (the wired sensor port), bit 7 (Bluetooth thermometers),
   // bit 10 (a Home Assistant room sensor), bit 11 (the heater's fault log); bit 6 (the board's) is
   // always set.
@@ -283,10 +283,10 @@ static void test_info() {
   p.pin_changed = true;
   ble::encode_info(fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
-  CHECK_EQ(out[2], 0x22);
+  CHECK_EQ(out[2], 0x32);
   p.configured = true;  // set up: bit 2
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x26);
+  CHECK_EQ(out[2], 0x36);
   p.configured = false;
   CHECK_EQ(u16(out + 14), 0);
   // Pairing locked by failed PINs, with the seconds left.
@@ -294,11 +294,11 @@ static void test_info() {
   p.pairing_locked = true;
   p.pairing_wait_s = 300;
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x21);
+  CHECK_EQ(out[2], 0x31);
   CHECK_EQ(u16(out + 14), 300);
   p.pairing_locked = false;  // the seconds count only while locked
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x20);  // bit 3 is not used and stays 0
+  CHECK_EQ(out[2], 0x30);  // bit 3 is not used and stays 0
   CHECK_EQ(u16(out + 14), 0);
 }
 
@@ -329,12 +329,12 @@ static void test_state_and_telemetry() {
   ble::encode_state(s, out);
   CHECK_EQ(out[12], uint8_t(Source::TIMER));
   s.ending_source = Source::NONE;
-  CHECK_EQ(ble::encode_telemetry(s, out), 50);
+  CHECK_EQ(ble::encode_telemetry(s, out), 52);
   CHECK(out[45] == 0 && out[46] == 0 && out[47] == 0);  // nothing asked, no trim
   CHECK_EQ(u16(out + 48), 0x8000);                      // no board temperature
   CHECK_EQ(u16(out + 0), 0x8000);
   CHECK_EQ(u16(out + 2), 0x8000);
-  for (int at : {4, 6, 8, 10, 12, 14, 16, 20, 24})
+  for (int at : {4, 6, 8, 10, 12, 14, 16, 20, 24, 50})
     CHECK_EQ(u16(out + at), 0xFFFF);
   CHECK_EQ(out[18], 0xFF);
   CHECK_EQ(u16(out + 22), 0x8000);

@@ -79,13 +79,18 @@ static void test_cold_definition(void) {
 static void test_warm_starts(void) {
   plug pl;
   setup(&pl);
-  /* No remembered type: refused on 24 V (GLW-11). On 12 V, a hot 12 V plug (below 1.1 Ohm, which
-   * no 24 V plug reads) starts with no warning; a reading that can be a 24 V plug warns. */
+  /* No remembered type (GLW-11). A reading that can be a 24 V plug: refused on 24 V, a warning on
+   * 12 V, and nothing recorded. */
   CHECK(judge(&pl, 1 * MIN, 26.0, 3.0, 1500, 300) == PLUG_REFUSE_UNVERIFIED);
-  CHECK(judge(&pl, 1 * MIN, 12.6, 0.9, 1500, 300) == PLUG_GO);
+  CHECK(judge(&pl, 1 * MIN, 26.0, 1.2, 1500, 300) == PLUG_REFUSE_UNVERIFIED);
   CHECK(judge(&pl, 1 * MIN, 12.6, 1.2, 1500, 300) == PLUG_WARN);
   CHECK(judge(&pl, 1 * MIN, 12.6, 3.0, 1500, 300) == PLUG_WARN);
-  CHECK(pl.rec.verified_v == 0); /* only a cold start records the type */
+  CHECK(pl.rec.verified_v == 0 && !pl.save_pending);
+  /* Below 1.1 Ohm, which no 24 V plug reads: a 12 V plug, warm, on a 24 V supply too. It starts
+   * at once and is recorded. */
+  CHECK(judge(&pl, 1 * MIN, 26.0, 0.9, 1500, 300) == PLUG_GO);
+  CHECK(pl.rec.verified_v == 12 && pl.save_pending);
+  CHECK(judge(&pl, 1 * MIN, 12.6, 0.9, 1500, 300) == PLUG_GO);
 
   /* A 24 V plug found cold: warm (3 Ohm) it goes on 24 V, and on 12 V with the warning. */
   CHECK(judge(&pl, 11 * MIN, 26.0, 1.6, 100, 100) == PLUG_GO);
@@ -109,7 +114,7 @@ static void test_warm_starts(void) {
   /* A new plug: the board forgets the remembered type. */
   plug_new_plug(&pl);
   CHECK(pl.rec.verified_v == 0 && pl.save_pending);
-  CHECK(judge(&pl, 12 * MIN, 26.0, 1.0, 1500, 300) == PLUG_REFUSE_UNVERIFIED);
+  CHECK(judge(&pl, 12 * MIN, 26.0, 1.2, 1500, 300) == PLUG_REFUSE_UNVERIFIED);
   /* The next cold start finds the new plug. */
   CHECK(judge(&pl, 30 * MIN, 26.0, 1.6, 100, 100) == PLUG_GO);
   CHECK(pl.rec.verified_v == 24);

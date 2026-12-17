@@ -156,7 +156,8 @@ static const Field STATUS_FIELDS[] = {
      FK_DOC("The fan speed sensor's edges since the safety MCU's power-up, wrapping at 65536; turning the fan "
             "by hand must raise it")},
     {"pump_hz", Type::NUMBER, "Hz", true, FK_DOC("Fuel pump rate")},
-    {"glow_w", Type::NUMBER, "W", true, FK_DOC("Glow plug power")},
+    {"glow_w", Type::NUMBER, "W", true, FK_DOC("Glow plug power: what the plug took, the mean of the last second")},
+    {"glow_target_w", Type::NUMBER, "W", true, FK_DOC("Glow plug target power: what the safety MCU asks of the plug")},
     {"glow_v", Type::NUMBER, "V", true, FK_DOC("Glow plug voltage inside its pulse (the last pulse in the past second; 0 when none)")},
     {"glow_a", Type::NUMBER, "A", true, FK_DOC("Glow plug current inside its pulse (the last pulse in the past second; 0 when none)")},
     {"co_ppm", Type::INTEGER, "ppm", true, FK_DOC("Carbon monoxide")},

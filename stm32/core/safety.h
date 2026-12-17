@@ -31,7 +31,7 @@ extern "C" {
 
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 24
+#define SAFETY_VERSION_PATCH 25
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -52,6 +52,8 @@ typedef struct {
   monitor mon;            /* the MCU's own supply and tick (PWR-5, GLW-1) */
   budget budget;          /* the input-current budget (PWR-1, PWR-2) */
   uint16_t glow_limit_w;  /* ... the glow's power limit at the last glow period */
+  uint16_t glow_w;        /* GLW-2: the power the plug took, the mean of the last second, W */
+  uint32_t glow_w_ms;     /* ... when that second began */
   co_alarm co;            /* the CO alarm, present as the CO-fitted parameter says (CO-1) */
   /* CO-10: the shown ppm, the mean of the last SAFETY_CO_SHOWN_S readings (the alarm does not use it). */
   uint16_t co_shown[SAFETY_CO_SHOWN_S];

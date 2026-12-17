@@ -41,9 +41,12 @@ uint8_t hal_glow_period(hal_glow_sample *g) {
     return 0;
   chip.glow_next_ms += 5;
   g->pulse_i = counts(sim.glow_pulse_a * 0.009);
-  g->pulse_v = counts(sim.glow_pulse_v / 19.0);
+  /* GLOW_VSENSE's 142 us filter starts at the supply and has gone 55 % of the way to the plug's
+   * voltage when the pulse reading is picked. */
+  g->pulse_v = sim.glow_pulse_v > 0 ? counts((sim.glow_pulse_v + 0.445 * (chip.vin - sim.glow_pulse_v)) / 19.0) : 0;
   g->gap_i = counts(sim.glow_gap_a * 0.009);
   g->gap_vin = vin_counts(chip.vin);
+  g->gap_v = counts(chip.vin / 19.0);
   return 1;
 }
 void hal_uart_write(const uint8_t *d, size_t n) {

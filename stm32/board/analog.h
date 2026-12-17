@@ -24,6 +24,10 @@ uint32_t analog_mv(uint16_t raw, uint16_t vdda_mv);
 uint16_t analog_vin_cv(uint16_t raw, uint16_t vdda_mv);     /* PWR-8, PWR-9: x 106.8 / 6.8, corrected */
 uint16_t analog_div19_cv(uint16_t raw, uint16_t vdda_mv);   /* GLOW_VSENSE, PUMP_VSENSE: x 19 */
 uint16_t analog_glow_ca(uint16_t raw, uint16_t vdda_mv);    /* GLW-18: 9 mV per A */
+/* GLW-18: the plug's voltage in a pulse, from GLOW_VSENSE picked 105-125 us into it (pulse_raw) and
+ * in the gap before it (gap_raw). The 142 us filter has then gone only 55 % of the way, thus
+ * V = (V_pulse - 0.445 x V_gap) / 0.555. 0 when pulse_raw is 0 (no pulse). */
+uint16_t analog_glow_pulse_cv(uint16_t pulse_raw, uint16_t gap_raw, uint16_t vdda_mv);
 uint16_t analog_pump_ma(uint16_t raw, uint16_t vdda_mv);    /* PMP-17: 0.45 V per A */
 uint16_t analog_fan_ma(uint16_t raw, uint16_t vdda_mv);     /* FAN-8: 15 mV per A */
 /* The threshold of the pump overcurrent watchdog (PMP-7). PUMP_ISENSE counts above it mean more

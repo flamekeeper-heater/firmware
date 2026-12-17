@@ -1422,6 +1422,20 @@ static void test_glow_health() {
   CHECK_EQ(r.a.maintenance().glow_baseline_mohm, 0xFFFF);
   glow_start(r, 1.2f);
   CHECK(r.a.maintenance().glow_baseline_mohm >= 1190 && r.a.maintenance().glow_baseline_mohm <= 1210);
+  // A start stopped during the preheat: the plug was still heating, so no reading.
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.h.st.state = HeaterState::STARTING;
+  r.h.st.glow_a = 8.0f;
+  r.h.st.glow_v = 8.0f * 0.7f;
+  r.step(25 * SEC);
+  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  r.h.st.glow_a = 0.0f;
+  r.h.st.glow_v = 0.0f;
+  r.h.st.state = HeaterState::STOPPING;
+  r.step(5 * SEC);
+  r.h.st.state = HeaterState::OFF;
+  r.step(5 * SEC);
+  CHECK_EQ(r.a.maintenance().glow_n, 1);
 }
 
 // "Track glow plug wear" off: the readings and the baseline continue, with no alert, and a raised

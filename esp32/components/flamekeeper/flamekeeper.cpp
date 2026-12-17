@@ -370,6 +370,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
       case SensorKey::FAN_SPEED: v = s.fan_rpm; break;
       case SensorKey::PUMP_FREQUENCY: v = s.pump_hz; break;
       case SensorKey::GLOW_PLUG_POWER: v = s.glow_w; break;
+      case SensorKey::GLOW_PLUG_TARGET_POWER: v = s.glow_target_w; break;
       case SensorKey::GLOW_PLUG_VOLTAGE: v = s.glow_v; break;
       case SensorKey::FAN_VOLTAGE: v = s.fan_v; break;
       case SensorKey::GLOW_PLUG_CURRENT: v = s.glow_a; break;

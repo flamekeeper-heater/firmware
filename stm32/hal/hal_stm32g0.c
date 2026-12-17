@@ -411,7 +411,7 @@ uint16_t hal_vrefint_cal(void) { return VREFINT_CAL; }
 
 static volatile hal_glow_sample glow_ready;
 static volatile uint8_t glow_fresh;
-static uint16_t gap_i, gap_vin; /* the last gap pick, for the hand-over in the next period */
+static uint16_t gap_i, gap_vin, gap_v; /* the last gap pick, for the hand-over in the next period */
 
 void TIM3_IRQHandler(void) {
   uint32_t sr = TIM3->SR & (TIM_SR_CC2IF | TIM_SR_CC3IF);
@@ -420,12 +420,14 @@ void TIM3_IRQHandler(void) {
   if ((sr & TIM_SR_CC3IF) && !pulse_on) { /* the end of the gap */
     gap_i = adc_buf[HAL_ADC_GLOW_I];
     gap_vin = adc_buf[HAL_ADC_VIN];
+    gap_v = adc_buf[HAL_ADC_GLOW_V];
   }
   if (sr & TIM_SR_CC2IF) { /* inside the pulse */
     glow_ready.pulse_i = pulse_on ? adc_buf[HAL_ADC_GLOW_I] : 0u;
     glow_ready.pulse_v = pulse_on ? adc_buf[HAL_ADC_GLOW_V] : 0u;
     glow_ready.gap_i = gap_i;
     glow_ready.gap_vin = gap_vin;
+    glow_ready.gap_v = gap_v;
     glow_fresh = 1;
   }
 }
@@ -438,6 +440,7 @@ uint8_t hal_glow_period(hal_glow_sample *g) {
   g->pulse_v = glow_ready.pulse_v;
   g->gap_i = glow_ready.gap_i;
   g->gap_vin = glow_ready.gap_vin;
+  g->gap_v = glow_ready.gap_v;
   glow_fresh = 0;
   irq_restore(m);
   return 1;

@@ -1,4 +1,4 @@
-// History of readings (PROTOCOL.md, HISTORY_READ). The board writes one 10-byte record every 15 s
+// History of readings (PROTOCOL.md, HISTORY_READ). The board writes one 11-byte record every 15 s
 // while the heater is not off, and for an hour after each run. At other times with the heater off,
 // it writes one record every 5 minutes. The records go into a ring that a board restart does not
 // clear (RTC or LP memory). On boards with a history partition, they also go into a flash ring.
@@ -18,7 +18,7 @@ namespace esphome {
 namespace flamekeeper {
 namespace history {
 
-static const size_t RECORD = 10;
+static const size_t RECORD = 11;
 static const uint32_t INTERVAL_S = 15;
 // While the heater is off, outside the hour after a run. These samples belong to no run.
 static const uint32_t IDLE_INTERVAL_S = 300;
@@ -89,17 +89,19 @@ class Flash {
   virtual bool erase_sector(size_t sector) = 0;
 };
 
-// The long ring in flash: pages of 256 bytes. Each page holds a u32 sequence number and up to 25
-// records in order. The ring writes each record when it comes from the RAM ring, its head (bytes
-// 0-1) last. Thus a power cut loses only the record in progress (a read of it fails), and the
-// numbers continue exactly. The ring erases a sector
-// just before it starts the first page of the sector. This drops the oldest 400 records. An
-// unwritten record slot reads all 0xFF, and no record has that value.
+// The long ring in flash: pages of 256 bytes. Each page holds a u32 sequence number, the u32 layout
+// mark and up to 22 records in order. A written page with another mark (a different record
+// layout) erases the ring at the start. The ring writes each record when it comes from the RAM
+// ring, its head (bytes 0-1) last. Thus a power cut loses only the record in progress (a read of
+// it fails), and the numbers continue exactly. The ring erases a sector just before it starts the
+// first page of the sector. This drops the oldest 352 records. An unwritten record slot reads all
+// 0xFF, and no record has that value.
 class FlashRing {
  public:
   static const size_t SECTOR = 4096;
   static const size_t PAGE = 256;
-  static const size_t PER_PAGE = 25;
+  static const size_t PAGE_HEAD = 8;  // the sequence number and the layout mark
+  static const size_t PER_PAGE = (PAGE - PAGE_HEAD) / RECORD;
   static const size_t PAGES_PER_SECTOR = SECTOR / PAGE;
   explicit FlashRing(Flash &flash);
   // Finds the written pages (after a restart). False if the partition is too small.
@@ -115,7 +117,8 @@ class FlashRing {
   void reset(uint32_t start_seq);  // empty, numbers from start_seq (erases the flash)
 
  protected:
-  bool page_seq_(size_t page, uint32_t *seq) const;
+  // False for an unwritten page. *marked: the page has this layout's mark.
+  bool page_seq_(size_t page, uint32_t *seq, bool *marked = nullptr) const;
   Flash &f_;
   size_t sectors_{0};
   size_t pages_{0};

@@ -547,7 +547,7 @@ void Automation::step_fuel_(uint32_t now, const Status &s, uint32_t utc) {
   const float dt = float(uint32_t(now - this->last_ms_)) / 1000.0f;
   const float pump = s.answering ? s.pump_hz : 0.0f;
   const bool burn = s.answering && burning(s.state);
-  const bool glow = s.answering && std::isfinite(s.glow_w) && s.glow_w > 1.0f;
+  const bool glow = s.answering && std::isfinite(s.glow_target_w) && s.glow_target_w > 1.0f;
   this->meter_.add(dt, pump, this->c_.tuning().pump_ml_per_stroke(), burn, glow, utc, this->local_day_(utc));
   const bool moving = (std::isfinite(pump) && pump > 0.0f) || burn;
   if (moving && uint32_t(now - this->meter_saved_ms_) >= METER_SAVE_MS)
@@ -1354,8 +1354,11 @@ void Automation::step_glow_(uint32_t now, const Status &s) {
     }
     return;
   }
-  // The plug went off: one reading for this start, the median of its last 10 s.
-  if (this->glow_on_since_ms_ != 0 && !this->glow_read_this_run_ && this->glow_window_n_ >= 5) {
+  // The plug went off: one reading for this start, the median of its last 10 s. Only a preheat that
+  // ran to its end counts (the heater still starting or heating): a start stopped or refused earlier
+  // reads a cooler plug.
+  const bool preheat_done = s.state == HeaterState::STARTING || s.state == HeaterState::HEATING;
+  if (this->glow_on_since_ms_ != 0 && !this->glow_read_this_run_ && this->glow_window_n_ >= 5 && preheat_done) {
     uint16_t sorted[10];
     const size_t n = this->glow_window_n_;
     std::memcpy(sorted, this->glow_window_, n * sizeof(uint16_t));

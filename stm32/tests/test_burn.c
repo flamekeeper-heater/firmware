@@ -874,6 +874,11 @@ static void test_plug_refused(void) {
   CHECK_EQ(r.b.why, BURN_WHY_PLUG_TYPE);
   CHECK_EQ(r.pump_ms, 0); /* no fuel went in */
   CHECK(!r.b.fault_latched); /* fix the setting and start again */
+  /* A fault reset clears the shown fault, though none was latched. */
+  burn_inputs in = inputs(&r);
+  CHECK_EQ(burn_fault_reset(&r.b, &in), 0);
+  CHECK(r.b.fault == BURN_FAULT_NONE && r.b.why == BURN_WHY_NONE && r.b.step == BURN_STEP_OFF);
+  CHECK_EQ(burn_fault_reset(&r.b, &in), 0x2F); /* nothing shown: nothing to reset */
   r.plug_refused = 0;
   CHECK_EQ(start(&r, HEAT, 50), 0);
 }

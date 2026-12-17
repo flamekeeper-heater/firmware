@@ -47,6 +47,7 @@ SENSORS = {
     "fan_speed": (SensorKey.FAN_SPEED, _s("rpm", 0, icon="mdi:fan")),
     "pump_frequency": (SensorKey.PUMP_FREQUENCY, _s("Hz", 1, icon="mdi:pump")),
     "glow_plug_power": (SensorKey.GLOW_PLUG_POWER, _s("W", 0, DEVICE_CLASS_POWER)),
+    "glow_plug_target_power": (SensorKey.GLOW_PLUG_TARGET_POWER, _s("W", 0, DEVICE_CLASS_POWER)),
     "glow_plug_voltage": (SensorKey.GLOW_PLUG_VOLTAGE, _s("V", 1, DEVICE_CLASS_VOLTAGE)),
     "fan_voltage": (SensorKey.FAN_VOLTAGE, _s("V", 1, DEVICE_CLASS_VOLTAGE)),
     "glow_plug_current": (SensorKey.GLOW_PLUG_CURRENT, _s("A", 1, DEVICE_CLASS_CURRENT)),

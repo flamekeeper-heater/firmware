@@ -226,7 +226,7 @@ static void fill_detail(board *b, const burn_inputs *in, uint16_t fan_ma, uint16
    * other time can fall in the gap. Held 1 s, because a low duty sends a pulse only every few
    * periods, and a pulse shorter than the pick gives no reading. */
   int pulsed = since(b->now, b->glow_pulse_ms) < 1000u;
-  d->glow_v = pulsed ? analog_div19_cv(b->glow_pulse_v, v) : 0;
+  d->glow_v = pulsed ? analog_glow_pulse_cv(b->glow_pulse_v, b->glow_gap_v, v) : 0;
   d->glow_a = pulsed ? analog_glow_ca(b->glow_pulse_i, v) : 0;
   d->fan_a = (uint16_t) (fan_ma / 10u);
   d->fan_v = (uint16_t) ((uint32_t) b->s.fan.duty * in->supply_cv / 1000u); /* the average drive voltage */
@@ -377,12 +377,13 @@ void board_ms(board *b, uint32_t now) {
   if (period || since(now, b->last_glow_ms) >= 10u) {
     b->last_glow_ms = now;
     if (period && gs.pulse_i != 0) {
-      b->glow_pulse_i = gs.pulse_i, b->glow_pulse_v = gs.pulse_v;
+      b->glow_pulse_i = gs.pulse_i, b->glow_pulse_v = gs.pulse_v, b->glow_gap_v = gs.gap_v;
       b->glow_pulse_ms = now;
     }
     glow_meas gm;
     gm.vin_cv = period ? analog_vin_cv(gs.gap_vin, v) : vin;
     gm.pulse_ca = period ? analog_glow_ca(gs.pulse_i, v) : 0;
+    gm.pulse_cv = period ? analog_glow_pulse_cv(gs.pulse_v, gs.gap_v, v) : 0;
     gm.gap_ca = period ? analog_glow_ca(gs.gap_i, v) : 0;
     gm.airflow_ok = (uint8_t) (hal_hall_rpm() >= b->s.burn.p.glow_min_fan_rpm);
     gm.board_c10 = analog_board_c10(b->raw[HAL_ADC_BOARD]);
