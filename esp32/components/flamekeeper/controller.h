@@ -168,6 +168,7 @@ class Controller : public HeaterListener {
     uint16_t pump_min{0}, pump_max{0}, pump_limit{0};  // Hz
     uint16_t fan_min{0}, fan_max{0}, fan_limit{0};     // rpm
     uint16_t fan_only_min{0}, fan_only_max{0};         // rpm: only where fan only has its own range
+    uint16_t pump_prime{0};                            // Hz: not a gauge mark; a pump change prorates it
   };
   void set_gauge_params(const GaugeParams &p) { this->gauge_ = p; }
   const GaugeParams &gauge_params() const { return this->gauge_; }
@@ -181,16 +182,17 @@ class Controller : public HeaterListener {
   struct SetupValues {
     uint16_t fuel_low_chz, fuel_high_chz;  // 0.01 Hz
     uint16_t fan_low_rpm, fan_high_rpm;
-    uint16_t pump_size;   // 0.1 mL per 1000 strokes (F_PUMP_SIZE's raw)
+    uint16_t pump_size;   // 0.0001 mL per stroke (F_PUMP_SIZE's raw)
     uint16_t cutoff;      // 0.1 V (B_CUTOFF's raw), 0 off
     uint8_t altitude_trim;  // 0 or 1
   };
   Outcome setup(const SetupValues &v, Source source);
   // PUMP_SIZE_SET: Pump size (F_PUMP_SIZE, raw). rescale false: the same as PARAM_SET. rescale true
-  // (a different pump fitted): the heater's Pump min and Pump max (the gauge's ids) become
-  // old x old_size / new_size, at their step, so the fuel per hour stays. Then all or nothing: both
-  // rates are applied and saved in the heater first, and the size is set only when the heater
-  // confirms. Refused unless the heater is off.
+  // (a different pump fitted): the heater's Pump min, Pump max and Prime rate (the gauge's ids) become
+  // old x old_size / new_size, at their step, so the fuel per hour stays. Pump min and max out of
+  // range refuse the change; the prime rate is held to its range (it only fills the line). Then all
+  // or nothing: the rates are applied and saved in the heater first, and the size is set only when
+  // the heater confirms. Refused unless the heater is off.
   Outcome set_pump_size(int32_t size, bool rescale, Source source);
   bool configured() const { return this->configured_; }
   // At start-up: as stored, or set up by the board's own configuration.

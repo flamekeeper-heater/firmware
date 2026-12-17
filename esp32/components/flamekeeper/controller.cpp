@@ -350,7 +350,7 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
     uint16_t id;
     int32_t value;
     const char *what;
-  } board[] = {{F_PUMP_SIZE, v.pump_size, "pump size: 10.0 to 80.0 mL"},
+  } board[] = {{F_PUMP_SIZE, v.pump_size, "pump size: 0.0100 to 0.0800 mL"},
                {B_CUTOFF, v.cutoff, "low battery cut-off: 0 (off) or 9.0 to 28.0 V"},
                {A_ENABLED, v.altitude_trim, "altitude fuel trim"}};
   for (const Board &b : board)
@@ -440,15 +440,17 @@ Outcome Controller::set_pump_size(int32_t size, bool rescale, Source source) {
     return this->param_set(F_PUMP_SIZE, size, source);
   Tuning check = this->tuning_;
   if (check.set(F_PUMP_SIZE, size).result != Result::OK)
-    return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, "pump size: 10.0 to 80.0 mL"));
+    return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, "pump size: 0.0100 to 0.0800 mL"));
   ParamValue old_size;
   if (!this->param_get(F_PUMP_SIZE, old_size) || !old_size.known || old_size.value <= 0)
     return this->finish_(WHAT, source, Outcome::refuse(Result::NOT_SUPPORTED, "the pump size is not known yet"));
-  const uint16_t ids[2] = {this->gauge_.pump_min, this->gauge_.pump_max};
+  // Pump min, Pump max, then the prime rate where the heater has one.
+  const uint16_t ids[3] = {this->gauge_.pump_min, this->gauge_.pump_max, this->gauge_.pump_prime};
+  const int count = ids[2] != 0 ? 3 : 2;
   const bool has_params = (this->heater_->capabilities() & cap::PARAMETERS) != 0;
-  ParamInfo info[2];
-  int32_t raw[2];
-  for (int k = 0; k < 2; k++) {
+  ParamInfo info[3];
+  int32_t raw[3];
+  for (int k = 0; k < count; k++) {
     bool found = false;
     for (size_t i = 0, n = has_params ? this->heater_->param_count() : 0; ids[k] != 0 && i < n && !found; i++)
       found = this->heater_->param_info(i, info[k]) && info[k].id == ids[k];
@@ -466,7 +468,7 @@ Outcome Controller::set_pump_size(int32_t size, bool rescale, Source source) {
   if (hs.params_pending != 0)
     return this->finish_(WHAT, source,
                          Outcome::refuse(Result::BUSY, "setting changes are staged: save or discard them first"));
-  for (int k = 0; k < 2; k++) {
+  for (int k = 0; k < count; k++) {
     ParamValue v;
     if (!this->heater_->param_get(ids[k], v) || !v.known)
       return this->finish_(WHAT, source, Outcome::refuse(Result::NO_REPLY, "the heater's pump rates are not known yet"));
@@ -474,7 +476,9 @@ Outcome Controller::set_pump_size(int32_t size, bool rescale, Source source) {
     const double want = double(v.value) * double(old_size.value) / double(size);
     const int32_t step = info[k].step > 1 ? info[k].step : 1;
     raw[k] = info[k].min + int32_t(std::lround((want - info[k].min) / step)) * step;
-    if (raw[k] < info[k].min || raw[k] > info[k].max) {
+    if (k == 2) {
+      raw[k] = raw[k] < info[k].min ? info[k].min : (raw[k] > info[k].max ? info[k].max : raw[k]);
+    } else if (raw[k] < info[k].min || raw[k] > info[k].max) {
       static char why[112];
       const float scale = std::pow(10.0f, float(info[k].decimals));
       std::snprintf(why, sizeof(why), "%s: %g Hz with this pump, outside %g to %g Hz", k == 0 ? "pump min" : "pump max",
@@ -484,7 +488,7 @@ Outcome Controller::set_pump_size(int32_t size, bool rescale, Source source) {
   }
   if (raw[0] >= raw[1])
     return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, "pump rate: min must stay below max"));
-  for (int k = 0; k < 2; k++) {
+  for (int k = 0; k < count; k++) {
     Outcome o = this->heater_->param_set(ids[k], raw[k]);
     if (!o.accepted()) {
       this->heater_->param_discard();

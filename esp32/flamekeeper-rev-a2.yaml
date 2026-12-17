@@ -132,6 +132,7 @@ flamekeeper:
   gauge_marks:
     pump_min: 0x01
     pump_max: 0x02
+    pump_prime: 0x04
     fan_min: 0x10
     fan_max: 0x11
   # AUX1 and AUX2 (PROTOCOL.md, AUX wires): each has a protected switch to ground and a voltage

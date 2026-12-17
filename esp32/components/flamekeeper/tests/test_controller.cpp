@@ -744,8 +744,8 @@ static void test_cutoff_check() {
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
 }
 
-// PUMP_SIZE_SET. A different pump: Pump min and Pump max follow (the same fuel per hour, at their
-// step), applied in the heater first; the size is set only when the heater confirms. A refused apply
+// PUMP_SIZE_SET. A different pump: Pump min, Pump max and the prime rate follow (the same fuel per
+// hour, at their step; the prime rate held to its range), applied in the heater first; the size is set only when the heater confirms. A refused apply
 // sets nothing. how = 0 only sets the size.
 static void test_pump_size() {
   FakeHeater h;
@@ -754,14 +754,17 @@ static void test_pump_size() {
   };
   add(0x01, 50, 400, 5, 120);   // Pump min 1.20 Hz
   add(0x02, 100, 600, 5, 430);  // Pump max 4.30 Hz
+  add(0x04, 100, 1000, 10, 800);  // Prime rate 8.00 Hz
   fk::Controller c{&h};
-  c.set_gauge_params({0x01, 0x02, 0, 0, 0, 0, 0, 0});
+  c.set_gauge_params({0x01, 0x02, 0, 0, 0, 0, 0, 0, 0x04});
   fk::ParamValue v;
-  CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 220);  // 22.0 mL
-  // 22 mL -> 16 mL: 1.20 x 22 / 16 = 1.65 Hz, 4.30 x 22 / 16 = 5.9125 -> 5.90 Hz.
+  CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 220);  // 0.0220 mL per stroke
+  // 0.022 mL -> 0.016 mL: 1.20 x 22 / 16 = 1.65 Hz, 4.30 x 22 / 16 = 5.9125 -> 5.90 Hz; the prime
+  // rate 8.00 x 22 / 16 = 11 Hz is held to its 10 Hz.
   CHECK(c.set_pump_size(160, true, Source::PHONE).accepted());
   CHECK_EQ(h.params[0].value.value, 165);
   CHECK_EQ(h.params[1].value.value, 590);
+  CHECK_EQ(h.params[2].value.value, 1000);
   CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 160);
   // A pump of 10 mL puts Pump max out of range: refused, nothing written.
   fk::Outcome o = c.set_pump_size(100, true, Source::PHONE);

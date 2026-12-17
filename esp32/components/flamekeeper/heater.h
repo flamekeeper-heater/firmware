@@ -348,6 +348,7 @@ enum class Unit : uint8_t {
   VOLTS = 13,
   HOURS = 14,
   PERCENT_90W = 15,  // % of 90 W: an app may show the watts
+  ML_PER_STROKE = 16,  // mL per pump stroke
 };  // long names: HZ and similar names are macros on some toolchains
 
 struct ParamInfo {

@@ -391,7 +391,7 @@ after the previous result:
 | `8B` | HA_ROOM_STATUS | | (none), [Bluetooth thermometers](#bluetooth-thermometers): the Home Assistant room sensor |
 | `8C` | HA_ROOM_SET | u8 n, the entity id (n bytes of ASCII, 0-100; n = 0 clears it) | Room temperature sensor text: the same setting. `12` for an id that is not `domain.object_id` (lower-case letters, digits, `_`), `13` on a board without Home Assistant |
 | `8E` | START_AT_GET | | (none), [Start at](#start-at) |
-| `8D` | PUMP_SIZE_SET | u16 pump size (0.1 mL per 1000 strokes), u8 how (0 the rates stay, 1 a different pump) | (none), [Pump size](#pump-size) |
+| `8D` | PUMP_SIZE_SET | u16 pump size (0.0001 mL per stroke), u8 how (0 the rates stay, 1 prorate them) | (none), [Pump size](#pump-size) |
 | `90` | UPDATE_BEGIN | u32 image size, u8[32] SHA-256 of the image (Bluetooth only) | (none), [Board firmware updates](#board-firmware-updates) |
 | `91` | UPDATE_STATUS | | (none) |
 | `92` | UPDATE_FINISH | | (none) |
@@ -492,7 +492,7 @@ the same for one parameter found by its id, `12` for an unknown id):
 | 1 | u8 | count (parameters in the table) |
 | 2 | u16 | id (stable for this board; used by GET and SET) |
 | 4 | u8 | flags: bit 0 the heater must be off to apply it (a heater setting without it also applies while the heater runs, runs fan only or primes, never while it starts or stops: FAN-13); bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only; bit 3 the default is known (offset 21) |
-| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W). An app shows an unknown unit as a plain number |
+| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W), 16 mL per stroke. An app shows an unknown unit as a plain number |
 | 6 | u8 | decimals (display value = raw / 10^decimals) |
 | 7 | u8 | group, below (the settings menu it is in) |
 | 8 | u8 | level: 0 basic (always shown), 1 advanced (in the Advanced menus), 2 expert (only with Expert mode on); an app shows an unknown level as expert |
@@ -874,7 +874,7 @@ again, unless its own configuration says it is (a board set up before it left th
 | 2 | u16 | fuel rate high, 0.01 Hz |
 | 4 | u16 | fan speed low, rpm |
 | 6 | u16 | fan speed high, rpm |
-| 8 | u16 | pump size, 0.1 mL per 1000 strokes |
+| 8 | u16 | pump size, 0.0001 mL per stroke |
 | 10 | u16 | low battery cut-off, 0.1 V (0 off) |
 | 12 | u8 | altitude fuel trim, 0 off, 1 on |
 
@@ -903,21 +903,23 @@ before the type is found, starts with alert bit 12.
 
 ### Pump size
 
-`PUMP_SIZE_SET` sets Pump size (`0x130`, the same raw value: 0.1 mL per 1000 strokes) with u8 how:
+`PUMP_SIZE_SET` sets Pump size (`0x130`, the same raw value: 0.0001 mL per stroke) with u8 how:
 
-- **0:** the same as `PARAM_SET 0x130`. The heater's fuel rates stay as they are.
-- **1:** a different pump is fitted. The board also sets the heater's Pump min and Pump max (the
-  parameters `GAUGE_MARKS` reads) to old x old size / new size, at each parameter's step, so the
-  fuel per hour stays the same. Both are checked first (each in its range, min below max): one out
-  of range writes nothing. With the heater off, the board stages both and applies them (the heater
-  saves them), and sets the size only when the heater confirms. A refused apply sets nothing.
+- **0:** the same as `PARAM_SET 0x130`: keep the current settings. The heater's fuel rates stay as
+  they are.
+- **1:** prorate the settings to the new pump. The board also sets the heater's Pump min and Pump
+  max (the parameters `GAUGE_MARKS` reads) and Prime rate to old x old size / new size, at each
+  parameter's step, so the fuel per hour stays the same. Pump min and max are checked first (each
+  in its range, min below max): one out of range writes nothing. The prime rate is held to its
+  range (it only fills the line). With the heater off, the board stages them and applies them (the
+  heater saves them), and sets the size only when the heater confirms. A refused apply sets nothing.
 
 Answers: `00` (how 0, or a heater that confirms at once), `01` while the heater saves the rates
 (event `01`, parameters applied, gives the outcome; the size follows it, with event `03` for
 `0x130`). Refusals: `12` naming the size or the rate, or how above 1; `13` the heater has no pump
 rate parameters, or the pump size is not known yet (a heater not set up); `20` the heater is not
 off; `21` it does not answer; `22` setting changes are staged, or a setup or update runs. Fuel per
-hour is the app's to show: L/h = Hz x pump size (mL) x 3.6 / 1000.
+hour is the app's to show: L/h = Hz x pump size (mL per stroke) x 3.6.
 
 ### Factory reset
 
@@ -979,7 +981,7 @@ them.
 
 | Id | Name | Unit | Range, default | Group, level |
 |---|---|---|---|---|
-| `0x130` | Pump size | mL per 1000 strokes, 1 decimal | 10.0-80.0, 22.0 | Fuel use, advanced |
+| `0x130` | Pump size | mL per stroke, 4 decimals | 0.0100-0.0800, 0.0220 | Fuel use, advanced |
 | `0x131` | Tank size | L, 1 decimal | 0-200.0, 0 = no tank tracking | Fuel use, basic |
 | `0x132` | Low fuel alert at | % | 0-50, 20 (0 = none) | Fuel use, basic |
 | `0x133` | Stop the heater at | % | 0-50, 10 (0 = never) | Fuel use, basic |
@@ -991,8 +993,8 @@ them.
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x153` | Wired sensor temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 
-The pump size default is 22 mL per 1000 strokes (one stroke per Hz), the pump 5 kW and 8 kW heaters
-come with; 2 kW heaters come with a 16 mL pump. "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
+The pump size default is 0.022 mL per stroke (one stroke per Hz), the pump most heaters come with,
+2 kW heaters too. "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
 power the thermostat asks for, lower for a quieter heater.
 
 ### Clock
@@ -1042,7 +1044,7 @@ text: two spellings of one rule differ.
 
 ### Fuel meters and tank
 
-The board counts fuel from the pump: every pump stroke (one per Hz) is "Pump size" / 1000 mL.
+The board counts fuel from the pump: every pump stroke (one per Hz) is "Pump size" mL.
 Burner time counts while the heater is starting or heating; glow plug time while the plug draws
 power. Priming counts as fuel but not as burner time.
 
@@ -1312,10 +1314,10 @@ answers `00` with no data.
 | `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
 | `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Fuel pump, advanced |
 
-The app asks for the pump size (`0x130`) at onboarding, from the heater's size: 2 kW heaters come
-with a 16 mL pump, 5 kW and 8 kW heaters with a 22 mL pump. A pump's size is what it moves in 1000
-strokes (a "22 mL" pump moves 0.022 mL a stroke), which is what the setting holds; the size marked
-on the pump wins over the heater's. A wrong size makes every fuel figure wrong by the same share.
+The app asks for the pump size (`0x130`) at onboarding: 0.022 mL per stroke, the pump most heaters
+come with (2 kW heaters too), or another size marked on the pump, with the choice to prorate the
+pump settings (`PUMP_SIZE_SET` how 1) or keep them (how 0). A wrong size makes every fuel figure
+wrong by the same share.
 
 ### Low battery
 

@@ -178,9 +178,10 @@ class FlamekeeperHub : public Component {
   // The board's own configuration sets its heater as set up (no SETUP needed). A factory reset keeps it.
   // The heater parameters with its pump and fan ranges (GAUGE_MARKS), from the YAML.
   void set_gauge_params(uint16_t pump_min, uint16_t pump_max, uint16_t pump_limit, uint16_t fan_min,
-                        uint16_t fan_max, uint16_t fan_limit, uint16_t fan_only_min, uint16_t fan_only_max) {
-    this->gauge_ = Controller::GaugeParams{pump_min, pump_max,  pump_limit,   fan_min,
-                                           fan_max,  fan_limit, fan_only_min, fan_only_max};
+                        uint16_t fan_max, uint16_t fan_limit, uint16_t fan_only_min, uint16_t fan_only_max,
+                        uint16_t pump_prime) {
+    this->gauge_ = Controller::GaugeParams{pump_min, pump_max,  pump_limit,   fan_min,   fan_max,
+                                           fan_limit, fan_only_min, fan_only_max, pump_prime};
   }
   // The heater parameters with its heat exchanger thresholds (EXCHANGER_MARKS), from the YAML.
   void set_exchanger_params(uint16_t cooldown_end, uint16_t glow_off, uint16_t derate, uint16_t stop,

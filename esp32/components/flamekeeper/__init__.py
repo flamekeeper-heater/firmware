@@ -41,7 +41,7 @@ CONF_OUTPUT_PIN = "output_pin"
 CONF_SENSE = "sense"
 CONF_CONTACT_PIN = "contact_pin"
 GAUGE_KEYS = ("pump_min", "pump_max", "pump_limit", "fan_min", "fan_max", "fan_limit", "fan_only_min",
-              "fan_only_max")
+              "fan_only_max", "pump_prime")
 
 # The heater parameters (ids) that hold its heat exchanger thresholds, for the apps' exchanger bar
 # (PROTOCOL.md, EXCHANGER_MARKS); an id left out is a threshold this heater does not have.
@@ -57,8 +57,8 @@ EXCHANGER_MARKS_SCHEMA = cv.Schema(
 
 # The heater parameters (ids) that hold the pump and fan ranges, for the apps' gauges (PROTOCOL.md,
 # GAUGE_MARKS): the min and max as set, and the limit where the scale ends. A limit left out is the
-# top of the range of the max. The fan-only range is only for a heater that has its own.
-# An id left out is none.
+# top of the range of the max. The fan-only range is only for a heater that has its own. pump_prime
+# is not a mark: a change of pump size prorates it with the pump min and max. An id left out is none.
 GAUGE_MARKS_SCHEMA = cv.Schema({cv.Optional(key, default=0): cv.hex_uint16_t for key in GAUGE_KEYS})
 
 # The AUX wires, AUX1 then AUX2 (PROTOCOL.md, AUX wires). Each wire has a switch to ground (on = the
