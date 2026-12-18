@@ -296,7 +296,8 @@ class Automation {
   const char *start_refused_text_{""};  // ...and its text
   mutable char start_text_[64]{};  // the last refusal text of start_check_
   uint32_t sensor_chosen_ms_{0};
-  uint32_t wired_chosen_ms_{0};  // the wired sensor is the chosen room source since (or now, while not)
+  uint32_t own_chosen_ms_{0};  // the wired or the intake sensor is the chosen room source since (or now, while not)
+  RoomSource own_source_{RoomSource::BLUETOOTH};  // the source that own_chosen_ms_ counts for
   uint16_t alerts_{0};
   Fault prev_fault_{Fault::NONE};
   uint8_t prev_reason_{0};

@@ -1294,6 +1294,14 @@ static void test_bluetooth_room() {
     r.step(4 * MIN);
   }
   CHECK(r.count(4, mark) == 1 && r.alerts.back().second.find("wired sensor") != std::string::npos);
+  // The intake air chosen, with no reading for 10 minutes: the same alert, in its own words.
+  r.c.set_intake_temperature(NAN);
+  r.c.set_room_source(fk::RoomSource::INTAKE, Source::PHONE);
+  for (int i = 0; i < 3; i++) {
+    rs.advert(addr, -61, nullptr, reading, r.now);
+    r.step(4 * MIN);
+  }
+  CHECK(std::isnan(r.c.status().room_c) && r.alerts.back().second.find("intake air") != std::string::npos);
   // Kept over a restart.
   CHECK(r.last_saved.sensor_address[3] == 0x01);
   CHECK(r.last_saved.sensor_kind == uint8_t(fk::ThermoKind::XIAOMI_CUSTOM));

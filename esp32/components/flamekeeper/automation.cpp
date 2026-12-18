@@ -808,18 +808,22 @@ void Automation::step_(uint32_t now) {
     lost = age == 0xFFFF ? uint32_t(now - this->sensor_chosen_ms_) >= RoomSensors::STALE_MS
                          : uint32_t(age) * 1000 >= RoomSensors::STALE_MS;
   }
-  // The wired sensor, chosen as the room source, with no reading for 10 minutes (counted from the
-  // choice or the board's start when it never had one; a reading stays valid for 10 minutes).
+  // The wired or the intake sensor, chosen as the room source, with no reading for 10 minutes
+  // (counted from the choice or the board's start when it never had one; a wired reading stays
+  // valid for 10 minutes).
   const RoomTemperature &room = this->c_.room();
-  const bool wired_chosen = room.source() == RoomSource::WIRED;
-  if (!wired_chosen)
-    this->wired_chosen_ms_ = now;
-  const bool wired_lost = wired_chosen && std::isnan(room.reading(RoomSource::WIRED, now)) &&
-                          uint32_t(now - this->wired_chosen_ms_) >= RoomSensors::STALE_MS;
+  const RoomSource own = room.source();
+  const bool own_chosen = own == RoomSource::WIRED || own == RoomSource::INTAKE;
+  if (!own_chosen || own != this->own_source_)
+    this->own_chosen_ms_ = now;
+  this->own_source_ = own;
+  const bool own_lost = own_chosen && std::isnan(room.value(now)) &&
+                        uint32_t(now - this->own_chosen_ms_) >= RoomSensors::STALE_MS;
   static_assert(RoomSensors::STALE_MS == 10 * 60 * 1000, "the alert text says 10 minutes");
-  this->set_alert_(alert::SENSOR_LOST, lost || wired_lost,
-                   wired_lost ? "the wired sensor has sent no reading for 10 minutes"
-                              : "the Bluetooth thermometer has sent no reading for 10 minutes");
+  this->set_alert_(alert::SENSOR_LOST, lost || own_lost,
+                   !own_lost                     ? "the Bluetooth thermometer has sent no reading for 10 minutes"
+                   : own == RoomSource::INTAKE ? "the intake air sensor has given no reading for 10 minutes"
+                                               : "the wired sensor has sent no reading for 10 minutes");
 
   const Status s = this->c_.status();
   const float dt = float(uint32_t(now - this->last_ms_)) / 1000.0f;

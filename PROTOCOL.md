@@ -1288,7 +1288,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop the heater at" |
 | 2 | burn problem: a heater fault, the heater stopped by itself, or the heat exchanger cooling while it burns on steady fuel (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
 | 3 | automatic starts disarmed after a problem | `AUTO_REARM` |
-| 4 | the Bluetooth thermometer has sent no reading for 10 minutes; or the wired sensor, the chosen room source, has none for 10 minutes (its own text) | when it sends one |
+| 4 | the Bluetooth thermometer has sent no reading for 10 minutes; or the wired sensor or the intake air, the chosen room source, has none for 10 minutes (its own text) | when it sends one |
 | 5 | timers enabled, but the board does not know the time | when the time is set |
 | 6 | frost protection on, but no room temperature | when there is one |
 | 7 | battery low: the heater was stopped, starts refused | the supply 0.5 V above the cut-off |
@@ -1381,7 +1381,7 @@ while it has no reading the room temperature is unknown, and the thermostat runs
 "Power without room temperature" (`0x11B`). Each source's offset setting is added to its readings.
 The intake air is the board's own sensor in the heater's air intake (Telemetry byte 2), on every
 board. It is not a precise room reading: the heater's own heat warms it, most of all while it runs.
-The app's setup never chooses it; the apps show that warning wherever it is chosen. Telemetry has no
+The app's setup never chooses it; the apps show that warning wherever it is chosen. With no reading the room temperature is unknown, as for any source, and 10 minutes without one raises alert bit 4. Telemetry has no
 field for it with its offset: an app adds "Intake air temperature offset" (`0x154`) to byte 2.
 
 **The wired sensor** is one DS18B20 on the harness: pin 1 GND, pin 2 5 V (on at all times), pin 3
