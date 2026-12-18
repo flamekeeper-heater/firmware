@@ -16,8 +16,11 @@ of this repository.
       the register.
   provision.py read [--port P] [--log-seconds N]
       Reads the board back: chip, MAC addresses, eFuse state, firmware in flash, boot log.
-  provision.py label --serial S [--key keychain|test]
+  provision.py label --serial S [--key keychain|test] [--bluetooth B]
       The PIN, the QR text and the name for a serial, with no board (a lost label).
+  provision.py label --no-key --board N [--bluetooth B]
+      The label of a board with no board key: the fixed PIN 123456, and "BOARD-N" in place of the
+      serial (no key check).
   provision.py next-serial
       The next free serial from the register.
   provision.py ports
@@ -133,15 +136,25 @@ def master_id(master: bytes) -> str:
     return hmac.new(master, b"fk1 key id", hashlib.sha256).digest()[:4].hex()
 
 
-def label(master: bytes, serial: str, bluetooth: str | None) -> dict:
-    key = board_key(master, serial)
-    pin = label_pin(key)
+def label_of(serial: str, pin: str, bluetooth: str | None, check: str | None) -> dict:
     out = {"serial": serial, "pin": pin, "qr": f"flamekeeper://pair?s={serial}&k={pin}", "name": None,
-           "key_check": key_check(key)}
+           "key_check": check}
     if bluetooth:
         b = bytes.fromhex(bluetooth.replace(":", ""))
         out["name"] = f"Flamekeeper {b[4]:02X}{b[5]:02X}"  # board_services.cpp name()
     return out
+
+
+def label(master: bytes, serial: str, bluetooth: str | None) -> dict:
+    key = board_key(master, serial)
+    return label_of(serial, label_pin(key), bluetooth, key_check(key))
+
+
+def keyless_label(board: int, bluetooth: str | None) -> dict:
+    """A board with no board key: the fixed PIN (pairing.h UNPROVISIONED_PIN), the board number as the serial."""
+    serial = f"BOARD-{board}"
+    check_serial(serial)
+    return label_of(serial, "123456", bluetooth, None)
 
 
 def check_serial(serial: str) -> None:
@@ -378,14 +391,11 @@ def parse_log(lines: list[str]) -> dict:
     for line in lines:
         if m := re.search(r"Project \S+ version (\S+)", line):
             out["project_version"] = m.group(1)
-        if "holds no board key" in line:
-            out["pin_source"] = "development"
+        # "efuse": the PIN from the board key; "fixed": no board key, the fixed PIN 123456.
+        if "holds no board key" in line or "PIN: fixed (not provisioned)" in line:
+            out["pin_source"] = "fixed"
         elif "PIN: from the eFuse board key" in line and out["pin_source"] is None:
             out["pin_source"] = "efuse"
-        elif "PIN: from the configuration" in line:
-            out["pin_source"] = "fixed"
-        elif "PIN: fixed (not provisioned)" in line:
-            out["pin_source"] = "development"  # the config dump's words for the fixed PIN of a board with no key
         if m := re.search(r"Board key check: ([0-9a-f]{8})", line):
             out["key_check"] = m.group(1)
         # The newest HELLO: the safety MCU's version and its own checks (bit 0: the option bytes, WDG-4).
@@ -601,6 +611,12 @@ def cmd_read(args) -> dict:
 
 
 def cmd_label(args) -> dict:
+    if args.no_key:
+        if args.board is None or args.board < 1 or args.serial is not None:
+            raise Stop(2, "usage", "label --no-key takes --board N and no --serial")
+        return {"result": "ok", "label": keyless_label(args.board, args.bluetooth)}
+    if args.serial is None:
+        raise Stop(2, "usage", "label takes --serial S, or --no-key --board N")
     check_serial(args.serial)
     master, key_info = master_key(args.key)
     return {"result": "ok", "key": key_info, "label": label(master, args.serial, args.bluetooth)}
@@ -658,6 +674,9 @@ def cmd_selftest(args) -> dict:
     problems = []
     if (lab["pin"], lab["key_check"], lab["name"]) != ("743717", "e8252f62", "Flamekeeper 1A2B"):
         problems.append({"code": "pin", "text": f"the PIN computation differs from the firmware's: {lab}"})
+    keyless = keyless_label(7, None)
+    if (keyless["pin"], keyless["qr"]) != ("123456", "flamekeeper://pair?s=BOARD-7&k=123456"):
+        problems.append({"code": "keyless", "text": f"the keyless label is wrong: {keyless}"})
     if next_serial(dt.date(2026, 12, 7))[:10] != "FKA2-2650-":
         problems.append({"code": "auto-serial", "text": "the auto serial has the wrong week"})
     for bad in ("fk-1", "FK_0001", "F" * 25):
@@ -671,7 +690,7 @@ def cmd_selftest(args) -> dict:
                     "[I][safety_link:075]: HELLO: Flamekeeper safety 0.1.24, checks 0x01 (option bytes), "
                     "self-test 0x0000 (none), peak 0 mA"])
     if (lg["safety_mcu"], lg["safety_version"], lg["safety_checks"], lg["safety_options"]) != (
-            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["pin_source"] != "development":
+            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["pin_source"] != "fixed":
         problems.append({"code": "log", "text": f"the boot log lines are not read: {lg}"})
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":
@@ -749,7 +768,9 @@ def main() -> int:
     board_opts(p)
     board_opts(sub.add_parser("read"))
     p = sub.add_parser("label")
-    p.add_argument("--serial", required=True)
+    p.add_argument("--serial")
+    p.add_argument("--no-key", action="store_true", help="a board with no board key")
+    p.add_argument("--board", type=int, help="with --no-key: the board number (1 or more)")
     p.add_argument("--key", choices=["test", "keychain"], default="keychain")
     p.add_argument("--bluetooth", help="the board's Bluetooth address, for the name")
     sub.add_parser("next-serial")

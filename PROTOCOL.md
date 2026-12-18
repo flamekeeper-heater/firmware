@@ -945,7 +945,8 @@ a function of the serial alone. Instead:
    pairing. It tells nothing about the PIN. `esp32/tools/provision.py` does these steps.
 
 **A board with no board key** (not provisioned yet) has the fixed PIN 123456. The board never
-logs a PIN.
+logs a PIN. Its label (`provision.py label --no-key --board N`) has the same QR text, with `BOARD-N`
+in place of the serial.
 
 **Changing it:** `PIN_SET` from any app that is in. The new PIN is kept in NVS and used for new
 pairings from then on; Info byte 2 bit 1 says it was changed. A factory reset deletes it, so the
