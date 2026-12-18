@@ -23,9 +23,9 @@ struct Entry {
 // name, range and step (packages/flamekeeper.yaml; tests/test_controller.cpp checks).
 constexpr Entry TABLE[] = {
     {{T_FUEL_TRIM, BOARD, Unit::PERCENT, 0, -LINK_TRIM_MAX_PCT, LINK_TRIM_MAX_PCT, 1, "Fuel trim", G::FUEL_PUMP, L::BASIC},
-     "Adds or removes fuel at every power level, at once. Lower it if the exhaust smokes; raise it if the flame goes out."},
+     "Adds or removes fuel at every power level. Less if the exhaust smokes; more if the flame goes out. 0 after a restart."},
     {{T_FAN_TRIM, BOARD, Unit::PERCENT, 0, -LINK_TRIM_MAX_PCT, LINK_TRIM_MAX_PCT, 1, "Fan trim", G::FAN, L::BASIC},
-     "Adds or removes fan speed at every power level, at once. More air burns cleaner; less is quieter."},
+     "Adds or removes fan speed at every power level. More air burns cleaner; less is quieter. 0 after a restart."},
     {{T_BAND, BOARD, Unit::CELSIUS_DIFFERENCE, 1, 5, 100, 5, "Thermostat band", G::THERMOSTAT, L::BASIC},
      "How far below the target the room must be for full power. Smaller reacts harder; larger is gentler."},
     {{T_INTEGRAL, BOARD, Unit::MINUTES, 0, 0, 120, 1, "Thermostat catch-up time", G::THERMOSTAT, L::EXPERT},
