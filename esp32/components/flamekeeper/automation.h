@@ -16,6 +16,7 @@
 #include <functional>
 #include <string>
 
+#include "checkup.h"
 #include "controller.h"
 #include "event_log.h"
 #include "fuel_meter.h"
@@ -216,6 +217,7 @@ class Automation {
   static const uint32_t START_AT_CHECK = 0x53544132UL;  // "STA2"
   // START_AT_GET: the start to come (utc 0: none).
   StartAt start_at_get() const { return StartAt{START_AT_CHECK, this->start_at_utc_, this->start_at_}; }
+  Checkup &checkup() { return this->checkup_; }
   // The soot buildup as State byte 39 has it: % of the alert level, 0-250; 0xFF with tracking off.
   uint8_t soot_percent() const;
   // SOOT_RESET: the buildup to 0, alert bit 9 cleared, logged (event log kind 16).
@@ -341,6 +343,7 @@ class Automation {
   uint8_t fuel_left_() const;
 
   Controller &c_;
+  Checkup checkup_;
   RoomSensors sensors_;
   FuelMeter meter_;
   TimerSpec timers_[TIMERS];

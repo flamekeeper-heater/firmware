@@ -205,6 +205,18 @@ static void test_records(void) {
   CHECK(sn2.kind == 2 && sn2.uptime_ms == 1524 && sn2.adc[9] == 4000 && sn2.vdda_mv == 3301 && sn2.lines == 0x1F);
   CHECK(!link_decode_snapshot(b, LINK_SNAPSHOT_SIZE - 1, &sn2));
 
+  /* CHECKUP: the last fields sit where PROTOCOL.md says; a cold board reads below 0 C. */
+  link_checkup ck, ck2;
+  memset(&ck, 0, sizeof(ck));
+  ck.step = LINK_CHECKUP_DONE, ck.plug_type = 12, ck.strokes = 1, ck.fan_max_rpm = 4410, ck.plug_mohm = 420;
+  ck.stroke_ma = 820, ck.hx_c10 = -52, ck.board_c10 = -48, ck.at = LINK_CHECKUP_PURGE;
+  CHECK_EQ(link_encode_checkup(&ck, b), LINK_CHECKUP_SIZE);
+  CHECK(b[0] == 7 && b[3] == 12 && b[6] == 6 && link_get16(b + 16) == 4410 && link_get16(b + 20) == 420);
+  CHECK(link_get16(b + 26) == 820 && (int16_t) link_get16(b + 34) == -48);
+  CHECK(link_decode_checkup(b, LINK_CHECKUP_SIZE, &ck2));
+  CHECK(ck2.at == 6 && ck2.strokes == 1 && ck2.hx_c10 == -52 && ck2.board_c10 == -48 && ck2.stroke_ma == 820);
+  CHECK(!link_decode_checkup(b, LINK_CHECKUP_SIZE - 1, &ck2));
+
   link_param_value pv = {7, LINK_PARAM_KNOWN | LINK_PARAM_STAGED, 60, -70};
   CHECK_EQ(link_encode_param_value(&pv, b), 11);
   link_param_value pv2;

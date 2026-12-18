@@ -82,8 +82,12 @@ const char *alert_name(uint8_t bit) {
   return bit < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[bit] : nullptr;
 }
 
-Automation::Automation(Controller &controller) : c_(controller) {
+Automation::Automation(Controller &controller) : c_(controller), checkup_(controller) {
   this->c_.set_automation(this);
+  this->checkup_.on_step([this](uint8_t step) { this->c_.emit_event(Event::CHECKUP_STEP, Result::OK, step, ""); });
+  this->checkup_.on_end([this](uint8_t step, uint8_t why, uint8_t looks) {
+    this->log_(LogKind::CHECKUP, Source::PHONE, step, uint32_t(why) << 8 | looks);
+  });
   // Low fuel refuses every start, from every source.
   this->c_.add_start_check([this](Source, Mode) { return this->start_check_(); });
   // Tank tracking turned on (the tank size from 0 to a value): the tank counts as full then, not as
@@ -730,10 +734,13 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     this->save_meter_();
     // Priming ends on its own when its time is up: only a fault makes that a problem.
     if (!refused && !this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
-      // Nothing burns in fan only or priming: a stop there with a fault or a reason (a lost link) is
-      // "Fan-only or priming fault", not a burn problem. A plain stop there raises no alert.
+      // Nothing burns in fan only, priming or a check up: a stop there with a fault or a reason (a lost
+      // link) is "Fan-only or priming fault", not a burn problem. A plain stop there raises no alert.
       const bool no_burn = this->no_burn_run_(s);
-      const char *what = !no_burn ? "the heater" : this->run_mode_ == Mode::PRIME ? "priming" : "fan only";
+      const char *what = !no_burn                          ? "the heater"
+                         : this->run_mode_ == Mode::PRIME   ? "priming"
+                         : this->run_mode_ == Mode::CHECKUP ? "the check up"
+                                                            : "fan only";
       char text[ALERT_TEXT_MAX + 1];
       const char *why = reason_text(s.fault_reason);
       if (s.fault != Fault::NONE)
@@ -780,7 +787,7 @@ bool Automation::no_burn_run_(const Status &s) const {
   // The run on now, or (in the step that sees it end) the one before.
   const bool in_run = s.run_source != Source::NONE || this->prev_run_ != Source::NONE;
   const Mode m = s.run_source != Source::NONE && s.mode != Mode::OFF ? s.mode : this->run_mode_;
-  return in_run && (m == Mode::FAN || m == Mode::PRIME);
+  return in_run && (m == Mode::FAN || m == Mode::PRIME || m == Mode::CHECKUP);
 }
 
 // A heater fault goes in the log each time its code or reason changes, and raises one alert
@@ -1256,6 +1263,7 @@ void Automation::tick(uint32_t now) {
       this->sensor_chosen_ms_ = now == 0 ? 1 : now;
     return;
   }
+  this->checkup_.tick();
   if (uint32_t(now - this->last_ms_) < 1000)
     return;
   this->step_(now);

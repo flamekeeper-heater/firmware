@@ -221,6 +221,7 @@ const char *mode_word(Mode m) {
     case Mode::HEAT: return "heat";
     case Mode::FAN: return "fan";
     case Mode::PRIME: return "priming";
+    case Mode::CHECKUP: return "check_up";
     default: return "off";
   }
 }

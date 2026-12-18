@@ -2654,7 +2654,64 @@ static void test_ha_room_status() {
   CHECK_EQ(r.c.ha_entity()[0], '\0');
 }
 
+// CHK-1 to CHK-5: the board follows the MCU's record, judges each part and sends a step event at
+// each new step; the end makes one log entry. A refused start and a pump fault end it.
+static void test_checkup() {
+  using fk::Checkup;
+  Rig r;
+  std::vector<int> steps;
+  r.c.on_event([&steps](fk::Event e, Result, uint16_t id, const char *) {
+    if (e == fk::Event::CHECKUP_STEP)
+      steps.push_back(int(id));
+  });
+  const uint32_t mark = r.a.log().newest();
+  CHECK(r.a.checkup().start(Source::PHONE).accepted());
+  CHECK(r.h.st.mode == Mode::CHECKUP);
+  uint8_t b[Checkup::STATUS_SIZE];
+  r.a.checkup().encode(b);
+  CHECK(b[0] == Checkup::SELF_TEST && b[3] == Checkup::NOT_YET && b[6] == Checkup::NOT_YET);
+  // At the pump: the fan at Fan max 15 % slow, a 12 V plug, a cool heater.
+  fk::CheckupReading &k = r.h.ck;
+  k.step = k.at = Checkup::PUMP;
+  k.fan_min_target = 1500, k.fan_min_rpm = 1480, k.fan_max_target = 4500, k.fan_max_rpm = 3800;
+  k.plug_verdict = 0, k.plug_type = 12, k.plug_mohm = 310, k.hx_c10 = 120, k.board_c10 = 150, k.rise_ma = 300;
+  r.h.has_ck = true;
+  r.step(1000);
+  r.a.checkup().encode(b);
+  CHECK(b[0] == Checkup::PUMP && b[3] == Checkup::FINE && b[4] == Checkup::LOOK && b[5] == Checkup::FINE);
+  CHECK(b[6] == Checkup::FINE && b[7] == Checkup::NOT_YET && b[26] == 1 && b[38] == Checkup::FAN_LINE_PCT);
+  k.step = Checkup::DONE, k.at = Checkup::PURGE, k.strokes = 1, k.stroke_ma = 820;
+  r.step(1000);
+  r.a.checkup().encode(b);
+  CHECK(b[0] == Checkup::DONE && b[1] == 0 && b[7] == Checkup::FINE && b[32] == (820 & 0xFF));
+  CHECK(steps.size() == 2 && steps[0] == Checkup::PUMP && steps[1] == Checkup::DONE);
+  CHECK_EQ(r.logged(fk::LogKind::CHECKUP, mark), 1);
+  r.step(2000);
+  CHECK_EQ(r.logged(fk::LogKind::CHECKUP, mark), 1);  // once
+
+  // A pump fault ends it at the pump; an open heat-exchanger sensor shows too.
+  Rig p;
+  CHECK(p.a.checkup().start(Source::PHONE).accepted());
+  p.h.ck.step = Checkup::ENDED, p.h.ck.at = Checkup::PUMP, p.h.ck.fault = uint8_t(fk::Fault::PUMP);
+  p.h.ck.fan_min_target = p.h.ck.fan_min_rpm = 1500, p.h.ck.fan_max_target = p.h.ck.fan_max_rpm = 4500;
+  p.h.ck.plug_verdict = 0, p.h.ck.board_c10 = 150;  // hx unknown: open
+  p.h.has_ck = true;
+  p.step(1000);
+  p.a.checkup().encode(b);
+  CHECK(b[0] == Checkup::ENDED && b[1] == Checkup::FAULT && b[2] == uint8_t(fk::Fault::PUMP));
+  CHECK(b[4] == Checkup::FINE && b[6] == Checkup::LOOK && b[7] == Checkup::LOOK);
+
+  // The safety MCU refuses the start: still hot.
+  Rig q;
+  CHECK(q.a.checkup().start(Source::PHONE).accepted());
+  q.h.refuse_start(25);
+  q.step(1000);
+  q.a.checkup().encode(b);
+  CHECK(b[0] == Checkup::ENDED && b[1] == Checkup::REFUSED && b[2] == 25 && b[3] == Checkup::CANNOT && b[7] == Checkup::CANNOT);
+}
+
 int main() {
+  test_checkup();
   test_estimated_clock();
   test_fuel_meter();
   test_tank_and_low_fuel();

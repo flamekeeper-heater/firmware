@@ -17,7 +17,7 @@ static constexpr float DEFAULT_TARGET_C = 20.0f;  // the room target before one 
 static const uint16_t RUN_MINUTES_MAX = 1440;     // a run's length: at most a day (timers, START_AT, POST /mode)
 
 // What is asked of the heater.
-enum class Mode : uint8_t { OFF = 0, HEAT = 1, FAN = 2, PRIME = 3 };
+enum class Mode : uint8_t { OFF = 0, HEAT = 1, FAN = 2, PRIME = 3, CHECKUP = 4 };  // CHECKUP: Checkup::start
 enum class HeatMode : uint8_t { POWER = 0, TEMPERATURE = 1 };  // a fixed power, or the thermostat
 enum class RoomSource : uint8_t { HOME_ASSISTANT = 1, BLUETOOTH = 2, WIRED = 3 };  // WIRED: the DS18B20 on the harness
 
@@ -129,6 +129,21 @@ enum class Reason : uint8_t {
 };
 
 static const size_t MCU_SNAPSHOT_SIZE = 54;  // LINK_SNAPSHOT_SIZE
+
+// The safety MCU's record of its last check up (CHK-5; link_checkup).
+struct CheckupReading {
+  uint8_t step{0};          // 0 none, 1 self-test .. 6 purge, 7 done, 8 ended
+  uint8_t at{0};            // the step it runs, or the step it ended in
+  uint8_t fault{0}, why{0}; // with 8: the heater's fault and its reason (0 0: a stop)
+  uint8_t plug_type{0};     // 12, 24, or 0
+  uint8_t plug_verdict{0xFF};  // 0 fine, 1 warning, 2 or more refused, 0xFF not judged
+  uint8_t strokes{0};
+  uint16_t self_test_failed{0};
+  uint16_t fan_min_target{0xFFFF}, fan_min_rpm{0xFFFF}, fan_max_target{0xFFFF}, fan_max_rpm{0xFFFF};
+  uint16_t fan_max_ca{0xFFFF}, plug_mohm{0xFFFF}, glow_cv{0xFFFF}, glow_ca{0xFFFF};
+  uint16_t stroke_ma{0xFFFF}, rise_ma{0xFFFF}, supply_min_cv{0xFFFF};
+  int16_t hx_c10{INT16_MIN}, board_c10{INT16_MIN};
+};
 
 // The alert a fault raises (automation.h maps it to the alert bit, push.h to the urgency).
 enum class FaultAlert : uint8_t {
@@ -394,6 +409,7 @@ enum class Event : uint8_t {
   ALERT = 0x08,            // an alert came on (id = the alert bit)
   SETUP = 0x09,            // SETUP's outcome: OK, the board is set up; else why not
   START_REFUSED = 0x0A,    // the safety MCU refused a start (id = its reason; the controller adds the text)
+  CHECKUP_STEP = 0x0B,     // the check up's step changed (id = the step)
 };
 
 class HeaterListener {
@@ -452,6 +468,11 @@ class Heater {
   // once for each new record; false when there is none (or this heater has no safety MCU).
   virtual bool take_mcu_snapshot(uint8_t which, uint8_t *out) {
     (void) which;
+    (void) out;
+    return false;
+  }
+  // The last check up's record; false when there is none (or this heater has no check up).
+  virtual bool checkup(CheckupReading &out) const {
     (void) out;
     return false;
   }

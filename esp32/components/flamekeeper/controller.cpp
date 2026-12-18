@@ -95,9 +95,9 @@ Outcome Controller::set_mode(Mode mode, Source source) {
 }
 
 Outcome Controller::set_mode_(Mode mode, Source source) {
-  static const char *const WHAT[] = {"off", "heat", "fan only", "priming"};
+  static const char *const WHAT[] = {"off", "heat", "fan only", "priming", "check up"};
   uint8_t m = uint8_t(mode);
-  if (m > uint8_t(Mode::PRIME))
+  if (m > uint8_t(Mode::CHECKUP))
     return this->finish_("mode", source, Outcome::refuse(Result::OUT_OF_RANGE, "unknown mode"));
   uint32_t caps = this->heater_->capabilities();
   if (mode == Mode::FAN && !(caps & cap::FAN_ONLY))

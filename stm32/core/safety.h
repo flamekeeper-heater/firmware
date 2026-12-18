@@ -31,7 +31,7 @@ extern "C" {
 /* Plain decimal numbers: SAFETY_VERSION_TEXT spells them out. */
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 28
+#define SAFETY_VERSION_PATCH 29
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -92,6 +92,13 @@ typedef struct {
   /* LNK-13: the inputs at the newest latched fault and the newest failed self-test, by
    * LINK_SNAPSHOT_*. The board fills them (it has the raw readings); kind 0 = none yet. RAM only. */
   link_snapshot snap[2];
+  /* CHK-5: the last check up's readings since the reset, and its sums while it runs. */
+  link_checkup checkup;
+  uint8_t checkup_on;
+  uint32_t checkup_purge_ms;
+  uint32_t checkup_strokes;  /* the pump's stroke count when its step began */
+  uint32_t checkup_rpm_sum[2];
+  uint16_t checkup_rpm_n[2];
 #ifdef SAFETY_BENCH
   /* Only in the bring-up build (stm32/bringup/): single bench actions. The core accepts them only
    * while the burn is off and no self-test runs. They go through the same stage drivers as a run,

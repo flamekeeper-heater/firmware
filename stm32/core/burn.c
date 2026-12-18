@@ -8,7 +8,7 @@
 #include <string.h>
 
 enum { R_OK = 0x00, R_NOT_SUPPORTED = 0x13, R_NOT_OFF = 0x20, R_REFUSED = 0x2F };
-enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3 };
+enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3, MODE_CHECKUP = 4 };
 
 /* Glow on-time in one-minute buckets: the current bucket and the ten before it. A minute's glow
  * leaves the count only when all of it is more than 10 minutes old. Thus GLW-1 holds in any 10
@@ -56,8 +56,15 @@ static const struct {
     {BURN_STATE_PRIMING, ACTIVE | HEARTBEAT},         /* PRIMING */
     {BURN_STATE_STARTING, ACTIVE},                    /* PRE_CHECK */
     {0, 0},                                           /* FAN_RETRY */
+    {BURN_STATE_FAN_ONLY, ACTIVE | HEARTBEAT},        /* CHECK_FAN */
+    {BURN_STATE_FAN_ONLY, ACTIVE | HEARTBEAT},        /* CHECK_GLOW */
+    {BURN_STATE_FAN_ONLY, ACTIVE | HEARTBEAT},        /* CHECK_SWEEP */
+    {BURN_STATE_FAN_ONLY, ACTIVE | HEARTBEAT},        /* CHECK_PUMP */
+    {BURN_STATE_FAN_ONLY, ACTIVE | HEARTBEAT},        /* CHECK_PURGE */
 };
-typedef char steps_cover_every_step[sizeof(STEPS) / sizeof(STEPS[0]) == BURN_STEP_FAN_RETRY + 1u ? 1 : -1];
+typedef char steps_cover_every_step[sizeof(STEPS) / sizeof(STEPS[0]) == BURN_STEPS ? 1 : -1];
+
+static int checkup_step(uint8_t step) { return step >= BURN_STEP_CHECK_FAN && step <= BURN_STEP_CHECK_PURGE; }
 
 void burn_params_default(burn_params *p) {
   memset(p, 0, sizeof(*p));
@@ -366,7 +373,7 @@ static int start_blocked(burn *b, const burn_inputs *in) {
 }
 
 int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_inputs *in) {
-  if (mode != MODE_HEAT && mode != MODE_FAN && mode != MODE_PRIME)
+  if (mode != MODE_HEAT && mode != MODE_FAN && mode != MODE_PRIME && mode != MODE_CHECKUP)
     return R_NOT_SUPPORTED;
   if (b->step != BURN_STEP_OFF)
     return R_NOT_OFF;
@@ -390,10 +397,12 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
     b->why = BURN_WHY_STILL_HOT;
     return R_NOT_OFF;
   }
-  if (mode == MODE_HEAT) {
-    /* 24 V supply: the glow plug needs at least a full preheat left in its 10-minute allowance. */
+  if (mode == MODE_HEAT || mode == MODE_CHECKUP) {
+    /* 24 V supply: the glow plug needs at least a full preheat (the check up: its glow) left in its
+     * 10-minute allowance. */
     glow_buckets_advance(b, now);
-    if (b->supply_24v && glow_window_ms(b) + MS(b->p.preheat_s) > MS(b->p.glow_window_max_s)) {
+    uint32_t glow_ms = mode == MODE_HEAT ? MS(b->p.preheat_s) : CHECKUP_GLOW_MS;
+    if (b->supply_24v && glow_window_ms(b) + glow_ms > MS(b->p.glow_window_max_s)) {
       b->why = BURN_WHY_GLOW_WINDOW;
       return R_REFUSED;
     }
@@ -407,8 +416,8 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
   b->supply_bad.on = 0;
   b->glow_attempt_ms = 0;
   b->fan_on_ms = now;
-  /* Heat and priming can stroke the pump or heat the plug: the self-test checks the interlocks
-   * first. */
+  /* Heat, priming and the check up can stroke the pump or heat the plug: the self-test checks the
+   * interlocks first. */
   enter(b, mode == MODE_FAN ? BURN_STEP_FAN_ONLY : BURN_STEP_PRE_CHECK, now);
   return R_OK;
 }
@@ -494,6 +503,10 @@ static void fan_stalled(burn *b, uint8_t why, uint32_t now, const burn_inputs *i
   }
   if (b->step == BURN_STEP_OFF)
     return;
+  if (checkup_step(b->step)) { /* the check up ends: its result shows the stall (CHK-4) */
+    enter(b, BURN_STEP_OFF, now);
+    return;
+  }
   if (fuel_delivered(b) || b->step == BURN_STEP_BURN_OFF || b->step == BURN_STEP_COOLDOWN || hot(b, in))
     b->retry_step = BURN_STEP_COOLDOWN;
   else if (b->step == BURN_STEP_FAN_ONLY)
@@ -717,9 +730,12 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_PRE_CHECK: /* nothing runs while the self-test checks the interlocks */
-      reason = b->mode == MODE_PRIME ? BURN_POWER_NOT_HEATING : BURN_POWER_STARTING;
+      reason = b->mode == MODE_HEAT ? BURN_POWER_STARTING : BURN_POWER_NOT_HEATING;
       if (in->precheck == BURN_PRECHECK_PASSED) {
-        enter(b, b->mode == MODE_PRIME ? BURN_STEP_PRIMING : BURN_STEP_SELF_TEST, now);
+        enter(b, b->mode == MODE_PRIME      ? BURN_STEP_PRIMING
+                 : b->mode == MODE_CHECKUP ? BURN_STEP_CHECK_FAN
+                                           : BURN_STEP_SELF_TEST,
+              now);
       } else if (in->precheck != BURN_PRECHECK_RUNNING || in_step >= p->precheck_max_ms) {
         b->fault = in->precheck == BURN_PRECHECK_FAILED_PUMP   ? BURN_FAULT_PUMP
                    : in->precheck == BURN_PRECHECK_FAILED_GLOW ? BURN_FAULT_GLOW
@@ -931,6 +947,51 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
     case BURN_STEP_PRIMING:
       o->pump_cHz = p->pump_prime_cHz;
       if (in_step >= MS(p->prime_s))
+        enter(b, BURN_STEP_OFF, now);
+      break;
+
+    /* The check up (CHK-1): no fuel burns, the fan untrimmed on the heat line. */
+    case BURN_STEP_CHECK_FAN:
+      o->fan_rpm = p->fan_min_rpm;
+      if (in->fan_rpm >= p->glow_min_fan_rpm) {
+        b->glow_attempt_ms = 0;
+        enter(b, BURN_STEP_CHECK_GLOW, now);
+      } else if (in_step >= p->fan_spin_up_ms) {
+        fan_stalled(b, BURN_WHY_FAN_SPIN_UP, now, in);
+        o->fan_rpm = 0;
+      }
+      break;
+
+    case BURN_STEP_CHECK_GLOW: /* GLW-1, GLW-14, GLW-21 and the plug check apply as in a preheat */
+      o->fan_rpm = p->fan_min_rpm;
+      want_glow = !in->plug_refused; /* a plug the check refuses glows no more (GLW-10) */
+      if (in_step >= CHECKUP_GLOW_MS || in->plug_refused)
+        enter(b, BURN_STEP_CHECK_SWEEP, now);
+      break;
+
+    case BURN_STEP_CHECK_SWEEP: {
+      uint32_t ramp_ms = 100000u / (p->change_percent_s ? p->change_percent_s : 1u); /* FAN-11 */
+      if (in_step < CHECKUP_HOLD_MS)
+        o->fan_rpm = p->fan_min_rpm;
+      else if (in_step < CHECKUP_HOLD_MS + ramp_ms)
+        o->fan_rpm = lerp16(p->fan_min_rpm, p->fan_max_rpm, in_step - CHECKUP_HOLD_MS, ramp_ms);
+      else
+        o->fan_rpm = p->fan_max_rpm;
+      if (in_step >= 2u * CHECKUP_HOLD_MS + ramp_ms)
+        enter(b, BURN_STEP_CHECK_PUMP, now);
+      break;
+    }
+
+    case BURN_STEP_CHECK_PUMP:
+      o->fan_rpm = p->fan_max_rpm;
+      o->pump_cHz = in_step < CHECKUP_PUMP_MS ? CHECKUP_PUMP_CHZ : 0;
+      if (in_step >= CHECKUP_PUMP_MS)
+        enter(b, BURN_STEP_CHECK_PURGE, now);
+      break;
+
+    case BURN_STEP_CHECK_PURGE:
+      o->fan_rpm = p->fan_max_rpm;
+      if (in_step >= CHECKUP_PURGE_MS)
         enter(b, BURN_STEP_OFF, now);
       break;
   }

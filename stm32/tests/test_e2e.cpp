@@ -400,6 +400,47 @@ static void test_plug_cold_check() {
   CHECK(b.s.plug.rec.verified_v == 0);
 }
 
+// CHK-1 to CHK-5: a check up from the ESP32 on a cool heater. The pre-start test, the fan to the
+// glow speed, 5 s of glow (the plug check finds the 12 V plug), the sweep, exactly one stroke, the
+// purge, then off. No flame, and no glow beyond its 5 s.
+static void test_checkup() {
+  Bench b;
+  b.run(11 * MIN);
+  const uint32_t strokes = b.s.pump.strokes;
+  CHECK(b.client.set_mode(Mode::CHECKUP).accepted());
+  CHECK(b.run_until_state(BURN_STATE_FAN_ONLY, 5 * SEC));
+  CHECK(b.client.set_mode(Mode::HEAT).result == esphome::flamekeeper::Result::NOT_OFF);  // off first
+  CHECK(b.run_until_state(BURN_STATE_OFF, 2 * MIN));
+  b.run(3 * SEC);  // the record's read after the end
+  CHECK(!b.m.lit);
+  CHECK(b.s.pump.strokes == strokes + 1);
+  CHECK(b.s.burn.glow_attempt_ms <= CHECKUP_GLOW_MS && b.s.burn.glow_attempt_ms >= CHECKUP_GLOW_MS - 1000);
+  esphome::flamekeeper::CheckupReading r;
+  CHECK(b.client.checkup(r));
+  CHECK(r.step == LINK_CHECKUP_DONE && r.at == LINK_CHECKUP_PURGE && r.fault == 0);
+  CHECK(r.self_test_failed == 0 && r.strokes == 1 && r.stroke_ma >= r.rise_ma && r.stroke_ma != LINK_UNKNOWN_U16);
+  CHECK(r.plug_verdict == PLUG_GO && r.plug_type == 12 && r.plug_mohm < 800);
+  CHECK(r.fan_min_target == b.s.burn.p.fan_min_rpm && r.fan_max_target == b.s.burn.p.fan_max_rpm);
+  CHECK(std::abs(int(r.fan_min_rpm) - int(r.fan_min_target)) * 10 <= int(r.fan_min_target));
+  CHECK(std::abs(int(r.fan_max_rpm) - int(r.fan_max_target)) * 10 <= int(r.fan_max_target));
+  CHECK(r.hx_c10 != LINK_UNKNOWN_I16 && r.board_c10 == b.board_c10);
+
+  // A stop during the glow: the plug is off at once, the record ends with no fault, no stroke.
+  Bench t;
+  t.run(11 * MIN);
+  CHECK(t.client.set_mode(Mode::CHECKUP).accepted());
+  while (t.s.burn.step != BURN_STEP_CHECK_GLOW && t.now < 12 * MIN)
+    t.pass();
+  t.run(2 * SEC);
+  CHECK(t.s.burn.out.glow_w > 0);
+  CHECK(t.client.set_mode(Mode::OFF).accepted());
+  CHECK(t.run_until_state(BURN_STATE_OFF, 2 * SEC));
+  CHECK(t.s.burn.out.glow_w == 0 && t.s.burn.out.fan_rpm == 0);
+  t.run(3 * SEC);
+  CHECK(t.client.checkup(r));
+  CHECK(r.step == LINK_CHECKUP_ENDED && r.at == LINK_CHECKUP_GLOW && r.fault == 0 && r.strokes == 0);
+}
+
 // ---------------------------------------------------------------- the CO alarm
 
 static uint8_t co_state(const Bench &b) { return b.client.raw_detail().co_state; }
@@ -605,6 +646,7 @@ static void test_co_r0_kept() {
 }
 
 int main() {
+  test_checkup();
   test_glow_derated_by_budget();
   test_plug_cold_check();
   test_plug_refused_and_warned();

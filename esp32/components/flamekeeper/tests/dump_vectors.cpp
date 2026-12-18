@@ -756,6 +756,44 @@ static void records() {
       record("result, START_AT_GET with none", "result", s0.data(), s0.size(), e0);
     }
 
+    {  // CHECKUP_STATUS before any check up, then at the pump with the fan slow at Fan max
+      Bytes c0 = r.run({46, ble::op::CHECKUP_STATUS});
+      CHECK(c0.size() == 3 + fk::Checkup::STATUS_SIZE);
+      Obj k0;
+      k0.add("step", "0").add("why", "0").add("code", "0").add("verdicts", "[0, 0, 0, 0, 0]")
+          .add("selfTestFailed", "0").add("fanMinAsked", "null").add("fanMinRpm", "null")
+          .add("fanMaxAsked", "null").add("fanMaxRpm", "null").add("fanMaxA", "null").add("plugMohm", "null")
+          .add("plugA", "null").add("plugV", "null").add("plugType", "0").add("plugWarning", "false")
+          .add("exchangerC", "null").add("boardC", "null").add("strokePeakMa", "null").add("supplyMinV", "null")
+          .add("pumpLineMa", "null").add("fanLinePct", "10");
+      Obj e0 = result_expect(c0);
+      e0.add("checkupStatus", k0.str());
+      record("result, CHECKUP_STATUS before any check up", "result", c0.data(), c0.size(), e0);
+
+      CHECK(r.a.checkup().start(fk::Source::PHONE).accepted());
+      fk::CheckupReading &k = r.h.ck;
+      k.step = k.at = fk::Checkup::PUMP;
+      k.self_test_failed = 0, k.plug_verdict = 0, k.plug_type = 12, k.strokes = 0;
+      k.fan_min_target = 1500, k.fan_min_rpm = 1480, k.fan_max_target = 4500, k.fan_max_rpm = 3800, k.fan_max_ca = 152;
+      k.plug_mohm = 620, k.glow_ca = 1890, k.glow_cv = 1172, k.hx_c10 = -35, k.board_c10 = 120;
+      k.stroke_ma = 0xFFFF, k.rise_ma = 300, k.supply_min_cv = 1188;
+      r.h.has_ck = true;
+      r.a.checkup().tick();
+      Bytes c1 = r.run({47, ble::op::CHECKUP_STATUS});
+      Obj k1;
+      k1.add("step", "5").add("why", "0").add("code", "0").add("verdicts", "[1, 2, 1, 1, 0]")
+          .add("selfTestFailed", "0").add("fanMinAsked", "1500").add("fanMinRpm", "1480")
+          .add("fanMaxAsked", "4500").add("fanMaxRpm", "3800").add("fanMaxA", "1.52").add("plugMohm", "620")
+          .add("plugA", "18.9").add("plugV", "11.72").add("plugType", "1").add("plugWarning", "false")
+          .add("exchangerC", "-3.5").add("boardC", "12").add("strokePeakMa", "null").add("supplyMinV", "11.88")
+          .add("pumpLineMa", "300").add("fanLinePct", "10");
+      Obj e1 = result_expect(c1);
+      e1.add("checkupStatus", k1.str());
+      record("result, CHECKUP_STATUS at the pump (fan slow at Fan max, 12 V plug)", "result", c1.data(), c1.size(), e1);
+      CHECK(r.c.set_mode(fk::Mode::OFF, fk::Source::PHONE).accepted());
+      r.h.has_ck = false;
+    }
+
     {  // EXCHANGER_MARKS: no heater marks named on this board, the flame-out check off
       CHECK(r.c.param_set(fk::M_FLAME_OUT, 0, fk::Source::PHONE).accepted());
       Bytes xm = r.run({43, ble::op::EXCHANGER_MARKS});
@@ -908,6 +946,16 @@ static void records() {
     Obj e0a = result_expect(ev0a);
     e0a.add("startRefused", sr.str());
     record("event 0A, start refused (still hot)", "result", out, n, e0a);
+
+    // Event 0B: the check up's step (here 3, the glow plug), no text.
+    n = ble::encode_event(fk::Event::CHECKUP_STEP, fk::Result::OK, 3, "", out, sizeof(out));
+    CHECK(n == 3 + 1 && out[1] == 0x0B && out[3] == 3);
+    Bytes ev0b(out, out + n);
+    Obj ks;
+    ks.add("step", "3");
+    Obj e0b = result_expect(ev0b);
+    e0b.add("checkupStep", ks.str());
+    record("event 0B, check up step (glow plug)", "result", out, n, e0b);
 
     // Event 01 with the one parameter the heater refused: u16 id, then the text.
     n = ble::encode_event(fk::Event::PARAMS_APPLIED, fk::Result::OUT_OF_RANGE, 0x0105, "Parameter 5 refused", out,

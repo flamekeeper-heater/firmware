@@ -97,6 +97,7 @@ class LinkClient : public Heater {
   size_t fault_log(size_t from, HeaterLogEntry *out, size_t max) const override;
   Outcome clear_fault_log() override;
   bool take_mcu_snapshot(uint8_t which, uint8_t *out) override;
+  bool checkup(CheckupReading &out) const override;
   // The safety MCU updater, if this board has one (the board's reset and boot lines, and an image).
   void set_mcu_updater(McuUpdater *updater) { this->mcu_ = updater; }
   // Starts a job of the updater, with the heater off, after UPDATE_PREPARE (see mcu_update.h).
@@ -251,6 +252,10 @@ class LinkClient : public Heater {
   bool seen_running_{false};  // the MCU reported the start from this client as in progress
   bool heat_after_stop_{false};  // heat asked during fan only: POLLs send off until the heater is off
   uint8_t mode_{LINK_MODE_OFF};
+  // CHK-5: the check up's record, read each second from its start until the record shows its end.
+  uint32_t last_checkup_ms_{0};
+  bool have_checkup_{false};
+  link_checkup checkup_{};
   uint8_t power_{1};  // 1..100 %
   int8_t fuel_trim_{0};
   int16_t fan_trim_{0};

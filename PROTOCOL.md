@@ -190,7 +190,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 0; bit 3 carbon is burning off now (the heat exchanger above "Carbon burns off above" while the [carbon buildup](#carbon-buildup) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise; bit 7 [remote support access](#remote-support-access) is on |
-| 1 | u8 | requested mode: 0 off, 1 heat, 2 fan only, 3 priming |
+| 1 | u8 | requested mode: 0 off, 1 heat, 2 fan only, 3 priming, 4 check up ([Check up](#check-up)) |
 | 2 | u8 | heat mode: 0 power level, 1 temperature |
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
@@ -344,6 +344,8 @@ after the previous result:
 | `10` | GAUGE_MARKS | | (none), [Gauge marks](#gauge-marks) |
 | `11` | SETUP | the heater's specifications, 13 bytes | (none), [Setup](#setup) |
 | `12` | HEATER_UPDATE | | (none): "Try again" for alert bit 14, on any link. The board's update of the safety MCU (rev A2, [Board firmware updates](#board-firmware-updates)) now, a new round of 3 tries; bit 14 goes off while it tries and comes on again (event `08`) if the round fails. `13` on a board that does not update its own heater controller, `20` unless the heater is off and cold (off, no run asked, the heat exchanger below 50 °C; the safety MCU also checks, and if it refuses, the board asks again a minute later), `22` while an update (the heater's or the board's) runs, `2F` when the heater already runs the board's version, `21` when the heater does not answer and there is no unfinished update of the board's own to take up |
+| `13` | CHECKUP_START | u8 `A5` = "the user confirmed they are at the heater" | (none), [Check up](#check-up) |
+| `14` | CHECKUP_STATUS | | (none): 40 bytes, [Check up](#check-up) |
 | `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
 | `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
@@ -465,6 +467,7 @@ Unsolicited events (request id 0) go to every subscribed phone and signed-in app
 | `08` an alert came on | `00` | u8 alert bit, then the text the app shows (UTF-8, to the end) |
 | `09` setup finished ([Setup](#setup)) | `00` the heater is set up; otherwise why not (the heater refused, or did not confirm within 60 s) | text |
 | `0A` the heater refused a start | `2F` | u8 why (the safety MCU's reason code, as Telemetry byte 19; 0 none), then the text the app shows |
+| `0B` the check up's step | `00` | u8 step (`CHECKUP_STATUS` byte 0), no text: at each new step and at the end. Read `CHECKUP_STATUS` on it |
 
 Codes `02` and `07` are not sent and not reused.
 
@@ -594,6 +597,73 @@ The minimum and maximum are what the heater runs at the lowest and the highest p
 where the scale ends: the heater's own limit setting where it has one, otherwise the top of the
 maximum setting's range. Read with the exchanger marks, and again after an accepted `PARAM_SET` or
 `PARAM_APPLY`. A board without this opcode answers `10` (unknown opcode).
+
+### Check up
+
+A short run that the safety MCU drives itself, for the setup's "everything plugged in" step, before
+priming: no fuel burns, the plug never gets hot. About 70 s on the default fan line.
+
+1. Self-test: the interlock test that comes before every start (State: starting).
+2. Fan: up to Fan min (`0x10`); the plug may glow only once the fan turns at 1000 rpm or more
+   (GLW-14). State: fan only, from here to the end.
+3. Glow plug: 5 s with its soft start (GLW-3), the fan at Fan min. Its first pulse is the plug check
+   (GLW-10 to GLW-13): a cold heater finds and stores its plug type here. A plug the check refuses
+   glows no more. The glow counts in the start's glow limits (GLW-1, GLW-21); above 85 °C on the board
+   it does not glow (GLW-15), and the glow plug part cannot be judged.
+4. Fan sweep: Fan min held 10 s, the ramp to Fan max (`0x11`) at 5 % a second (FAN-11), Fan max held
+   10 s. The plug cools in the air.
+5. Pump: one stroke, the fan at Fan max.
+6. Purge: the fan at Fan max for 10 s, then off.
+
+- `CHECKUP_START(A5)`: over Bluetooth only (`28`); `23` without `A5`. Refused as any start from off
+  (`20` not off, still hot, a latched fault, the supply, the fuel stop, an update, the start checks'
+  own texts); a refusal of the safety MCU comes as event `0A`, and the check up ends with why 3.
+  State's mode is 4 from the start to the end.
+- `SET_MODE` off, from anyone, stops it at once (why 1). Heat mode, power and target do not touch it;
+  `SET_MODE` heat or fan only answers `20` until it ends.
+- A fault stops it as any run (a fan that stalls or does not spin up, a plug or pump fault, the
+  supply), with no retry: why 2.
+
+`CHECKUP_STATUS` answers 40 bytes, readable at any time. The result stays until the next check up or
+a board restart. Unknown values: `0xFFFF` (u16), `0x8000` (i16).
+
+| Byte | Type | Content |
+|---|---|---|
+| 0 | u8 | step: 0 none since the board started, 1 self-test, 2 fan, 3 glow plug, 4 fan sweep, 5 pump, 6 purge, 7 done, 8 ended early |
+| 1 | u8 | with 8, why: 1 stopped, 2 a fault, 3 the start was refused; else 0 |
+| 2 | u8 | with why 2, the heater fault (Telemetry's fault codes); with why 3, the safety MCU's why (event `0A`); else 0 |
+| 3 | u8 × 5 | verdicts: self-test, fan, glow plug, temperature sensors, pump. 0 not judged yet, 1 fine, 2 look again, 3 cannot judge (the check up ended first, or no reading) |
+| 8 | u16 | the self-test's failed checks (bits as `self_test` in State); 0 until the self-test ends |
+| 10 | u16 | Fan min: the speed asked, rpm |
+| 12 | u16 | ...the speed measured, rpm: the mean of the hold's last 5 s |
+| 14 | u16 | Fan max: the speed asked, rpm |
+| 16 | u16 | ...the speed measured, rpm |
+| 18 | u16 | the fan current at Fan max, 0.01 A |
+| 20 | u16 | the glow plug's resistance, mΩ: the supply over the first pulse's current |
+| 22 | u16 | the plug current in the last pulse, 0.01 A |
+| 24 | u16 | the plug voltage in the last pulse, 0.01 V |
+| 26 | u8 | the plug type its resistance says: 0 neither, 1 a 12 V plug (under 0.8 Ω), 2 a 24 V plug (1.1-2.6 Ω) |
+| 27 | u8 | 1: the plug-type warning (GLW-13: a 24 V plug on 12 V, or a warm plug with no stored type) |
+| 28 | i16 | the heat exchanger at the start, 0.1 °C |
+| 30 | i16 | the board temperature at the start, 0.1 °C |
+| 32 | u16 | the stroke's peak current, mA |
+| 34 | u16 | the lowest supply during the check up, 0.01 V |
+| 36 | u16 | the pump line: the peak a stroke must reach, mA (PMP-15) |
+| 38 | u8 | the fan line: % of the speed asked |
+| 39 | u8 | 0 |
+
+The verdicts:
+
+- Self-test: fine with no failed check; look again with one (the check up stops there).
+- Fan: fine when both holds measure within the fan line (byte 38) of the speed asked (CHK-2); look
+  again otherwise, or when a stall or a fan fault ended it.
+- Glow plug: fine when the plug check passes; look again on its warning or refusal (a resistance in
+  neither range: open, shorted or the wrong plug), or a glow fault.
+- Temperature sensors, from the start's readings: fine when both read and the heat exchanger is below
+  40 °C or within 10 K of the board (GLW-11); look again when one is open or out of range, or the heat
+  exchanger is below 0 °C and more than 20 K under the board (OVH-6).
+- Pump: fine with one stroke at or above the pump line (byte 36); look again otherwise, or on a pump
+  fault.
 
 ## Wi-Fi transport (WebSocket)
 
@@ -1439,7 +1509,7 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | Kind | Event | a | b |
 |---|---|---|---|
 | 1 | run started: the heater goes into heat, out of off, fan only or priming | mode (1 heat) | heat mode (0 at power, 1 to temperature) |
-| 2 | stop asked | the mode it stops (1 heat, 2 fan only, 3 priming; 0 it was off) | |
+| 2 | stop asked | the mode it stops (1 heat, 2 fan only, 3 priming, 4 check up; 0 it was off) | |
 | 3 | the heater stopped by itself | fault (0 none) | |
 | 4 | heater fault | fault | the heater's own code |
 | 5 | alert | alert bit | the reason it was raised ([Snapshots](#snapshots)) |
@@ -1455,9 +1525,10 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 15 | timer skipped: the clock was not trusted | timer slot | the start it missed, UTC |
 | 16 | carbon buildup cleared (it reached 0) | 0 burnt off, 1 reset (`SOOT_RESET`) | |
 | 17 | [remote support access](#remote-support-access) | 0 turned on, 1 turned off, 2 ended by itself (its time is over), 3 a support session opened, 4 it closed | the hours (turned on) |
-| 18 | mode changed: off to fan only or priming, heat to fan only, or the heat mode while heating | the new mode (1 heat, 2 fan only, 3 priming) | heat mode when a is 1 (0 at power, 1 to temperature), else 0 |
+| 18 | mode changed: off to fan only, priming or a check up, heat to fan only, or the heat mode while heating | the new mode (1 heat, 2 fan only, 3 priming, 4 check up) | heat mode when a is 1 (0 at power, 1 to temperature), else 0 |
 | 19 | the safety MCU's power-up test failed (rev A2), once for each new result | its failed checks (the checks that `self_test` names in the [HTTP API](#http-api-and-the-boards-page)): bit 0 latch hold, 1 latch re-arm, 2 static heartbeat, 3 pump high-side fault, 4 pump no current, 5 pump high side on without the heartbeat, 6 pump high side off with it, 7 glow high side on with the enable low, 8 glow high side on without the heartbeat, 9 glow high side off, 10 glow low side stuck, 11 timeout | 0 |
 | 20 | the heater refused a start (event `0A`); source: the run's | the safety MCU's why code (24 glow budget, 25 still hot, 26 the 24 V glow window, else as Telemetry byte 19) | 0 |
+| 21 | a check up ended; source: the phone | 7 done, 8 ended early | why (`CHECKUP_STATUS` byte 1) × 256 + a bit per part to look at again (bit 0 self-test … bit 4 pump) |
 
 Each accepted change of mode makes one entry, with who asked: kind 1 (heat starts), 18 (any other
 change) or 2 (off); a stop the heater makes itself is kind 3. Power, target and thermostat cycles

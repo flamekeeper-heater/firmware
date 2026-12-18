@@ -42,6 +42,7 @@ enum {
   LINK_OP_FAULT_LOG = 0x32,       /* the MCU's fault log, a page at a time, newest first */
   LINK_OP_FAULT_LOG_CLEAR = 0x33, /* empties the log ('C' 'L' as confirmation) */
   LINK_OP_SNAPSHOT = 0x34,        /* the inputs at the newest latched fault or failed self-test (LNK-13) */
+  LINK_OP_CHECKUP = 0x35,         /* the check up's step and readings (CHK-5) */
   LINK_OP_UPDATE_PREPARE = 0x40,
 };
 
@@ -152,7 +153,7 @@ typedef struct {
   char text[LINK_TEXT_MAX + 1];
 } link_info;
 
-enum { LINK_MODE_OFF = 0, LINK_MODE_HEAT = 1, LINK_MODE_FAN = 2, LINK_MODE_PRIME = 3 };
+enum { LINK_MODE_OFF = 0, LINK_MODE_HEAT = 1, LINK_MODE_FAN = 2, LINK_MODE_PRIME = 3, LINK_MODE_CHECKUP = 4 };
 #define LINK_WANT_UPDATING (1u << 1) /* a board firmware update holds starts: the MCU refuses them */
 
 typedef struct {
@@ -291,6 +292,39 @@ typedef struct {
 } link_snapshot;
 #define LINK_SNAPSHOT_SIZE 54
 
+/* CHECKUP (CHK-5): the last check up since the MCU reset, read at any time. Request: no bytes. The
+ * board judges the readings. Unknown readings: LINK_UNKNOWN_U16, LINK_UNKNOWN_I16. */
+enum {
+  LINK_CHECKUP_NONE = 0,
+  LINK_CHECKUP_SELF_TEST = 1,
+  LINK_CHECKUP_FAN = 2,   /* the fan spins up */
+  LINK_CHECKUP_GLOW = 3,
+  LINK_CHECKUP_SWEEP = 4, /* Fan min, the ramp, Fan max */
+  LINK_CHECKUP_PUMP = 5,
+  LINK_CHECKUP_PURGE = 6,
+  LINK_CHECKUP_DONE = 7,
+  LINK_CHECKUP_ENDED = 8, /* a stop or a fault ended it: fault and why as Status gave them, 0 0 for a stop */
+};
+typedef struct {
+  uint8_t step;           /* LINK_CHECKUP_* */
+  uint8_t fault, why;     /* with LINK_CHECKUP_ENDED */
+  uint8_t plug_type;      /* the type the plug check found from the resistance: 12, 24, or 0 */
+  uint8_t plug_verdict;   /* the plug check (PLUG_GO, PLUG_WARN, PLUG_REFUSE_*), 0xFF not judged */
+  uint8_t strokes;        /* the pump strokes in the pump step */
+  uint8_t at;             /* the step it runs, or the step it was in at the end (LINK_CHECKUP_SELF_TEST..PURGE) */
+  uint16_t self_test_failed; /* CHECK_FAIL_* of its pre-start test */
+  uint16_t fan_min_target, fan_min_rpm; /* the hold at Fan min: the speed asked, the mean measured */
+  uint16_t fan_max_target, fan_max_rpm; /* ... at Fan max */
+  uint16_t fan_max_ca;    /* the fan current at Fan max, 0.01 A */
+  uint16_t plug_mohm;     /* the probe's resistance */
+  uint16_t glow_cv, glow_ca; /* the plug's voltage and current in the last pulse of the glow step */
+  uint16_t stroke_ma;     /* the stroke's peak current */
+  uint16_t rise_ma;       /* PMP-15: the peak a stroke must reach */
+  uint16_t supply_min_cv; /* the lowest supply during the check up */
+  int16_t hx_c10, board_c10; /* the heat exchanger and the board at the start, 0.1 C */
+} link_checkup;
+#define LINK_CHECKUP_SIZE 36
+
 /* encode: returns the length written into out (at least the record size). decode: returns 1 when
  * len is long enough. Decode ignores extra bytes at the end: a later minor version can add fields. */
 size_t link_encode_info(const link_info *in, uint8_t *out);
@@ -309,6 +343,8 @@ size_t link_encode_fault_entry(const link_fault_entry *in, uint8_t *out);
 int link_decode_fault_entry(const uint8_t *in, size_t len, link_fault_entry *out);
 size_t link_encode_snapshot(const link_snapshot *in, uint8_t *out);
 int link_decode_snapshot(const uint8_t *in, size_t len, link_snapshot *out);
+size_t link_encode_checkup(const link_checkup *in, uint8_t *out);
+int link_decode_checkup(const uint8_t *in, size_t len, link_checkup *out);
 
 /* Sets every field to unknown or zero, as an MCU fills them before it knows a value. */
 void link_status_unknown(link_status *s);
@@ -341,6 +377,7 @@ typedef struct {
   int (*fault_log_clear)(void *ctx);
   /* SNAPSHOT: LINK_OK with *out filled, or LINK_OUT_OF_RANGE when that slot is empty. */
   int (*snapshot)(void *ctx, uint8_t which, link_snapshot *out);
+  void (*checkup)(void *ctx, link_checkup *out);
   /* The server keeps here the link major of the ESP32 from its last HELLO (0 = no HELLO yet). When
    * this is set, the server refuses POLL with LINK_NOT_SUPPORTED until a HELLO of this major
    * (DESIGN.md). NULL = no check. */

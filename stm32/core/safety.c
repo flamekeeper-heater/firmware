@@ -91,6 +91,94 @@ static void fill_status(safety *s, link_status *o) {
   o->fuel_trim = b->fuel_trim_applied;
 }
 
+/* ---------------------------------------------------------------- the check up (CHK-5) */
+
+static void checkup_begin(safety *s) {
+  link_checkup *k = &s->checkup;
+  memset(k, 0, sizeof(*k));
+  k->step = k->at = LINK_CHECKUP_SELF_TEST;
+  k->plug_verdict = LINK_UNKNOWN_U8;
+  k->fan_min_target = k->fan_min_rpm = k->fan_max_target = k->fan_max_rpm = LINK_UNKNOWN_U16;
+  k->fan_max_ca = k->plug_mohm = k->glow_cv = k->glow_ca = k->stroke_ma = LINK_UNKNOWN_U16;
+  k->rise_ma = s->pump.p.rise_ma;
+  k->supply_min_cv = s->in.supply_cv;
+  k->hx_c10 = s->in.hx_c10;
+  k->board_c10 = s->in.board_c10;
+  s->checkup_on = 1;
+  memset(s->checkup_rpm_sum, 0, sizeof(s->checkup_rpm_sum));
+  memset(s->checkup_rpm_n, 0, sizeof(s->checkup_rpm_n));
+}
+
+static uint8_t checkup_wire_step(uint8_t step) {
+  switch (step) {
+    case BURN_STEP_PRE_CHECK: return LINK_CHECKUP_SELF_TEST;
+    case BURN_STEP_CHECK_FAN: return LINK_CHECKUP_FAN;
+    case BURN_STEP_CHECK_GLOW: return LINK_CHECKUP_GLOW;
+    case BURN_STEP_CHECK_SWEEP: return LINK_CHECKUP_SWEEP;
+    case BURN_STEP_CHECK_PUMP: return LINK_CHECKUP_PUMP;
+    case BURN_STEP_CHECK_PURGE: return LINK_CHECKUP_PURGE;
+    default: return LINK_CHECKUP_NONE;
+  }
+}
+
+static uint16_t checkup_mean(const safety *s, int i) {
+  return s->checkup_rpm_n[i] ? (uint16_t) (s->checkup_rpm_sum[i] / s->checkup_rpm_n[i]) : LINK_UNKNOWN_U16;
+}
+
+/* After each pass of the sequencer: the readings of the step that runs, and the end. A stop from the
+ * link comes between passes, thus the end is found here from the step the record shows. */
+static void checkup_note(safety *s, uint32_t now) {
+  link_checkup *k = &s->checkup;
+  const burn *b = &s->burn;
+  uint8_t was = k->step, is = checkup_wire_step(b->step);
+  uint32_t in_step = since(now, b->step_ms);
+  if (s->in.supply_cv < k->supply_min_cv)
+    k->supply_min_cv = s->in.supply_cv;
+  if (was == LINK_CHECKUP_SELF_TEST && is != LINK_CHECKUP_SELF_TEST)
+    k->self_test_failed = s->chk.failed;
+  if (is == LINK_CHECKUP_GLOW && s->detail.glow_a != 0 && s->detail.glow_a != LINK_UNKNOWN_U16)
+    k->glow_cv = s->detail.glow_v, k->glow_ca = s->detail.glow_a; /* the last pulse */
+  if (is == LINK_CHECKUP_SWEEP) {
+    /* CHK-2: the mean of the last 5 s of each hold. */
+    uint32_t ramp_ms = 100000u / (b->p.change_percent_s ? b->p.change_percent_s : 1u);
+    uint32_t max_end = 2u * CHECKUP_HOLD_MS + ramp_ms;
+    int i = in_step >= CHECKUP_HOLD_MS - 5000u && in_step < CHECKUP_HOLD_MS ? 0
+            : in_step >= max_end - 5000u                                       ? 1
+                                                                                : -1;
+    if (i >= 0) {
+      s->checkup_rpm_sum[i] += s->in.fan_rpm;
+      s->checkup_rpm_n[i]++;
+      if (i == 1)
+        k->fan_max_ca = s->detail.fan_a;
+    }
+    k->fan_min_target = b->p.fan_min_rpm, k->fan_min_rpm = checkup_mean(s, 0);
+    k->fan_max_target = b->p.fan_max_rpm, k->fan_max_rpm = checkup_mean(s, 1);
+  }
+  if (is == LINK_CHECKUP_PUMP && was != LINK_CHECKUP_PUMP)
+    s->checkup_strokes = s->pump.strokes;
+  if (was == LINK_CHECKUP_PUMP && is != LINK_CHECKUP_PUMP) {
+    k->strokes = (uint8_t) (s->pump.strokes - s->checkup_strokes);
+    k->stroke_ma = k->strokes ? s->pump.end_ma : LINK_UNKNOWN_U16;
+  }
+  if (is == LINK_CHECKUP_PURGE && was != LINK_CHECKUP_PURGE)
+    s->checkup_purge_ms = now;
+  if (is != LINK_CHECKUP_NONE) {
+    k->step = k->at = is;
+    return;
+  }
+  /* The end: done after the whole purge, else ended by a stop (no fault) or a fault. */
+  s->checkup_on = 0;
+  if (was == LINK_CHECKUP_PURGE && b->fault == BURN_FAULT_NONE && since(now, s->checkup_purge_ms) >= CHECKUP_PURGE_MS) {
+    k->step = LINK_CHECKUP_DONE;
+    return;
+  }
+  k->step = LINK_CHECKUP_ENDED;
+  k->fault = b->fault;
+  k->why = b->why;
+}
+
+static void on_checkup(void *ctx, link_checkup *out) { *out = ((safety *) ctx)->checkup; }
+
 static void on_poll(void *ctx, const link_desired *want, link_status *out) {
   safety *s = (safety *) ctx;
   burn *b = &s->burn;
@@ -106,7 +194,7 @@ static void on_poll(void *ctx, const link_desired *want, link_status *out) {
     uint32_t free_a2s = glow_bucket_a2s(&s->glow) < cap_a2s ? cap_a2s - glow_bucket_a2s(&s->glow) : 0;
     if (starts_refused(s))
       s->start_result = LINK_BUSY;
-    else if (want->mode == LINK_MODE_HEAT &&
+    else if ((want->mode == LINK_MODE_HEAT || want->mode == LINK_MODE_CHECKUP) &&
              free_a2s * 100u < cap_a2s * SAFETY_GLOW_START_FREE_PERCENT) {
       s->start_result = LINK_BUSY; /* the glow stage still needs time to cool */
       if (burn_is_off(b) && !b->fault_latched) /* the reason that Status shows, as burn_start sets it */
@@ -120,6 +208,8 @@ static void on_poll(void *ctx, const link_desired *want, link_status *out) {
         s->plug_judged = 0;
         s->plug_refused = 0;
         s->plug_warning = 0;
+        if (want->mode == LINK_MODE_CHECKUP)
+          checkup_begin(s);
       }
     }
   }
@@ -499,6 +589,7 @@ void safety_init(safety *s, uint32_t now, const burn_inputs *in, uint8_t reset_r
   s->mcu.fault_log = on_fault_log;
   s->mcu.fault_log_clear = on_fault_log_clear;
   s->mcu.snapshot = on_snapshot;
+  s->mcu.checkup = on_checkup;
   faultlog_init(&s->log, now);
   s->mcu.client_major = &s->client_major;
 }
@@ -536,6 +627,8 @@ void safety_step(safety *s, uint32_t now, const burn_inputs *in) {
   if (link_deadman_expired(&s->deadman, now, burn_active(&s->burn)))
     burn_stop(&s->burn, BURN_WHY_DEADMAN, now); /* a full burn-off and cooldown, on its own */
   burn_step(&s->burn, now, &s->in);
+  if (s->checkup_on)
+    checkup_note(s, now);
   faultlog_note(&s->log, now, s->burn.fault, s->burn.why, step, &s->in);
   /* Latched: the first fault stays the one shown; a later cause gets its own entry in the log. */
   if (s->burn.fault_latched) {
@@ -656,9 +749,15 @@ glow_cmd safety_glow_period(safety *s, uint32_t now, glow_meas *m) {
     s->bench.glow_probe = 0; /* one pulse, then the plug is off again */
 #endif
   /* The plug-type check (GLW-10 to GLW-13), once per start, from the first probe's reading. */
-  if (s->burn.step == BURN_STEP_PREHEAT && !s->plug_judged && s->glow.have_reading) {
+  if ((s->burn.step == BURN_STEP_PREHEAT || s->burn.step == BURN_STEP_CHECK_GLOW) && !s->plug_judged &&
+      s->glow.have_reading) {
     s->plug_judged = 1;
     uint8_t v = plug_judge(&s->plug, s->glow.vin_then_cv, s->glow.i_ca);
+    if (s->checkup_on) {
+      s->checkup.plug_verdict = v;
+      s->checkup.plug_mohm = plug_r_mohm(s->glow.vin_then_cv, s->glow.i_ca);
+      s->checkup.plug_type = plug_type_of(&s->plug.p, s->checkup.plug_mohm);
+    }
     if (v >= PLUG_REFUSE_RANGE)
       s->plug_refused = v;
     else if (v == PLUG_WARN)

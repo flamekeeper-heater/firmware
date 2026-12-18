@@ -86,6 +86,14 @@ class FakeHeater : public fk::Heater {
     std::memcpy(out, mcu_snap[which], fk::MCU_SNAPSHOT_SIZE);
     return true;
   }
+  // CHK-5: the safety MCU's check-up record, as a test sets it.
+  fk::CheckupReading ck;
+  bool has_ck{false};
+  bool checkup(fk::CheckupReading &out) const override {
+    if (has_ck)
+      out = ck;
+    return has_ck;
+  }
   // The heater's fault log (cap::FAULT_LOG when a test sets it), newest first.
   std::vector<fk::HeaterLogEntry> log;
   int log_clears = 0;

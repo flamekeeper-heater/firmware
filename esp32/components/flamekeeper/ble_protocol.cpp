@@ -590,7 +590,8 @@ size_t encode_event(Event event, Result r, uint16_t id, const char *text, uint8_
     memcpy(out + n, text, len);
     return n + len;
   }
-  if (event == Event::ALERT || event == Event::START_REFUSED) {  // u8 alert bit or reason, then the text
+  // u8 alert bit, reason or step, then the text
+  if (event == Event::ALERT || event == Event::START_REFUSED || event == Event::CHECKUP_STEP) {
     size_t n = result(0, uint8_t(event), r, nullptr, out, cap);
     out[n++] = uint8_t(id);
     size_t len = text != nullptr ? strlen(text) : 0;
@@ -722,6 +723,32 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (!need(0))
         break;
       return outcome(req, opcode, c.stop_prime(PHONE), out, cap);
+    case op::CHECKUP_START: {
+      if (!need(1))
+        break;
+      // The fan turns, the plug glows and the pump strokes: the user is at the heater.
+      if (link.transport() != Transport::BLUETOOTH)
+        return result(req, opcode, Result::BLUETOOTH_ONLY, "the check up is started over Bluetooth", out, cap);
+      if (arg[0] != PRIME_CONFIRM)
+        return result(req, opcode, Result::NOT_CONFIRMED, "ask the user to confirm the check up", out, cap);
+      Automation *a = c.automation();
+      if (a == nullptr)
+        return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
+      c.set_start_slot(link.phone_slot());
+      const Outcome o = a->checkup().start(PHONE);
+      c.set_start_slot(-1);
+      return outcome(req, opcode, o, out, cap);
+    }
+    case op::CHECKUP_STATUS: {
+      if (!need(0))
+        break;
+      Automation *a = c.automation();
+      if (a == nullptr)
+        return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      a->checkup().encode(out + k);
+      return k + Checkup::STATUS_SIZE;
+    }
     case op::FAULT_RESET:
       if (!need(0))
         break;

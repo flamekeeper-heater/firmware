@@ -397,6 +397,44 @@ int link_decode_snapshot(const uint8_t *in, size_t len, link_snapshot *out) {
   return 1;
 }
 
+size_t link_encode_checkup(const link_checkup *in, uint8_t *out) {
+  out[0] = in->step;
+  out[1] = in->fault;
+  out[2] = in->why;
+  out[3] = in->plug_type;
+  out[4] = in->plug_verdict;
+  out[5] = in->strokes;
+  out[6] = in->at;
+  out[7] = 0;
+  const uint16_t w[] = {in->self_test_failed, in->fan_min_target, in->fan_min_rpm, in->fan_max_target,
+                        in->fan_max_rpm,      in->fan_max_ca,     in->plug_mohm,   in->glow_cv,
+                        in->glow_ca,          in->stroke_ma,      in->rise_ma,     in->supply_min_cv,
+                        (uint16_t) in->hx_c10, (uint16_t) in->board_c10};
+  for (int i = 0; i < 14; i++)
+    link_put16(out + 8 + 2 * i, w[i]);
+  return LINK_CHECKUP_SIZE;
+}
+
+int link_decode_checkup(const uint8_t *in, size_t len, link_checkup *out) {
+  if (len < LINK_CHECKUP_SIZE)
+    return 0;
+  out->step = in[0];
+  out->fault = in[1];
+  out->why = in[2];
+  out->plug_type = in[3];
+  out->plug_verdict = in[4];
+  out->strokes = in[5];
+  out->at = in[6];
+  uint16_t *w[] = {&out->self_test_failed, &out->fan_min_target, &out->fan_min_rpm, &out->fan_max_target,
+                   &out->fan_max_rpm,      &out->fan_max_ca,     &out->plug_mohm,   &out->glow_cv,
+                   &out->glow_ca,          &out->stroke_ma,      &out->rise_ma,     &out->supply_min_cv};
+  for (int i = 0; i < 12; i++)
+    *w[i] = link_get16(in + 8 + 2 * i);
+  out->hx_c10 = (int16_t) link_get16(in + 32);
+  out->board_c10 = (int16_t) link_get16(in + 34);
+  return 1;
+}
+
 void link_status_unknown(link_status *s) {
   memset(s, 0, sizeof(*s));
   s->detail = LINK_UNKNOWN_U8;
@@ -578,6 +616,16 @@ size_t link_server_handle(const link_mcu *m, const uint8_t *req, uint8_t *reply)
       result = HAVE(snapshot) ? m->snapshot(m->ctx, in[0], &sn) : LINK_NOT_SUPPORTED;
       if (result == LINK_OK)
         len = link_encode_snapshot(&sn, out);
+      break;
+    }
+    case LINK_OP_CHECKUP: {
+      NEED(0);
+      link_checkup ck;
+      result = HAVE(checkup) ? LINK_OK : LINK_NOT_SUPPORTED;
+      if (result == LINK_OK) {
+        m->checkup(m->ctx, &ck);
+        len = link_encode_checkup(&ck, out);
+      }
       break;
     }
     case LINK_OP_UPDATE_PREPARE: {

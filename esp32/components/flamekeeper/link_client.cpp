@@ -140,6 +140,15 @@ void LinkClient::send_next_(uint32_t now) {
     this->send_(LINK_OP_SNAPSHOT, &which, 1, which, now);
     return;
   }
+  // CHK-5: the check up's record, each second from its start until the record shows its end.
+  const bool checkup_open = this->mode_ == LINK_MODE_CHECKUP ||
+                            (this->have_checkup_ && this->checkup_.step != LINK_CHECKUP_NONE &&
+                             this->checkup_.step < LINK_CHECKUP_DONE);
+  if (checkup_open && now - this->last_checkup_ms_ >= DETAIL_MS) {
+    this->last_checkup_ms_ = now;
+    this->send_(LINK_OP_CHECKUP, nullptr, 0, 0, now);
+    return;
+  }
   // Describe the parameter table once.
   if (this->param_count_ != 0 && !this->params_ready_()) {
     for (size_t i = 0; i < this->param_count_; i++) {
@@ -303,6 +312,10 @@ void LinkClient::on_reply_(const uint8_t *f) {
     case LINK_OP_DETAIL:
       if (result == LINK_OK)
         link_decode_detail(p, n, &this->detail_);
+      break;
+    case LINK_OP_CHECKUP:
+      if (result == LINK_OK && link_decode_checkup(p, n, &this->checkup_))
+        this->have_checkup_ = true;
       break;
     case LINK_OP_PARAM_DESCRIBE: {
       link_param_desc d;
@@ -608,7 +621,8 @@ Outcome LinkClient::set_mode(Mode mode) {
   if (this->mode_ != LINK_MODE_OFF) {
     // Running: priming starts only from off. Heat during fan only stops the fan, then starts as from
     // off (the POLL reply above). Fan only during heat needs off first.
-    if (mode == Mode::PRIME || this->mode_ == LINK_MODE_PRIME)
+    if (mode == Mode::PRIME || mode == Mode::CHECKUP || this->mode_ == LINK_MODE_PRIME ||
+        this->mode_ == LINK_MODE_CHECKUP)
       return Outcome::refuse(Result::NOT_OFF, "the heater must be off");
     if (want == this->mode_)
       return Outcome::ok();
@@ -624,6 +638,8 @@ Outcome LinkClient::set_mode(Mode mode) {
   this->start_ = uint8_t(this->start_ + 1);  // a new start (DESIGN.md)
   this->mode_ = want;
   this->seen_running_ = false;
+  if (mode == Mode::CHECKUP)
+    this->have_checkup_ = false;  // the record of the last one is not this one's
   this->last_poll_ms_ = this->now_ - POLL_MS;  // ask at once
   return Outcome::ok();
 }
@@ -667,6 +683,21 @@ Outcome LinkClient::queue_(uint8_t op, const uint8_t *payload, size_t len, uint1
 
 // Event 06 gives the answer later, with the heater's own result.
 static_assert(MCU_SNAPSHOT_SIZE == LINK_SNAPSHOT_SIZE, "the MCU snapshot's size");
+
+bool LinkClient::checkup(CheckupReading &out) const {
+  if (!this->have_checkup_)
+    return false;
+  const link_checkup &k = this->checkup_;
+  out.step = k.step, out.at = k.at, out.fault = k.fault, out.why = k.why;
+  out.plug_type = k.plug_type, out.plug_verdict = k.plug_verdict, out.strokes = k.strokes;
+  out.self_test_failed = k.self_test_failed;
+  out.fan_min_target = k.fan_min_target, out.fan_min_rpm = k.fan_min_rpm;
+  out.fan_max_target = k.fan_max_target, out.fan_max_rpm = k.fan_max_rpm, out.fan_max_ca = k.fan_max_ca;
+  out.plug_mohm = k.plug_mohm, out.glow_cv = k.glow_cv, out.glow_ca = k.glow_ca;
+  out.stroke_ma = k.stroke_ma, out.rise_ma = k.rise_ma, out.supply_min_cv = k.supply_min_cv;
+  out.hx_c10 = k.hx_c10, out.board_c10 = k.board_c10;
+  return true;
+}
 
 bool LinkClient::take_mcu_snapshot(uint8_t which, uint8_t *out) {
   if (which > LINK_SNAPSHOT_TEST || !(this->snap_ready_ & (1u << which)))

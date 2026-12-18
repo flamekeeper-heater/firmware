@@ -47,6 +47,13 @@ enum {
   BURN_STEP_PRIMING = 10,
   BURN_STEP_PRE_CHECK = 11, /* the interlock self-test before a start that can stroke or glow */
   BURN_STEP_FAN_RETRY = 12, /* the fan stalled: everything off, then the fan tries again (FAN-5) */
+  /* The check up (CHK-1), after the pre-start self-test: no fuel burns. */
+  BURN_STEP_CHECK_FAN = 13,   /* the fan spins up to the glow's minimum speed (GLW-14) */
+  BURN_STEP_CHECK_GLOW = 14,  /* the plug glows CHECKUP_GLOW_MS with its soft start, the fan at Fan min */
+  BURN_STEP_CHECK_SWEEP = 15, /* Fan min held, the ramp to Fan max, Fan max held */
+  BURN_STEP_CHECK_PUMP = 16,  /* one pump stroke, the fan at Fan max */
+  BURN_STEP_CHECK_PURGE = 17, /* the fan at Fan max, then off */
+  BURN_STEPS = 18,
 };
 
 /* Faults: the app protocol's codes (link_status.fault). */
@@ -122,6 +129,13 @@ enum {
 /* A pre-start self-test longer than this fails (checks.c). */
 #define CHECKS_TIMEOUT_MS 2000u
 
+
+/* The check up (CHK-1 to CHK-3): the glow time, the fan holds, the pump step and the purge. */
+#define CHECKUP_GLOW_MS 5000u
+#define CHECKUP_HOLD_MS 10000u
+#define CHECKUP_PUMP_MS 500u   /* at CHECKUP_PUMP_CHZ: exactly one stroke */
+#define CHECKUP_PUMP_CHZ 100u
+#define CHECKUP_PURGE_MS 10000u
 
 /* The ignition ramp up and the cooldown ramp down, % of the power line each minute. */
 #define BURN_RAMP_PERCENT_MIN 20u
