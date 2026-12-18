@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-/* The speed of the fan at 10 V (board 1's fan: 4790 rpm at 8.9 V), until a heater sets its own
+/* The speed of the fan at 10 V (the first board's fan: 4790 rpm at 8.9 V), until a heater sets its own
  * (parameter 0x14). */
 #define FAN_RPM_AT_10V_DEFAULT 5350u
 

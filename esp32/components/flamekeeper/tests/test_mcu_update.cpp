@@ -939,7 +939,7 @@ static void test_first_install() {
     CHECK(s.no_pins());
   }
   {
-    // A firmware runs (board 1): one 0x7F, then the link as always. Nothing else.
+    // A firmware runs (as on the first board): one 0x7F, then the link as always. Nothing else.
     Rig r;
     r.mcu.power_off();
     r.mcu.boot_drives = r.mcu.reset_drives = 0;

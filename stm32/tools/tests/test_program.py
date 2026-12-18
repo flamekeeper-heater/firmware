@@ -251,7 +251,7 @@ class Plan(unittest.TestCase):
             self.run_on(chip, image())
 
     def test_reset_line_not_wired(self):
-        # Board 1: NRST not driven by the probe, the bring-up image running with its software IWDG,
+        # The first board: NRST not driven by the probe, the bring-up image running with its software IWDG,
         # pages 30 and 31 holding data. Unhalted, the image dies with its erased pages, the IWDG
         # resets the chip and locks FLASH_CR, and the first double word fails with PGSERR.
         old = p.SimulatedG030()
@@ -277,7 +277,7 @@ class Plan(unittest.TestCase):
             self.run_on(chip, img, keep_saved=True)
 
     def test_left_unlocked(self):
-        # Board 1, run 3: run 2 stopped with FLASH_CR and its option lock open and the core halted;
+        # The first board, run 3: run 2 stopped with FLASH_CR and its option lock open and the core halted;
         # no reset reached the chip. A key to an unlocked FLASH_OPTKEYR is a bus fault.
         chip = p.SimulatedG030(nrst_wired=False)
         chip.connected, chip.halted = "earlier run", True
@@ -294,7 +294,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(bytes(chip.flash[:len(img)]), img)
 
     def test_optr_reads_loaded_value(self):
-        # Board 1: FLASH_OPTR still read 0xdfffe1aa after OPTSTRT. The stored option area decides,
+        # The first board: FLASH_OPTR still read 0xdfffe1aa after OPTSTRT. The stored option area decides,
         # and the check step after the load reads FLASH_OPTR.
         chip = p.SimulatedG030(optr_reads_loaded=True)
         img = image(5000)

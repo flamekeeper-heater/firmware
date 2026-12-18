@@ -140,7 +140,7 @@ off -> fan only -> off          off -> pre-check -> priming -> off
   the start ends with a sensor fault, not a start failure (OVH-7). Each rise counts only when it
   holds 5 s: near the cold end of the scale one count is more than 1 K.
 - An open heat exchanger sensor reads -30 C or colder (OVH-6). At a start from off, a reading
-  below 0 C and 20 K below the board thermistor is an open sensor too: on board 1 the open input
+  below 0 C and 20 K below the board thermistor is an open sensor too: on the first board the open input
   averaged one count from the table's -30 C point.
 - Overheat (firmware limit or the hardware latch), CO, an open sensor or the supply out of range
   end the run with a fault. The latch and CO faults need a fault reset once their cause is gone.

@@ -84,7 +84,7 @@ static void test_conversions(void) {
   uint16_t over = analog_vdda_check_mv(counts(VREFINT * 3.3 / 3.8), cal);
   CHECK(over >= 3790 && over <= 3810 && analog_vdda_mv(counts(VREFINT * 3.3 / 3.8), cal) == 3600);
   CHECK(analog_vdda_check_mv(0, cal) == 0xFFFFu);
-  /* PWR-9: board 1 read 8.97 V as raw 716.5 and 30.01 V as raw 2355 (VDDA 3.316 V). */
+  /* PWR-9: the first board read 8.97 V as raw 716.5 and 30.01 V as raw 2355 (VDDA 3.316 V). */
   uint16_t v1 = analog_vdda_mv(counts(VREFINT * 3.3 / 3.316), cal);
   uint16_t vin = analog_vin_cv(717, v1);
   CHECK(vin >= 888 && vin <= 906);
@@ -99,11 +99,11 @@ static void test_conversions(void) {
   uint16_t fa = analog_fan_ma(counts(1.5 * 0.015), v); /* 1.5 A x duty */
   CHECK(fa >= 1450 && fa <= 1550);
   /* The heat-exchanger thermistor. */
-  /* OVH-9: board 1 read 47 kOhm (26.4 C) as raw 4035 and 200 Ohm (238 C) as raw 1224. */
+  /* OVH-9: the first board read 47 kOhm (26.4 C) as raw 4035 and 200 Ohm (238 C) as raw 1224. */
   int16_t t25 = analog_hx_c10(4035), t238 = analog_hx_c10(1224);
   CHECK(t25 >= 210 && t25 <= 310);
   CHECK(t238 >= 2330 && t238 <= 2430);
-  /* OVH-6: board 1's open input averaged raw 4069; colder than -30 C is open. */
+  /* OVH-6: the first board's open input averaged raw 4069; colder than -30 C is open. */
   CHECK(analog_hx_c10(4069) == ANALOG_UNKNOWN_TEMP);
   CHECK(analog_hx_c10(4062) != ANALOG_UNKNOWN_TEMP);
   CHECK(analog_hx_c10(50) == 3500);                  /* shorted or very hot: reads hot */
@@ -569,8 +569,8 @@ static void test_tick_check(void) {
   CHECK(!b.s.burn.fault_latched && b.s.mon.fault == MONITOR_OK);
 }
 
-/* FAN-6 with the sense line's offset: board 1 read 19 counts (15 mV, 1.0 A) with no fan. */
-/* OVH-14: board 1's open input, single samples from 4053 (about 6 C) to 4085, mean 4069. Once the
+/* FAN-6 with the sense line's offset: the first board read 19 counts (15 mV, 1.0 A) with no fan. */
+/* OVH-14: the first board's open input, single samples from 4053 (about 6 C) to 4085, mean 4069. Once the
  * 1 s mean holds only open scans, it reads open at every pass. */
 static void test_ntc_mean(void) {
   chip_reset();
@@ -588,8 +588,8 @@ static void test_ntc_mean(void) {
   CHECK(warm == 0);
 }
 
-/* OVH-14: board 1 read the exchanger at about 8 C with a spread of 5 counts on the 32-scan mean.
- * Scans spread +/-8 counts (5 counts sd, as board 1's spread gives) read within half a count (0.6 K)
+/* OVH-14: the first board read the exchanger at about 8 C with a spread of 5 counts on the 32-scan mean.
+ * Scans spread +/-8 counts (5 counts sd, as the first board's spread gives) read within half a count (0.6 K)
  * of their centre. */
 static void test_ntc_noise(void) {
   chip_reset();
@@ -611,7 +611,7 @@ static void test_ntc_noise(void) {
   CHECK(lo >= want - 6 && hi <= want + 6);
 }
 
-/* OVH-6, OVH-14: a sensor that opens while hot reads open within 1.1 s (board 1's open mean). */
+/* OVH-6, OVH-14: a sensor that opens while hot reads open within 1.1 s (the first board's open mean). */
 static void test_ntc_open_delay(void) {
   chip_reset();
   chip.ntc_raw = 2000; /* about 190 C */

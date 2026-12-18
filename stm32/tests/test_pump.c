@@ -181,8 +181,8 @@ static void test_faults(void) {
 }
 
 /* PMP-8: a coil whose current decays slower than decay_ms allows gives the low-side fault after
- * its first stroke, and its decay readings stay for the link. Board 1's coil (a tail of about 7 ms)
- * strokes on. */
+ * its first stroke, and its decay readings stay for the link. The first board's coil (a tail of
+ * about 7 ms) strokes on. */
 static void test_slow_decay(void) {
   rig r;
   rig_init(&r, 12.0);

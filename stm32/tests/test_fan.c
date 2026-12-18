@@ -242,7 +242,7 @@ static void test_freed_after_a_short_freeze(void) {
   CHECK(fabs(r.mo.rpm - 1500) < 60);
 }
 
-/* Board 1's fan, fitted to its readings at 12 V and 2 Hall pulses each turn: 725 rpm at 2.0 V,
+/* The first board's fan, fitted to its readings at 12 V and 2 Hall pulses each turn: 725 rpm at 2.0 V,
  * 1378 at 3.01 V, 1546 at 3.2 V and 2425 at 4.66 V. It has about 1 V of friction. It coasts from
  * 1750 to about 500 rpm in 2.5 s. */
 static void rig_init_board1(rig *r) {
@@ -289,7 +289,7 @@ static void test_strong_fan(void) {
 }
 
 /* Down from the purge speed to the start speed, as between two ignition attempts, with the supply
- * at 11.1 V under the glow plug's load. The slow-down pulls the integral negative, and board 1's fan
+ * at 11.1 V under the glow plug's load. The slow-down pulls the integral negative, and the first board's fan
  * fell to about 1050 rpm: the integral must still rise, or it holds the fan below its command. */
 static void test_step_down(void) {
   rig r;
