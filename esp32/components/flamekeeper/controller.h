@@ -21,8 +21,8 @@
 namespace esphome {
 namespace flamekeeper {
 
-// Room temperature from the wired sensor (a DS18B20 on the harness), a Bluetooth thermometer and a
-// Home Assistant sensor (WIR-4). Only the chosen source is used.
+// Room temperature from the wired sensor (a DS18B20 on the harness), a Bluetooth thermometer, a
+// Home Assistant sensor and the board's intake air sensor (WIR-4). Only the chosen source is used.
 // The board adds the offset of each source (a board setting) to its readings.
 class RoomTemperature {
  public:
@@ -37,6 +37,9 @@ class RoomTemperature {
   // "unavailable" as NaN, and Controller::tick drops the value while the API is disconnected).
   void home_assistant(float celsius) { this->ha_c_ = celsius; }
   float home_assistant_c() const { return this->ha_c_; }  // as Home Assistant sends it, no offset
+  // The intake air sensor's reading; NAN when it has none.
+  void intake(float celsius) { this->intake_c_ = celsius; }
+  float intake_c() const { return this->intake_c_; }  // as the sensor reads it, no offset
   // The chosen Bluetooth thermometer's reading (as it sends it); NAN forgets it.
   void bluetooth(float celsius, uint32_t now) {
     this->bt_c_ = celsius;
@@ -46,7 +49,7 @@ class RoomTemperature {
   void set_source(RoomSource source) { this->source_ = source; }
   RoomSource source() const { return this->source_; }
   void set_offset(RoomSource source, float celsius) {
-    if (uint8_t(source) < 4)
+    if (uint8_t(source) < 5)
       this->offset_[uint8_t(source)] = celsius;
   }
 
@@ -62,7 +65,8 @@ class RoomTemperature {
   uint32_t bt_ms_{0};
   float wired_c_{NAN};
   uint32_t wired_ms_{0};
-  float offset_[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // by source code
+  float intake_c_{NAN};
+  float offset_[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};  // by source code
 };
 
 // The heater's status plus what the controller adds.
@@ -211,7 +215,7 @@ class Controller : public HeaterListener {
   RoomTemperature &room() { return this->room_; }
   void set_altitude(float measured);  // the board's own reading; the altitude offset is added
   void set_pressure(float hpa) { this->pressure_hpa_ = hpa; }
-  void set_intake_temperature(float celsius) { this->intake_c_ = celsius; }
+  void set_intake_temperature(float celsius) { this->room_.intake(celsius); }
 
   // The board can use Bluetooth thermometers (capability bit 7, room source 2).
   void set_bluetooth_room(bool on) { this->bluetooth_room_ = on; }
@@ -296,7 +300,6 @@ class Controller : public HeaterListener {
   RoomTemperature room_;
   float altitude_m_{NAN};
   float pressure_hpa_{NAN};
-  float intake_c_{NAN};
   uint32_t now_{0};
   uint32_t failsafe_ms_{DEFAULT_FAILSAFE_MS};
   uint16_t boot_id_{0};

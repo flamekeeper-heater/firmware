@@ -17,7 +17,7 @@ TYPES = {
     "heat_mode": (SelectKind.HEAT_MODE, ["Power level", "Temperature"], "mdi:tune-variant", None),
     "room_source": (
         SelectKind.ROOM_SOURCE,
-        ["Home Assistant", "Bluetooth thermometer", "Wired sensor"],
+        ["Home Assistant", "Bluetooth thermometer", "Wired sensor", "Intake air"],
         "mdi:home-thermometer",
         ENTITY_CATEGORY_CONFIG,
     ),

@@ -20,6 +20,7 @@ float RoomTemperature::reading(RoomSource source, uint32_t now) const {
       if (this->wired_ms_ != 0 && uint32_t(now - this->wired_ms_) < STALE_MS)
         v = this->wired_c_;
       break;
+    case RoomSource::INTAKE: v = this->intake_c_; break;
     default: return NAN;
   }
   return std::isnan(v) ? NAN : v + this->offset_[uint8_t(source)];
@@ -227,7 +228,8 @@ Outcome Controller::set_target(float celsius, Source source) {
 }
 
 Outcome Controller::set_room_source(RoomSource room, Source source) {
-  if (room != RoomSource::HOME_ASSISTANT && room != RoomSource::BLUETOOTH && room != RoomSource::WIRED)
+  if (room != RoomSource::HOME_ASSISTANT && room != RoomSource::BLUETOOTH && room != RoomSource::WIRED &&
+      room != RoomSource::INTAKE)
     return this->finish_("room temperature source", source, Outcome::refuse(Result::OUT_OF_RANGE, "unknown source"));
   if (room == RoomSource::WIRED && !this->wired_room_)
     return this->finish_("room temperature source", source,
@@ -579,7 +581,7 @@ void Controller::load_tuning(const Tuning::Store &store) {
 
 void Controller::apply_tuning_() {
   this->thermostat_.set(this->tuning_.thermostat());
-  for (RoomSource r : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::WIRED})
+  for (RoomSource r : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::WIRED, RoomSource::INTAKE})
     this->room_.set_offset(r, this->tuning_.offset(r));
   this->altitude_.set(this->tuning_.altitude());
   this->send_trims_();
@@ -779,7 +781,7 @@ void Controller::refresh_() {
   s.room_bt_c = this->room_.reading(RoomSource::BLUETOOTH, this->now_);
   s.room_wired_c = this->room_.reading(RoomSource::WIRED, this->now_);
   s.room_c = this->room_.value(this->now_);
-  s.intake_c = this->intake_c_;
+  s.intake_c = this->room_.intake_c();
   if (std::isnan(s.altitude_m))
     s.altitude_m = this->altitude_m_;
   if (std::isnan(s.pressure_hpa))

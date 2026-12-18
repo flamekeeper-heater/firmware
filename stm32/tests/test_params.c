@@ -85,7 +85,7 @@ static void test_stage_apply(void) {
   CHECK(params_apply(&ps, 1, 0) == LINK_OUT_OF_RANGE);
   params_discard(&ps);
   CHECK(ps.staged_mask == 0);
-  CHECK(ps.live.overheat_stop_c10 == 2550);
+  CHECK(ps.live.overheat_stop_c10 == 2500);
   /* The glow after the flame ends with the warm-up: not longer than it. */
   CHECK(params_set(&ps, 0x31, 70) == LINK_STORED && params_apply(&ps, 1, 0) == LINK_OUT_OF_RANGE);
   CHECK(params_set(&ps, 0x24, 70) == LINK_STORED && params_apply(&ps, 1, 0) == LINK_OK);

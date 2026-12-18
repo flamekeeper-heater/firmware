@@ -130,7 +130,7 @@
         "target_power_percent": {"type": "integer", "description": "The power the heater heads for: the set power, or in temperature mode the thermostat's, before its ramp; 0 when off or priming", "x-unit": "%"},
         "target_c": {"type": "number", "description": "The target temperature", "x-unit": "degC"},
         "room_c": {"type": ["number", "null"], "description": "The room temperature in use", "x-unit": "degC"},
-        "room_source": {"type": "string", "description": "wired, bluetooth or home_assistant: where room_c comes from"},
+        "room_source": {"type": "string", "description": "wired, bluetooth, home_assistant or intake: where room_c comes from"},
         "heat_exchanger_c": {"type": ["number", "null"], "description": "Heat exchanger temperature", "x-unit": "degC"},
         "intake_c": {"type": ["number", "null"], "description": "Intake air temperature", "x-unit": "degC"},
         "board_c": {"type": ["number", "null"], "description": "Board temperature (the safety MCU's thermistor)", "x-unit": "degC"},

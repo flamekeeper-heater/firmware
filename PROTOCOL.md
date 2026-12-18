@@ -195,7 +195,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
-| 8 | u8 | room temperature source in use: 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4). Until one is chosen: 2. No other source stands in for it |
+| 8 | u8 | room temperature source in use: 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4), 4 the intake air (Telemetry byte 2; every board). Until one is chosen: 2. No other source stands in for it |
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
@@ -334,7 +334,7 @@ after the previous result:
 | `02` | SET_HEAT_MODE | u8 0 power level, 1 temperature | Heat mode select |
 | `03` | SET_POWER | u8 1-100 % (0: out of range) | Power number |
 | `04` | SET_TARGET | i16 0.1 °C, 5.0-35.0 °C (outside: `12`) | Heater climate target temperature |
-| `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4); a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
+| `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4), 4 the intake air; a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone, and clears a fault shown that needs no reset (a refused start) at once. `2F` at once when the heater shows no fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
@@ -1094,6 +1094,7 @@ them.
 | `0x151` | Home Assistant temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x153` | Wired sensor temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
+| `0x154` | Intake air temperature offset | °C difference, 1 decimal | -10.0-+10.0, 0 | Room temperature, advanced |
 
 The pump size default is 0.022 mL per stroke (one stroke per Hz), the pump most heaters come with,
 2 kW heaters too. "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
@@ -1372,12 +1373,16 @@ needs the scan to run a minute.
 
 No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature is unknown.
 
-**Room temperature from one source:** the wired sensor, a Bluetooth thermometer or Home Assistant,
-chosen with `SET_ROOM_SOURCE` or Home Assistant's select; the Bluetooth thermometer until one is
+**Room temperature from one source:** the wired sensor, a Bluetooth thermometer, Home Assistant or
+the intake air, chosen with `SET_ROOM_SOURCE` or Home Assistant's select; the Bluetooth thermometer until one is
 chosen (a new board, or after a factory reset). The app's setup chooses the first of the wired
 sensor, the Bluetooth thermometer and Home Assistant that it finds. Only the chosen source is used:
 while it has no reading the room temperature is unknown, and the thermostat runs the heater at
 "Power without room temperature" (`0x11B`). Each source's offset setting is added to its readings.
+The intake air is the board's own sensor in the heater's air intake (Telemetry byte 2), on every
+board. It is not a precise room reading: the heater's own heat warms it, most of all while it runs.
+The app's setup never chooses it; the apps show that warning wherever it is chosen. Telemetry has no
+field for it with its offset: an app adds "Intake air temperature offset" (`0x154`) to byte 2.
 
 **The wired sensor** is one DS18B20 on the harness: pin 1 GND, pin 2 5 V (on at all times), pin 3
 DATA (1-Wire, 4.7 k pull-up on the board). Three wires: no parasite power. The board searches for it

@@ -264,6 +264,14 @@ static void test_room() {
   // The wired reading goes stale after 10 minutes: no room temperature, Home Assistant's stays unused.
   c.tick(t += 10 * MIN, true);
   CHECK(std::isnan(c.status().room_c));
+  // The intake air: on every board, with its own offset; 5 is not a source.
+  CHECK(c.param_set(fk::O_INTAKE, -35, Source::PHONE).result == Result::OK);
+  c.set_intake_temperature(24.0f);
+  CHECK(c.set_room_source(fk::RoomSource::INTAKE, Source::PHONE).result == Result::OK);
+  CHECK(c.set_room_source(fk::RoomSource(5), Source::PHONE).result == Result::OUT_OF_RANGE);
+  c.tick(t += 1000, true);
+  CHECK(c.status().room_source == fk::RoomSource::INTAKE && c.status().room_c == 20.5f &&
+        c.status().intake_c == 24.0f);
 }
 
 static void test_altitude_and_events() {

@@ -113,7 +113,7 @@ static uint32_t run(checks *c, board *b, uint32_t *now, int power_up) {
 static void setup(checks *c, board *b, uint32_t *now) {
   checks_params p;
   checks_params_default(&p);
-  p.rearm_max_c10 = 2450; /* the Overheat derate default */
+  p.rearm_max_c10 = 2350; /* the Overheat derate default */
   board_init(b);
   *now = 0;
   checks_init(c, &p, *now);

@@ -230,6 +230,7 @@ const char *room_word(RoomSource r) {
   switch (r) {
     case RoomSource::HOME_ASSISTANT: return "home_assistant";
     case RoomSource::BLUETOOTH: return "bluetooth";
+    case RoomSource::INTAKE: return "intake";
     default: return "wired";
   }
 }

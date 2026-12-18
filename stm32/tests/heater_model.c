@@ -6,7 +6,7 @@ void heater_model_init(heater_model *m, double ambient_c) {
   memset(m, 0, sizeof(*m));
   m->ambient_c = ambient_c;
   m->fan_max_rpm = 6000;
-  m->heat_gain = 0.0213;
+  m->heat_gain = 0.030;
   m->supply_cv = 1260;
   m->hx_c10 = ambient_c * 10;
 }

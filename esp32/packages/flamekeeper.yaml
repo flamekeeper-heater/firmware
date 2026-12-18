@@ -319,6 +319,17 @@ number:
     mode: box
     icon: mdi:thermometer-probe
   - platform: flamekeeper
+    type: parameter
+    name: Intake air temperature offset
+    parameter: 0x154
+    multiply: 10
+    min_value: -10
+    max_value: 10
+    step: 0.1
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:air-filter
+  - platform: flamekeeper
     id: power_number
     name: Power
     mode: box

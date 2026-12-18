@@ -142,7 +142,7 @@ static const Field STATUS_FIELDS[] = {
      FK_DOC("The power the heater heads for: the set power, or in temperature mode the thermostat's, before its ramp; 0 when off or priming")},
     {"target_c", Type::NUMBER, "degC", false, FK_DOC("The target temperature")},
     {"room_c", Type::NUMBER, "degC", true, FK_DOC("The room temperature in use")},
-    {"room_source", Type::STRING, "", false, FK_DOC("wired, bluetooth or home_assistant: where room_c comes from")},
+    {"room_source", Type::STRING, "", false, FK_DOC("wired, bluetooth, home_assistant or intake: where room_c comes from")},
     {"heat_exchanger_c", Type::NUMBER, "degC", true, FK_DOC("Heat exchanger temperature")},
     {"intake_c", Type::NUMBER, "degC", true, FK_DOC("Intake air temperature")},
     {"board_c", Type::NUMBER, "degC", true, FK_DOC("Board temperature (the safety MCU's thermistor)")},

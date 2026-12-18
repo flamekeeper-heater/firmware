@@ -130,7 +130,7 @@ static void test_full_cycle(uint32_t t0) {
   CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
   CHECK_EQ(r.b.fault, BURN_FAULT_NONE);
   CHECK_EQ(r.b.out.glow_w, 0);
-  CHECK(r.glow_ms <= 120 * SEC);   /* GLW-1: one attempt */
+  CHECK(r.glow_ms <= (r.b.p.preheat_s + r.b.p.ignition_s + r.b.p.glow_after_flame_s) * SEC); /* GLW-1: one attempt */
   CHECK_EQ(r.glow_no_air_ms, 0);   /* GLW-14 */
   CHECK_EQ(r.b.running_power, 50);
   CHECK(r.m.hx_c10 > 900 && r.m.hx_c10 < 2400);
@@ -393,7 +393,7 @@ static void test_flame_out_limits(void) {
   CHECK_EQ(start(&r, HEAT, 0), 0);
   CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 10 * MIN));
   r.hx_stuck = 1;
-  int16_t top = (int16_t) (r.b.start_c10 + 800); /* the falls stay above the floor (start + 15 C) */
+  int16_t top = (int16_t) (r.b.start_c10 + 900); /* the falls stay above the floor (start + 25 C) */
   r.hx_stuck_c10 = top;
   run(&r, 2 * MIN + 10 * SEC);
   for (int k = 1; k <= 8; k++) { /* 32 C in 4 minutes: 8 C a minute */
@@ -429,8 +429,8 @@ static void test_flame_out_limits(void) {
   CHECK(q.b.fault == BURN_FAULT_FLAME_OUT && q.b.why == BURN_WHY_FLAME_LOST);
 }
 
-/* OVH-11, the floor: a flame seen at start + 16 C dies, and the reading falls slowly back to the start
- * reading. That fall is too small for the two rules above. Under start + 15 C in two samples 10 s
+/* OVH-11, the floor: a flame seen at start + 28 C dies, and the reading falls slowly back to the start
+ * reading. That fall is too small for the two rules above. Under start + 25 C in two samples 10 s
  * apart is a flame-out: the stop comes within 30 s of the crossing. */
 static void test_flame_out_low_peak(void) {
   rig r;
@@ -438,7 +438,7 @@ static void test_flame_out_low_peak(void) {
   CHECK_EQ(start(&r, HEAT, 0), 0);
   CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
   r.hx_stuck = 1;
-  r.hx_stuck_c10 = (int16_t) (r.b.start_c10 + 160);
+  r.hx_stuck_c10 = (int16_t) (r.b.start_c10 + 280);
   CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 10 * SEC));
   const int16_t floor_c10 = (int16_t) (r.b.start_c10 + r.b.p.flame_rise_c10);
   uint32_t crossed = 0;
@@ -507,6 +507,7 @@ static void test_flame_out_after_cut(void) {
 static void test_board_trims(void) {
   rig r;
   rig_init(&r, 0, 30);
+  r.m.heat_gain = 0.0213; /* below Overheat derate also with the pump at 6 Hz: no overheat trim */
   CHECK_EQ(start(&r, HEAT, 50), 0);
   CHECK(run_until_step(&r, BURN_STEP_PREHEAT, MIN));
   CHECK_EQ(burn_power_pct(&r.b), 0); /* nothing on the power line before the ignition */
@@ -552,8 +553,8 @@ static void test_board_trims(void) {
   CHECK_EQ(r.b.fuel_trim_applied, -30);
 }
 
-/* OVH-15: a heater that runs too hot at full power. Above 245 C the fuel is trimmed on a line, up to
- * 30 % at 255 C, with no step; the fan keeps its full speed. It holds short of the stop. */
+/* OVH-15: a heater that runs too hot at full power. Above 235 C the fuel is trimmed on a line, up to
+ * 30 % at 250 C, with no step; the fan keeps its full speed. It holds short of the stop. */
 static void test_overheat_derate_holds(void) {
   rig r;
   rig_init(&r, 0, 30);
@@ -571,7 +572,7 @@ static void test_overheat_derate_holds(void) {
     prev = r.b.out.pump_cHz;
   }
   CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
-  CHECK(peak > 2450 && peak < 2550);
+  CHECK(peak > 2350 && peak < 2500);
   CHECK_EQ(r.b.running_power, 100); /* the power before the trim, the fan's */
   CHECK(r.b.power_reason == BURN_POWER_OVERHEAT_TRIM && r.b.overheat_trim > 0 && r.b.overheat_trim <= 30);
   CHECK(r.b.out.pump_cHz < r.b.p.pump_max_cHz && r.b.out.pump_cHz >= r.b.p.pump_max_cHz * 7 / 10);
