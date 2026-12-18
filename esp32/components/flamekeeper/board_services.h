@@ -112,6 +112,9 @@ class BoardServices : public BoardSettings, public SupportControl {
   void on_ha_room_entity(std::function<bool(const char *, size_t)> &&set) { this->ha_room_entity_ = std::move(set); }
   Outcome set_ha_room_entity(const char *id, size_t len) override;
   bool board_ids(BoardIds &out) const override;
+  void pairings(Pairings &out) const override;
+  // The Bluetooth component reports its bond count here.
+  void set_bonds(uint8_t bonds, uint8_t slots) { this->bonds_ = bonds, this->bond_slots_ = slots; }
   const history::Store *history() const override { return this->history_.get(); }
   // The heater's name in use: the user's name, else the board's default (the name of the build).
   const char *name() const;
@@ -140,6 +143,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   Controller *controller_;
   std::function<bool(const char *, size_t)> ha_room_entity_;
   Access access_;
+  uint8_t bonds_{0}, bond_slots_{0};
 
   uint8_t efuse_key_{0};
   uint32_t label_pin_{0};

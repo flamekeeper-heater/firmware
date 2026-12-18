@@ -962,10 +962,28 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         break;
       return outcome(req, opcode, c.param_discard(PHONE), out, cap);
 
-    case op::FORGET_ME:
+    case op::FORGET_ME: {
+      if (n > 1)
+        break;
+      const uint8_t flags = n == 1 ? arg[0] : 0;
+      if (flags & ~op::FORGET_BOND)
+        return result(req, opcode, Result::OUT_OF_RANGE, "unknown flags", out, cap);
+      if ((flags & op::FORGET_BOND) && link.transport() != Transport::BLUETOOTH)
+        return result(req, opcode, Result::BLUETOOTH_ONLY, "a bond is removed over Bluetooth", out, cap);
+      return outcome(req, opcode, link.forget_me((flags & op::FORGET_BOND) != 0), out, cap);
+    }
+    case op::PAIRINGS: {
       if (!need(0))
         break;
-      return outcome(req, opcode, link.forget_me(), out, cap);
+      Pairings p;
+      board.pairings(p);
+      size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+      out[k++] = p.app_keys;
+      out[k++] = p.app_key_slots;
+      out[k++] = p.bonds;
+      out[k++] = p.bond_slots;
+      return k;
+    }
     case op::FACTORY_RESET: {
       if (!need(1))
         break;

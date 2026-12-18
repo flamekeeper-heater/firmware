@@ -82,7 +82,7 @@ struct FakeLink : fk::Link {
   fk::Transport transport() const override { return t; }
   int phone_slot() const override { return slot; }
   uint16_t update_chunk_max() const override { return t == fk::Transport::BLUETOOTH ? 240 : 0; }  // MTU 247
-  fk::Outcome forget_me() override { return fk::Outcome::ok(); }
+  fk::Outcome forget_me(bool) override { return fk::Outcome::ok(); }
   fk::Outcome issue_wifi_key(uint8_t id[16], uint8_t secret[32]) override {
     if (t != fk::Transport::BLUETOOTH)
       return fk::Link::issue_wifi_key(id, secret);

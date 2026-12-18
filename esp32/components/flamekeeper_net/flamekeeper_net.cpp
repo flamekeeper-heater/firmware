@@ -645,7 +645,7 @@ class WsLink : public fk::Link {
   fk::Transport transport() const override { return this->relay_ ? fk::Transport::RELAY : fk::Transport::WIFI; }
   int phone_slot() const override { return this->board_.access().app_slot(this->key_id_); }
   bool support() const override { return this->relay_ && this->board_.access().is_support(this->key_id_); }
-  fk::Outcome forget_me() override {
+  fk::Outcome forget_me(bool) override {  // the command handler refuses a bond over Wi-Fi
     // The board revokes the phone app's keys (Wi-Fi, relay and push all use them). Its Bluetooth bond
     // stays, so the phone can come back with or without its own copy of the bond (PROTOCOL.md,
     // FORGET_ME).

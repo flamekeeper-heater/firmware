@@ -91,6 +91,7 @@ class FlamekeeperBLE : public Component {
     uint16_t mtu{23};
     bool indicating{false};
     uint32_t sent{0}, confirmed{0};  // result indications in this connection, for the disconnect log
+    bool drop_bond{false};  // FORGET_ME with its bond: remove it once the results are out
     std::vector<std::vector<uint8_t>> pending;  // results / events waiting for the indication slot
   };
 
@@ -111,7 +112,8 @@ class FlamekeeperBLE : public Component {
   void log_bonds_();
   void publish_entities_(uint32_t now);
   void set_passkey_(uint32_t pin);
-  fk::Outcome forget_me_(Conn &c);
+  fk::Outcome forget_me_(Conn &c, bool bond);
+  void drop_bond_(const Conn &c);
   void bond_list_(std::vector<esp_ble_bond_dev_t> &list, std::vector<fk::BondAddrs> &addrs);
   void trim_bonds_(const uint8_t *keep);
   void save_recency_();

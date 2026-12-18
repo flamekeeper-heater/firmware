@@ -357,9 +357,10 @@ after the previous result:
 | `25` | PARAM_GROUP | u8 index | (none): one settings menu, see [Parameters](#parameters) |
 | `26` | PARAM_HELP | u16 id | (none): what a parameter does |
 | `27` | PARAM_DESCRIBE_ID | u16 id | (none): `PARAM_DESCRIBE` for one parameter by id |
-| `30` | FORGET_ME | | (this phone removes the board: its app keys are deleted (Wi-Fi, relay and push all hang on them), over any transport; its Bluetooth bond stays, see [Pairing again](#mechanism). Over Wi-Fi or the relay the result goes out first, then the board closes the connection; over Bluetooth the app closes the link) |
+| `30` | FORGET_ME | u8 flags (optional): bit 0 also removes this device's Bluetooth bond (Bluetooth only, else `28`; other bits `12`) | (this phone removes the board: its app keys are deleted (Wi-Fi, relay and push all hang on them), over any transport; its Bluetooth bond stays, see [Pairing again](#mechanism), unless flags bit 0 asks: then the board removes its bond once the result is confirmed and closes the link (the production bench, which leaves the board with no pairing). Over Wi-Fi or the relay the result goes out first, then the board closes the connection; over Bluetooth the app closes the link) |
 | `31` | FACTORY_RESET | u8 `A5` = "the user confirmed the reset" | (Bluetooth only: the [factory reset](#factory-reset), as from the button; the result goes out before the restart) |
 | `32` | WIFI_KEY | | (Bluetooth only: issues this phone's Wi-Fi key: u8[16] id, u8[32] secret, u8 slot; see [Wi-Fi keys](#wi-fi-keys)) |
+| `33` | PAIRINGS | | (none); answers u8 phone app keys in use (the support key not counted), u8 app key slots (8), u8 Bluetooth bonds, u8 bond slots (8). The boot log has the same numbers (`Pairings: N of 8 app keys, M of 8 bonds`), which `provision.py read` returns as `log.pairings` |
 | `40` | PIN_SET | u32 new PIN, 0-999999 | (none) |
 | `50` | WIFI_STATUS | | (Wi-Fi signal sensor) |
 | `51` | WIFI_SET | u8 SSID length, SSID, u8 password length, password | (none) |

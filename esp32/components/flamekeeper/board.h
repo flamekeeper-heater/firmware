@@ -49,6 +49,12 @@ struct BoardIds {
   uint8_t bluetooth_mac[6]{};     // the public (identity) address, as printed
 };
 
+// PAIRINGS: the phone app keys and the Bluetooth bonds on the board.
+struct Pairings {
+  uint8_t app_keys{0}, app_key_slots{0};  // the support key not counted
+  uint8_t bonds{0}, bond_slots{0};
+};
+
 static const size_t HTTP_API_TEXT = 22;  // the token as text: base64url of 16 bytes
 
 // All that Info (1001) reports in addition to the heater's capabilities.
@@ -98,8 +104,9 @@ class Link {
  public:
   virtual ~Link() = default;
   virtual Transport transport() const = 0;
-  // Deletes this app's bond (Bluetooth) or its key (Wi-Fi), then disconnects.
-  virtual Outcome forget_me() = 0;
+  // Deletes this app's keys. With bond (Bluetooth only), the board also removes this device's bond
+  // and closes the link once the result is out.
+  virtual Outcome forget_me(bool bond) = 0;
   // Bluetooth only: a new Wi-Fi key for this bonded phone (id, then secret).
   virtual Outcome issue_wifi_key(uint8_t id[KEY_ID_SIZE], uint8_t secret[KEY_SECRET_SIZE]) {
     (void) id;
@@ -232,6 +239,8 @@ class BoardSettings {
   }
   // The history of readings (HISTORY_READ); nullptr when this board keeps none.
   virtual const history::Store *history() const { return nullptr; }
+  // The keys and bonds in use (PAIRINGS); all 0 when this board cannot say.
+  virtual void pairings(Pairings &out) const { out = Pairings{}; }
   // The board's serial and addresses (BOARD_IDS); false when this board cannot say.
   virtual bool board_ids(BoardIds &out) const {
     (void) out;

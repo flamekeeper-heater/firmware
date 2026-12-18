@@ -13,12 +13,14 @@ using fk::Source;
 struct FakeLink : fk::Link {
   fk::Transport t = fk::Transport::BLUETOOTH;
   int me = 0, keys = 0;
+  bool bond = false;
   bool sup = false;  // the support tool's session
   fk::Transport transport() const override { return t; }
   bool support() const override { return sup; }
   uint16_t update_chunk_max() const override { return 240; }  // a Bluetooth link at ATT MTU 247
-  fk::Outcome forget_me() override {
+  fk::Outcome forget_me(bool b) override {
     me++;
+    bond = b;
     return fk::Outcome::ok();
   }
   fk::Outcome issue_wifi_key(uint8_t id[16], uint8_t secret[32]) override {
@@ -122,6 +124,7 @@ struct FakeBoard : fk::BoardSettings {
     pin = p;
     return fk::Outcome::ok();
   }
+  void pairings(fk::Pairings &out) const override { out = fk::Pairings{1, 8, 2, 8}; }
   bool has_serial = true;
   bool board_ids(fk::BoardIds &out) const override {
     out = fk::BoardIds{};
@@ -536,7 +539,18 @@ static void test_commands() {
   CHECK(r.c.status().room_source == fk::RoomSource::WIRED);
 
   r.cmd({11, ble::op::FORGET_ME});
-  CHECK_EQ(r.link.me, 1);
+  CHECK(r.link.me == 1 && !r.link.bond);
+  // MAC-43: the production bench removes its bond too, over Bluetooth only, and reads the counts.
+  r.cmd({12, ble::op::FORGET_ME, 0x01});
+  CHECK(r.res() == Result::OK && r.link.me == 2 && r.link.bond);
+  r.cmd({13, ble::op::FORGET_ME, 0x02});
+  CHECK(r.res() == Result::OUT_OF_RANGE && r.link.me == 2);
+  r.link.t = fk::Transport::WIFI;
+  r.cmd({14, ble::op::FORGET_ME, 0x01});
+  CHECK(r.res() == Result::BLUETOOTH_ONLY && r.link.me == 2);
+  r.link.t = fk::Transport::BLUETOOTH;
+  CHECK_EQ(r.cmd({15, ble::op::PAIRINGS}), 3u + 4);
+  CHECK(r.out[3] == 1 && r.out[4] == 8 && r.out[5] == 2 && r.out[6] == 8);
 }
 
 static std::vector<uint8_t> with_fields(uint8_t req, uint8_t opcode, const std::string &a, const std::string &b) {

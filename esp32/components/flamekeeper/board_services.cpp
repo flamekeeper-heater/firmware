@@ -131,7 +131,7 @@ struct OldWebPasswordPref {
 class HttpApiLink : public Link {
  public:
   Transport transport() const override { return Transport::HTTP_API; }
-  Outcome forget_me() override { return Outcome::refuse(Result::REFUSED, "not through the HTTP API"); }
+  Outcome forget_me(bool) override { return Outcome::refuse(Result::REFUSED, "not through the HTTP API"); }
 };
 // The internet relay: on, the host ("" the default) and the board's key pair. A factory reset clears
 // all preferences, this one too.
@@ -692,6 +692,16 @@ void BoardServices::support_session(bool open) {
   Automation *a = this->controller_->automation();
   if (a != nullptr)
     a->log_event(LogKind::SUPPORT, Source::SUPPORT, uint16_t(open ? SupportLog::OPENED : SupportLog::CLOSED), 0);
+}
+
+void BoardServices::pairings(Pairings &out) const {
+  out = Pairings{};
+  for (size_t slot = 0; slot < Access::APP_KEYS; slot++)
+    if (this->access_.app_key(slot) != nullptr)
+      out.app_keys++;
+  out.app_key_slots = uint8_t(Access::APP_KEYS);
+  out.bonds = this->bonds_;
+  out.bond_slots = this->bond_slots_;
 }
 
 bool BoardServices::board_ids(BoardIds &out) const {

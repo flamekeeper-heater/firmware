@@ -1284,7 +1284,7 @@ static void test_bluetooth_room() {
 // The 1.3 commands, byte for byte (PROTOCOL.md).
 struct NoLink : fk::Link {
   fk::Transport transport() const override { return fk::Transport::BLUETOOTH; }
-  fk::Outcome forget_me() override { return fk::Outcome::ok(); }
+  fk::Outcome forget_me(bool) override { return fk::Outcome::ok(); }
 };
 struct NoBoard : fk::BoardSettings {
   fk::Outcome set_pin(uint32_t) override { return fk::Outcome::ok(); }

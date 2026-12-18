@@ -386,7 +386,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 def parse_log(lines: list[str]) -> dict:
     out = {"project_version": None, "pin_source": None, "key_check": None, "safety_mcu": None,
-           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None}
+           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None,
+           "pairings": None}
     in_link = False
     for line in lines:
         if m := re.search(r"Project \S+ version (\S+)", line):
@@ -396,6 +397,9 @@ def parse_log(lines: list[str]) -> dict:
             out["pin_source"] = "fixed"
         elif "PIN: from the eFuse board key" in line and out["pin_source"] is None:
             out["pin_source"] = "efuse"
+        # The newest count wins: the line comes again when a bond comes or goes.
+        if m := re.search(r"Pairings: (\d+) of (\d+) app keys, (\d+) of (\d+) bonds", line):
+            out["pairings"] = dict(zip(("app_keys", "app_key_slots", "bonds", "bond_slots"), map(int, m.groups())))
         if m := re.search(r"Board key check: ([0-9a-f]{8})", line):
             out["key_check"] = m.group(1)
         # The newest HELLO: the safety MCU's version and its own checks (bit 0: the option bytes, WDG-4).
@@ -688,9 +692,12 @@ def cmd_selftest(args) -> dict:
     lg = parse_log(["[W][board:405]: eFuse key 4 holds no board key (not provisioned): using the fixed PIN",
                     "[C][safety_link:080]: Safety MCU link:", "[C][safety_link:080]:   MCU: not answering",
                     "[I][safety_link:075]: HELLO: Flamekeeper safety 0.1.24, checks 0x01 (option bytes), "
-                    "self-test 0x0000 (none), peak 0 mA"])
+                    "self-test 0x0000 (none), peak 0 mA",
+                    "[I][flamekeeper_ble:445]: Pairings: 1 of 8 app keys, 1 of 8 bonds",
+                    "[I][flamekeeper_ble:445]: Pairings: 0 of 8 app keys, 0 of 8 bonds"])
     if (lg["safety_mcu"], lg["safety_version"], lg["safety_checks"], lg["safety_options"]) != (
-            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["pin_source"] != "fixed":
+            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["pin_source"] != "fixed" or lg["pairings"] != {
+            "app_keys": 0, "app_key_slots": 8, "bonds": 0, "bond_slots": 8}:
         problems.append({"code": "log", "text": f"the boot log lines are not read: {lg}"})
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":

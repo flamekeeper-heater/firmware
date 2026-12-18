@@ -88,6 +88,8 @@ static const uint8_t FORGET_ME = 0x30;
 // u8 RESET_CONFIRM. The same as a long push on BOOT. Bluetooth only, with the heater off.
 static const uint8_t FACTORY_RESET = 0x31;
 static const uint8_t WIFI_KEY = 0x32;
+static const uint8_t PAIRINGS = 0x33;  // -> u8 app keys, u8 app key slots, u8 bonds, u8 bond slots
+static const uint8_t FORGET_BOND = 0x01;  // FORGET_ME flags bit 0: also this device's Bluetooth bond
 static const uint8_t PIN_SET = 0x40;
 // 0x41 is reserved: do not use it.
 static const uint8_t WIFI_STATUS = 0x50;

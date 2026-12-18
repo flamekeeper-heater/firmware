@@ -167,9 +167,9 @@ class ConnLink : public fk::Link {
       mtu = UPDATE_WRITE_MAX + 3;
     return uint16_t(mtu - fk::ble::UPDATE_BLE_OVERHEAD);
   }
-  fk::Outcome forget_me() override {
+  fk::Outcome forget_me(bool bond) override {
     FlamekeeperBLE::Conn *c = this->ble_->conn_(this->id_);
-    return c == nullptr ? fk::Outcome::refuse(fk::Result::REFUSED, "no connection") : this->ble_->forget_me_(*c);
+    return c == nullptr ? fk::Outcome::refuse(fk::Result::REFUSED, "no connection") : this->ble_->forget_me_(*c, bond);
   }
   fk::Outcome issue_wifi_key(uint8_t id[fk::KEY_ID_SIZE], uint8_t secret[fk::KEY_SECRET_SIZE]) override {
     FlamekeeperBLE::Conn *c = this->ble_->conn_(this->id_);
@@ -205,7 +205,6 @@ void FlamekeeperBLE::dump_config() {
   ESP_LOGCONFIG(TAG, "  Service: %s (handles %u-%u)",
                 g_start_status == ESP_GATT_OK ? "running" : this->service_settled_ ? "NOT RUNNING" : "starting",
                 this->handles_[A_SERVICE], this->handles_[A_COUNT - 1]);
-  ESP_LOGCONFIG(TAG, "  Phones paired: %u of %u", this->bonds_, this->max_bonds_);
   if (this->stack_started_)
     this->log_bonds_();
   const fk::PairingLimits &l = fk::PAIRING_LIMITS;
@@ -428,6 +427,7 @@ void FlamekeeperBLE::refresh_bonds_() {
   const uint8_t bonds = n < 0 ? 0 : uint8_t(n > 255 ? 255 : n);
   const bool changed = bonds != this->bonds_ || !this->bonds_logged_;
   this->bonds_ = bonds;
+  this->hub_->board().set_bonds(bonds, this->max_bonds_);
   if (changed)
     this->log_bonds_();
 }
@@ -437,7 +437,11 @@ void FlamekeeperBLE::refresh_bonds_() {
 void FlamekeeperBLE::log_bonds_() {
   this->bonds_logged_ = true;
   int n = esp_ble_get_bond_device_num();
-  ESP_LOGI(TAG, "Bonds stored: %d", n);
+  fk::Pairings p;
+  this->hub_->board().pairings(p);
+  // provision.py read takes this line (MAC-43).
+  ESP_LOGI(TAG, "Pairings: %u of %u app keys, %u of %u bonds", unsigned(p.app_keys), unsigned(p.app_key_slots),
+           unsigned(p.bonds), unsigned(p.bond_slots));
   if (n <= 0)
     return;
   std::vector<esp_ble_bond_dev_t> list(n);
@@ -485,7 +489,9 @@ void FlamekeeperBLE::set_passkey_(uint32_t pin) {
 // connect again until then. With both copies, the phone can always come back. If it is still bonded,
 // it connects without the PIN. If the user forgot the board on the phone, the phone pairs again over
 // its own bond with the PIN. If the phone never comes back, a full table removes the bond later.
-fk::Outcome FlamekeeperBLE::forget_me_(Conn &c) {
+// With bond (the production bench, which leaves the board with no pairing), the board also removes
+// its copy of the bond once the result is confirmed, and the link closes.
+fk::Outcome FlamekeeperBLE::forget_me_(Conn &c, bool bond) {
   std::vector<esp_ble_bond_dev_t> list;
   std::vector<fk::BondAddrs> addrs;
   this->bond_list_(list, addrs);
@@ -496,9 +502,27 @@ fk::Outcome FlamekeeperBLE::forget_me_(Conn &c) {
     if (memcmp(addrs[i].addr, c.identity, 6) != 0 && memcmp(addrs[i].addr, c.bda, 6) != 0)
       n += this->hub_->board().access().revoke_owner(addrs[i].addr);
   const uint8_t *a = c.identity;
-  ESP_LOGI(TAG, "A phone (%02X:%02X:%02X:%02X:%02X:%02X) removed this board: %u app key(s) revoked, its bond kept",
-           a[0], a[1], a[2], a[3], a[4], a[5], unsigned(n));
+  ESP_LOGI(TAG, "A phone (%02X:%02X:%02X:%02X:%02X:%02X) removed this board: %u app key(s) revoked, its bond %s",
+           a[0], a[1], a[2], a[3], a[4], a[5], unsigned(n), bond ? "to go" : "kept");
+  c.drop_bond = bond;
   return fk::Outcome::ok();
+}
+
+// Removes the bonds of this device: its identity, its address and any other bond of the same phone.
+void FlamekeeperBLE::drop_bond_(const Conn &c) {
+  std::vector<esp_ble_bond_dev_t> list;
+  std::vector<fk::BondAddrs> addrs;
+  this->bond_list_(list, addrs);
+  bool changed = false;
+  for (size_t i : fk::bonds_of(addrs, {c.identity, c.bda})) {
+    esp_ble_remove_bond_device(list[i].bd_addr);
+    changed = this->recency_.forget(list[i].bd_addr) || changed;
+  }
+  if (changed)
+    this->save_recency_();
+  const uint8_t *a = c.identity;
+  ESP_LOGI(TAG, "Bond of %02X:%02X:%02X:%02X:%02X:%02X removed", a[0], a[1], a[2], a[3], a[4], a[5]);
+  this->refresh_bonds_();
 }
 
 // The stored bonds, with each one's own address and identity address.
@@ -824,9 +848,12 @@ void FlamekeeperBLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if
     }
     case ESP_GATTS_DISCONNECT_EVT: {
       uint16_t id = param->disconnect.conn_id;
-      if (const Conn *c = this->conn_(id))
+      if (const Conn *c = this->conn_(id)) {
         ESP_LOGI(TAG, "Phone results: %u sent, %u confirmed, %s, %u queued", unsigned(c->sent), unsigned(c->confirmed),
                  c->indicating ? "one waiting for its confirmation" : "none waiting", (unsigned) c->pending.size());
+        if (c->drop_bond)
+          this->drop_bond_(*c);  // the link closed before the result was confirmed
+      }
       this->conns_.erase(std::remove_if(this->conns_.begin(), this->conns_.end(),
                                         [id](const Conn &c) { return c.id == id; }),
                          this->conns_.end());
@@ -851,6 +878,11 @@ void FlamekeeperBLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if
         c->confirmed++;
         c->indicating = false;
         this->pump_indications_(*c);
+        if (c->drop_bond && !c->indicating) {
+          c->drop_bond = false;
+          this->drop_bond_(*c);
+          esp_ble_gatts_close(this->gatts_if_, c->id);
+        }
       }
       break;
     }
