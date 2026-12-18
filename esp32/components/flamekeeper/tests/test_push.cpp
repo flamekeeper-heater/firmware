@@ -9,6 +9,7 @@
 #include "../push.h"
 #include "../relay.h"
 #include "../relay_client.h"
+#include "ecdsa_verify.h"
 
 using fk::HeaterState;
 using fk::Mode;
@@ -103,9 +104,9 @@ struct Rig {
   }
   // A LIVE's plain record, if it is for slot `slot`; empty if not.
   static std::vector<uint8_t> live_record(const std::vector<uint8_t> &m, int slot) {
-    if (m.size() != 9 + fk::push::LIVE_RECORD_SIZE || !(m[8] & (1u << slot)))
+    if (m.size() != 9 + fk::push::LIVE_SIGNED_SIZE || !(m[8] & (1u << slot)))
       return {};
-    return std::vector<uint8_t>(m.begin() + 9, m.end());
+    return std::vector<uint8_t>(m.begin() + 9, m.begin() + 9 + fk::push::LIVE_RECORD_SIZE);
   }
   // A start from the phone in key slot `slot` (as the command handler does it), and the heater follows.
   void phone_start(int slot, Mode mode = Mode::HEAT) {
@@ -502,6 +503,17 @@ static void test_live_card() {
   const uint32_t run = u32(ls[0].data() + 4);  // the controller's run id
   CHECK(run != 0 && run == r.c.status().run_id);
   CHECK(Rig::live_slots(ls[0]) == std::vector<int>({0}));
+  // Signed by the relay key over "fk1 live" || the board id || the record (REL-34).
+  if (ls[0].size() == 9 + fk::push::LIVE_SIGNED_SIZE) {
+    const auto &idn = r.relay.identity();
+    std::vector<uint8_t> msg = {'f', 'k', '1', ' ', 'l', 'i', 'v', 'e'};
+    msg.insert(msg.end(), idn.id(), idn.id() + 16);
+    msg.insert(msg.end(), ls[0].begin() + 9, ls[0].begin() + 9 + fk::push::LIVE_RECORD_SIZE);
+    const uint8_t *sig = ls[0].data() + 9 + fk::push::LIVE_RECORD_SIZE;
+    CHECK(verify(idn.public_key(), msg.data(), msg.size(), sig));
+    msg.back() ^= 1;  // a changed record does not verify
+    CHECK(!verify(idn.public_key(), msg.data(), msg.size(), sig));
+  }
   auto rec = Rig::live_record(ls[0], 0);
   CHECK_EQ(rec.size(), fk::push::LIVE_RECORD_SIZE);
   if (rec.size() == fk::push::LIVE_RECORD_SIZE) {

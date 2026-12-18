@@ -141,6 +141,7 @@ struct RelayStatus {
   RelayState state{RelayState::OFF};
   bool has_id{false};
   uint8_t id[16]{};
+  uint8_t public_key[65]{};  // REL-34: the key the live records are signed with (zeros with no id)
   uint32_t since_s{0xFFFFFFFFu};  // since the last connection; 0 while connected
   char host[RELAY_HOST_MAX + 1]{};  // "" = the default
 };

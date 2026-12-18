@@ -370,6 +370,16 @@ size_t PushEngine::encode_live_record(uint32_t utc, const LiveContent &c, uint8_
   return push::LIVE_RECORD_SIZE;
 }
 
+bool PushEngine::sign_live_record(const relay::Identity &id, const relay::Random &random,
+                                  uint8_t rec[push::LIVE_SIGNED_SIZE]) {
+  static const char TAG_TEXT[] = "fk1 live";
+  uint8_t msg[sizeof(TAG_TEXT) - 1 + relay::ID_SIZE + push::LIVE_RECORD_SIZE];
+  std::memcpy(msg, TAG_TEXT, sizeof(TAG_TEXT) - 1);
+  std::memcpy(msg + sizeof(TAG_TEXT) - 1, id.id(), relay::ID_SIZE);
+  std::memcpy(msg + sizeof(TAG_TEXT) - 1 + relay::ID_SIZE, rec, push::LIVE_RECORD_SIZE);
+  return id.sign(msg, sizeof(msg), random, rec + push::LIVE_RECORD_SIZE);
+}
+
 size_t PushEngine::encode_live_header(uint8_t event, uint8_t flags, uint32_t run_id, uint8_t slots,
                                       uint8_t out[LIVE_HEADER_SIZE]) {
   out[0] = 0;
@@ -438,10 +448,11 @@ bool PushEngine::live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const
     if (this->access_.app_key(size_t(slot)) != nullptr && this->live_wants_(slot, c.source, starter))
       slots |= uint8_t(1u << slot);
   if (slots != 0) {
-    uint8_t m[LIVE_HEADER_SIZE + push::LIVE_RECORD_SIZE];
+    uint8_t m[LIVE_HEADER_SIZE + push::LIVE_SIGNED_SIZE];
     encode_live_header(event, flags, run_id, slots, m);
     encode_live_record(this->a_.utc(now), c, m + LIVE_HEADER_SIZE);
-    if (!this->relay_.send_control(m, sizeof(m)))
+    if (!sign_live_record(this->relay_.identity(), this->random_, m + LIVE_HEADER_SIZE) ||
+        !this->relay_.send_control(m, sizeof(m)))
       return false;
     this->live_sent_++;
   }

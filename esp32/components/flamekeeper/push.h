@@ -45,6 +45,8 @@ static const size_t TAG_SIZE = 16;
 
 // The live card (LIVE, PROTOCOL.md).
 static const size_t LIVE_RECORD_SIZE = 29;
+// REL-34: the record, then the relay key's signature over "fk1 live" || the board id || the record.
+static const size_t LIVE_SIGNED_SIZE = LIVE_RECORD_SIZE + relay::SIGNATURE_SIZE;
 // The "asked" byte of the record: off is asked (the run ends), and the thermostat paused the
 // heater (heat is still asked; the heater starts again).
 static const uint8_t LIVE_ASKED_OFF = 0x01, LIVE_ASKED_PAUSE = 0x02;
@@ -119,6 +121,8 @@ class PushEngine : public PushControl {
     uint8_t asked{0};  // LIVE_ASKED_*
   };
   static size_t encode_live_record(uint32_t utc, const LiveContent &c, uint8_t out[push::LIVE_RECORD_SIZE]);
+  // The signature after the record (out + LIVE_RECORD_SIZE). False if the key cannot sign.
+  static bool sign_live_record(const relay::Identity &id, const relay::Random &random, uint8_t rec[push::LIVE_SIGNED_SIZE]);
   // The card kept through a restart (RTC memory). Thus the end of a run goes out after a restart, or
   // the card continues if the heater still runs. Words, because that memory needs 32-bit accesses.
   struct LiveKeep {

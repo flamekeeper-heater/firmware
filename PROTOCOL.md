@@ -408,6 +408,7 @@ after the previous result:
 | `A3` | PUSH_PREFS_GET | | (none) |
 | `A4` | SUPPORT_STATUS | | (none), [Remote support access](#remote-support-access) |
 | `A5` | SUPPORT_SET | u8 hours: 0 off, 24 or 168 on | (none) |
+| `A6` | RELAY_KEY | | (none), [Live card](#live-card) |
 | `B0` | HTTP_API_STATUS | | (none); answers u8 flags: bit 0 on, bit 1 a token exists; bits 2-7 0 |
 | `B1` | HTTP_API_SET | u8 0 off, 1 on (off deletes the token) | (none) |
 | `B2` | HTTP_API_TOKEN_NEW | | (none); answers the token, 22 ASCII characters; refused with `2F` while off |
@@ -1918,6 +1919,7 @@ The phone key **slot** is the key's place in the board's table of phone keys (0-
 |---|---|
 | `A0` RELAY_STATUS | u8 on, u8 state, u8[16] board id (zeros before the key pair exists), u32 seconds since the board last connected to the relay (`0xFFFFFFFF` never), u8 phones connected through it, u8 n, the host (n = 0 the default) |
 | `A1` RELAY_SET (u8 on, u8 n, host) | (none). On makes the key pair if there is none and connects; off closes the relay connection and every phone on it (the result goes out first). Allowed over the relay too: the app warns first that the phone loses the heater until it is near it again |
+| `A6` RELAY_KEY | u8[65] the board's relay public key (04 ‖ X ‖ Y), with which it signs the live card records; `2F` before the key pair exists. Its SHA-256, first 16 bytes, is the board id |
 
 Relay states: 0 off, 1 connecting (or waiting to retry), 2 connected, 3 refused by the relay
 (its sign-in failed), 4 no internet (Wi-Fi down, or the host does not answer). Home Assistant has a
@@ -2099,6 +2101,22 @@ LIVE to the relay, which turns it into the card's pushes. The LIVE header (event
 the slots it is for) is the relay's to read; the record after it is not encrypted, and the relay
 passes it to the phones' cards unread.
 
+**Signature.** The record is followed by 64 bytes (r ‖ s): ECDSA P-256 SHA-256 by the board's relay
+key over `"fk1 live"` (8 ASCII bytes) ‖ the board id (the 16 raw bytes, SHA-256 of the public key,
+not its text form) ‖ the record (29 bytes), 93 bytes in all. Thus a relay, or anyone who can push to
+the card, cannot forge or change a record. A turned-off relay keeps the key; a factory reset makes a
+new one, and the phone pairs again anyway. The apps:
+
+- **The key.** A phone reads `RELAY_KEY` over Bluetooth or Wi-Fi only, never through the relay, and
+  again when the board id changes. It keeps the key only when its SHA-256 starts with the board id.
+- **A record that does not check** (a bad signature, no signature, or a heater with no stored key)
+  is dropped. Widgets keep their last state; a live card shows only the heater's name and asks to
+  open the app.
+- **Replay.** A signature does not stop the relay from sending an older genuine record again. The
+  phone shows the record's own time (offset 0, signed). A widget whose record is more than 15
+  minutes old shows as out of date (the relay's lost contact comes at 6 minutes), and a widget takes
+  the newer of the app's own state and the relay's record. Thus a replayed record shows as old data with its old time, never as now.
+
 **When.** A card's run begins when the heater leaves off for starting, heating or fan only (never
 priming or a firmware update) and ends when it is off again with nothing asked of it (State's mode
 off), or another run begins. A thermostat pause is not an end: the card stays on with the heater
@@ -2149,8 +2167,9 @@ bit 3. The relay drops the slots with no card and no start token.
 | 27 | u8 | fuel left, % (`0xFF` unknown) |
 | 28 | u8 | asked: bit 0 off is asked (State's mode off): with the heater stopping or cooling down, the run is ending (the user, a timer, the failsafe, or a stop of the heater's own); bit 1 the thermostat has paused the heater (State byte 0 bit 6): heat is still asked and it starts again by itself. Neither: what State's mode asks is under way |
 
-`dump_vectors.cpp` has a record, one with everything unknown, and whole start, update and end
-frames for slot 2 (`liveStart`, `liveUpdate`, `liveEnd`).
+`dump_vectors.cpp` has a record, one with everything unknown, the signed bytes and the signature
+by the relay vectors' key (`liveSignedBytes`, `liveSignature`, `RELAY_KEY` in `relayKeyResult`), and
+whole start, update and end frames for slot 2 (`liveStart`, `liveUpdate`, `liveEnd`).
 
 ## Where it is in the code
 

@@ -125,8 +125,10 @@ struct FakePush : fk::PushControl {
 struct FakeBoard : fk::BoardSettings {
   fk::BoardUpdater *upd = nullptr;
   fk::PushControl *psh = nullptr;
+  fk::RelayControl *rel = nullptr;
   fk::BoardUpdater *updater() override { return upd; }
   fk::PushControl *push() override { return psh; }
+  fk::RelayControl *relay() override { return rel; }
   fk::Outcome set_pin(uint32_t) override { return fk::Outcome::ok(); }
   const fk::history::Store *hist = nullptr;
   const fk::history::Store *history() const override { return hist; }
@@ -1771,16 +1773,39 @@ static std::string relay_vectors() {
   uint8_t live_ending[fk::push::LIVE_RECORD_SIZE];
   fk::PushEngine::encode_live_record(1795001800u, lo, live_ending);
   // Whole frames: start, update, end, for the phone in slot 2 (run id 42, which it started).
+  // The record signed by the board's relay key (REL-34), as the frames carry it.
+  uint8_t live_signed[fk::push::LIVE_SIGNED_SIZE];
+  std::memcpy(live_signed, live_rec, sizeof(live_rec));
+  CHECK(fk::PushEngine::sign_live_record(g, [](uint8_t *o, size_t n) { test_rng(o, n); }, live_signed));
+  std::vector<uint8_t> live_msg = {'f', 'k', '1', ' ', 'l', 'i', 'v', 'e'};
+  live_msg.insert(live_msg.end(), g.id(), g.id() + 16);
+  live_msg.insert(live_msg.end(), live_rec, live_rec + sizeof(live_rec));
   auto live_frame = [&](uint8_t event, uint8_t flags) {
     std::vector<uint8_t> m(fk::PushEngine::LIVE_HEADER_SIZE);
     fk::PushEngine::encode_live_header(event, flags, 42, 0x04, m.data());
-    m.insert(m.end(), live_rec, live_rec + sizeof(live_rec));
+    m.insert(m.end(), live_signed, live_signed + sizeof(live_signed));
     return m;
   };
   const std::vector<uint8_t> live_start = live_frame(fk::push::LIVE_START, fk::push::LIVE_IMPORTANT);
   const std::vector<uint8_t> live_update = live_frame(fk::push::LIVE_UPDATE, 0);
   const std::vector<uint8_t> live_end = live_frame(fk::push::LIVE_END, fk::push::LIVE_IMPORTANT | fk::push::LIVE_FAULT_END);
-  CHECK(live_start.size() == 9 + fk::push::LIVE_RECORD_SIZE && live_paused[28] == 0x02 && live_ending[28] == 0x01);
+  CHECK(live_start.size() == 9 + fk::push::LIVE_SIGNED_SIZE && live_paused[28] == 0x02 && live_ending[28] == 0x01);
+  // RELAY_KEY (A6): the key the phone stores to check the live records.
+  struct KeyRelay : fk::RelayControl {
+    const rl::Identity *id;
+    void relay_status(fk::RelayStatus &st, uint32_t) const override {
+      st.has_id = true;
+      std::memcpy(st.id, id->id(), 16);
+      std::memcpy(st.public_key, id->public_key(), 65);
+    }
+    fk::Outcome relay_set(bool, const uint8_t *, size_t) override { return fk::Outcome::ok(); }
+  } kr;
+  kr.id = &g;
+  Rig rk;
+  rk.board.rel = &kr;
+  const Bytes key_cmd = {0x7E, ble::op::RELAY_KEY};
+  const Bytes key_res = rk.run(key_cmd);
+  CHECK(key_res.size() == 3 + 65 && std::memcmp(key_res.data() + 3, g.public_key(), 65) == 0);
 
   // Three more pushes to the phone in slot 2, each as payload, nonce and blob.
   struct PV {
@@ -1872,6 +1897,8 @@ static std::string relay_vectors() {
                                      "\"source\": 2, \"fault\": 0, \"alerts\": 1, \"roomC\": 18.4, \"targetC\": 21.5, "
                                      "\"power\": 60, \"runEndUtc\": 1795003500, \"burnoffEndUtc\": 0, "
                                      "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 1}")
+      .add("liveSignedBytes", q(hex(live_msg))).add("liveSignature", q(hex(live_signed + 29, 64)))
+      .add("relayKeyCommand", q(hex(key_cmd))).add("relayKeyResult", q(hex(key_res)))
       .add("liveStart", q(hex(live_start))).add("liveUpdate", q(hex(live_update))).add("liveEnd", q(hex(live_end)))
       .add("pushes", pushes);
   return o.str();

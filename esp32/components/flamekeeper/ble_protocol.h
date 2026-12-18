@@ -138,6 +138,7 @@ static const uint8_t UPDATE_FINISH = 0x92;
 static const uint8_t UPDATE_ABORT = 0x93;
 static const uint8_t RELAY_STATUS = 0xA0;
 static const uint8_t RELAY_SET = 0xA1;
+static const uint8_t RELAY_KEY = 0xA6;  // -> the relay public key, 65 bytes (REL-34)
 static const uint8_t PUSH_PREFS = 0xA2;
 static const uint8_t PUSH_PREFS_GET = 0xA3;
 static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1 a token

@@ -647,6 +647,7 @@ bool support_allowed(uint8_t opcode) {
     case op::HA_ROOM_STATUS:
     case op::UPDATE_STATUS:
     case op::RELAY_STATUS:
+    case op::RELAY_KEY:
     case op::SUPPORT_STATUS:
     case op::HTTP_API_STATUS:
       return true;
@@ -1109,10 +1110,22 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
 
     // ---------------------------------------------------------------- the internet relay
     case op::RELAY_STATUS:
-    case op::RELAY_SET: {
+    case op::RELAY_SET:
+    case op::RELAY_KEY: {
       RelayControl *rc = board.relay();
       if (rc == nullptr)
         return result(req, opcode, Result::NOT_SUPPORTED, "this build has no internet relay", out, cap);
+      if (opcode == op::RELAY_KEY) {
+        if (!need(0))
+          break;
+        RelayStatus st;
+        rc->relay_status(st, c.now());
+        if (!st.has_id)
+          return result(req, opcode, Result::REFUSED, "no relay key yet: turn the relay on once", out, cap);
+        size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
+        memcpy(out + k, st.public_key, sizeof(st.public_key));
+        return k + sizeof(st.public_key);
+      }
       if (opcode == op::RELAY_SET) {
         if (n < 2 || arg[0] > 1 || n != size_t(2 + arg[1]))
           break;

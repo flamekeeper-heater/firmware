@@ -9,9 +9,7 @@
 #include "../relay.h"
 #include "../relay_client.h"
 #include "../access.h"
-#include "mbedtls/bignum.h"
-#include "mbedtls/ecdsa.h"
-#include "mbedtls/ecp.h"
+#include "ecdsa_verify.h"
 
 namespace fk = esphome::flamekeeper;
 namespace rl = fk::relay;
@@ -52,25 +50,6 @@ static const rl::Random RNG = [](uint8_t *out, size_t n) {
   }
 };
 
-static bool verify(const uint8_t pub[65], const uint8_t *msg, size_t len, const uint8_t sig[64]) {
-  uint8_t h[32];
-  fk::crypto::sha256({{msg, len}}, h);
-  mbedtls_ecp_group grp;
-  mbedtls_ecp_point q;
-  mbedtls_mpi r, s;
-  mbedtls_ecp_group_init(&grp);
-  mbedtls_ecp_point_init(&q);
-  mbedtls_mpi_init(&r);
-  mbedtls_mpi_init(&s);
-  bool ok = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-            mbedtls_ecp_point_read_binary(&grp, &q, pub, 65) == 0 && mbedtls_mpi_read_binary(&r, sig, 32) == 0 &&
-            mbedtls_mpi_read_binary(&s, sig + 32, 32) == 0 && mbedtls_ecdsa_verify(&grp, h, 32, &q, &r, &s) == 0;
-  mbedtls_mpi_free(&s);
-  mbedtls_mpi_free(&r);
-  mbedtls_ecp_point_free(&q);
-  mbedtls_ecp_group_free(&grp);
-  return ok;
-}
 
 static void test_ids() {
   // The generator point G, uncompressed.

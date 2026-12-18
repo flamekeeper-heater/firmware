@@ -315,6 +315,7 @@ void RelayClient::relay_status(RelayStatus &out, uint32_t now) const {
   out.state = this->state_;
   out.has_id = this->id_.valid();
   std::memcpy(out.id, this->id_.id(), relay::ID_SIZE);
+  std::memcpy(out.public_key, this->id_.public_key(), relay::PUBLIC_KEY_SIZE);
   out.since_s = this->seconds_since_connected(now);
   std::memcpy(out.host, this->host_, sizeof(out.host));
 }

@@ -67,6 +67,8 @@ struct FakeRelay : fk::RelayControl {
     st.has_id = true;
     for (int i = 0; i < 16; i++)
       st.id[i] = uint8_t(0x60 + i);
+    st.public_key[0] = 0x04;
+    st.public_key[64] = 0x7E;
     st.since_s = on ? 0 : 0xFFFFFFFFu;
     std::snprintf(st.host, sizeof(st.host), "%s", host.c_str());
   }
@@ -783,6 +785,11 @@ static void test_relay_commands() {
   r.board.rel = &fr;
   // Status, off: on 0, state 0, id, since never, phones 0, default host.
   CHECK_EQ(r.cmd({2, ble::op::RELAY_STATUS}), 3u + 1 + 1 + 16 + 4 + 1 + 1);
+  CHECK(r.out[5] == 0x60);
+  // The key the live records are signed with.
+  CHECK_EQ(r.cmd({9, ble::op::RELAY_KEY}), 3u + 65);
+  CHECK(r.out[3] == 0x04 && r.out[67] == 0x7E);
+  CHECK_EQ(r.cmd({2, ble::op::RELAY_STATUS}), 3u + 1 + 1 + 16 + 4 + 1 + 1);
   CHECK(r.out[3] == 0 && r.out[4] == 0 && r.out[5] == 0x60 && r.out[20] == 0x6F);
   CHECK(uint32_t(i32(r.out + 21)) == 0xFFFFFFFFu && r.out[25] == 0 && r.out[26] == 0);
   // On with a host.
@@ -1247,7 +1254,7 @@ static void test_support_rights() {
       ble::op::GLOW_HEALTH,    ble::op::LOG_DETAIL,        ble::op::SENSOR_FOUND,   ble::op::SENSOR_STATUS,
       ble::op::SENSOR_DETAILS, ble::op::AUX_GET,           ble::op::AUX_STATUS,     ble::op::HA_ROOM_STATUS,
       ble::op::UPDATE_STATUS,  ble::op::RELAY_STATUS,      ble::op::SUPPORT_STATUS, ble::op::HTTP_API_STATUS,
-      ble::op::START_AT_GET};
+      ble::op::START_AT_GET,   ble::op::RELAY_KEY};
   Rig r;
   FakeSupport fs;
   fs.on = true;
