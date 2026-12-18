@@ -1327,8 +1327,8 @@ answers `00` with no data.
 | `0x171` | Carbon clear time | min | 10-30, 20 | Maintenance, advanced |
 | `0x179` | Track glow plug wear | on/off | on | Maintenance, basic |
 | `0x173` | Glow plug wear alert at | % | 5-80, 30 | Maintenance, advanced |
-| `0x174` | Carbon builds below | °C | 100-220, 160 | Maintenance, advanced |
-| `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
+| `0x174` | Carbon builds below | °C | 100-220, 135 | Maintenance, advanced |
+| `0x175` | Carbon burns off above | °C | 180-250, 200 | Maintenance, advanced |
 | `0x177` | Low flame stop temperature | °C | 0-150, 100 (0 = off) | Fuel pump, advanced |
 
 The app asks for the pump size (`0x130`) at onboarding: 0.022 mL per stroke, the pump most heaters

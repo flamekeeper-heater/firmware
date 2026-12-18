@@ -762,7 +762,7 @@ static void records() {
       CHECK(xm.size() == 3 + ble::EXCHANGER_MARKS_SIZE);
       Obj xo;
       xo.add("hardwareCutoff", "false").add("cooldownEndC", "null").add("glowOffC", "null").add("flameOutC", "null")
-          .add("sootFloorC", "160").add("burnoffC", "220").add("derateC", "null").add("overheatStopC", "null");
+          .add("sootFloorC", "135").add("burnoffC", "200").add("derateC", "null").add("overheatStopC", "null");
       Obj xe = result_expect(xm);
       xe.add("exchangerMarks", xo.str());
       record("result, EXCHANGER_MARKS (board marks only)", "result", xm.data(), xm.size(), xe);

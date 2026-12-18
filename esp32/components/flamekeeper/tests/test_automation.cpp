@@ -1623,33 +1623,33 @@ static void stop(Rig &r) {
 
 static void test_soot_meter() {
   Rig r;
-  r.set(fk::M_REMINDER, 10);  // 10 h under the floor (160 C) for 100 %
+  r.set(fk::M_REMINDER, 10);  // 10 h under the floor (135 C) for 100 %
   CHECK_EQ(r.c.status().soot_pct, 0);
   // Under the floor the meter fills. The minutes of the start do not count.
-  heat_at(r, 150.0f);
+  heat_at(r, 125.0f);
   CHECK(r.a.maintenance().soot_s <= 3);
   r.step(3600 * SEC);
   CHECK(r.a.maintenance().soot_s >= 3598 && r.a.maintenance().soot_s <= 3604);
   CHECK_EQ(r.c.status().soot_pct, 10);
-  // Between the floor and the burn-off temperature (220 C) it neither fills nor drains.
-  r.h.st.heat_exchanger_c = 200.0f;
+  // Between the floor and the burn-off temperature (200 C) it neither fills nor drains.
+  r.h.st.heat_exchanger_c = 170.0f;
   r.step(3600 * SEC);
   CHECK_EQ(r.c.status().soot_pct, 10);
   // 100 %: the alert.
-  r.h.st.heat_exchanger_c = 150.0f;
+  r.h.st.heat_exchanger_c = 125.0f;
   r.step(9 * 3600 * SEC);
   CHECK(r.c.status().alerts & fk::alert::CARBON_HIGH);
   CHECK(r.alerted(9));
   CHECK_EQ(r.c.status().soot_pct, 100);
-  // 10 minutes just above 220 C drain half. The length setting (20 min) drains all of it. The alert
+  // 10 minutes just above 200 C drain half. The length setting (20 min) drains all of it. The alert
   // stays until the meter is empty.
-  r.h.st.heat_exchanger_c = 220.5f;
+  r.h.st.heat_exchanger_c = 200.5f;
   r.step(10 * MIN);
   CHECK(r.c.status().soot_pct >= 48 && r.c.status().soot_pct <= 50);
   CHECK(r.c.status().soot_draining);
   CHECK(r.c.status().alerts & fk::alert::CARBON_HIGH);
   // 15 C hotter halves the time: 5 more minutes drain the other half.
-  r.h.st.heat_exchanger_c = 235.5f;
+  r.h.st.heat_exchanger_c = 215.5f;
   r.step(5 * MIN);
   CHECK(r.c.status().soot_pct <= 1);
   r.step(20 * SEC);
@@ -1657,10 +1657,10 @@ static void test_soot_meter() {
   CHECK(!r.c.status().soot_draining);
   CHECK(!(r.c.status().alerts & fk::alert::CARBON_HIGH));
   // However hot, a full drain takes 5 minutes at least.
-  r.h.st.heat_exchanger_c = 150.0f;
+  r.h.st.heat_exchanger_c = 125.0f;
   r.step(5 * 3600 * SEC);
   CHECK(r.c.status().soot_pct >= 49 && r.c.status().soot_pct <= 50);
-  r.h.st.heat_exchanger_c = 330.0f;  // 7 steps over: 20 min / 128, held to 5 min
+  r.h.st.heat_exchanger_c = 310.0f;  // 7 steps over: 20 min / 128, held to 5 min
   r.step(75 * SEC);
   CHECK(r.c.status().soot_pct >= 24 && r.c.status().soot_pct <= 25);
   // Fan only and the cooldown do not count.
@@ -1684,8 +1684,8 @@ static void test_soot_meter() {
     CHECK_EQ(out[3], 0);
     CHECK_EQ(u16(out + 4), 0x7FFF);   // cooldown end
     CHECK_EQ(u16(out + 8), 1000);     // flame-out
-    CHECK_EQ(u16(out + 10), 1600);    // soot floor
-    CHECK_EQ(u16(out + 12), 2200);    // burn-off temperature
+    CHECK_EQ(u16(out + 10), 1350);    // soot floor
+    CHECK_EQ(u16(out + 12), 2000);    // burn-off temperature
     CHECK_EQ(u16(out + 16), 0x7FFF);  // overheat stop
   }
   // A restart keeps it.
@@ -1702,10 +1702,10 @@ static void test_soot_meter() {
 static void test_soot_tracking_and_reset() {
   Rig r;
   r.set(fk::M_REMINDER, 5);  // "Carbon buildup full after" 5 h
-  heat_at(r, 150.0f);
+  heat_at(r, 125.0f);
   r.step(5 * 3600 * SEC);
   CHECK(r.c.status().alerts & fk::alert::CARBON_HIGH);
-  CHECK(r.alerts.back().second.find("above 220 °C for about 20 min") != std::string::npos);
+  CHECK(r.alerts.back().second.find("above 200 °C for about 20 min") != std::string::npos);
   const uint32_t kept = r.a.maintenance().soot_s;
   r.set(fk::M_SOOT_TRACK, 0);
   r.step(2 * SEC);
@@ -1717,7 +1717,7 @@ static void test_soot_tracking_and_reset() {
   CHECK(r.a.maintenance().soot_s >= kept && r.a.maintenance().soot_s <= kept + 2);
   CHECK(!r.c.status().soot_draining);
   CHECK(!(r.c.status().alerts & fk::alert::CARBON_HIGH));
-  r.h.st.heat_exchanger_c = 150.0f;
+  r.h.st.heat_exchanger_c = 125.0f;
   r.set(fk::M_SOOT_TRACK, 1);
   r.step(2 * SEC);
   CHECK(r.c.status().soot_pct >= 100);

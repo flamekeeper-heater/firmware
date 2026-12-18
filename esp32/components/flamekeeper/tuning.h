@@ -113,7 +113,7 @@ class Tuning {
   int fuel_trim_{0};
   int fan_trim_{0};
   int32_t extra_[EXTRA] = {220, 0, 20, 10, 0, 50, 30, 0, 0, 0,  // in EXTRA_IDS order
-                           115, 50, 20, 30, 160, 220, 100, 1, 1, 50};
+                           115, 50, 20, 30, 135, 200, 100, 1, 1, 50};
 };
 
 }  // namespace flamekeeper
