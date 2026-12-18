@@ -380,7 +380,7 @@ after the previous result:
 | `7B` | GLOW_NEW_PLUG | | New glow plug fitted button |
 | `7D` | RUN_UNTIL | u32 end, UTC Unix seconds (0: no end) | (none), [Run end](#run-end) |
 | `7E` | START_AT | u32 start, UTC Unix seconds (0: cancel), u16 run minutes (0: no end, 1-1440), u8 mode (1 heat, 2 fan only), u8 heat mode (0 power, 1 temperature), u8 power %, i16 target ×10 °C | (none), [Start at](#start-at) |
-| `7F` | LOG_DETAIL | u32 event log sequence number, u8 part (0 the readings, 1 the burn window) | (none), [Snapshots](#snapshots) |
+| `7F` | LOG_DETAIL | u32 event log sequence number, u8 part (0 the readings, 1 the burn window, 2 the safety MCU's record) | (none), [Snapshots](#snapshots) |
 | `85` | SOOT_RESET | | Reset carbon buildup button, [Carbon buildup](#carbon-buildup) |
 | `84` | TIME_ZONE_SET | u8 n, POSIX time zone (1-63 bytes), u8 m, its IANA name (0-40 bytes) | (none), [Clock](#clock) |
 | `80` | SENSOR_SCAN | u8 seconds: 0 stops, or 5-60 | (none), [Bluetooth thermometers](#bluetooth-thermometers) |
@@ -1949,7 +1949,8 @@ kept on the board with the key and deleted with it; a new key starts with the de
   only: fan only and priming push nothing and get no live card. Event 7, a support session signed in
   ([Remote support access](#remote-support-access)), goes to every phone with notifications on,
   whatever its event mask.
-- Flags: bit 0 notifications on (off: nothing at all); bit 1 the live card on; bit 2
+- Flags: bit 0 notifications on: with it off, no alert or event is pushed to this phone, the CO
+  alarm included (the live card follows bit 1 alone); bit 1 the live card on; bit 2
   live cards for the board's own runs (timer, frost protection); bit 3 live cards for
   others' runs (another phone, Home Assistant, the heater's own controls). Default `0x01`: live
 cards are off until the user turns them on. Bits 4-7
