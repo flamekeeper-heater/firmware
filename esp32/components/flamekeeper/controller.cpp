@@ -109,7 +109,9 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   this->heater_->read_status(before);
   const Mode was = this->user_mode_(before);
   // A heat run that the thermostat holds off has the heater off: fan only or priming is a new start.
-  const bool starts = mode != Mode::OFF && (was == Mode::OFF || (this->thermo_stopped_ && mode != Mode::HEAT));
+  // Heat during fan only is a new start too: the fan stops, and heat starts as from off.
+  const bool starts = mode != Mode::OFF && (was == Mode::OFF || (this->thermo_stopped_ && mode != Mode::HEAT) ||
+                                            (was == Mode::FAN && mode == Mode::HEAT));
   if (starts) {
     const Outcome refused = this->start_check_(before, mode, source);
     if (!refused.accepted())
@@ -122,13 +124,14 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
     outcome = this->heater_->set_mode(Mode::OFF);
   } else if (this->thermo_stopped_ && mode == Mode::HEAT) {
     // This is already a heat run: the thermostat holds the heater off.
-  } else if (mode == Mode::HEAT && this->heat_mode_ == HeatMode::TEMPERATURE && before.mode == Mode::OFF) {
+  } else if (mode == Mode::HEAT && this->heat_mode_ == HeatMode::TEMPERATURE &&
+             (before.mode == Mode::OFF || before.mode == Mode::FAN)) {
     float room = this->room_.value(this->now_);
     this->thermostat_.enable(this->now_, room, this->target_c_, float(this->power_));
     if (!this->thermostat_.want_heat()) {
       // The room is warm enough: the run is on, and the heater starts when the room cools down. Only
-      // if the heater can start now.
-      outcome = start_refusal(before);
+      // if the heater can start now; fan only stops.
+      outcome = before.mode == Mode::FAN ? this->heater_->set_mode(Mode::OFF) : start_refusal(before);
       if (outcome.accepted())
         this->thermo_stopped_ = true, this->restart_refused_ = false;
       else

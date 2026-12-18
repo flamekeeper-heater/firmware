@@ -411,6 +411,16 @@ after the previous result:
 | `B2` | HTTP_API_TOKEN_NEW | | (none); answers the token, 22 ASCII characters; refused with `2F` while off |
 | `B3` | HTTP_API_TOKEN_REVOKE | | (none) |
 
+**Heat during fan only.** `SET_MODE` heat while the heater runs fan only (from any app, Home
+Assistant's climate, the HTTP API or a wired input) is a new start: the board runs every start
+check first, as from off, and a refusal there leaves fan only running. Then it answers `00`, stops
+the fan (the safety MCU goes from fan only straight to off) and sends the heat start once the
+heater reports off; the full start sequence follows. A start that the safety MCU refuses leaves the
+heater off, with event `0A` and its reason, as for any start from off. State shows mode heat from
+the answer on. The run is the heat run of the source that asked for heat (State byte 12). Fan only
+during heat, and priming during any run, are refused with `20` (off first). A heat timer,
+`START_AT` heat and frost protection that come due during fan only take it over the same way.
+
 `PRIME_START` without the `A5` byte is refused: priming runs fuel into a cold heater and the app
 must ask the user first. The controller's own checks are the same as for the Home Assistant button.
 
@@ -1098,7 +1108,7 @@ The estimate drifts with the pump (a few %): the app says "about".
 With "Frost protection" on, the board starts the heater when the room temperature falls to the
 frost protection temperature, and stops it again once the room is "stop above" warmer:
 
-- Only from off (no run of any kind), with a known room temperature, automatic starts armed, and
+- Only from off or fan only (no heat run or priming; out of fan only as [heat during fan only](#opcodes)), with a known room temperature, automatic starts armed, and
   every check a start from an app passes. Source 5 in State.
 - The run is a power-mode heat run at "Frost protection power" (a fixed power, not the
   thermostat); it stops when the room reaches temperature + stop above, and the user's own heat
@@ -1134,7 +1144,9 @@ record)` stores one (`12` for a field out of range), `TIMER_DELETE(slot)` emptie
   mode, target and power are put back (as after a frost run). One whose how long is 0 has no end
   of its own: it runs until someone stops it (State byte 24 is 0), and may still start up to an
   hour after its time.
-- The heater already running (from anyone): the timer does nothing, and stops nothing.
+- A heat run or priming already on (from anyone): the timer does nothing, and stops nothing. So
+  does fan only for a fan-only timer. A heat timer takes fan only over (from anyone): the fan
+  stops, heat starts as [heat during fan only](#opcodes), and the run is the timer's.
 - An Off from a person ends that occurrence; the timer stays.
 - A one-off is disabled once its time has passed (run or not); weekly ones repeat.
 - A board restart in the middle of a timer's time does not resume it.
@@ -1165,7 +1177,8 @@ come; `START_AT_GET` returns the same 11 bytes `START_AT` takes (all 0 with none
 byte 33 changes). Once it runs, bytes 24-27 show the end (0 with none) and byte 23 stays `0xFF`
 (no timer slot). Automatic-start rules apply as for a one-off timer: none while disarmed, and a
 refused or failed start disarms; a start that finds the heater still cooling down waits for it
-until the run's end (with no end: up to an hour after `start`).
+until the run's end (with no end: up to an hour after `start`). A heat start that finds fan only
+takes it over, as a heat timer does.
 
 - Only while the requested mode is off: otherwise `20`. It needs the board's clock and automatic
   starts turned on (`2F` while disarmed: `AUTO_REARM` first); `start`
@@ -1642,8 +1655,8 @@ time; the first reading after a restart is no change (nothing starts at power-up
 | # | Function | What it does |
 |---|---|---|
 | 0 | none | the switch off, nothing read |
-| 1 | thermostat contact | **closing** starts a heat run if the heater is off and automatic starts are armed (a start that finds it cooling down waits while the contact stays closed). **Open** stops any heat run, whoever started it, and refuses heat starts (`2F`, "the thermostat contact on AUX2 is open"). Fan only and priming are neither stopped nor refused. |
-| 2 | start/stop switch | held: on starts a heat run, off stops any run. Push-button (flag bit 1): each press stops a running heater or starts a heat run. |
+| 1 | thermostat contact | **closing** starts a heat run if the heater is off or runs fan only (as `SET_MODE` heat, below) and automatic starts are armed (a start that finds it cooling down waits while the contact stays closed). **Open** stops any heat run, whoever started it, and refuses heat starts (`2F`, "the thermostat contact on AUX2 is open"). Fan only and priming are neither stopped nor refused. |
+| 2 | start/stop switch | held: on starts a heat run (also out of fan only), off stops any run. Push-button (flag bit 1): each press stops a running heater or starts a heat run. |
 | 3 | run only while present (ignition) | absent: every start refused (`2F`, "the ignition input on AUX1 is off"), and a run stopped once it has been absent for the hold time |
 | 4 | stop when present | present: any run stopped, every start refused (`2F`, "the AUX2 input holds the heater off"). Flag bit 2 (alarm): its arrival also disarms automatic starts (alert bit 3, reason "an external alarm on AUX2"). |
 | 5 | voltage reading | the wire's voltage, nothing else |

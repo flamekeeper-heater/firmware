@@ -107,7 +107,7 @@ void LinkClient::send_next_(uint32_t now) {
     this->last_poll_ms_ = now;
     link_desired want{};
     want.start = this->start_;
-    want.mode = this->mode_;
+    want.mode = this->heat_after_stop_ ? LINK_MODE_OFF : this->mode_;
     want.power = power_to_level(this->power_);
     want.fuel_trim = this->fuel_trim_;
     want.fan_trim = this->fan_trim_;
@@ -281,7 +281,16 @@ void LinkClient::on_reply_(const uint8_t *f) {
       // refused the start, ran it and went back to off (fault, flame-out, dead-man, priming done), or
       // reset and took the number as acted on. Then the requested mode also goes to off, and the
       // user sees the heater as off.
-      if (this->mode_ != LINK_MODE_OFF && st.start_ack == this->start_) {
+      if (this->heat_after_stop_) {
+        // Heat asked during fan only: the fan stops first, and the heat start goes out once the
+        // heater reports off. The MCU then checks it as any start from off.
+        if (st.state == uint8_t(HeaterState::OFF)) {
+          this->heat_after_stop_ = false;
+          this->start_ = uint8_t(this->start_ + 1);
+          this->seen_running_ = false;
+          this->last_poll_ms_ = this->now_ - POLL_MS;  // ask at once
+        }
+      } else if (this->mode_ != LINK_MODE_OFF && st.start_ack == this->start_) {
         if (st.state != uint8_t(HeaterState::OFF))
           this->seen_running_ = true;
         if (st.start_result != LINK_OK || st.state == uint8_t(HeaterState::OFF))
@@ -570,6 +579,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
 Outcome LinkClient::set_mode(Mode mode) {
   if (mode == Mode::OFF) {
     this->mode_ = LINK_MODE_OFF;
+    this->heat_after_stop_ = false;
     // A heater that does not answer (the link is down, or the MCU reports the heater state unknown)
     // gets the stop in the first POLL when it answers again. Until then the stop is not done: the
     // status shows it waiting, and the MCU's dead-man stops a run when the POLLs stop.
@@ -596,12 +606,17 @@ Outcome LinkClient::set_mode(Mode mode) {
     return Outcome::refuse(Result::BUSY, "the heater refuses starts (update or start-up check)");
   const uint8_t want = uint8_t(mode);
   if (this->mode_ != LINK_MODE_OFF) {
-    // Running: another mode needs off first. Priming starts only from off.
+    // Running: priming starts only from off. Heat during fan only stops the fan, then starts as from
+    // off (the POLL reply above). Fan only during heat needs off first.
     if (mode == Mode::PRIME || this->mode_ == LINK_MODE_PRIME)
       return Outcome::refuse(Result::NOT_OFF, "the heater must be off");
-    if (want != this->mode_)
+    if (want == this->mode_)
+      return Outcome::ok();
+    if (this->mode_ != LINK_MODE_FAN || mode != Mode::HEAT)
       return Outcome::refuse(Result::NOT_OFF, "set the heater to off first, then start it in the other mode");
     this->mode_ = want;
+    this->heat_after_stop_ = true;
+    this->last_poll_ms_ = this->now_ - POLL_MS;  // stop the fan at once
     return Outcome::ok();
   }
   if (this->status_.state != uint8_t(HeaterState::OFF))

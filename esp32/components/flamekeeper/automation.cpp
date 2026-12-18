@@ -631,11 +631,13 @@ void Automation::disarm_(const char *why) {
 bool Automation::start_(Source source, Mode mode, HeatMode heat_mode, uint8_t power, float target_c, bool *wait) {
   *wait = false;
   const Status &s = this->c_.status();
-  if (s.state != HeaterState::OFF && s.state != HeaterState::UNKNOWN) {
+  // Heat also starts out of fan only (the fan stops, then heat starts as from off).
+  if (s.state != HeaterState::OFF && s.state != HeaterState::UNKNOWN && !(s.mode == Mode::FAN && mode == Mode::HEAT)) {
     *wait = true;  // the heater cools down after an earlier run
     return false;
   }
-  this->saved_settings_ = Restore{true, s.heat_mode, s.target_c, s.power};
+  if (!this->saved_settings_.set)  // out of a timer's fan only: the user's own settings stay kept
+    this->saved_settings_ = Restore{true, s.heat_mode, s.target_c, s.power};
   Heater *h = this->c_.heater();
   float t = std::max(h->min_target(), std::min(h->max_target(), target_c));
   if (mode == Mode::HEAT) {
@@ -1033,7 +1035,8 @@ void Automation::step_frost_(uint32_t now, const Status &s) {
     return;
   }
   this->frost_no_room_ms_ = 0;
-  if (this->disarmed_ || s.run_source != Source::NONE || std::isnan(room) || room > frost)
+  // A run of any kind but fan only keeps frost protection off.
+  if (this->disarmed_ || (s.run_source != Source::NONE && s.mode != Mode::FAN) || std::isnan(room) || room > frost)
     return;
   bool wait = false;
   // At its fixed power (not the thermostat): it stops once the room reaches stop_at, above.
@@ -1105,14 +1108,15 @@ void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
     }
     if (occ == 0 || this->fired_[i] == occ)
       continue;
-    if (occ < this->sched_from_utc_ || s.run_source != Source::NONE || this->disarmed_) {
+    const Mode mode = t.mode == 2 ? Mode::FAN : Mode::HEAT;
+    const bool to_heat = s.mode == Mode::FAN && mode == Mode::HEAT;  // a heat timer takes over fan only
+    if (occ < this->sched_from_utc_ || (s.run_source != Source::NONE && !to_heat) || this->disarmed_) {
       // The occurrence began before the clock was trusted or before a restart (no late start),
       // another source has a run, or the board is disarmed: this occurrence does nothing.
       this->fired_[i] = occ;
       continue;
     }
     bool wait = false;
-    const Mode mode = t.mode == 2 ? Mode::FAN : Mode::HEAT;
     if (this->start_(Source::TIMER, mode, HeatMode(t.heat_mode), t.power, t.target_x10 / 10.0f, &wait)) {
       this->fired_[i] = occ;
       this->timer_slot_ = int(i);

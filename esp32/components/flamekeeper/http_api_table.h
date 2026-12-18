@@ -96,8 +96,8 @@ static const Endpoint ENDPOINTS[] = {
             "the board does not have is null."),
      "", FK_DOC("{\"state\": \"heating\", \"mode\": \"heat\", \"heat_exchanger_c\": 142.5, \"fan_rpm\": 3150, ...}")},
     {Method::POST, "/mode", Action::MODE, true, FK_PARAMS(MODE_PARAMS), FK_DOC("Start or stop the heater"),
-     FK_DOC("Starts a heat or fan-only run, or stops the heater. A start is accepted only from off, as "
-            "from any app; a run started here has no failsafe and runs until stopped or until its "
+     FK_DOC("Starts a heat or fan-only run, or stops the heater. A start is accepted from off, and heat "
+            "also during fan only (the fan stops, then heat starts), as from any app; a run started here has no failsafe and runs until stopped or until its "
             "minutes are up."),
      "{\"mode\": \"heat\", \"minutes\": 60}", "{\"ok\": true}"},
     {Method::POST, "/heat-mode", Action::HEAT_MODE, true, FK_PARAMS(HEAT_MODE_PARAMS),

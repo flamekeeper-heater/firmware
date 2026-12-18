@@ -140,6 +140,10 @@ static void test_input_stop_always_works() {
   r.follow();
   r.step(1000);
   CHECK(r.h.st.mode == Mode::FAN);
+  // The contact closes during fan only: heat.
+  r.hw.v[0] = 12.0f;
+  r.step(1000);
+  CHECK(r.h.st.mode == Mode::HEAT);
 }
 
 // A coil's switch turns off at most once every 2 s; a buzzer beeps 0.5 s on, 2 s off.

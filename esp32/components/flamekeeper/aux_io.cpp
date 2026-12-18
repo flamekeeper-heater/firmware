@@ -267,9 +267,10 @@ void AuxIo::act_(size_t wire, bool edge_on, bool edge_off, const Status &s) {
       }
       if (!w.start_pending)
         return;
-      if (running || (thermostat && this->auto_ != nullptr && this->auto_->disarmed())) {
+      // Fan only takes the start too: the heater stops the fan and starts heat.
+      if ((running && s.mode != Mode::FAN) || (thermostat && this->auto_ != nullptr && this->auto_->disarmed())) {
         w.start_pending = false;
-      } else if (s.state == HeaterState::OFF || s.state == HeaterState::UNKNOWN) {
+      } else if (s.mode == Mode::FAN || s.state == HeaterState::OFF || s.state == HeaterState::UNKNOWN) {
         w.start_pending = false;
         this->c_.set_mode(Mode::HEAT, Source::WIRED);
       }  // else: the heater cools down after the last run; the start waits while the input stays on

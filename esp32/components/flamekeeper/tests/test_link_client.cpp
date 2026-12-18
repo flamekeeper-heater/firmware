@@ -911,6 +911,50 @@ static void test_controller_on_top() {
   CHECK_EQ(r.mcu.last.power, 55);  // 55 % is level 55 of the heater's range
 }
 
+// Heat during fan only: the fan stops, heat starts as from off, and the run is the heat source's.
+static void test_fan_to_heat() {
+  Rig r;
+  fk::Controller c(&r.client);
+  std::vector<std::string> refused;
+  c.on_event([&](fk::Event e, Result, uint16_t, const char *text) {
+    if (e == fk::Event::START_REFUSED)
+      refused.push_back(text);
+  });
+  auto run = [&](int steps) {
+    for (int i = 0; i < steps; i++) {
+      r.run(10);
+      c.tick(r.t, true);
+    }
+  };
+  run(30);
+  CHECK(c.set_mode(Mode::FAN, fk::Source::PHONE).accepted());
+  run(80);
+  CHECK(r.mcu.state == 4);
+  CHECK(c.set_mode(Mode::HEAT, fk::Source::HOME_ASSISTANT).accepted());
+  CHECK(c.status().mode == Mode::HEAT);
+  run(3);
+  CHECK(r.mcu.last.mode == LINK_MODE_OFF && r.mcu.state != 4);  // the fan stops first
+  run(150);
+  CHECK(r.mcu.state == 3);  // SimMcu starts only from off
+  CHECK(c.status().state == HeaterState::HEATING && refused.empty());
+  CHECK_EQ(int(c.status().run_source), int(fk::Source::HOME_ASSISTANT));
+  // Heat -> fan only still needs off first.
+  CHECK(c.set_mode(Mode::FAN, fk::Source::PHONE).result == Result::NOT_OFF);
+
+  // The heat start refused after the fan stopped: the heater stays off, with the reason.
+  CHECK(c.set_mode(Mode::OFF, fk::Source::PHONE).accepted());
+  run(80);
+  CHECK(c.set_mode(Mode::FAN, fk::Source::PHONE).accepted());
+  run(80);
+  CHECK(r.mcu.state == 4);
+  r.mcu.refuse = LINK_NOT_OFF;
+  r.mcu.why = uint8_t(fk::Reason::STILL_HOT);
+  CHECK(c.set_mode(Mode::HEAT, fk::Source::PHONE).accepted());
+  run(150);
+  CHECK(refused.size() == 1 && refused[0] == "the heater is still hot: it must cool down first");
+  CHECK(c.status().mode == Mode::OFF && r.mcu.state == 1);
+}
+
 int main() {
   test_startup();
   test_start_rule();
@@ -923,6 +967,7 @@ int main() {
   test_start_refused();
   test_params();
   test_controller_on_top();
+  test_fan_to_heat();
   test_fault_log();
   test_snapshots();
   test_fault_log_text();

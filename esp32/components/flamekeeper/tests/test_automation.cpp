@@ -785,16 +785,32 @@ static void test_timers() {
   w.step(5 * SEC);
   CHECK(w.c.status().mode == Mode::OFF);
 
-  // A run is already on: the timer starts nothing and stops nothing.
+  // A heat run is already on: the timer starts nothing and stops nothing.
   Rig p;
   CHECK(p.a.timer_set(0, t).accepted());
   CHECK(set_clock_tz(p.a, MON_0600_CET + 29 * 60, BERLIN, fk::ClockSource::APP, p.now).accepted());
-  CHECK(p.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+  CHECK(p.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   p.heater_follows();
   p.step(2 * MIN);
   CHECK(p.c.status().run_source == Source::PHONE);
   p.step(61 * MIN);
-  CHECK(p.c.status().mode == Mode::FAN);
+  CHECK(p.c.status().mode == Mode::HEAT && p.c.status().run_source == Source::PHONE);
+  // Fan only from a person: the heat timer takes it over, and ends its run.
+  Rig f;
+  CHECK(f.a.timer_set(0, t).accepted());
+  CHECK(set_clock_tz(f.a, MON_0600_CET + 29 * 60, BERLIN, fk::ClockSource::APP, f.now).accepted());
+  CHECK(f.c.set_power(30, Source::PHONE).accepted());
+  CHECK(f.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+  f.heater_follows();
+  f.step(2 * MIN);
+  CHECK(f.c.status().mode == Mode::HEAT && f.c.status().run_source == Source::TIMER);
+  CHECK(f.c.status().target_c == 21.5f);
+  f.heater_follows();
+  f.step(60 * MIN);
+  CHECK(f.c.status().mode == Mode::OFF);
+  f.heater_follows();
+  f.step(5 * SEC);
+  CHECK(f.c.status().target_c == 20.0f && f.c.status().power == 30);  // the user's own again
 
   // A person's off ends the occurrence, not the timer.
   Rig o;

@@ -249,6 +249,7 @@ class LinkClient : public Heater {
   uint8_t start_{0};
   bool stop_waiting_{false};  // a stop asked while the heater did not answer (HeaterStatus::stop_waiting)
   bool seen_running_{false};  // the MCU reported the start from this client as in progress
+  bool heat_after_stop_{false};  // heat asked during fan only: POLLs send off until the heater is off
   uint8_t mode_{LINK_MODE_OFF};
   uint8_t power_{1};  // 1..100 %
   int8_t fuel_trim_{0};

@@ -26,7 +26,7 @@
     "/mode": {
       "post": {
         "summary": "Start or stop the heater",
-        "description": "Starts a heat or fan-only run, or stops the heater. A start is accepted only from off, as from any app; a run started here has no failsafe and runs until stopped or until its minutes are up.",
+        "description": "Starts a heat or fan-only run, or stops the heater. A start is accepted from off, and heat also during fan only (the fan stops, then heat starts), as from any app; a run started here has no failsafe and runs until stopped or until its minutes are up.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"mode": {"type": "string", "description": "off stops the heater (it cools down first if it was burning); heat starts a heat run; fan runs the fan only, at the power level as its speed.", "enum": ["off", "heat", "fan"]}, "minutes": {"type": "integer", "description": "Optional, with heat or fan: the run stops by itself after this many minutes. Needs the board to know the time.", "x-unit": "min", "minimum": 1, "maximum": 1440}}, "required": ["mode"]}, "example": {"mode": "heat", "minutes": 60}}}},
         "responses": {
           "200": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Ok"}, "example": {"ok": true}}}},
