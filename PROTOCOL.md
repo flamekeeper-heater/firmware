@@ -603,7 +603,7 @@ maximum setting's range. Read with the exchanger marks, and again after an accep
 ### Check up
 
 A short run that the safety MCU drives itself, for the setup's "everything plugged in" step, before
-priming: no fuel burns, the plug never gets hot. About 70 s on the default fan line.
+priming: no fuel burns, the plug never gets hot. About 60 s on the default fan line.
 
 1. Self-test: the interlock test that comes before every start (State: starting).
 2. Fan: up to Fan min (`0x10`); the plug may glow only once the fan turns at 1000 rpm or more

@@ -228,7 +228,7 @@ first glow probe measures. A 12 V plug on a 24 V supply starts, and the duty set
 glow or reset, heat exchanger near the board's temperature or below 40 C) it tells a 12 V plug from a 24 V one and records the type
 in a small flash record. A warm start needs a recorded type and a reading that fits it: on a 24 V
 supply, no start without them; on a 12 V supply, a warning. A 24 V plug on a 12 V supply heats
-less: a warning. A plug outside every range never starts ("glow plug not recognised").
+less: a warning. A plug outside every range never starts ("glow plug not recognized").
 
 `stm32/core/faultlog.*` is the safety MCU's fault log, its last 32 entries, which the link reads
 newest first (FAULT_LOG) and Status numbers (the newest entry's number, 1-255, 0 when empty):
