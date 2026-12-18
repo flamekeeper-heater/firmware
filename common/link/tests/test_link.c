@@ -140,9 +140,16 @@ static void test_records(void) {
   t.pump_low_strokes = 3;
   t.pump_low_v = 1262;
   t.glow_w = 87;
-  CHECK_EQ(link_encode_detail(&t, b), 38);
+  t.co_check_try = 2;
+  t.co_check_after = 640;
+  t.co_check_board = -75;
+  CHECK_EQ(link_encode_detail(&t, b), 46);
   link_detail t2;
-  CHECK(link_decode_detail(b, 38, &t2));
+  CHECK(!link_decode_detail(b, 38, &t2)); /* the older build's record */
+  CHECK(link_decode_detail(b, 46, &t2));
+  CHECK_EQ(t2.co_check_try, 2);
+  CHECK_EQ(t2.co_check_after, 640);
+  CHECK_EQ(t2.co_check_board, -75);
   CHECK_EQ(t2.fan_target, 4800);
   CHECK_EQ(t2.pump_low_strokes, 3);
   CHECK_EQ(t2.pump_low_v, 1262);
@@ -151,7 +158,6 @@ static void test_records(void) {
   CHECK_EQ(t2.pump_fault, 2);
   CHECK_EQ(t2.pump_decay_ma, 1234);
   CHECK_EQ(t2.pump_mid_ma, 0xFFFF);
-  CHECK(!link_decode_detail(b, 37, &t2));
   CHECK_EQ(t2.fan_v, 390);
   CHECK_EQ(t2.co_ppm, 0xFFFF);
   CHECK_EQ(t2.board, (int16_t) 0x8000);

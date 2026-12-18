@@ -14,7 +14,8 @@ static uint16_t adc_for(uint32_t rs) {
   return (uint16_t) ((uint64_t) CO_ADC_FULL * CO_LOAD_OHM / ((uint64_t) CO_LOAD_OHM + rs));
 }
 
-/* A sensor in air: 300 k in clean air (heated). With the heater off, the reading is 5 x higher. */
+/* A sensor in air: 300 k in clean air (heated). With the heater off, Rs is off_x1000 / 1000 times
+ * higher (5 x: the reading falls). */
 typedef struct {
   co_alarm c;
   uint32_t now;
@@ -22,6 +23,7 @@ typedef struct {
   uint32_t ratio_x1000; /* the air: Rs / R0 */
   int16_t temp;
   int stuck_adc;        /* -1: follows the air */
+  uint32_t off_x1000;
 } sim;
 
 static void sim_init(sim *s, int fitted) {
@@ -34,6 +36,7 @@ static void sim_init(sim *s, int fitted) {
   s->ratio_x1000 = 1000;
   s->temp = 200;
   s->stuck_adc = -1;
+  s->off_x1000 = 5000;
 }
 
 static void run(sim *s, uint32_t ms) {
@@ -41,7 +44,7 @@ static void run(sim *s, uint32_t ms) {
   while ((int32_t) (end - s->now) > 0) {
     uint32_t rs = (uint32_t) ((uint64_t) s->r0 * s->ratio_x1000 / 1000u);
     if (!co_heater_on(&s->c))
-      rs *= 5; /* the layer cools */
+      rs = (uint32_t) ((uint64_t) rs * s->off_x1000 / 1000u); /* the layer cools */
     co_step(&s->c, s->now, s->stuck_adc >= 0 ? (uint16_t) s->stuck_adc : adc_for(rs), s->temp);
     s->now += SEC;
   }
@@ -66,7 +69,7 @@ static void test_start_up(void) {
   CHECK_EQ(s.c.state, CO_LEARNING);
   run(&s, 7 * MIN); /* CO-4: the heater check at CO_LEARN_MS switches it off */
   CHECK_EQ(co_heater_on(&s.c), 0);
-  run(&s, 6 * SEC);
+  run(&s, 21 * SEC);
   CHECK_EQ(co_heater_on(&s.c), 1);
   CHECK(s.c.checked);
   run(&s, 4 * MIN);
@@ -185,7 +188,11 @@ static void test_heater_check_fails(void) {
   s.stuck_adc = adc_for(300000); /* the reading does not move with the heater: broken heater */
   run(&s, 10 * MIN - 2 * SEC);
   CHECK(!s.c.fault); /* no check before CO_LEARN_MS */
-  run(&s, 10 * SEC);
+  run(&s, 25 * SEC);
+  CHECK(!s.c.fault && s.c.check_failed && co_heater_on(&s.c)); /* the first try failed: no fault yet */
+  run(&s, 10 * MIN - 10 * SEC);
+  CHECK(!s.c.fault && co_heater_on(&s.c));
+  run(&s, 35 * SEC); /* the second try fails too */
   CHECK(s.c.fault);
   CHECK_EQ(s.c.state, CO_SENSOR_FAULT);
   run(&s, 30 * SEC);
@@ -193,9 +200,40 @@ static void test_heater_check_fails(void) {
   /* Repaired: a reset checks again. */
   s.stuck_adc = -1;
   CHECK_EQ(co_reset(&s.c, s.now), 1);
-  run(&s, 8 * SEC);
+  run(&s, 23 * SEC);
   CHECK(s.c.checked);
   CHECK(!s.c.fault);
+}
+
+/* A sensor at 11.6 C: with the heater off, Rs falls to 0.4 x and the reading rises. It passes. */
+static void test_heater_check_reading_rises(void) {
+  sim s;
+  sim_init(&s, 1);
+  s.off_x1000 = 400;
+  run(&s, 10 * MIN + 25 * SEC);
+  CHECK(s.c.checked && !s.c.fault && s.c.check_try == 1 && s.c.check_passed);
+  CHECK(s.c.check_adc_after > s.c.check_shown_before);
+}
+
+/* A margin case: the first try changes too little, the second passes. */
+static void test_heater_check_passes_on_retry(void) {
+  sim s;
+  sim_init(&s, 1);
+  s.stuck_adc = adc_for(300000);
+  run(&s, 10 * MIN + 25 * SEC);
+  CHECK(s.c.check_failed && !s.c.fault);
+  CHECK(s.c.check_try == 1 && !s.c.check_passed && s.c.check_adc_after == s.c.check_shown_before);
+  CHECK_EQ(s.c.check_c10, 200);
+  s.stuck_adc = -1; /* warmer: the reading falls as it should */
+  s.temp = 250;
+  run(&s, 10 * MIN + 5 * SEC);
+  CHECK(s.c.checking); /* the second try runs: the record still shows the first */
+  CHECK(s.c.check_try == 1 && s.c.check_c10 == 200 && s.c.check_shown_before == s.c.check_adc_after);
+  run(&s, 20 * SEC);
+  CHECK_EQ(s.c.check_c10, 250);
+  CHECK(s.c.checked && !s.c.fault);
+  CHECK(s.c.check_try == 2 && s.c.check_passed && s.c.check_adc_after < s.c.check_shown_before);
+  CHECK(s.c.state != CO_SENSOR_FAULT);
 }
 
 /* A slow sensor on a cold board reads open for minutes after power-up: no fault before CO_LEARN_MS,
@@ -207,7 +245,7 @@ static void test_open_while_warming(void) {
   run(&s, 10 * MIN - 2 * SEC);
   CHECK(!s.c.fault);
   CHECK_EQ(s.c.state, CO_WARMING_UP);
-  run(&s, 12 * SEC);
+  run(&s, 30 * SEC); /* after the 20 s of the heater check, 5 s open */
   CHECK(s.c.fault);
   CHECK_EQ(s.c.state, CO_SENSOR_FAULT);
 }
@@ -275,7 +313,7 @@ static void test_set_fitted(void) {
   CHECK_EQ(s.c.cfg.warmup_ms, 3u * MIN); /* the configuration is kept */
   run(&s, 3 * MIN + 10 * SEC);
   CHECK_EQ(s.c.state, CO_OK); /* the learnt R0 counts at once */
-  run(&s, 7 * MIN);
+  run(&s, 7 * MIN + 20 * SEC);
   CHECK(s.c.checked);
 }
 
@@ -288,6 +326,8 @@ int main(void) {
   test_open_while_warming();
   test_rail_from_start();
   test_heater_check_fails();
+  test_heater_check_passes_on_retry();
+  test_heater_check_reading_rises();
   test_cold_and_r0();
   test_curve();
   test_set_fitted();

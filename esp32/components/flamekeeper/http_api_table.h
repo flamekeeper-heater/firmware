@@ -163,6 +163,10 @@ static const Field STATUS_FIELDS[] = {
     {"co_ppm", Type::INTEGER, "ppm", true, FK_DOC("Carbon monoxide")},
     {"co_sensor", Type::STRING, "", false,
      FK_DOC("not_fitted, warming_up, learning, ok, alarm, fault, too_cold")},
+    {"co_check", Type::OBJECT, "", true,
+     FK_DOC("The CO sensor's last heater check try: {\"try\" (1 or 2), \"passed\", \"before\", \"after\" (the "
+            "sensor's ADC reading before the heater went off and at the end), \"board_c\" (the board temperature at "
+            "its start)}; null when no try has ended since the safety MCU's power-up")},
     {"altitude_m", Type::INTEGER, "m", true, FK_DOC("Altitude")},
     {"run_started_by", Type::STRING, "", true,
      FK_DOC("Who started the current run (a heat run): home_assistant, phone, board, wifi_app, frost, timer, "

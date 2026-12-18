@@ -263,6 +263,8 @@ class FlamekeeperHub : public Component {
   Controller::ExchangerParams exchanger_;
   Controller::GaugeParams gauge_;
   uint32_t last_publish_ms_{0};
+  uint32_t co_check_logged_{0};  // the CO heater check try last logged
+  void log_co_check_();
   uint32_t last_force_ms_{0};
   std::vector<StatusView *> views_;
 #ifdef USE_SENSOR

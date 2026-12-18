@@ -19,8 +19,9 @@ void co_default_config(co_config *cfg) {
   cfg->clear_ratio = 300;
   cfg->clear_ms = 60u * 1000u;
   cfg->open_ms = 5u * 1000u;
-  cfg->check_off_ms = 5u * 1000u;
-  cfg->check_drop_pct = 30;
+  cfg->check_off_ms = 20u * 1000u;
+  cfg->check_change_pct = 30;
+  cfg->check_retry_ms = 10u * 60u * 1000u;
   cfg->cold_c10 = -300;
 }
 
@@ -139,12 +140,17 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
    * readings, and a reading that looks open shows "warming up". */
   int judged = (uint32_t) (now - c->start_ms) >= k->check_after_ms;
 
-  /* The heater check, once: the heater goes off for a few seconds, and the reading must fall. */
-  if (judged && !c->checked && !c->fault) {
+  /* The heater check: the heater goes off for a few seconds, and the reading must change, either
+   * way (the layer's resistance can rise or fall as it cools). A failed
+   * first try runs once more check_retry_ms later (a margin case passes then); a second failure
+   * latches. */
+  if (judged && !c->checked && !c->fault &&
+      (c->checking || !c->check_failed || (uint32_t) (now - c->check_start_ms) >= k->check_retry_ms)) {
     if (!c->checking) {
       c->checking = 1;
       c->check_start_ms = now;
       c->check_adc_before = adc;
+      c->check_start_c10 = board_c10;
       c->heater_on = 0;
       return;
     }
@@ -152,9 +158,20 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
       return;
     c->checking = 0;
     c->heater_on = 1;
-    if ((uint32_t) adc * 100u > (uint32_t) c->check_adc_before * (uint32_t) (100u - k->check_drop_pct)) {
-      c->fault = 1; /* no change: a broken heater or a stuck input. A reset checks again. */
-      c->state = CO_SENSOR_FAULT;
+    c->check_try = (uint8_t) (c->check_failed + 1u);
+    c->check_shown_before = c->check_adc_before;
+    c->check_adc_after = adc;
+    c->check_c10 = c->check_start_c10;
+    uint32_t change = adc > c->check_adc_before ? adc - c->check_adc_before : c->check_adc_before - adc;
+    c->check_passed = change * 100u >= (uint32_t) c->check_adc_before * k->check_change_pct;
+    if (!c->check_passed) {
+      if (c->check_failed) {
+        c->fault = 1; /* no change twice: a broken heater or a stuck input. A reset checks again. */
+        c->state = CO_SENSOR_FAULT;
+      } else {
+        c->check_failed = 1;
+        c->check_start_ms = now; /* the second try counts from here */
+      }
     } else {
       c->checked = 1;
     }
@@ -218,8 +235,9 @@ int co_reset(co_alarm *c, uint32_t now) {
     c->low_credit_ms = c->fast_credit_ms = 0;
   }
   if (c->fault && !c->open) {
-    c->fault = 0; /* a failed heater check runs again at the next reading */
+    c->fault = 0; /* a failed heater check runs again at the next reading, with its second try */
     c->checking = 0;
+    c->check_failed = 0;
   }
   if (!c->alarm && !c->fault && c->state != CO_NOT_FITTED && c->state != CO_WARMING_UP)
     c->state = CO_OK;

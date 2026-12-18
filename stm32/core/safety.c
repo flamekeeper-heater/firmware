@@ -238,6 +238,13 @@ static void on_detail(void *ctx, link_detail *out) {
   out->glow_w = s->glow_w;
   out->fan_target = s->fan.target == 0xFFFFu ? LINK_UNKNOWN_U16 : s->fan.target;
   out->co_state = c->state;
+  if (c->check_try) {
+    out->co_check_try = c->check_try;
+    out->co_check_passed = c->check_passed;
+    out->co_check_before = c->check_shown_before;
+    out->co_check_after = c->check_adc_after;
+    out->co_check_board = c->check_c10;
+  }
   out->co_ppm = s->co_shown_n ? (uint16_t) ((s->co_shown_sum + s->co_shown_n / 2u) / s->co_shown_n)
                                : LINK_UNKNOWN_U16;
 }

@@ -344,12 +344,25 @@ bool FlamekeeperHub::ha_connected_() const {
 #endif
 }
 
+// CO-4: one line for each heater check try that ends, for the bench figures (cold and warm).
+void FlamekeeperHub::log_co_check_() {
+  const Status &s = this->status();
+  const uint32_t key = uint32_t(s.co_check_try) << 24 ^ uint32_t(s.co_check_before) << 12 ^ s.co_check_after;
+  if (s.co_check_try == 0 || key == this->co_check_logged_)
+    return;
+  this->co_check_logged_ = key;
+  const int fall = s.co_check_before == 0 ? 0 : 100 - int(100u * s.co_check_after / s.co_check_before);
+  ESP_LOGI(TAG, "CO heater check try %u %s: ADC %u to %u (fall %d %%), board %.1f C", s.co_check_try,
+           s.co_check_passed ? "passed" : "failed", s.co_check_before, s.co_check_after, fall, s.co_check_board_c);
+}
+
 void FlamekeeperHub::loop() {
   uint32_t now = millis();
   this->controller_->tick(now, this->ha_connected_());
   this->automation_->tick(now);
   this->aux_->tick(now);
   this->board_->loop(now);
+  this->log_co_check_();
   if (now - this->last_publish_ms_ < PUBLISH_MS)
     return;
   this->last_publish_ms_ = now;

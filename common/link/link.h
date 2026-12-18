@@ -207,8 +207,12 @@ typedef struct {
   uint16_t pump_low_strokes; /* PMP-15: full strokes with no current rise since the MCU's power-up, wrapping */
   uint16_t pump_low_v; /* the pump's + wire in the last of them (its lowest reading), 0.01 V */
   uint16_t glow_w;     /* GLW-2: the power the plug took, the mean of the last second, W */
+  uint8_t co_check_try;    /* CO-4: the last heater check try that ended: 0 none, 1 first, 2 second */
+  uint8_t co_check_passed;
+  uint16_t co_check_before, co_check_after; /* the CO ADC reading before it and at its end */
+  int16_t co_check_board;  /* the board temperature at its start, 0.1 C */
 } link_detail;
-#define LINK_DETAIL_SIZE 38
+#define LINK_DETAIL_SIZE 46
 
 #define LINK_PARAM_NAME_MAX 24
 typedef struct {

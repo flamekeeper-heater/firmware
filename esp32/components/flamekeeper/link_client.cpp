@@ -586,6 +586,11 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.pump_low_v = fixed(d.pump_low_v, LINK_UNKNOWN_U16, 100.0f);
   out.board_temp_c = fixed(d.board, LINK_UNKNOWN_I16, 10.0f);
   out.co_state = d.co_state;
+  out.co_check_try = d.co_check_try;
+  out.co_check_passed = d.co_check_passed != 0;
+  out.co_check_before = d.co_check_before;
+  out.co_check_after = d.co_check_after;
+  out.co_check_board_c = fixed(d.co_check_board, LINK_UNKNOWN_I16, 10.0f);
   out.co_ppm = fixed(d.co_ppm, LINK_UNKNOWN_U16, 1.0f);
 }
 

@@ -286,6 +286,12 @@ struct HeaterStatus {
   float altitude_m{NAN};
   float pressure_hpa{NAN};  // barometric pressure (a board sensor)
   uint8_t co_state{0};      // CoState: the CO sensor as the safety MCU judges it
+  // CO-4: the last heater check try that ended (0: none since the safety MCU's power-up; 1, 2), passed
+  // or not, the CO ADC reading before it and at its end, and the board temperature at its start.
+  uint8_t co_check_try{0};
+  bool co_check_passed{false};
+  uint16_t co_check_before{0}, co_check_after{0};
+  float co_check_board_c{NAN};
   float run_time_s{NAN};  // lifetime run time
   // The heater's own fault log (cap::FAULT_LOG), as last read: its newest entry's number (1-255,
   // 0 when empty) and its entries. Kept while the heater does not answer.

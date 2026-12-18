@@ -293,6 +293,17 @@ std::string HttpApi::status_json() const {
   j.number("glow_a", s.glow_a, 2);
   j.maybe_int("co_ppm", s.co_ppm);
   j.str("co_sensor", co_word(s.co_state));
+  if (s.co_check_try == 0) {
+    j.null("co_check");
+  } else {
+    Json k;
+    k.integer("try", s.co_check_try);
+    k.boolean("passed", s.co_check_passed);
+    k.integer("before", s.co_check_before);
+    k.integer("after", s.co_check_after);
+    k.number("board_c", s.co_check_board_c, 1);
+    j.raw("co_check", k.done());
+  }
   j.maybe_int("altitude_m", s.altitude_m);
   Source run = s.heat_source != Source::NONE ? s.heat_source : s.ending_source;
   const char *by = source_word(run);
