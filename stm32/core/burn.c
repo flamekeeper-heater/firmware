@@ -90,7 +90,7 @@ void burn_params_default(burn_params *p) {
   p->purge_s = 60;
   p->flame_rise_c10 = 150;
   p->flame_lost_c10 = 400;
-  p->flame_lost_start_c10 = 300;
+  p->flame_fall_c10 = 300;
   p->flame_settle_s = 600;
   p->flame_follow_c10_min = 100;
   p->warm_up_s = 60;
@@ -656,13 +656,34 @@ static void checks(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
   }
 }
 
-/* The flame's peak, and its loss: a fall of flame_lost_c10 below the peak stops the run (returns 1).
- * Less fuel cools the heat exchanger by itself. Thus, for flame_settle_s after a fuel cut, the peak
- * follows the temperature down, at most flame_follow_c10_min a minute. A flame that goes out cools
- * much faster, so the temperature still falls flame_lost_c10 below the peak. In the warm-up, a fall
- * of flame_lost_start_c10 is a flame-out, with no allowance for the fuel that the warm-up takes off. */
+/* The flame's loss (OVH-11), returns 1 when it stops the run. In the warm-up, a fall of flame_fall_c10
+ * below the top of the last 2 minutes, in two samples in a row, is a flame-out: a rate, so the fuel
+ * that the warm-up takes off gets no allowance. In the run, a fall of flame_lost_c10 below the run's
+ * peak is a flame-out. Less fuel cools the heat exchanger by itself. Thus, for flame_settle_s after a
+ * fuel cut, the peak follows the temperature down, at most flame_follow_c10_min a minute. A flame that
+ * goes out cools much faster, so the temperature still falls flame_lost_c10 below the peak. */
 static int flame_lost(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
-  int16_t lost = b->step == BURN_STEP_WARM_UP ? b->p.flame_lost_start_c10 : b->p.flame_lost_c10;
+  if (b->step == BURN_STEP_WARM_UP) {
+    if (in->hx_c10 > b->peak_c10)
+      b->peak_c10 = in->hx_c10;
+    if (b->fall_n != 0 && since(now, b->fall_ms) < FALL_SAMPLE_MS)
+      return 0;
+    int16_t top = in->hx_c10;
+    for (uint8_t i = 0; i < b->fall_n; i++)
+      if (b->fall_ring[i] > top)
+        top = b->fall_ring[i];
+    b->fall_low = top - in->hx_c10 >= b->p.flame_fall_c10 ? (uint8_t) (b->fall_low + 1) : 0;
+    b->fall_ring[b->fall_i] = in->hx_c10;
+    b->fall_i = (uint8_t) ((b->fall_i + 1) % FALL_SAMPLES);
+    if (b->fall_n < FALL_SAMPLES)
+      b->fall_n++;
+    b->fall_ms = now;
+    if (b->fall_low >= 2) {
+      fault_stop(b, BURN_FAULT_FLAME_OUT, BURN_WHY_FLAME_LOST, now);
+      return 1;
+    }
+    return 0;
+  }
   if (b->fuel_cut_ms != 0 && since(now, b->fuel_cut_ms) < MS(b->p.flame_settle_s) && b->peak_c10 > in->hx_c10) {
     b->follow_acc += (uint32_t) b->p.flame_follow_c10_min * dt;
     int32_t step = (int32_t) (b->follow_acc / 60000u);
@@ -672,7 +693,7 @@ static int flame_lost(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in)
   }
   if (in->hx_c10 > b->peak_c10)
     b->peak_c10 = in->hx_c10;
-  if (in->hx_c10 < b->peak_c10 - lost) {
+  if (in->hx_c10 < b->peak_c10 - b->p.flame_lost_c10) {
     fault_stop(b, BURN_FAULT_FLAME_OUT, BURN_WHY_FLAME_LOST, now);
     return 1;
   }
@@ -770,6 +791,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
         b->ignition_mp = mp;
         b->peak_c10 = in->hx_c10;
         b->fuel_cut_ms = 0, b->follow_acc = 0;
+        b->fall_n = b->fall_i = b->fall_low = 0;
         enter(b, BURN_STEP_WARM_UP, now);
       } else if (in_step >= MS(p->ignition_s)) {
         /* A dry first attempt (air in the fuel line) also shows no rise: it gets its retry. After

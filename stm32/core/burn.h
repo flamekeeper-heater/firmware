@@ -126,6 +126,11 @@ enum {
 /* The ignition ramp up and the cooldown ramp down, % of the power line each minute. */
 #define BURN_RAMP_PERCENT_MIN 20u
 
+/* OVH-11: the warm-up's flame check samples the heat exchanger each FALL_SAMPLE_MS and keeps the
+ * last 2 minutes. */
+#define FALL_SAMPLE_MS 10000u
+#define FALL_SAMPLES 12u
+
 typedef struct {
   /* Fan, rpm. Power 0..100 % maps linearly onto min..max (heat), fan_only_min..max (fan only). */
   uint16_t fan_min_rpm, fan_max_rpm; /* the fan check and preheat run at fan_min_rpm */
@@ -163,8 +168,8 @@ typedef struct {
 
   /* Flame, from the heat exchanger, 0.1 C. */
   int16_t flame_rise_c10;     /* rise over the start temperature that means flame */
-  int16_t flame_lost_c10;     /* fall below the run's peak that means the flame went out */
-  int16_t flame_lost_start_c10; /* ...the same from the flame through the warm-up (OVH-11) */
+  int16_t flame_lost_c10;     /* in the run: fall below the run's peak that means the flame went out (OVH-11) */
+  int16_t flame_fall_c10;     /* in the warm-up: fall below the top of the last 2 minutes (OVH-11) */
   uint16_t flame_settle_s;    /* after a fuel cut, the peak can follow the fall in temperature this long */
   uint16_t flame_follow_c10_min; /* ...at most this fast (a flame that goes out cools much faster) */
   uint16_t warm_up_s;         /* fuel and fan ramp to the asked power */
@@ -249,6 +254,9 @@ typedef struct {
   uint32_t fuel_cut_ms;    /* the last cut of the running fuel (0 = not in this run) */
   uint32_t follow_acc;     /* the peak's fall after a cut, below one step (0.1 C x ms / min) */
   uint32_t flame_ms;       /* when the sequencer saw the flame */
+  int16_t fall_ring[FALL_SAMPLES]; /* OVH-11: the warm-up's samples, one each FALL_SAMPLE_MS */
+  uint8_t fall_n, fall_i, fall_low;
+  uint32_t fall_ms;        /* when the last sample was taken */
   uint8_t stop_glow;       /* an asked stop after the flame: glow_at_stop_s from stop_ms */
   uint32_t stop_ms;
   uint32_t ignition_mp;    /* where the ignition ramp was at the flame (0.001 %) */

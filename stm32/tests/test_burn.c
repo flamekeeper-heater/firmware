@@ -383,25 +383,48 @@ static void test_flame_out(void) {
   CHECK_EQ(r.b.fault, BURN_FAULT_FLAME_OUT);
 }
 
-/* OVH-11: from the flame through the warm-up, a fall of 30 C below the peak is a flame-out. The
- * warm-up to a power below the ignition power takes fuel away, and that gets no allowance. */
-static void test_flame_out_in_warm_up(void) {
+/* OVH-11: in the warm-up, a fall of 30 C below the top of the last 2 minutes (two samples 10 s
+ * apart) is a flame-out; a slower fall of the same size is not. In the run, a fall of 40 C below the
+ * run's peak is. */
+static void test_flame_out_limits(void) {
   rig r;
   rig_init(&r, 0, 10);
-  CHECK_EQ(start(&r, HEAT, 0), 0); /* ignition at 25 %, then down to the lowest power */
-  CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 5 * MIN));
+  r.b.p.warm_up_s = 600; /* room for the slow fall */
+  CHECK_EQ(start(&r, HEAT, 0), 0);
+  CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 10 * MIN));
   r.hx_stuck = 1;
-  r.hx_stuck_c10 = (int16_t) r.m.hx_c10;
-  run(&r, 2 * SEC);
-  int16_t peak = r.b.peak_c10;
-  r.hx_stuck_c10 = (int16_t) (peak - 290);
-  run(&r, 2 * SEC);
+  int16_t top = (int16_t) r.m.hx_c10;
+  for (int k = 1; k <= 8; k++) { /* 32 C in 4 minutes: 8 C a minute */
+    r.hx_stuck_c10 = (int16_t) (top - 40 * k);
+    run(&r, 30 * SEC);
+  }
   CHECK_EQ(r.b.step, BURN_STEP_WARM_UP);
-  r.hx_stuck_c10 = (int16_t) (peak - 310);
-  run(&r, TICK);
+  run(&r, 2 * MIN + 10 * SEC); /* steady: the slow fall leaves the 2-minute window */
+  top = r.hx_stuck_c10;
+  r.hx_stuck_c10 = (int16_t) (top - 290);
+  run(&r, 30 * SEC);
+  CHECK_EQ(r.b.step, BURN_STEP_WARM_UP);
+  r.hx_stuck_c10 = (int16_t) (top - 310);
+  run(&r, 25 * SEC);
   CHECK_EQ(r.b.step, BURN_STEP_BURN_OFF);
   CHECK(r.b.fault == BURN_FAULT_FLAME_OUT && r.b.why == BURN_WHY_FLAME_LOST);
   CHECK_EQ(r.b.out.pump_cHz, 0);
+
+  rig q;
+  rig_init(&q, 0, 10);
+  CHECK_EQ(start(&q, HEAT, 0), 0);
+  CHECK(run_until_step(&q, BURN_STEP_RUNNING, 10 * MIN));
+  q.hx_stuck = 1;
+  q.hx_stuck_c10 = (int16_t) q.m.hx_c10;
+  run(&q, 2 * SEC);
+  int16_t peak = q.b.peak_c10;
+  q.hx_stuck_c10 = (int16_t) (peak - 390);
+  run(&q, 2 * SEC);
+  CHECK_EQ(q.b.step, BURN_STEP_RUNNING);
+  q.hx_stuck_c10 = (int16_t) (peak - 410);
+  run(&q, TICK);
+  CHECK_EQ(q.b.step, BURN_STEP_BURN_OFF);
+  CHECK(q.b.fault == BURN_FAULT_FLAME_OUT && q.b.why == BURN_WHY_FLAME_LOST);
 }
 
 static void test_flame_out_after_cut(void) {
@@ -1229,7 +1252,7 @@ int main(void) {
   test_no_ignition();
   test_no_temp_rise();
   test_flame_out();
-  test_flame_out_in_warm_up();
+  test_flame_out_limits();
   test_flame_out_after_cut();
   test_board_trims();
   test_overheat_derate_holds();
