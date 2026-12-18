@@ -54,14 +54,12 @@ SENSORS = {
     "power_demand": (SensorKey.POWER_DEMAND, _s("%", 0, icon="mdi:fire")),
     "altitude": (SensorKey.ALTITUDE, _s("m", 0, icon="mdi:image-filter-hdr")),
     "priming_time_left": (SensorKey.PRIMING_TIME_LEFT, _s("s", 0, icon="mdi:timer-sand")),
-    "intake_temperature": (SensorKey.INTAKE_TEMPERATURE, _s("°C", 1, DEVICE_CLASS_TEMPERATURE)),
     "carbon_monoxide": (SensorKey.CO, _s("ppm", 0, DEVICE_CLASS_CARBON_MONOXIDE)),
     "settings_pending": (SensorKey.SETTINGS_PENDING, _s(None, 0, icon="mdi:playlist-edit", category=DIAG)),
     "firmware_update_progress": (
         SensorKey.FIRMWARE_UPDATE_PROGRESS,
         _s("%", 0, icon="mdi:progress-upload", category=DIAG),
     ),
-    "failsafe_time_left": (SensorKey.FAILSAFE_TIME_LEFT, _s("s", 0, icon="mdi:timer-alert", category=DIAG)),
     # The board's fuel and hour meters (an estimate from the pump's strokes).
     "fuel_left": (SensorKey.FUEL_LEFT, _s("%", 0, icon="mdi:gauge")),
     # The carbon buildup: % of its alert level.

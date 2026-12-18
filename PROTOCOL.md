@@ -1291,12 +1291,13 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 10 | CO alarm: the heater was stopped | the heater's fault reset, once the air is clean |
 | 11 | CO sensor fault: the heater runs without CO protection. It stops nothing and refuses no start | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started with a plug warning, on a 12 V supply: a 24 V plug (it heats less), or a plug not checked cold since it was fitted (on 24 V such a start is refused) | `GLOW_NEW_PLUG` |
-| 13 | fan-only or priming fault: fan only or priming stopped by itself with a heater fault or a reason, such as a lost link to the heater (nothing burns in either, so no burn problem); the text "fan only stopped by itself (reason)" or "priming stopped by itself (fault)", or a heater fault's text. A stop by itself with no fault and no reason raises no alert (the log has it) | `ALERTS_CLEAR` |
+| 13 | fault with the burner off: fan only, priming or the check up stopped by itself with a heater fault or a reason, such as a lost link to the heater (nothing burns in them, so no burn problem); the text "fan only stopped by itself (reason)", "priming stopped by itself (fault)" or "the check up stopped by itself (fault)", or a heater fault's text. A stop by itself with no fault and no reason raises no alert (the log has it) | `ALERTS_CLEAR` |
 | 14 | safety chip update failed: the board's own update of the safety MCU (below) failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
 
 `ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their
 cause. Home Assistant has an "Alerts" text sensor with the active alerts, for its own
-notifications.
+notifications: the names joined by ", ", most urgent first (10, 11, 2, 7, 1, 13, 14, 12, 6, 3, 5, 4,
+0, 9, 8).
 
 **Burn problem** detection: any fault the heater reports; the heater going to off by itself
 during a run (not asked by anyone; in fan only or priming this is bit 13 instead, faults included); while heating for 5 minutes or more, the heat exchanger 30 °C

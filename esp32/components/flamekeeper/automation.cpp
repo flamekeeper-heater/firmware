@@ -77,7 +77,7 @@ const char *alert_name(uint8_t bit) {
                                       "CO alarm",
                                       "CO sensor fault",
                                       "Glow plug may be the wrong type",
-                                      "Fan-only or priming fault",
+                                      "Fault with the burner off",
                                       "Safety chip update failed"};
   return bit < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[bit] : nullptr;
 }
@@ -735,7 +735,7 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
     // Priming ends on its own when its time is up: only a fault makes that a problem.
     if (!refused && !this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
       // Nothing burns in fan only, priming or a check up: a stop there with a fault or a reason (a lost
-      // link) is "Fan-only or priming fault", not a burn problem. A plain stop there raises no alert.
+      // link) is "Fault with the burner off", not a burn problem. A plain stop there raises no alert.
       const bool no_burn = this->no_burn_run_(s);
       const char *what = !no_burn                          ? "the heater"
                          : this->run_mode_ == Mode::PRIME   ? "priming"

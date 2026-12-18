@@ -858,7 +858,7 @@ const char *heater_state_name(HeaterState s) {
     case HeaterState::STOPPING: return "Stopping";
     case HeaterState::COOLING: return "Cooling down";
     case HeaterState::PRIMING: return "Priming";
-    case HeaterState::UPDATING: return "Updating firmware";
+    case HeaterState::UPDATING: return "Updating safety chip";
     case HeaterState::PAUSED: return "Paused";
     default: return "Unknown";
   }

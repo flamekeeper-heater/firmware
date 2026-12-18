@@ -68,11 +68,9 @@ enum class SensorKey : uint8_t {
   POWER_DEMAND,
   ALTITUDE,
   PRIMING_TIME_LEFT,
-  INTAKE_TEMPERATURE,
   CO,
   SETTINGS_PENDING,
   FIRMWARE_UPDATE_PROGRESS,
-  FAILSAFE_TIME_LEFT,
   FUEL_LEFT,
   FUEL_USED,      // lifetime, L
   RUN_FUEL_USED,  // this run (between runs: the last run), L

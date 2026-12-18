@@ -337,7 +337,8 @@ void FlamekeeperHub::subscribe_room_entity_() {
 
 bool FlamekeeperHub::ha_connected_() const {
 #ifdef USE_API
-  return api::global_api_server != nullptr && api::global_api_server->is_connected();
+  // A log viewer has no state subscription: it is not Home Assistant.
+  return api::global_api_server != nullptr && api::global_api_server->is_connected_with_state_subscription();
 #else
   return false;
 #endif
@@ -382,13 +383,9 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
       case SensorKey::POWER_DEMAND: v = s.power_pct; break;
       case SensorKey::ALTITUDE: v = s.altitude_m; break;
       case SensorKey::PRIMING_TIME_LEFT: v = s.prime_left_s; break;
-      case SensorKey::INTAKE_TEMPERATURE: v = s.intake_c; break;
       case SensorKey::CO: v = s.co_ppm; break;
       case SensorKey::SETTINGS_PENDING: v = s.params_pending; break;
       case SensorKey::FIRMWARE_UPDATE_PROGRESS: v = s.update_progress; break;
-      case SensorKey::FAILSAFE_TIME_LEFT:
-        v = s.failsafe_left_s == UINT32_MAX ? NAN : float(s.failsafe_left_s);
-        break;
       case SensorKey::FUEL_LEFT: v = s.fuel_left == 0xFF ? NAN : float(s.fuel_left); break;
       case SensorKey::CARBON_BUILDUP: v = s.soot_pct == 0xFF ? NAN : float(s.soot_pct); break;
       case SensorKey::FUEL_USED: v = float(this->automation_->meter().saved().life_fuel_ml / 1000.0); break;
@@ -416,7 +413,9 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
     const char *t = "";
     Heater *h = this->controller_->heater();
     switch (slot.key) {
-      case TextKey::RUN_STATE: t = heater_state_name(s.state); break;
+      case TextKey::RUN_STATE:
+        t = s.mode == Mode::CHECKUP && s.state != HeaterState::OFF ? "Check up" : heater_state_name(s.state);
+        break;
       case TextKey::CONTROLLER_STATUS: t = control_status_name(s.control); break;
       case TextKey::SETUP: t = s.configured ? "Set up" : "Set up needed: finish the heater's setup in the app"; break;
       case TextKey::ERROR: t = fault_name(s.fault); break;
@@ -435,8 +434,11 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
         t = this->board_->relay_client() != nullptr ? relay_state_name(this->board_->relay_client()->state()) : "Not available";
         break;
       case TextKey::ALERTS: {
+        // Most urgent first: Home Assistant keeps 255 characters of a state.
+        static const uint8_t URGENCY[] = {10, 11, 2, 7, 1, 13, 14, 12, 6, 3, 5, 4, 0, 9, 8};
+        static_assert(sizeof(URGENCY) == 15, "one place for each alert");
         this->alerts_text_.clear();
-        for (uint8_t i = 0; alert_name(i) != nullptr; i++) {
+        for (uint8_t i : URGENCY) {
           if (s.alerts & (1u << i)) {
             if (!this->alerts_text_.empty())
               this->alerts_text_ += ", ";
@@ -516,8 +518,8 @@ void FlamekeeperClimate::show(const Status &s) {
   climate::ClimateAction action;
   switch (s.state) {
     case HeaterState::STARTING:
-    case HeaterState::HEATING:
-    case HeaterState::PRIMING: action = climate::CLIMATE_ACTION_HEATING; break;
+    case HeaterState::HEATING: action = climate::CLIMATE_ACTION_HEATING; break;
+    case HeaterState::PRIMING: action = climate::CLIMATE_ACTION_IDLE; break;  // only the pump runs
     case HeaterState::STOPPING:
     case HeaterState::COOLING:
     case HeaterState::FAN_ONLY: action = climate::CLIMATE_ACTION_FAN; break;

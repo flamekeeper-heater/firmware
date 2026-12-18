@@ -197,6 +197,7 @@ number:
     max_value: 220
     step: 5
     unit_of_measurement: "°C"
+    device_class: temperature
     mode: box
     icon: mdi:thermometer-low
   - platform: flamekeeper
@@ -207,6 +208,7 @@ number:
     max_value: 250
     step: 5
     unit_of_measurement: "°C"
+    device_class: temperature
     mode: box
     icon: mdi:thermometer-high
   - platform: flamekeeper
@@ -247,6 +249,7 @@ number:
     max_value: 150
     step: 5
     unit_of_measurement: "°C"
+    device_class: temperature
     mode: box
     icon: mdi:fire-off
   - platform: flamekeeper
@@ -269,6 +272,7 @@ number:
     max_value: 15
     step: 0.1
     unit_of_measurement: "°C"
+    device_class: temperature
     mode: box
     icon: mdi:snowflake-thermometer
   - platform: flamekeeper
@@ -611,16 +615,12 @@ sensor:
       name: Altitude
     priming_time_left:
       name: Priming time left
-    intake_temperature:
-      name: Intake air temperature
     carbon_monoxide:
       name: Carbon monoxide
     settings_pending:
       name: Setting changes pending
     firmware_update_progress:
       name: Safety chip update progress
-    failsafe_time_left:
-      name: Failsafe time left
     heater_fault_log_entries:
       name: Heater fault log entries
   - platform: flamekeeper_ble

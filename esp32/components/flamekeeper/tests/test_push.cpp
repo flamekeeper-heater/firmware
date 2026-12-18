@@ -409,7 +409,7 @@ static void test_payload_layout() {
 }
 
 // Fan only that the heater ends by itself with a reason (a lost link): the push carries only the reason
-// (the title says "Fan-only or priming fault" already).
+// (the title says "Fault with the burner off" already).
 static void test_fan_only_stop_reason() {
   Rig r;
   r.relay_up();

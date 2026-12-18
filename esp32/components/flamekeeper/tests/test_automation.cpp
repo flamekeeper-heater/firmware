@@ -2443,7 +2443,7 @@ static void test_co_fault_alerts() {
   CHECK(std::string(fk::alert_name(10)) == "CO alarm");
   CHECK(std::string(fk::alert_name(11)) == "CO sensor fault");
   CHECK(fk::alert_name(12) != nullptr);
-  CHECK(std::string(fk::alert_name(13)) == "Fan-only or priming fault");
+  CHECK(std::string(fk::alert_name(13)) == "Fault with the burner off");
   CHECK(std::string(fk::alert_name(14)) == "Safety chip update failed");
   CHECK(fk::alert_name(15) == nullptr);
   {
