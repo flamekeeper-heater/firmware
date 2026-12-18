@@ -351,7 +351,18 @@ void McuUpdate::leave_by_go_(uint32_t now) {
 
 // ---------------------------------------------------------------- the loop
 
+void McuUpdate::restart(uint32_t now) {
+  this->port_->drive_boot(false);
+  this->port_->drive_reset(true);
+  this->restart_low_ = true;
+  this->restart_ms_ = now;
+}
+
 void McuUpdate::loop(uint32_t now) {
+  if (this->restart_low_ && uint32_t(now - this->restart_ms_) >= RESET_MS) {
+    this->port_->drive_reset(false);
+    this->restart_low_ = false;
+  }
   this->loop_(now);
   this->end_record_();
 }

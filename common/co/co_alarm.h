@@ -52,6 +52,8 @@ typedef struct {
   uint32_t check_off_ms;      /* heater check: the heater is off this long, once after power-up (ASSUMED 20 s) */
   uint16_t check_change_pct;  /* ...and the ADC reading must change at least this much, either way (ASSUMED 30 %) */
   uint32_t check_retry_ms;    /* a failed check runs once more this long after (10 min); a second failure latches */
+  uint32_t check_recover_ms;  /* after a check the sensor warms again this long: no R0 learning and no
+                                 open check. The alarm count runs. The reading at its end is kept (30 s) */
   int16_t cold_c10;           /* CO-8: below this board temperature the state is "too cold". The
                                  code still uses the readings and the alarm still acts (-30 C) */
 } co_config;
@@ -63,6 +65,8 @@ typedef struct {
   co_config cfg;
   uint32_t start_ms;
   uint8_t started;
+  uint8_t warmed;       /* the warm-up is over */
+  uint8_t judged;       /* check_after_ms is over: the sensor checks apply */
   uint8_t state;        /* CO_* */
   uint8_t heater_on;    /* what CO_HEAT_EN should be now */
   uint8_t alarm;        /* latched: needs co_reset() */
@@ -73,11 +77,15 @@ typedef struct {
   uint32_t check_start_ms;
   uint16_t check_adc_before;
   int16_t check_start_c10;
-  /* The last try that ended (CO-4), for the bench figures: its number (0: none since power-up,
-   * 1 first, 2 second), passed or not, the ADC reading before and at the end, and the board
-   * temperature at its start (0.1 C). A try that runs does not change them. */
+  uint32_t check_end_ms;  /* when the heater came back on after the last try */
+  uint8_t recovering;     /* the sensor warms again after a try (check_recover_ms) */
+  /* The last try that ended (CO-4), for the bench figures. Its number: 0 none since power-up,
+   * 1 first, 2 second. Then passed or not, and the ADC reading before it and at its end. The board
+   * temperature is the one at its start (0.1 C). The recover reading is the ADC reading
+   * check_recover_ms after the heater came back on (0xFFFF until then). A try that runs does not
+   * change them. */
   uint8_t check_try, check_passed;
-  uint16_t check_shown_before, check_adc_after;
+  uint16_t check_shown_before, check_adc_after, check_recover;
   int16_t check_c10;
   uint32_t r0;          /* ohm, the clean-air resistance (0: not learnt) */
   uint32_t r0_aged_ms;  /* the last slow decay of R0 */

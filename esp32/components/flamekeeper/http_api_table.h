@@ -134,7 +134,7 @@ static const Field STATUS_FIELDS[] = {
     {"wifi_boot", Type::STRING, "", true,
      FK_DOC("What the board read for Wi-Fi at its last start: mode on, off, yaml or unread; network own, empty, bad "
             "or none; fallback none or restored (a Wi-Fi change cut short by a restart). null with no Wi-Fi")},
-    {"mode", Type::STRING, "", false, FK_DOC("The requested mode: off, heat, fan, priming")},
+    {"mode", Type::STRING, "", false, FK_DOC("The requested mode: off, heat, fan, priming, check_up")},
     {"heat_mode", Type::STRING, "", false, FK_DOC("power or temperature")},
     {"power_percent", Type::INTEGER, "%", false, FK_DOC("The power level set (also the fan speed in fan-only mode)")},
     {"running_power_percent", Type::INTEGER, "%", true, FK_DOC("The power the heater is running at")},
@@ -166,7 +166,8 @@ static const Field STATUS_FIELDS[] = {
     {"co_check", Type::OBJECT, "", true,
      FK_DOC("The CO sensor's last heater check try: {\"try\" (1 or 2), \"passed\", \"before\", \"after\" (the "
             "sensor's ADC reading before the heater went off and at the end), \"board_c\" (the board temperature at "
-            "its start)}; null when no try has ended since the safety MCU's power-up")},
+            "its start), \"recover\" (the ADC reading 30 s after the heater came back on; null until then)}; null "
+            "when no try has ended since the safety MCU's power-up")},
     {"altitude_m", Type::INTEGER, "m", true, FK_DOC("Altitude")},
     {"run_started_by", Type::STRING, "", true,
      FK_DOC("Who started the current run (a heat run): home_assistant, phone, board, wifi_app, frost, timer, "

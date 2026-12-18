@@ -354,8 +354,8 @@ alarm the MCU stops the heater and latches the fault; an implausible reading lat
 an alert only (CO-2): the heater runs on without CO protection. It is not a certified CO alarm.
 
 The safety core owns it and the board feeds it a reading a second, with the sensor's heater on from
-power-up (off a few seconds once, 10 minutes after power-up, to check it). Whether a sensor is fitted is the
-"CO sensor fitted" parameter alone, on by default and set at the factory. It is a factory value,
+power-up (off a few seconds once, 10 minutes after power-up, to check it). Whether a sensor is installed is the
+"CO sensor installed" parameter alone, on by default and set at the factory. It is a factory value,
 not a setting: the link does not list it (index and count skip the read-only entries), so no app,
 Home Assistant or the HTTP API sees or changes it, and a parameter reset keeps it. The apps show
 it as the CO sensor state (Telemetry byte 30, 0 not fitted). Only the bring-up console writes it

@@ -108,6 +108,9 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   HeaterStatus before;
   this->heater_->read_status(before);
   const Mode was = this->user_mode_(before);
+  // A check up needs the heater off: a heat run that the thermostat holds off is still on.
+  if (mode == Mode::CHECKUP && this->thermo_stopped_)
+    return this->finish_(WHAT[m], source, Outcome::refuse(Result::NOT_OFF, "a heat run is on: stop it first"));
   // A heat run that the thermostat holds off has the heater off: fan only or priming is a new start.
   // Heat during fan only is a new start too: the fan stops, and heat starts as from off.
   const bool starts = mode != Mode::OFF && (was == Mode::OFF || (this->thermo_stopped_ && mode != Mode::HEAT) ||
@@ -974,6 +977,7 @@ const ReasonRow REASONS[] = {
     {Reason::GLOW_BUDGET, "the glow plug driver is cooling: try again in a few minutes", FaultAlert::NONE, false},
     {Reason::STILL_HOT, "the heater is still hot: it must cool down first", FaultAlert::NONE, false},
     {Reason::GLOW_WINDOW, "the glow plug needs a pause (24 V glow limit)", FaultAlert::NONE, false},
+    {Reason::NO_STARTS, "the safety chip takes no starts: its self-test runs or failed", FaultAlert::NONE, false},
     // A new code from the safety MCU (stm32/core/burn.h) needs a Reason value (heater.h) and a row
     // here (a new fault code: a Fault value and a FAULTS row). The loop in test_controller then
     // needs the new last code. The input budget (PWR-1, PWR-2) only limits the glow plug and the
@@ -1043,7 +1047,7 @@ const char *co_state_name(const HeaterStatus &s) {
   if (!s.answering)
     return "Unknown";
   switch (CoState(s.co_state)) {
-    case CoState::NOT_FITTED: return "Not fitted";
+    case CoState::NOT_FITTED: return "Not installed";
     case CoState::WARMING_UP: return "Warming up";
     case CoState::LEARNING: return "Learning clean air";
     case CoState::OK: return "OK";

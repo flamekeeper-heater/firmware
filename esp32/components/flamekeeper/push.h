@@ -44,7 +44,7 @@ static const size_t NONCE_SIZE = 12;
 static const size_t TAG_SIZE = 16;
 
 // The live card (LIVE, PROTOCOL.md).
-static const size_t LIVE_RECORD_SIZE = 29;
+static const size_t LIVE_RECORD_SIZE = 37;
 // REL-34: the record, then the relay key's signature over "fk1 live" || the board id || the record.
 static const size_t LIVE_SIGNED_SIZE = LIVE_RECORD_SIZE + relay::SIGNATURE_SIZE;
 // The "asked" byte of the record: off is asked (the run ends), and the thermostat paused the
@@ -120,7 +120,9 @@ class PushEngine : public PushControl {
     uint8_t fuel_left{0xFF};
     uint8_t asked{0};  // LIVE_ASKED_*
   };
-  static size_t encode_live_record(uint32_t utc, const LiveContent &c, uint8_t out[push::LIVE_RECORD_SIZE]);
+  // run_id: the LIVE header's; seq: this run's LIVE count (1 for the start, then 1 more for each LIVE).
+  static size_t encode_live_record(uint32_t utc, const LiveContent &c, uint32_t run_id, uint32_t seq,
+                                   uint8_t out[push::LIVE_RECORD_SIZE]);
   // The signature after the record (out + LIVE_RECORD_SIZE). False if the key cannot sign.
   static bool sign_live_record(const relay::Identity &id, const relay::Random &random, uint8_t rec[push::LIVE_SIGNED_SIZE]);
   // The card kept through a restart (RTC memory). Thus the end of a run goes out after a restart, or
@@ -128,6 +130,7 @@ class PushEngine : public PushControl {
   struct LiveKeep {
     uint32_t magic;
     uint32_t card;  // the run id of the card (from its header), 0 none
+    uint32_t seq;   // the seq of its last LIVE (record bytes 33-36)
     uint8_t starter;
     uint8_t ended;  // the run ended and its end is not sent yet
     uint8_t end_flags;
@@ -212,6 +215,9 @@ class PushEngine : public PushControl {
   uint8_t live_starter_{0xFF};
   bool live_started_{false};     // its start was sent
   bool live_end_owed_{false};    // it ended while the relay was down
+  uint32_t live_seq_{0};         // the seq of the card's last LIVE
+  uint32_t live_end_seq_{0};     // ...and of the card whose end is not sent
+  uint32_t live_timed_run_{0};   // the run whose signature time is logged (one log line for each run)
   LiveContent live_last_{};      // the content sent last
   LiveContent live_end_{};       // the final content, while the end is not sent
   uint8_t live_end_flags_{0};

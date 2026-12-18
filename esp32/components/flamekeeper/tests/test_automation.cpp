@@ -286,6 +286,17 @@ static void test_frost() {
   r.step(5 * SEC);
   CHECK(r.c.status().mode == Mode::OFF);
   CHECK(r.c.status().automatic & fk::automatic::FROST_ON);
+  // Cold during a person's heat run: that run stays, frost protection starts none.
+  {
+    Rig p;
+    p.set(fk::FR_ENABLED, 1);
+    p.set(fk::FR_TEMP, 50);
+    CHECK(p.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    p.heater_follows();
+    p.probe = 4.0f;
+    p.step(5 * SEC);
+    CHECK(p.c.status().run_source == Source::PHONE && p.c.status().power != 50);
+  }
   // Cold: frost protection starts a run at its fixed power (50 % by default), not the thermostat.
   r.probe = 4.8f;
   r.step(3 * SEC);
@@ -383,7 +394,8 @@ static void test_no_reply_start() {
 }
 
 // The safety MCU refuses a start (event 0A): log kind 20 with its reason, no "stopped by itself". An
-// automatic start disarms with the reason. A refused Start-at is dropped.
+// automatic start disarms with the reason, or, for a reason that clears by itself, comes again each
+// minute while it is due. A Start-at refused by the board is dropped.
 static void test_start_refused() {
   Rig r;
   uint32_t mark = r.a.log().newest();
@@ -402,20 +414,58 @@ static void test_start_refused() {
   CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, mark), 0);
   CHECK(!(r.c.status().alerts & al::BURN));
 
+  // FW-64: a frost start refused for the glow budget stays armed and comes again a minute later.
   Rig f;
   f.probe = 2.0f;
   f.set(fk::FR_ENABLED, 1);
   f.step(2 * SEC);
   CHECK(f.c.status().run_source == Source::FROST);
   f.h.refuse_start(uint8_t(fk::Reason::GLOW_BUDGET));
-  f.step(2 * SEC);
-  CHECK(f.a.disarmed());
+  f.step(30 * SEC);
+  CHECK(f.c.status().mode == Mode::OFF && !f.a.disarmed());
+  f.step(31 * SEC);
+  CHECK(f.c.status().run_source == Source::FROST && f.c.status().mode == Mode::HEAT);
+  f.heater_follows();
+  f.step(10 * SEC);
+  CHECK(!f.a.disarmed() && !f.alerted(3) && !(f.c.status().alerts & (al::AUTO_OFF | al::BURN)));
+
+  // A refusal that does not clear by itself disarms at once, with its reason.
+  Rig g;
+  g.probe = 2.0f;
+  g.set(fk::FR_ENABLED, 1);
+  g.step(2 * SEC);
+  g.h.refuse_start(uint8_t(fk::Reason::PLUG_TYPE));
+  g.step(2 * SEC);
+  CHECK(g.a.disarmed());
   std::string text;
-  for (const auto &a : f.alerts)
+  for (const auto &a : g.alerts)
     if (a.first == 3)
       text = a.second;
-  CHECK(text.find("could not start the heater: the glow plug driver is cooling") != std::string::npos);
-  CHECK(!(f.c.status().alerts & al::BURN));
+  CHECK(text.find("Frost protection could not start the heater: ") != std::string::npos);
+
+  // A timer refused (still hot) at each try: armed through its 5 minutes, disarmed when they end.
+  Rig w;
+  fk::TimerSpec t;
+  t.flags = fk::TimerSpec::ENABLED;
+  t.days = 0x01;              // Mondays
+  t.start_min = 6 * 60 + 1;   // 06:01 local
+  t.duration_min = 5;
+  t.mode = 2;
+  t.power = 30;
+  CHECK(w.a.timer_set(0, t).accepted());
+  CHECK(set_clock_tz(w.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, w.now).accepted());
+  int tries = 0;
+  for (int i = 0; i < 8 * 60; i++) {
+    w.step(SEC);
+    if (w.c.status().run_source == Source::TIMER) {
+      tries++;
+      w.h.refuse_start(uint8_t(fk::Reason::STILL_HOT));
+    }
+    if (i == 5 * 60)
+      CHECK(!w.a.disarmed());
+  }
+  CHECK(tries >= 4 && tries <= 6);
+  CHECK(w.a.disarmed() && w.c.status().mode == Mode::OFF);
 
   // A Start-at refused by the board (low battery, not a wait): dropped, and disarmed.
   Rig s;
@@ -694,6 +744,27 @@ static void test_quoted_time_zones() {
   }
 }
 
+// A timer that comes due during a check up starts when the check up ends, inside its window.
+static void test_timer_after_checkup() {
+  Rig r;
+  fk::TimerSpec t;
+  t.flags = fk::TimerSpec::ENABLED;
+  t.days = 0x01;             // Mondays
+  t.start_min = 6 * 60 + 1;  // 06:01 local, 5 minutes of fan only
+  t.duration_min = 5;
+  t.mode = 2;
+  t.power = 30;
+  CHECK(r.a.timer_set(0, t).accepted());
+  CHECK(set_clock_tz(r.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, r.now).accepted());
+  r.step(50 * SEC);
+  CHECK(r.a.checkup().start(Source::PHONE).accepted());
+  r.step(30 * SEC);
+  CHECK(r.c.status().mode == Mode::CHECKUP);
+  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  r.step(2 * SEC);
+  CHECK(r.c.status().mode == Mode::FAN && r.c.status().run_source == Source::TIMER);
+}
+
 static void test_timers() {
   Rig r;
   fk::TimerSpec t;
@@ -856,11 +927,12 @@ static void test_burn_alerts() {
   Rig r;
   CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   r.heater_follows();
+  r.h.st.pump_hz = 1.6f;
   r.h.st.heat_exchanger_c = 150.0f;
-  r.step(6 * MIN);
+  r.step(16 * MIN);
   CHECK(!(r.c.status().alerts & al::BURN));
-  // The heat exchanger cools fast during the burn.
-  for (int i = 0; i < 12; i++) {
+  // The heat exchanger cools while the fuel stays steady: the fading flame's warning.
+  for (int i = 0; i < 6; i++) {
     r.h.st.heat_exchanger_c -= 4.0f;
     r.step(10 * SEC);
   }
@@ -973,77 +1045,23 @@ static void test_fading_flame() {
   }
 }
 
-static void test_fast_fall() {
-  // A power drop with a healthy flame: the pump falls from 4.0 to 1.5 Hz and the heat exchanger
-  // settles 70 C lower over minutes (about 40 C in the first 2). No alert.
-  {
-    Rig r;
-    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-    r.heater_follows();
-    r.h.st.pump_hz = 4.0f;
-    r.h.st.fan_rpm = 3800.0f;
-    r.h.st.heat_exchanger_c = 200.0f;
-    r.step(30 * MIN);
-    r.h.st.pump_hz = 1.5f;
-    r.h.st.fan_rpm = 2000.0f;
-    for (int i = 1; i <= 60; i++) {
-      r.h.st.heat_exchanger_c = 130.0f + 70.0f * std::exp(-float(i) * 10.0f / 150.0f);
-      r.step(10 * SEC);
-    }
-    CHECK(!(r.c.status().alerts & al::BURN));
-  }
-  // The flame goes out: 4 C every 10 s. The alert comes on the second sample 30 C down, within 2
-  // minutes. With a steady pump rate, the fading-flame warning (10 C down) comes first. Here the
-  // heater does not report the pump rate, so only the fast-fall check acts.
-  {
-    Rig r;
-    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-    r.heater_follows();
-    burn_steady(r, 187.0f, 30 * MIN);
-    r.h.st.pump_hz = NAN;
-    int at = -1;
-    for (int i = 1; i <= 18 && at < 0; i++) {
-      r.h.st.heat_exchanger_c -= 4.0f;
-      r.step(10 * SEC);
-      if (r.c.status().alerts & al::BURN)
-        at = i;
-    }
-    CHECK(at >= 9 && at <= 12);
-  }
-  // The flame goes out at the same time as the power drops. The board finds it after the 2 minutes
-  // that follow the cut, and within 4 minutes of the cut.
-  {
-    Rig r;
-    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-    r.heater_follows();
-    r.h.st.pump_hz = 4.0f;
-    r.h.st.fan_rpm = 3800.0f;
-    r.h.st.heat_exchanger_c = 200.0f;
-    r.step(30 * MIN);
-    r.h.st.pump_hz = 1.5f;
-    int at = -1;
-    for (int i = 1; i <= 30 && at < 0; i++) {
-      r.h.st.heat_exchanger_c -= 4.0f;
-      r.step(10 * SEC);
-      if (r.c.status().alerts & al::BURN)
-        at = i;
-    }
-    CHECK(at > 12 && at <= 24);
-  }
-  // One odd reading 40 C low, then back: no fast-fall alert.
-  {
-    Rig r;
-    CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-    r.heater_follows();
-    r.h.st.pump_hz = NAN;
-    r.h.st.heat_exchanger_c = 187.0f;
-    r.step(30 * MIN);
-    r.h.st.heat_exchanger_c = 147.0f;
+// A power drop with a healthy flame: the pump falls from 4.0 to 1.5 Hz and the heat exchanger
+// settles 70 C lower over minutes (about 40 C in the first 2). No alert.
+static void test_power_drop() {
+  Rig r;
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.heater_follows();
+  r.h.st.pump_hz = 4.0f;
+  r.h.st.fan_rpm = 3800.0f;
+  r.h.st.heat_exchanger_c = 200.0f;
+  r.step(30 * MIN);
+  r.h.st.pump_hz = 1.5f;
+  r.h.st.fan_rpm = 2000.0f;
+  for (int i = 1; i <= 60; i++) {
+    r.h.st.heat_exchanger_c = 130.0f + 70.0f * std::exp(-float(i) * 10.0f / 150.0f);
     r.step(10 * SEC);
-    r.h.st.heat_exchanger_c = 187.0f;
-    r.step(10 * MIN);
-    CHECK(!(r.c.status().alerts & al::BURN));
   }
+  CHECK(!(r.c.status().alerts & al::BURN));
 }
 
 static void test_fade_two_readings() {
@@ -1699,10 +1717,9 @@ static void test_soot_meter() {
     CHECK_EQ(ble::handle_command(marks, 2, r.c, link, board, out, sizeof(out)), 3 + ble::EXCHANGER_MARKS_SIZE);
     CHECK_EQ(out[3], 0);
     CHECK_EQ(u16(out + 4), 0x7FFF);   // cooldown end
-    CHECK_EQ(u16(out + 8), 1000);     // flame-out
-    CHECK_EQ(u16(out + 10), 1350);    // soot floor
-    CHECK_EQ(u16(out + 12), 2000);    // burn-off temperature
-    CHECK_EQ(u16(out + 16), 0x7FFF);  // overheat stop
+    CHECK_EQ(u16(out + 8), 1350);     // soot floor
+    CHECK_EQ(u16(out + 10), 2000);    // burn-off temperature
+    CHECK_EQ(u16(out + 14), 0x7FFF);  // overheat stop
   }
   // A restart keeps it.
   Rig r2;
@@ -1769,42 +1786,6 @@ static void test_soot_tracking_and_reset() {
   CHECK(name(0x178) == "Track carbon buildup");
   CHECK(name(0x176).empty());
   CHECK(std::string(fk::Tuning::help(0x174)) == "Burning with the heat exchanger cooler than this adds to the carbon buildup.");
-}
-
-static void test_flame_out() {
-  Rig r;
-  // The check never stops a start from cold: under 100 C is permitted until the heat exchanger passes it.
-  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-  r.heater_follows();
-  r.h.st.heat_exchanger_c = 40.0f;
-  r.step(30 * SEC);
-  CHECK(r.c.status().mode == Mode::HEAT);
-  r.h.st.heat_exchanger_c = 150.0f;
-  r.step(30 * SEC);
-  // One odd reading does not stop it; two in a row do, as a flame-out.
-  const uint32_t mark = r.a.log().newest();
-  r.h.st.heat_exchanger_c = 95.0f;
-  r.step(500);
-  r.h.st.heat_exchanger_c = 150.0f;
-  r.step(3 * SEC);
-  CHECK(r.c.status().mode == Mode::HEAT);
-  r.h.st.heat_exchanger_c = 95.0f;
-  r.step(3 * SEC);
-  CHECK(r.c.status().mode == Mode::OFF);
-  CHECK_EQ(r.logged(fk::LogKind::FAULT, mark), 1);
-  CHECK(r.alerted(2));
-  CHECK(r.c.status().automatic & fk::automatic::DISARMED);
-  // Off (0): no check.
-  r.heater_follows();
-  r.step(2 * SEC);
-  r.set(fk::M_FLAME_OUT, 0);
-  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-  r.heater_follows();
-  r.h.st.heat_exchanger_c = 150.0f;
-  r.step(5 * SEC);
-  r.h.st.heat_exchanger_c = 60.0f;
-  r.step(10 * SEC);
-  CHECK(r.c.status().mode == Mode::HEAT);
 }
 
 static void test_co() {
@@ -1972,13 +1953,16 @@ static void test_start_at() {
   CHECK(r.c.set_power(40, Source::PHONE).accepted());
   CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
   CHECK(r.a.start_at(utc + 300, heat30).result == Result::NOT_OFF);
-  // ...and a run that START_AT did not start clears the start set before it.
+  // ...fan only keeps the start set before it, and a heat run that START_AT did not start clears it.
   CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
   r.heater_follows();
   r.step(2 * SEC);
   CHECK_EQ(r.c.status().start_at_utc, at);
   CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
   r.heater_follows();
+  r.step(2 * SEC);
+  CHECK_EQ(r.c.status().start_at_utc, at);
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
   r.step(2 * SEC);
   CHECK(r.c.status().start_at_utc == 0 && saved.utc == 0 && r.a.start_at_get().utc == 0);
   CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
@@ -2010,6 +1994,16 @@ static void test_start_at() {
   r.heater_follows();
   r.step(2 * 3600 * SEC);
   CHECK(r.c.status().mode == Mode::FAN);
+  // A heat START_AT that comes due during fan only takes it over.
+  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  r.heater_follows();
+  r.step(2 * SEC);
+  utc = r.a.utc(r.now);
+  CHECK(r.a.start_at(utc + 60, heat30).accepted());
+  CHECK(r.c.set_mode(Mode::FAN, Source::PHONE).accepted());
+  r.heater_follows();
+  r.step(62 * SEC);
+  CHECK(r.c.status().mode == Mode::HEAT && r.c.status().run_source == Source::TIMER && r.c.status().start_at_utc == 0);
 }
 
 // The snapshot store, in memory: what the hub keeps in 16 flash slots.
@@ -2026,7 +2020,7 @@ static void test_snapshots() {
   NoLink link;
   NoBoard board;
   uint8_t out[ble::RESULT_MAX];
-  // A fast fall: one snapshot, tied to the alert's log entry, its reason in the record's b, the
+  // A fading flame: one snapshot, tied to the alert's log entry, its reason in the record's b, the
   // readings and the window it judged.
   {
     Rig r;
@@ -2035,9 +2029,7 @@ static void test_snapshots() {
     auto cmd = [&](std::vector<uint8_t> in) { return ble::handle_command(in.data(), in.size(), r.c, link, board, out, sizeof(out)); };
     CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
     r.heater_follows();
-    r.h.st.pump_hz = NAN;
-    r.h.st.heat_exchanger_c = 187.0f;
-    r.step(30 * MIN);
+    burn_steady(r, 187.0f, 30 * MIN);
     CHECK_EQ(store.saves, 0);
     while (!(r.c.status().alerts & al::BURN)) {
       r.h.st.heat_exchanger_c -= 4.0f;
@@ -2047,11 +2039,11 @@ static void test_snapshots() {
     const uint32_t seq = r.a.log().newest();
     fk::LogRecord rec;
     CHECK(r.a.log().read(seq, &rec, 1) == 1 && rec.kind == uint8_t(fk::LogKind::ALERT) && rec.a == 2 &&
-          rec.b == fk::snap::FAST_FALL);
+          rec.b == fk::snap::FADE_WARNING);
     const uint8_t s0 = uint8_t(seq), s1 = uint8_t(seq >> 8);
     size_t n = cmd({1, ble::op::LOG_DETAIL, s0, s1, 0, 0, 0});
     CHECK_EQ(n, 3u + 5 + ble::STATE_SIZE + ble::TELEMETRY_SIZE);
-    CHECK(out[2] == 0 && out[3] == s0 && out[4] == s1 && out[7] == fk::snap::FAST_FALL);
+    CHECK(out[2] == 0 && out[3] == s0 && out[4] == s1 && out[7] == fk::snap::FADE_WARNING);
     uint8_t st[ble::STATE_SIZE];
     fk::Status now_st = r.c.status();
     ble::encode_state(now_st, st);
@@ -2062,8 +2054,8 @@ static void test_snapshots() {
     n = cmd({2, ble::op::LOG_DETAIL, s0, s1, 0, 0, 1});
     CHECK_EQ(n, 3u + 40);
     CHECK(int16_t(out[3] | (out[4] << 8)) == 187 && out[5] == 30);
-    CHECK(out[3 + 3 + 29] >= 30 && out[3 + 3 + 28] >= 30 && out[3 + 3 + 27] < 30);  // the two readings it took
-    CHECK(out[3 + 34] == 0xFF && out[3 + 35] == 0xFF && out[3 + 36] == 0xFF);       // no pump rate, no fan
+    CHECK(out[3 + 3 + 29] >= 15 && out[3 + 3 + 28] >= 15 && out[3 + 3 + 27] < 15);  // the two readings it took
+    CHECK(out[3 + 34] == 16 && (out[3 + 35] | (out[3 + 36] << 8)) == 2075);          // the pump rate and fan
     // Refused cleanly: no snapshot for this entry, a part that does not exist.
     CHECK(cmd({3, ble::op::LOG_DETAIL, uint8_t(seq - 1), uint8_t((seq - 1) >> 8), 0, 0, 0}) &&
           out[2] == uint8_t(Result::OUT_OF_RANGE));
@@ -2730,11 +2722,12 @@ int main() {
   test_timers();
   test_burn_alerts();
   test_fading_flame();
-  test_fast_fall();
+  test_power_drop();
   test_fade_two_readings();
   test_fade_dips();
   test_run_until();
   test_start_at();
+  test_timer_after_checkup();
   test_tank_tracking_starts_full();
   test_rearm_by_steady_run();
   test_bluetooth_room();
@@ -2749,7 +2742,6 @@ int main() {
   test_sensor_search_page();
   test_thermo_listening();
   test_soot_tracking_and_reset();
-  test_flame_out();
   test_co();
   test_fan_stall_retry();
   test_fan_only_stopped();

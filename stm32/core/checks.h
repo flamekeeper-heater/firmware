@@ -33,7 +33,7 @@ enum { CHECKS_HB_STOPPED = 0, CHECKS_HB_STATIC_HIGH = 1, CHECKS_HB_STATIC_LOW = 
 
 /* What failed (a bit each). */
 #define CHECK_FAIL_LATCH_HOLD (1u << 0)       /* PMP-12: pump current with the latch tripped */
-#define CHECK_FAIL_LATCH_REARM (1u << 1)      /* OVH-2: re-arm refused (sensor) or not confirmed */
+#define CHECK_FAIL_LATCH_REARM (1u << 1)      /* OVH-2: re-arm not confirmed */
 #define CHECK_FAIL_STATIC_HEARTBEAT (1u << 2) /* PMP-11: pump current with a static heartbeat */
 #define CHECK_FAIL_PUMP_HS_FAULT (1u << 3)    /* PMP-13 / PMP-2: the pump's high side reports a fault */
 #define CHECK_FAIL_PUMP_NO_CURRENT (1u << 4)  /* PMP-13: no current rise (open coil, dead stage) */
@@ -44,6 +44,7 @@ enum { CHECKS_HB_STOPPED = 0, CHECKS_HB_STATIC_HIGH = 1, CHECKS_HB_STATIC_LOW = 
 #define CHECK_FAIL_GLOW_HS_NO_OUTPUT (1u << 9) /* GLW-8: plug + side off with enable and heartbeat */
 #define CHECK_FAIL_GLOW_LS_SHORT (1u << 10)   /* GLW-8: plug current with no pulses */
 #define CHECK_FAIL_TIMEOUT (1u << 11)
+#define CHECK_FAIL_HX_OPEN (1u << 12)         /* OVH-2: re-arm refused, the heat-exchanger sensor reads open */
 #define CHECK_FAILS_PUMP                                                                            \
   (CHECK_FAIL_LATCH_HOLD | CHECK_FAIL_STATIC_HEARTBEAT | CHECK_FAIL_PUMP_HS_FAULT |                \
    CHECK_FAIL_PUMP_NO_CURRENT | CHECK_FAIL_PUMP_HS_SHORT | CHECK_FAIL_PUMP_HS_NO_OUTPUT)

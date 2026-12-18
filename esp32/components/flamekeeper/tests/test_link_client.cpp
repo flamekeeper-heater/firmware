@@ -27,6 +27,9 @@ struct SimMcu {
   uint8_t why = 0;           // link_status.fault_detail: the reason of a refusal
   uint8_t major = 0;         // HELLO's link major, when not 0
   uint8_t checks = 0;  // HELLO's checks byte
+  int16_t hx = LINK_UNKNOWN_I16;  // the heat exchanger in Status
+  bool short_detail = false;      // DETAIL answers a record 2 bytes short (an MCU of another build)
+  int set_result = LINK_STORED;   // the answer to PARAM_SET
   uint16_t self_test_failed = 0, self_test_peak_ma = 0;
   uint8_t state = 1;    // the app protocol's heater states
   uint8_t ack = 0, start_result = 0;
@@ -114,6 +117,7 @@ struct SimMcu {
     o->start_ack = ack;
     o->start_result = start_result;
     o->supply = 1240;
+    o->heat_exchanger = hx;
     o->fan_rpm = state == 1 ? 0 : 2800;
     o->power = state == 3 ? uint8_t(1 + (w->power * 99 + 50) / 100) : 0;  // as burn_power_pct()
     // Ignition while starting, stopping while it stops, else the overheat trim.
@@ -173,6 +177,8 @@ static void s_detail(void *c, link_detail *o) {
   o->fan_a = 215;
   o->pump_ma = 340;
   o->board = 412;
+  o->co_check_try = 1;
+  o->co_check_recover = 1234;
 }
 static int s_describe(void *c, uint8_t i, link_param_desc *o) {
   SimMcu *m = static_cast<SimMcu *>(c);
@@ -215,6 +221,9 @@ static int s_get(void *c, uint16_t id, link_param_value *o) {
 static int s_set(void *c, uint16_t id, int32_t v) {
   for (auto &p : static_cast<SimMcu *>(c)->params)
     if (p.id == id) {
+      SimMcu *m = static_cast<SimMcu *>(c);
+      if (m->set_result != LINK_STORED)
+        return m->set_result;
       p.staged = v;
       p.is_staged = true;
       return LINK_STORED;
@@ -298,6 +307,13 @@ struct Wire : fk::LinkTransport {
       if (mcu->old_build && link_frame_op(rx.buf) == LINK_OP_SNAPSHOT) {  // its link.c has no such case
         mcu->snap_asks++;
         n = link_build_reply(link_frame_seq(rx.buf), LINK_OP_SNAPSHOT, LINK_UNKNOWN_OP, nullptr, 0, reply);
+      } else if (mcu->short_detail && link_frame_op(rx.buf) == LINK_OP_DETAIL) {
+        uint8_t d[LINK_DETAIL_SIZE];
+        link_detail full;
+        link_detail_unknown(&full);
+        full.board = 300;
+        link_encode_detail(&full, d);
+        n = link_build_reply(link_frame_seq(rx.buf), LINK_OP_DETAIL, LINK_OK, d, LINK_DETAIL_SIZE - 2, reply);
       } else {
         n = link_server_handle(&ops, rx.buf, reply);
       }
@@ -665,6 +681,13 @@ static void test_params() {
   r.run(300);
   CHECK(r.mcu.params[0].is_staged);
   CHECK_EQ(l.refused, 0);  // "stored" is no refusal
+  // A value the MCU refuses: the event, and the value is not staged here any more.
+  r.mcu.set_result = LINK_OUT_OF_RANGE;
+  CHECK(r.client.param_set(0x80, 20).accepted());
+  r.run(300);
+  CHECK_EQ(l.refused, 1);
+  CHECK(r.client.param_get(0x80, v) && !v.staged);
+  r.mcu.set_result = LINK_STORED;
   CHECK(r.client.param_get(7, v) && v.staged && v.staged_value == 75);
   CHECK(r.client.param_apply().accepted());
   r.run(1500);
@@ -955,6 +978,99 @@ static void test_fan_to_heat() {
   CHECK(c.status().mode == Mode::OFF && r.mcu.state == 1);
 }
 
+// A safety MCU updater that only counts the reset pulses (restart()).
+struct PulseOnly : fk::McuUpdater {
+  int restarts = 0;
+  const uint8_t version[3] = {1, 0, 0};
+  bool available() const override { return false; }
+  const uint8_t *image_version() const override { return version; }
+  bool may_take(uint32_t) const override { return false; }
+  fk::Outcome begin(fk::McuJob, bool, uint32_t) override { return fk::Outcome::refuse(Result::NOT_SUPPORTED, "x"); }
+  void prepared(uint8_t, const uint8_t *, size_t) override {}
+  void on_link(bool, const uint8_t *) override {}
+  void loop(uint32_t) override {}
+  bool owns_uart() const override { return false; }
+  bool running() const override { return false; }
+  bool pending() const override { return false; }
+  float progress() const override { return 0; }
+  const char *text() const override { return ""; }
+  void restart(uint32_t) override { restarts++; }
+};
+
+// OVH-2: the exchanger sensor open at power-up (self-test bit 12). Starts are refused with the
+// text that says what to do. With the sensor read again, a fault reset restarts the MCU (STM_NRST),
+// so its power-up test runs again. With another failed check, the reset path does not change.
+static void test_hx_open_at_power_up() {
+  Rig r;
+  PulseOnly pulse;
+  r.client.set_mcu_updater(&pulse);
+  r.mcu.checks = LINK_CHECK_SELF_TEST;
+  r.mcu.self_test_failed = fk::LinkClient::SELF_TEST_HX_OPEN;
+  r.run(300);
+  fk::Outcome o = r.client.set_mode(Mode::CHECKUP);
+  CHECK(o.result == Result::REFUSED && std::strcmp(o.reason, fk::LinkClient::HX_OPEN_TEXT) == 0);
+  char names[48];
+  fk::self_test_text(fk::LinkClient::SELF_TEST_HX_OPEN, names, sizeof(names));
+  CHECK(std::strcmp(names, "hx_open") == 0);
+  // Still open: no restart, the same text.
+  o = r.client.reset_fault();
+  CHECK(o.result == Result::REFUSED && std::strcmp(o.reason, fk::LinkClient::HX_OPEN_TEXT) == 0);
+  CHECK_EQ(pulse.restarts, 0);
+  // Plugged in: the reset restarts the MCU, and the link comes up again with its new HELLO.
+  r.mcu.hx = 215;
+  r.run(200);
+  CHECK(r.client.reset_fault().accepted());
+  CHECK_EQ(pulse.restarts, 1);
+  CHECK(!r.client.up());
+  r.mcu.reset();
+  r.mcu.checks = 0;
+  r.mcu.self_test_failed = 0;
+  r.run(1000);
+  CHECK(r.client.up() && r.client.set_mode(Mode::HEAT).accepted());
+  CHECK(r.client.set_mode(Mode::OFF).accepted());
+  r.run(1000);
+  // Another failed check as well: the board needs checking, and a reset does not restart the MCU.
+  r.mcu.checks = LINK_CHECK_SELF_TEST;
+  r.mcu.self_test_failed = fk::LinkClient::SELF_TEST_HX_OPEN | (1u << 4);
+  r.mcu.reset();
+  r.run(1000);
+  CHECK(std::strstr(r.client.set_mode(Mode::HEAT).reason, "the board needs checking") != nullptr);
+  CHECK(r.client.reset_fault().result == Result::REFUSED && pulse.restarts == 1);
+}
+
+// The check up and the other modes: one at a time, each refusal with its own text.
+static void test_checkup_and_modes() {
+  Rig r;
+  r.run(300);
+  CHECK(r.client.set_mode(Mode::FAN).accepted());
+  r.run(600);
+  CHECK(r.mcu.state == 4);
+  fk::Outcome o = r.client.set_mode(Mode::CHECKUP);  // during fan only
+  CHECK(o.result == Result::NOT_OFF && std::strcmp(o.reason, "the heater must be off") == 0);
+  CHECK(r.client.set_mode(Mode::OFF).accepted());
+  r.run(1000);
+  CHECK(r.client.set_mode(Mode::CHECKUP).accepted());
+  r.run(300);
+  for (Mode m : {Mode::HEAT, Mode::FAN, Mode::PRIME}) {
+    o = r.client.set_mode(m);
+    CHECK(o.result == Result::NOT_OFF && std::strcmp(o.reason, "a check up runs: wait for its end, or stop it") == 0);
+  }
+  CHECK(r.client.set_mode(Mode::OFF).accepted());
+}
+
+// Detail: the CO check's reading 30 s after (co_check_recover); a record of another size leaves no
+// old values.
+static void test_detail_record() {
+  Rig r;
+  r.run(1500);
+  fk::HeaterStatus s = r.st();
+  CHECK(s.co_check_try == 1 && s.co_check_recover == 1234 && s.board_temp_c == 41.2f);
+  r.mcu.short_detail = true;
+  r.run(1500);
+  s = r.st();
+  CHECK(s.co_check_try == 0 && s.co_check_recover == LINK_UNKNOWN_U16 && std::isnan(s.board_temp_c));
+}
+
 int main() {
   test_startup();
   test_start_rule();
@@ -971,5 +1087,8 @@ int main() {
   test_fault_log();
   test_snapshots();
   test_fault_log_text();
+  test_hx_open_at_power_up();
+  test_checkup_and_modes();
+  test_detail_record();
   return report("link_client");
 }

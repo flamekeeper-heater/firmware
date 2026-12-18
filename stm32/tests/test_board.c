@@ -644,6 +644,35 @@ static void test_fan_zero(void) {
   CHECK(b.s.fan.fault == FAN_FAULT_STUCK_ON && b.fan_zero == BOARD_FAN_ZERO_MAX_RAW);
 }
 
+/* The Detail record over the link: the plug's current and voltage in its pulse, and the fan current
+ * above its zero (0.01 A). */
+static void test_detail_currents(void) {
+  chip_reset();
+  sim.fan_i = 19;
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  run(&b, 2000);
+  CHECK(b.fan_zero == 19);
+  sim.fan_i = 19 + 60; /* 48 mV: about 3.2 A */
+  sim.glow_pulse_a = 40.0;
+  sim.glow_pulse_v = 10.5;
+  chip.glow_next_ms = chip.now + 1;
+  run(&b, 10);
+  b.s.glow.last_width_us = 150; /* as if a probe went out this period */
+  run(&b, 15);
+  link_detail d = read_detail(&b);
+  CHECK(d.glow_a >= 3950 && d.glow_a <= 4050);
+  CHECK(d.glow_v >= 1030 && d.glow_v <= 1070);
+  uint16_t fan_a = (uint16_t) (analog_fan_ma((uint16_t) (sim.fan_i - b.fan_zero), b.vdda_mv) / 10u);
+  CHECK(d.fan_a + 6 >= fan_a && d.fan_a <= fan_a + 6 && d.fan_a > 280 && d.fan_a < 340);
+  /* No pulse for a second: the plug's readings go back to 0. */
+  sim.glow_pulse_a = 0;
+  sim.glow_pulse_v = 0;
+  run(&b, 1100);
+  d = read_detail(&b);
+  CHECK(d.glow_a == 0 && d.glow_v == 0);
+}
+
 static void test_co_heater_and_alarm(void) {
   chip_reset();
   board b;
@@ -673,9 +702,11 @@ static void test_co_heater_and_alarm(void) {
   link_detail d = read_detail(&b);
   CHECK(d.co_state == CO_LEARNING);
   CHECK(d.co_check_try == 1 && d.co_check_passed && d.co_check_after < d.co_check_before);
+  CHECK(d.co_check_recover == LINK_UNKNOWN_U16); /* 30 s after the heater came back on */
   run(&b, 10 * 60000);
   d = read_detail(&b);
   CHECK(d.co_state == CO_OK && d.co_ppm == 0);
+  CHECK(d.co_check_recover * 50u >= d.co_check_before * 49u && d.co_check_recover * 50u <= d.co_check_before * 51u);
   /* About 1200 ppm for 11 s: the alarm, into the sequencer's latched CO fault and the link. */
   sim.co_ratio = 8;
   run(&b, 11000);
@@ -692,7 +723,7 @@ static void test_co_sensor_fault(void) {
   chip_reset();
   board b;
   board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
-  run(&b, 625000); /* the sensor checks from CO_LEARN_MS on, the heater check for 20 s */
+  run(&b, 655000); /* the sensor checks from CO_LEARN_MS on: the heater check for 20 s, 30 s to recover */
   CHECK(b.s.co.checked && b.s.burn.fault == BURN_FAULT_NONE);
   sim.co_adc = 10; /* open (CO-3): an alert only (CO-2) */
   run(&b, 7000);
@@ -702,7 +733,7 @@ static void test_co_sensor_fault(void) {
 }
 
 static void test_co_not_fitted(void) {
-  /* CO-1: a saved table with "CO sensor fitted" 0. No sensor on the board: no fault, no heater. */
+  /* CO-1: a saved table with "CO sensor installed" 0. No sensor on the board: no fault, no heater. */
   chip_reset();
   params ps;
   params_init(&ps);
@@ -727,7 +758,7 @@ static void test_co_not_fitted(void) {
   CHECK(chip.co_heater == 1);
   run(&b, 200000);
   CHECK(!b.s.co.fault && b.s.co.state == CO_WARMING_UP);
-  run(&b, 430000); /* the open check after the 20 s heater check */
+  run(&b, 460000); /* the open check after the 20 s heater check and its 30 s recovery */
   CHECK(b.s.co.fault && b.s.burn.fault == BURN_FAULT_NONE);
 }
 
@@ -1162,6 +1193,7 @@ int main(void) {
   test_ntc_noise();
   test_ntc_open_delay();
   test_fan_zero();
+  test_detail_currents();
   test_co_heater_and_alarm();
   test_co_sensor_fault();
   test_co_not_fitted();

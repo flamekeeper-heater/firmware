@@ -94,6 +94,7 @@ static void test_heat_cycle() {
   CHECK(b.client.raw_status().power == 60);
   CHECK(b.client.raw_status().fault == 0);
   CHECK(b.m.lit);
+  CHECK(b.s.mcu.param_defaults(b.s.mcu.ctx) == LINK_NOT_OFF);  // the table's defaults only when off
   CHECK(b.client.set_mode(Mode::OFF).accepted());
   CHECK(b.run_until_state(BURN_STATE_STOPPING, 2 * SEC));
   CHECK(b.run_until_state(BURN_STATE_COOLING, 1 * MIN));
@@ -197,7 +198,7 @@ static uint8_t request(Bench &b, uint8_t op, const uint8_t *payload, size_t len)
   return got > 0 ? link_reply_result(reply) : 0xFF;
 }
 
-// CO-1: no link writes a factory value (0x52, CO sensor fitted). UPDATE_PREPARE only with the
+// CO-1: no link writes a factory value (0x52, CO sensor installed). UPDATE_PREPARE only with the
 // heater off and cold: refused while it runs, while hot, and with the sensor open.
 static void test_refused_requests() {
   Bench b;
@@ -254,6 +255,12 @@ static void test_board_update_holds_starts() {
   b.client.set_board_updating(false);
   b.run(1 * SEC);
   CHECK(!(b.client.raw_status().flags & LINK_STATUS_NO_STARTS));
+  // A start that the MCU refuses while it takes no starts names that reason, with no fault.
+  b.s.no_starts = 1;  // as after UPDATE_PREPARE
+  CHECK(b.client.set_mode(Mode::HEAT).accepted());
+  b.run(1 * SEC);
+  CHECK(b.s.start_result == LINK_BUSY && b.client.raw_status().state == BURN_STATE_OFF);
+  CHECK(b.client.raw_status().fault == 0 && b.client.raw_status().fault_detail == BURN_WHY_NO_STARTS);
 }
 
 static void test_mcu_reset_mid_run() {
@@ -281,7 +288,7 @@ static void test_mcu_reset_mid_run() {
 static void test_parameters() {
   Bench b;
   b.run(10 * SEC);  // the client describes the table, then fetches each help text
-  // The factory values (read-only: CO sensor fitted) are not listed: the rest, each with its default.
+  // The factory values (read-only: CO sensor installed) are not listed: the rest, each with its default.
   size_t factory = 0;
   for (size_t i = 0; i < PARAM_COUNT; i++)
     factory += (PARAM_TABLE[i].flags & PARAM_FLAG_READ_ONLY) ? 1 : 0;
@@ -394,15 +401,15 @@ static void test_plug_cold_check() {
   CHECK(b.s.plug.rec.verified_v == 12);  // the model's 0.2 Ohm plug, under 0.8 Ohm
   CHECK(safety_plug_save_pending(&b.s));
   CHECK(!b.s.plug_warning);
-  // "New glow plug fitted" from the ESP32: the board forgets the stored check.
+  // "New glow plug installed" from the ESP32: the board forgets the stored check.
   CHECK(b.client.glow_plug_fitted().accepted());
   b.run(1 * SEC);
   CHECK(b.s.plug.rec.verified_v == 0);
 }
 
-// CHK-1 to CHK-5: a check up from the ESP32 on a cool heater. The pre-start test, the fan to the
-// glow speed, 5 s of glow (the plug check finds the 12 V plug), the sweep, exactly one stroke, the
-// purge, then off. No flame, and no glow beyond its 5 s.
+// CHK-1 to CHK-5: a check up from the ESP32 on a cool heater. First the pre-start test, then the fan
+// to the glow speed and 5 s of glow: the plug check finds the 12 V plug. Then the sweep, exactly one
+// stroke, the purge, and off. No flame, and no glow beyond its 5 s.
 static void test_checkup() {
   Bench b;
   b.run(11 * MIN);
@@ -564,6 +571,13 @@ static void test_glow_fault_reset_keeps_budget() {
   b.run(1 * SEC);
   CHECK(b.client.raw_status().state == BURN_STATE_OFF && b.client.raw_status().fault == 0);
   CHECK(b.client.raw_status().fault_detail == BURN_WHY_GLOW_COOLING && b.s.start_result == LINK_BUSY);
+  // A check up glows too: it waits the same way, with the same why (event 0A shows it).
+  CHECK(b.client.set_mode(Mode::OFF).accepted());
+  b.run(1 * SEC);
+  CHECK(b.client.set_mode(Mode::CHECKUP).accepted());
+  b.run(1 * SEC);
+  CHECK(b.s.start_result == LINK_BUSY && b.s.burn.step == BURN_STEP_OFF && !b.s.checkup_on);
+  CHECK(b.client.raw_status().fault == 0 && b.client.raw_status().fault_detail == BURN_WHY_GLOW_COOLING);
 }
 
 static void test_co_not_fitted() {

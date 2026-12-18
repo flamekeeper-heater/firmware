@@ -26,7 +26,7 @@ fi
 echo "kept memory: one block, history first"
 $cxx "$here/test_controller.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_controller"
 "$out/test_controller"
-$cxx "$here/test_ble_protocol.cpp" "$src/ble_protocol.cpp" "$src/aux_io.cpp" "$src/history.cpp" "$src/automation.cpp" "$src/checkup.cpp" "$src/ble_thermo.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_ble_protocol"
+$cxx "$here/test_ble_protocol.cpp" "$src/ble_protocol.cpp" "$src/aux_io.cpp" "$src/history.cpp" "$src/automation.cpp" "$src/scheduler.cpp" "$src/burn_watch.cpp" "$src/maintenance.cpp" "$src/battery.cpp" "$src/checkup.cpp" "$src/ble_thermo.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_ble_protocol"
 "$out/test_ble_protocol"
 $cxx "$here/test_pairing.cpp" "$src/pairing.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_pairing"
 "$out/test_pairing"
@@ -37,9 +37,9 @@ $cxx "$here/test_thermostat.cpp" "$src/thermostat.cpp" -o "$out/test_thermostat"
 $cxx "$here/test_altitude.cpp" -o "$out/test_altitude"
 "$out/test_altitude"
 $cxx "$here/test_ble_thermo.cpp" "$src/ble_thermo.cpp" -o "$out/test_ble_thermo"
-$cxx "$here/test_automation.cpp" "$src/automation.cpp" "$src/checkup.cpp" "$src/ble_thermo.cpp" "$src/ble_protocol.cpp" "$src/aux_io.cpp" "$src/history.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_automation"
+$cxx "$here/test_automation.cpp" "$src/automation.cpp" "$src/scheduler.cpp" "$src/burn_watch.cpp" "$src/maintenance.cpp" "$src/battery.cpp" "$src/checkup.cpp" "$src/ble_thermo.cpp" "$src/ble_protocol.cpp" "$src/aux_io.cpp" "$src/history.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_automation"
 "$out/test_automation"
-$cxx "$here/test_aux_io.cpp" "$src/aux_io.cpp" "$src/automation.cpp" "$src/checkup.cpp" "$src/ble_thermo.cpp" "$src/ble_protocol.cpp" "$src/history.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_aux_io"
+$cxx "$here/test_aux_io.cpp" "$src/aux_io.cpp" "$src/automation.cpp" "$src/scheduler.cpp" "$src/burn_watch.cpp" "$src/maintenance.cpp" "$src/battery.cpp" "$src/checkup.cpp" "$src/ble_thermo.cpp" "$src/ble_protocol.cpp" "$src/history.cpp" "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" -o "$out/test_aux_io"
 "$out/test_aux_io"
 "$out/test_ble_thermo"
 $cxx "$here/test_wired_sensor.cpp" "$src/wired_sensor.cpp" -o "$out/test_wired_sensor"
@@ -50,7 +50,7 @@ $cxx "$here/test_web_files.cpp" -o "$out/test_web_files"
 "$out/test_web_files"
 # The HTTP API and its OpenAPI description. The script writes the description from the table and
 # compares it with the committed esp32/api/openapi.json, which must be current.
-api_core="$src/http_api.cpp $src/access.cpp $src/automation.cpp $src/checkup.cpp $src/ble_thermo.cpp $src/ble_protocol.cpp $src/aux_io.cpp $src/history.cpp $src/controller.cpp $src/tuning.cpp $src/thermostat.cpp"
+api_core="$src/http_api.cpp $src/access.cpp $src/automation.cpp $src/scheduler.cpp $src/burn_watch.cpp $src/maintenance.cpp $src/battery.cpp $src/checkup.cpp $src/ble_thermo.cpp $src/ble_protocol.cpp $src/aux_io.cpp $src/history.cpp $src/controller.cpp $src/tuning.cpp $src/thermostat.cpp"
 $cxx "$here/test_http_api.cpp" $api_core -o "$out/test_http_api"
 "$out/test_http_api"
 $cxx -DFK_API_DOCS "$here/dump_api.cpp" $api_core -o "$out/dump_api"
@@ -112,6 +112,6 @@ $cxx -I"$MBEDTLS_DIR/include" "$here/test_provision.cpp" "$src/pairing.cpp" "$sr
   "$src/tuning.cpp" "$src/thermostat.cpp" "$lib" -o "$out/test_provision"
 "$out/test_provision"
 $cxx -I"$MBEDTLS_DIR/include" "$here/test_push.cpp" "$src/push.cpp" "$src/relay.cpp" "$src/relay_client.cpp" \
-  "$src/access.cpp" "$src/crypto.cpp" "$src/automation.cpp" "$src/checkup.cpp" "$src/ble_protocol.cpp" "$src/aux_io.cpp" "$src/history.cpp" "$src/ble_thermo.cpp" "$src/controller.cpp" \
+  "$src/access.cpp" "$src/crypto.cpp" "$src/automation.cpp" "$src/scheduler.cpp" "$src/burn_watch.cpp" "$src/maintenance.cpp" "$src/battery.cpp" "$src/checkup.cpp" "$src/ble_protocol.cpp" "$src/aux_io.cpp" "$src/history.cpp" "$src/ble_thermo.cpp" "$src/controller.cpp" \
   "$src/tuning.cpp" "$src/thermostat.cpp" "$lib" -o "$out/test_push"
 "$out/test_push"

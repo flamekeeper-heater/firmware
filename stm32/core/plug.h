@@ -66,7 +66,7 @@ typedef struct {
 void plug_init(plug *pl, const plug_params *p, uint32_t now_ms);
 /* Glow went out to the plug: the cold time starts again. */
 void plug_glow_seen(plug *pl, uint32_t now_ms);
-/* "New glow plug fitted": the recorded type is not valid for the new plug. */
+/* "New glow plug installed": the recorded type is not valid for the new plug. */
 void plug_new_plug(plug *pl);
 
 /* A start begins: decides now, before any glow, whether the plug is cold. */

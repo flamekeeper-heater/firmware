@@ -8,7 +8,7 @@
 #include "heater_model.h"
 #include "../../common/test/check.h"
 
-enum { HEAT = 1, FAN = 2, PRIME = 3 };
+enum { HEAT = 1, FAN = 2, PRIME = 3, CHECKUP = 4 };
 #define SEC 1000u
 #define MIN (60u * SEC)
 #define TICK 100u
@@ -393,7 +393,9 @@ static void test_flame_out_limits(void) {
   CHECK_EQ(start(&r, HEAT, 0), 0);
   CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 10 * MIN));
   r.hx_stuck = 1;
-  int16_t top = (int16_t) r.m.hx_c10;
+  int16_t top = (int16_t) (r.b.start_c10 + 800); /* the falls stay above the floor (start + 15 C) */
+  r.hx_stuck_c10 = top;
+  run(&r, 2 * MIN + 10 * SEC);
   for (int k = 1; k <= 8; k++) { /* 32 C in 4 minutes: 8 C a minute */
     r.hx_stuck_c10 = (int16_t) (top - 40 * k);
     run(&r, 30 * SEC);
@@ -425,6 +427,48 @@ static void test_flame_out_limits(void) {
   run(&q, TICK);
   CHECK_EQ(q.b.step, BURN_STEP_BURN_OFF);
   CHECK(q.b.fault == BURN_FAULT_FLAME_OUT && q.b.why == BURN_WHY_FLAME_LOST);
+}
+
+/* OVH-11, the floor: a flame seen at start + 16 C dies, and the reading falls slowly back to the start
+ * reading. That fall is too small for the two rules above. Under start + 15 C in two samples 10 s
+ * apart is a flame-out: the stop comes within 30 s of the crossing. */
+static void test_flame_out_low_peak(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  CHECK_EQ(start(&r, HEAT, 0), 0);
+  CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
+  r.hx_stuck = 1;
+  r.hx_stuck_c10 = (int16_t) (r.b.start_c10 + 160);
+  CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 10 * SEC));
+  const int16_t floor_c10 = (int16_t) (r.b.start_c10 + r.b.p.flame_rise_c10);
+  uint32_t crossed = 0;
+  for (int i = 0; i < 300 && r.b.step != BURN_STEP_BURN_OFF; i++) { /* 0.1 C a second */
+    if (r.hx_stuck_c10 > r.b.start_c10)
+      r.hx_stuck_c10--;
+    if (crossed == 0 && r.hx_stuck_c10 < floor_c10)
+      crossed = r.now;
+    run(&r, SEC);
+  }
+  CHECK_EQ(r.b.step, BURN_STEP_BURN_OFF);
+  CHECK(r.b.fault == BURN_FAULT_FLAME_OUT && r.b.why == BURN_WHY_FLAME_LOST);
+  CHECK(crossed != 0 && r.now - crossed <= 30 * SEC);
+  CHECK_EQ(r.b.out.pump_cHz, 0);
+}
+
+/* The floor at the lowest power, from a cold and from a warm start: a normal run never trips it. */
+static void test_floor_at_lowest_power(void) {
+  const double ambient[] = {-20, 25};
+  for (unsigned k = 0; k < 2; k++) {
+    rig r;
+    rig_init(&r, 0, ambient[k]);
+    r.board_c10 = (int16_t) (ambient[k] * 10);
+    CHECK_EQ(start(&r, HEAT, 0), 0);
+    CHECK(run_until_step(&r, BURN_STEP_RUNNING, 10 * MIN));
+    run(&r, 60 * MIN);
+    CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
+    CHECK_EQ(r.b.fault, BURN_FAULT_NONE);
+    CHECK(r.m.hx_c10 > r.b.start_c10 + 3 * r.b.p.flame_rise_c10);
+  }
 }
 
 static void test_flame_out_after_cut(void) {
@@ -959,6 +1003,42 @@ static void test_plug_refused(void) {
   CHECK_EQ(start(&r, HEAT, 50), 0);
 }
 
+/* CHK-4: a check up with the fan stuck at 0 rpm ends with the fan fault, with no glow and no pump. */
+static void test_checkup_fan_stuck(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  r.m.fan_stalled = 1;
+  CHECK_EQ(start(&r, CHECKUP, 0), 0);
+  CHECK(run_until_step(&r, BURN_STEP_CHECK_FAN, SEC));
+  CHECK(run_until_step(&r, BURN_STEP_OFF, 30 * SEC));
+  CHECK(r.b.fault == BURN_FAULT_FAN && r.b.why == BURN_WHY_FAN_SPIN_UP);
+  run(&r, MIN);
+  CHECK_EQ(r.b.step, BURN_STEP_OFF);
+  CHECK_EQ(r.glow_ms, 0);
+  CHECK_EQ(r.pump_ms, 0);
+}
+
+/* GLW-10: a plug that the check refuses after its first pulse glows no more. The check up goes on to
+ * the fan sweep. */
+static void test_checkup_plug_refused(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  CHECK_EQ(start(&r, CHECKUP, 0), 0);
+  CHECK(run_until_step(&r, BURN_STEP_CHECK_GLOW, 20 * SEC));
+  for (int i = 0; i < 20 && r.b.out.glow_w == 0; i++)
+    tick(&r);
+  CHECK(r.b.out.glow_w > 0);
+  r.plug_refused = 3;
+  uint32_t glow_ms = r.glow_ms;
+  tick(&r);
+  CHECK_EQ(r.b.out.glow_w, 0);
+  CHECK_EQ(r.b.step, BURN_STEP_CHECK_SWEEP);
+  CHECK(run_until_step(&r, BURN_STEP_CHECK_PUMP, 2 * MIN));
+  CHECK_EQ(r.glow_ms, glow_ms + TICK); /* only the pulse that was out when the plug was refused */
+  CHECK(run_until_step(&r, BURN_STEP_OFF, MIN));
+  CHECK_EQ(r.b.fault, BURN_FAULT_NONE);
+}
+
 static void test_fan_stall(void) {
   rig r;
   rig_init(&r, 0, 10);
@@ -1254,6 +1334,8 @@ int main(void) {
   test_flame_out();
   test_flame_out_limits();
   test_flame_out_after_cut();
+  test_flame_out_low_peak();
+  test_floor_at_lowest_power();
   test_board_trims();
   test_overheat_derate_holds();
   test_overheat_trim_floor();
@@ -1271,6 +1353,8 @@ int main(void) {
   test_budget_fan_cap();
   test_board_too_hot();
   test_plug_refused();
+  test_checkup_fan_stuck();
+  test_checkup_plug_refused();
   test_fan_stall();
   test_fan_stall_frees();
   test_sensor_open();

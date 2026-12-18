@@ -138,7 +138,7 @@ checks_out checks_step(checks *c, uint32_t now, const checks_obs *o) {
          * the open limit, so one high first scan reads open until the mean refreshes. */
         if (since(now, c->boot_ms) < p->ntc_fresh_ms)
           return out;
-        return fail(c, CHECK_FAIL_LATCH_REARM);
+        return fail(c, CHECK_FAIL_HX_OPEN);
       }
       if (o->hx_c10 >= p->rearm_max_c10)
         return out; /* still too hot: wait (the cooldown runs meanwhile) */

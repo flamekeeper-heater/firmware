@@ -302,6 +302,10 @@ std::string HttpApi::status_json() const {
     k.integer("before", s.co_check_before);
     k.integer("after", s.co_check_after);
     k.number("board_c", s.co_check_board_c, 1);
+    if (s.co_check_recover == 0xFFFF)
+      k.null("recover");
+    else
+      k.integer("recover", s.co_check_recover);
     j.raw("co_check", k.done());
   }
   j.maybe_int("altitude_m", s.altitude_m);

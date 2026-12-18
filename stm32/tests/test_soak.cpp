@@ -190,6 +190,7 @@ struct Bench : HeaterBench<Bench> {
   bool fuel_went_in = false;
   uint32_t no_air_fuel_ms = 0;
   uint32_t attempt_glow_ms = 0;
+  uint32_t attempt_cap_s = 0;  // the attempt's cap, from the settings at its start
   uint8_t prev_step = BURN_STEP_OFF;
   std::vector<uint8_t> glow_ring;  // 10 ms ticks with glow, the last 10 minutes
   size_t glow_ring_i = 0;
@@ -598,8 +599,10 @@ struct Bench : HeaterBench<Bench> {
 
     // Glow caps: per attempt (a new one from each entry into preheat), from the settings on 12 V;
     // on 24 V, 280 s per attempt and 300 s in any 10 minutes.
+    uint32_t cap_now_s = s.burn.supply_24v ? p.glow_attempt_max_s
+                                           : p.preheat_s + p.ignition_s + p.glow_after_flame_s + p.glow_at_stop_s;
     if (step == BURN_STEP_PREHEAT && prev_step != BURN_STEP_PREHEAT)
-      attempt_glow_ms = 0;
+      attempt_glow_ms = 0, attempt_cap_s = cap_now_s;
     bool glowing = o.glow_w > 0;
     if (glowing)
       attempt_glow_ms += TICK;
@@ -607,9 +610,8 @@ struct Bench : HeaterBench<Bench> {
     glow_ring[glow_ring_i] = glowing;
     glow_window_ticks += glowing;
     glow_ring_i = (glow_ring_i + 1) % glow_ring.size();
-    uint32_t attempt_cap_s = s.burn.supply_24v ? p.glow_attempt_max_s
-                                               : p.preheat_s + p.ignition_s + p.glow_after_flame_s + p.glow_at_stop_s;
-    if (attempt_glow_ms > attempt_cap_s * SEC + TICK)
+    // A setting applied after the attempt's start does not judge the glow it already had.
+    if (glowing && attempt_glow_ms > std::max(attempt_cap_s, cap_now_s) * SEC + TICK)
       fail("glow_caps", "glow over its cap for one attempt");
     if (s.burn.supply_24v && glow_window_ticks * TICK > uint32_t(p.glow_window_max_s) * SEC + TICK)
       fail("glow_caps", "glow over its cap in 10 minutes");

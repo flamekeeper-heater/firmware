@@ -251,6 +251,7 @@ size_t link_encode_detail(const link_detail *in, uint8_t *out) {
   link_put16(out + 40, in->co_check_before);
   link_put16(out + 42, in->co_check_after);
   link_put16(out + 44, (uint16_t) in->co_check_board);
+  link_put16(out + 46, in->co_check_recover);
   return LINK_DETAIL_SIZE;
 }
 
@@ -282,6 +283,7 @@ int link_decode_detail(const uint8_t *in, size_t len, link_detail *out) {
   out->co_check_before = link_get16(in + 40);
   out->co_check_after = link_get16(in + 42);
   out->co_check_board = (int16_t) link_get16(in + 44);
+  out->co_check_recover = link_get16(in + 46);
   return 1;
 }
 
@@ -467,7 +469,7 @@ void link_detail_unknown(link_detail *d) {
   d->pump_end_ma = d->pump_mid_ma = d->pump_decay_ma = d->fan_target = LINK_UNKNOWN_U16;
   d->pump_low_strokes = d->pump_low_v = d->glow_w = LINK_UNKNOWN_U16;
   d->co_check_try = d->co_check_passed = 0;
-  d->co_check_before = d->co_check_after = LINK_UNKNOWN_U16;
+  d->co_check_before = d->co_check_after = d->co_check_recover = LINK_UNKNOWN_U16;
   d->co_check_board = LINK_UNKNOWN_I16;
 }
 

@@ -418,10 +418,30 @@ static void test_thermostat_in_controller() {
   CHECK(c2.status().mode == Mode::HEAT);
   CHECK_EQ(int(c2.status().run_source), int(Source::HOME_ASSISTANT));
   CHECK(c2.status().thermo_paused);  // a run that begins paused
+  // A check up during the held run is refused, and the run stays held.
+  const fk::Outcome ck = c2.set_mode(Mode::CHECKUP, Source::PHONE);
+  CHECK(ck.result == Result::NOT_OFF && std::string(ck.reason) == "a heat run is on: stop it first");
+  CHECK(c2.status().mode == Mode::HEAT && c2.status().thermo_paused && h2.st.mode == Mode::OFF);
   // A change to the power setting during a hold-off starts the heater.
   c2.set_heat_mode(fk::HeatMode::POWER, Source::BOARD);
   c2.tick(3000, true);
   CHECK(h2.st.mode == Mode::HEAT);
+
+  // Heat in temperature mode during fan only, the room warm: the fan stops and the run is held.
+  FakeHeater h3;
+  fk::Controller c3(&h3);
+  c3.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
+  c3.tick(1000, true);
+  c3.param_set(fk::T_CYCLE, 1, Source::BOARD);
+  c3.room().home_assistant(25.0f);
+  c3.tick(2000, true);
+  CHECK(c3.set_mode(Mode::FAN, Source::PHONE).accepted());
+  h3.st.state = HeaterState::FAN_ONLY;
+  c3.tick(3000, true);
+  c3.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
+  c3.set_target(20.0f, Source::PHONE);
+  CHECK(c3.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  CHECK(h3.st.mode == Mode::OFF && c3.status().mode == Mode::HEAT && c3.status().thermo_paused);
 }
 
 // A temperature-mode heat run the thermostat holds off, armed while the room is warm.
@@ -678,7 +698,7 @@ static void test_fault_table() {
   using fk::Fault;
   using fk::FaultAlert;
   using fk::Reason;
-  for (unsigned r = 0; r <= uint8_t(Reason::GLOW_WINDOW); r++) {
+  for (unsigned r = 0; r <= uint8_t(Reason::NO_STARTS); r++) {
     if (r == 20)
       continue;  // not used (CO-2)
     const char *t = fk::reason_text(uint8_t(r));
@@ -688,7 +708,7 @@ static void test_fault_table() {
       CHECK(std::strlen(t) <= 70);  // fits "heater fault: <fault> (<reason> again: ...)"
     }
   }
-  CHECK(fk::reason_text(uint8_t(Reason::GLOW_WINDOW) + 1) == nullptr);  // a code not in the table yet
+  CHECK(fk::reason_text(uint8_t(Reason::NO_STARTS) + 1) == nullptr);  // a code not in the table yet
   CHECK(fk::reason_text(0xFF) == nullptr);
   for (unsigned r = 0; r < 256; r++)
     CHECK(fk::reason_retried(uint8_t(r)) == (r == uint8_t(Reason::FAN_STALL) || r == uint8_t(Reason::FAN_SPIN_UP)));
@@ -757,7 +777,7 @@ static void test_fault_table() {
   CHECK(!fk::fault_retrying(s));
 
   // The CO sensor's state.
-  const char *const co[] = {"Not fitted", "Warming up", "Learning clean air", "OK", "Alarm", "Sensor fault", "Too cold",
+  const char *const co[] = {"Not installed", "Warming up", "Learning clean air", "OK", "Alarm", "Sensor fault", "Too cold",
                             "Unknown"};
   for (unsigned i = 0; i < 8; i++) {
     s.co_state = uint8_t(i);

@@ -6,10 +6,17 @@
 #include <cstdio>
 #include <cstring>
 
+#ifdef USE_ESP32
+#include "esphome/core/log.h"
+#endif
+
 namespace esphome {
 namespace flamekeeper {
 
 namespace {
+#ifdef USE_ESP32
+const char *const TAG = "flamekeeper.link";
+#endif
 float fixed(int32_t raw, int32_t unknown, float scale) { return raw == unknown ? NAN : float(raw) / scale; }
 const char *const QUEUE_FULL_TEXT = "too many changes waiting";
 }  // namespace
@@ -310,8 +317,18 @@ void LinkClient::on_reply_(const uint8_t *f) {
       break;
     }
     case LINK_OP_DETAIL:
-      if (result == LINK_OK)
-        link_decode_detail(p, n, &this->detail_);
+      if (result != LINK_OK)
+        break;
+      if (!link_decode_detail(p, n, &this->detail_)) {
+        // A record of another size (an MCU of another build): no old values stay.
+        link_detail_unknown(&this->detail_);
+#ifdef USE_ESP32
+        if (!this->detail_bad_logged_)
+          ESP_LOGW(TAG, "Detail record of %u bytes, %u expected: its values are unknown", unsigned(n),
+                   unsigned(LINK_DETAIL_SIZE));
+#endif
+        this->detail_bad_logged_ = true;
+      }
       break;
     case LINK_OP_CHECKUP:
       if (result == LINK_OK && link_decode_checkup(p, n, &this->checkup_))
@@ -591,6 +608,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.co_check_before = d.co_check_before;
   out.co_check_after = d.co_check_after;
   out.co_check_board_c = fixed(d.co_check_board, LINK_UNKNOWN_I16, 10.0f);
+  out.co_check_recover = d.co_check_recover;
   out.co_ppm = fixed(d.co_ppm, LINK_UNKNOWN_U16, 1.0f);
 }
 
@@ -613,6 +631,8 @@ Outcome LinkClient::set_mode(Mode mode) {
     return Outcome::refuse(Result::NO_REPLY, this->incompatible_ ? "the safety chip speaks an unknown link version"
                                                                   : "the heater does not answer");
   if (this->info_.checks & LINK_CHECK_SELF_TEST) {  // no starts until the MCU resets
+    if (this->info_.self_test_failed == SELF_TEST_HX_OPEN)
+      return Outcome::refuse(Result::REFUSED, HX_OPEN_TEXT);
     char failed[64];
     self_test_text(this->info_.self_test_failed, failed, sizeof(failed));
     std::snprintf(this->refusal_text_, sizeof(this->refusal_text_),
@@ -626,8 +646,9 @@ Outcome LinkClient::set_mode(Mode mode) {
   if (this->mode_ != LINK_MODE_OFF) {
     // Running: priming starts only from off. Heat during fan only stops the fan, then starts as from
     // off (the POLL reply above). Fan only during heat needs off first.
-    if (mode == Mode::PRIME || mode == Mode::CHECKUP || this->mode_ == LINK_MODE_PRIME ||
-        this->mode_ == LINK_MODE_CHECKUP)
+    if (this->mode_ == LINK_MODE_CHECKUP)
+      return Outcome::refuse(Result::NOT_OFF, "a check up runs: wait for its end, or stop it");
+    if (mode == Mode::PRIME || mode == Mode::CHECKUP || this->mode_ == LINK_MODE_PRIME)
       return Outcome::refuse(Result::NOT_OFF, "the heater must be off");
     if (want == this->mode_)
       return Outcome::ok();
@@ -715,6 +736,17 @@ bool LinkClient::take_mcu_snapshot(uint8_t which, uint8_t *out) {
 Outcome LinkClient::reset_fault() {
   if (!this->up_ || !this->have_status_)
     return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
+  // OVH-2: an exchanger sensor open at power-up refuses all starts until the MCU resets. When that is
+  // the only failed check and the sensor reads again, a pulse on STM_NRST runs the power-up test again.
+  if ((this->info_.checks & LINK_CHECK_SELF_TEST) && this->info_.self_test_failed == SELF_TEST_HX_OPEN) {
+    if (int16_t(this->status_.heat_exchanger) == LINK_UNKNOWN_I16)
+      return Outcome::refuse(Result::REFUSED, HX_OPEN_TEXT);
+    if (this->mcu_ != nullptr && !this->mcu_running_() && this->status_.state == uint8_t(HeaterState::OFF)) {
+      this->mcu_->restart(this->now_);
+      this->relink_();
+      return Outcome::ok();
+    }
+  }
   // A fault that is not latched (a refused start) clears too. A CO sensor fault latches in the MCU's
   // CO alarm only, not as a heater fault (CO-2).
   if (!(this->status_.flags & LINK_STATUS_FAULT_LATCHED) && this->status_.fault == 0 &&

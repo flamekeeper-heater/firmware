@@ -293,13 +293,33 @@ static void test_client() {
   r.challenge();
   r.msg({0, 8});
   CHECK(r.rc.accepted());
-  // REL-7: off while signed in: LEAVE, then the socket closes after it is sent. The client closes
-  // the channels and does not connect again.
+  // REL-7: off while signed in: LEAVE, then the socket closes after it is sent. No CLOSE for the phone
+  // on channel 1: the relay closes it with 4007. The board ends its session, and does not connect again.
   r.msg({0, 4, 1, 1});
   d = r.disconnects;
+  size_t mark = r.sent.size();
   CHECK(r.rc.set(false, nullptr, 0));
-  CHECK(r.sent.back() == std::vector<uint8_t>({0, 9}) && r.close_after_sends == 1 && r.disconnects == d);
-  CHECK(r.events.back() == "close 1 1000" && r.rc.state() == fk::RelayState::OFF && !r.rc.accepted());
+  CHECK(r.sent.size() == mark + 1 && r.sent.back() == std::vector<uint8_t>({0, 9}));
+  CHECK(r.close_after_sends == 1 && r.disconnects == d);
+  CHECK(r.events.back() == "close 1 4007" && r.rc.state() == fk::RelayState::OFF && !r.rc.accepted());
+  tries = r.connects.size();
+  r.step(400000);
+  CHECK(r.connects.size() == tries);
+  // A factory reset (leave): LEAVE when signed in; with no READY yet, only the disconnect.
+  CHECK(r.rc.set(true, nullptr, 0));
+  r.step(10);
+  r.rc.connected(r.now);
+  r.challenge();
+  r.msg({0, 8});
+  r.rc.leave();
+  CHECK(r.sent.back() == std::vector<uint8_t>({0, 9}) && r.close_after_sends == 2 && !r.rc.on());
+  CHECK(r.rc.set(true, nullptr, 0));
+  r.step(10);
+  r.rc.connected(r.now);
+  d = r.disconnects;
+  mark = r.sent.size();
+  r.rc.leave();
+  CHECK(r.sent.size() == mark && r.disconnects == d + 1 && r.rc.state() == fk::RelayState::OFF);
   tries = r.connects.size();
   r.step(400000);
   CHECK(r.connects.size() == tries);

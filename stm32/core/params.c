@@ -62,10 +62,11 @@ const param_def PARAM_TABLE[] = {
      F(overheat_stop_c10), 1, "Above this it stops. The board's own overheat cut-out trips at about 270 C, whatever is set."},
     {0x53, "Overheat fuel trim", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 5, 50, 5,
      F(overheat_trim_pct), 0, "Above Overheat derate the fuel is cut back, up to this much at Overheat stop."},
-    {0x52, "CO sensor fitted", PARAM_UNIT_NONE, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF | PARAM_FLAG_READ_ONLY, 0, 1,
+    {0x52, "CO sensor installed", PARAM_UNIT_NONE, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF | PARAM_FLAG_READ_ONLY, 0, 1,
      1, F(co_fitted), 0, "Whether this board was built with the CO sensor, set at the factory. An unplugged sensor is a fault."},
 };
 const size_t PARAM_COUNT = sizeof(PARAM_TABLE) / sizeof(PARAM_TABLE[0]);
+typedef char params_unpack_has_a_bit_for_each[(sizeof(PARAM_TABLE) / sizeof(PARAM_TABLE[0]) <= 32) ? 1 : -1];
 typedef char table_fits_staged_mask[sizeof(PARAM_TABLE) / sizeof(PARAM_TABLE[0]) <= 32u ? 1 : -1];
 
 static size_t index_of(uint16_t id) {
@@ -208,6 +209,7 @@ int params_unpack(params *ps, const uint8_t *in, size_t len) {
   burn_params next = ps->live, defaults;
   burn_params_default(&defaults);
   int some_default = 0;
+  uint32_t seen = 0; /* a parameter that the image does not have keeps its default: flagged too */
   const uint8_t *p = in + 4;
   for (size_t i = 0; i < count; i++, p += 6) {
     uint16_t id = (uint16_t) (p[0] | (p[1] << 8));
@@ -220,7 +222,10 @@ int params_unpack(params *ps, const uint8_t *in, size_t len) {
       some_default = 1;
     }
     params_write_field(&next, d, v);
+    seen |= 1u << (d - PARAM_TABLE);
   }
+  if (seen != 0xFFFFFFFFu >> (32u - PARAM_COUNT))
+    some_default = 1;
   if (!consistent(&next))
     return PARAMS_REJECTED;
   ps->live = next;

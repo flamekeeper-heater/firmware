@@ -211,8 +211,9 @@ typedef struct {
   uint8_t co_check_passed;
   uint16_t co_check_before, co_check_after; /* the CO ADC reading before it and at its end */
   int16_t co_check_board;  /* the board temperature at its start, 0.1 C */
+  uint16_t co_check_recover; /* the CO ADC reading 30 s after the heater came back on (unknown until then) */
 } link_detail;
-#define LINK_DETAIL_SIZE 46
+#define LINK_DETAIL_SIZE 48
 
 #define LINK_PARAM_NAME_MAX 24
 typedef struct {

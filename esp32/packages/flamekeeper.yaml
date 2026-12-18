@@ -243,17 +243,6 @@ number:
     icon: mdi:timer-fire
   - platform: flamekeeper
     type: parameter
-    name: Low flame stop temperature
-    parameter: 0x177
-    min_value: 0
-    max_value: 150
-    step: 5
-    unit_of_measurement: "°C"
-    device_class: temperature
-    mode: box
-    icon: mdi:fire-off
-  - platform: flamekeeper
-    type: parameter
     name: Low battery cut-off
     parameter: 0x160
     multiply: 10
@@ -566,7 +555,7 @@ button:
     name: Reset carbon buildup
   - platform: flamekeeper
     type: glow_new_plug
-    name: New glow plug fitted
+    name: New glow plug installed
   - platform: flamekeeper
     type: clear_heater_fault_log
     name: Clear heater fault log

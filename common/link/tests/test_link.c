@@ -143,10 +143,10 @@ static void test_records(void) {
   t.co_check_try = 2;
   t.co_check_after = 640;
   t.co_check_board = -75;
-  CHECK_EQ(link_encode_detail(&t, b), 46);
+  CHECK_EQ(link_encode_detail(&t, b), 48);
   link_detail t2;
-  CHECK(!link_decode_detail(b, 38, &t2)); /* the older build's record */
-  CHECK(link_decode_detail(b, 46, &t2));
+  CHECK(!link_decode_detail(b, 46, &t2)); /* the older build's record */
+  CHECK(link_decode_detail(b, 48, &t2));
   CHECK_EQ(t2.co_check_try, 2);
   CHECK_EQ(t2.co_check_after, 640);
   CHECK_EQ(t2.co_check_board, -75);
@@ -448,7 +448,7 @@ static void test_server(void) {
   roundtrip(&m, 0x77, NULL, 0, r);
   CHECK_EQ(link_reply_result(r), LINK_UNKNOWN_OP);
 
-  /* A new glow plug fitted: no payload. */
+  /* A new glow plug installed: no payload. */
   int new_plugs = 0;
   link_mcu np;
   memset(&np, 0, sizeof(np));

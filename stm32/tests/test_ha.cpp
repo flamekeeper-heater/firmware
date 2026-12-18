@@ -155,7 +155,7 @@ static void test_co_sensor_fault_and_states() {
   b.run(12 * MIN);
   CHECK(std::string(fk::co_state_name(b.st())) == "OK");
   CHECK(b.st().co_ppm == 0.0f);
-  // "CO sensor fitted" (0x52) is a factory value, not a setting: the apps and Home Assistant do not
+  // "CO sensor installed" (0x52) is a factory value, not a setting: the apps and Home Assistant do not
   // see it as a parameter. They read the CO sensor state (Telemetry byte 30).
   fk::ParamValue v;
   CHECK(!b.c.param_get(0x52, v));

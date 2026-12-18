@@ -454,7 +454,8 @@ void FlamekeeperBLE::log_bonds_() {
     for (uint8_t b : k.pid_key.irk)
       irk = irk || b != 0;
     const uint8_t *a = d.bd_addr, *s = k.pid_key.static_addr;
-    ESP_LOGI(TAG,
+    // Full addresses at DEBUG only: an address is a stable id of the phone.
+    ESP_LOGD(TAG,
              "  Bond %d: %02X:%02X:%02X:%02X:%02X:%02X type %u, keys 0x%02X (LTK %s, ID %s, IRK %s), identity "
              "%02X:%02X:%02X:%02X:%02X:%02X type %u",
              i, a[0], a[1], a[2], a[3], a[4], a[5], unsigned(d.bd_addr_type), unsigned(k.key_mask),
@@ -489,8 +490,8 @@ void FlamekeeperBLE::set_passkey_(uint32_t pin) {
 // connect again until then. With both copies, the phone can always come back. If it is still bonded,
 // it connects without the PIN. If the user forgot the board on the phone, the phone pairs again over
 // its own bond with the PIN. If the phone never comes back, a full table removes the bond later.
-// With bond (the production bench, which leaves the board with no pairing), the board also removes
-// its copy of the bond once the result is confirmed, and the link closes.
+// With bond, the board also removes its copy of the bond once the result is confirmed, and the link
+// closes. The production bench uses this to leave the board with no pairing.
 fk::Outcome FlamekeeperBLE::forget_me_(Conn &c, bool bond) {
   std::vector<esp_ble_bond_dev_t> list;
   std::vector<fk::BondAddrs> addrs;
@@ -501,9 +502,10 @@ fk::Outcome FlamekeeperBLE::forget_me_(Conn &c, bool bond) {
   for (size_t i : fk::bonds_of(addrs, {c.identity, c.bda}))  // the same phone under another bond
     if (memcmp(addrs[i].addr, c.identity, 6) != 0 && memcmp(addrs[i].addr, c.bda, 6) != 0)
       n += this->hub_->board().access().revoke_owner(addrs[i].addr);
+  // Only the last two bytes of the identity address: a full address is a stable id of the phone.
   const uint8_t *a = c.identity;
-  ESP_LOGI(TAG, "A phone (%02X:%02X:%02X:%02X:%02X:%02X) removed this board: %u app key(s) revoked, its bond %s",
-           a[0], a[1], a[2], a[3], a[4], a[5], unsigned(n), bond ? "to go" : "kept");
+  ESP_LOGI(TAG, "A phone (..:%02X:%02X) removed this board: %u app key(s) revoked, its bond %s", a[4], a[5],
+           unsigned(n), bond ? "to go" : "kept");
   c.drop_bond = bond;
   return fk::Outcome::ok();
 }
@@ -521,7 +523,7 @@ void FlamekeeperBLE::drop_bond_(const Conn &c) {
   if (changed)
     this->save_recency_();
   const uint8_t *a = c.identity;
-  ESP_LOGI(TAG, "Bond of %02X:%02X:%02X:%02X:%02X:%02X removed", a[0], a[1], a[2], a[3], a[4], a[5]);
+  ESP_LOGI(TAG, "Bond of a phone (..:%02X:%02X) removed, %d bond(s) left", a[4], a[5], esp_ble_get_bond_device_num());
   this->refresh_bonds_();
 }
 
@@ -735,9 +737,8 @@ void FlamekeeperBLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap
       break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT: {
       const esp_ble_auth_cmpl_t &a = param->ble_security.auth_cmpl;
-      ESP_LOGI(TAG, "Authentication with %02X:%02X:%02X:%02X:%02X:%02X type %u: %s (reason 0x%02X, mode 0x%02X)",
-               a.bd_addr[0], a.bd_addr[1], a.bd_addr[2], a.bd_addr[3], a.bd_addr[4], a.bd_addr[5],
-               unsigned(a.addr_type), a.success ? "ok" : "failed", unsigned(a.fail_reason), unsigned(a.auth_mode));
+      ESP_LOGI(TAG, "Authentication with a phone (..:%02X:%02X) type %u: %s (reason 0x%02X, mode 0x%02X)",
+               a.bd_addr[4], a.bd_addr[5], unsigned(a.addr_type), a.success ? "ok" : "failed", unsigned(a.fail_reason), unsigned(a.auth_mode));
       // The link of this pairing: by address. When no link has that address (a resolved private
       // address can differ from the one that the connection reported), the link with the pairing flag.
       Conn *pairing = this->conn_by_addr_(a.bd_addr);
@@ -839,8 +840,7 @@ void FlamekeeperBLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if
       c.since_ms = millis();
       this->conns_.push_back(c);
       const uint8_t *a = param->connect.remote_bda;
-      ESP_LOGI(TAG, "Phone connected from %02X:%02X:%02X:%02X:%02X:%02X (%u connected)", a[0], a[1], a[2], a[3], a[4],
-               a[5], (unsigned) this->conns_.size());
+      ESP_LOGI(TAG, "Phone connected (..:%02X:%02X), %u connected", a[4], a[5], (unsigned) this->conns_.size());
       const esp_gatt_conn_params_t &cp = param->connect.conn_params;  // units 1.25 ms and 10 ms
       ESP_LOGI(TAG, "Phone link: interval %u.%02u ms, latency %u, timeout %u ms", unsigned(cp.interval * 125 / 100),
                unsigned(cp.interval * 125 % 100), unsigned(cp.latency), unsigned(cp.timeout) * 10);

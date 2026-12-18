@@ -111,8 +111,6 @@ constexpr Entry TABLE[] = {
      "Burning with the heat exchanger cooler than this adds to the carbon buildup."},
     {{M_BURNOFF_C, BOARD, Unit::CELSIUS, 0, 180, 250, 5, "Carbon burns off above", G::MAINTENANCE, L::ADVANCED},
      "Burning with the heat exchanger hotter than this takes carbon off, faster the hotter it runs."},
-    {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Low flame stop temperature", G::FUEL_PUMP, L::ADVANCED},
-     "After a run passes it, a heat exchanger under it stops the heater; 0 is off. The safety chip's flame-out check stays on."},
 };
 constexpr bool helps_fit() {
   for (const Entry &e : TABLE)
@@ -129,7 +127,7 @@ const uint16_t EXTRA_IDS[Tuning::EXTRA] = {
     F_PUMP_SIZE, F_TANK,           F_LOW_ALERT, F_STOP_AT, FR_ENABLED, FR_TEMP,
     FR_STOP_ABOVE, O_HOME_ASSISTANT, O_BLUETOOTH, O_WIRED,
     B_CUTOFF,    M_REMINDER,       M_LENGTH,    M_GLOW_DRIFT, M_SOOT_FLOOR,
-    M_BURNOFF_C, M_FLAME_OUT,      M_SOOT_TRACK, M_GLOW_TRACK, FR_POWER};
+    M_BURNOFF_C, M_SOOT_TRACK,     M_GLOW_TRACK, FR_POWER};
 int extra_index(uint16_t id) {
   for (size_t i = 0; i < Tuning::EXTRA; i++)
     if (EXTRA_IDS[i] == id)

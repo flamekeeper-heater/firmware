@@ -11,6 +11,11 @@
 #include "bytes.h"
 #include <cstdlib>
 
+#ifdef USE_ESP32
+#include <esp_timer.h>
+#include "esphome/core/log.h"
+#endif
+
 namespace esphome {
 namespace flamekeeper {
 
@@ -26,10 +31,11 @@ uint8_t alert_class(uint8_t bit) {
 }
 }  // namespace push
 
+#ifdef USE_ESP32
 namespace {
-
-
+const char *const TAG = "flamekeeper.push";
 }  // namespace
+#endif
 
 PushEngine::PushEngine(Controller &c, Automation &a, Access &access, RelayClient &relay, relay::Random random)
     : c_(c), a_(a), access_(access), relay_(relay), random_(std::move(random)) {
@@ -352,7 +358,8 @@ void PushEngine::loop(uint32_t now) {
 
 // ---------------------------------------------------------------- the live card
 
-size_t PushEngine::encode_live_record(uint32_t utc, const LiveContent &c, uint8_t out[push::LIVE_RECORD_SIZE]) {
+size_t PushEngine::encode_live_record(uint32_t utc, const LiveContent &c, uint32_t run_id, uint32_t seq,
+                                      uint8_t out[push::LIVE_RECORD_SIZE]) {
   put_u32(out + 0, utc);
   out[4] = c.state;
   out[5] = c.kind;
@@ -367,6 +374,8 @@ size_t PushEngine::encode_live_record(uint32_t utc, const LiveContent &c, uint8_
   put_u32(out + 23, c.started_utc);
   out[27] = c.fuel_left;
   out[28] = c.asked;
+  put_u32(out + 29, run_id);
+  put_u32(out + 33, seq);
   return push::LIVE_RECORD_SIZE;
 }
 
@@ -444,16 +453,29 @@ bool PushEngine::live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const
   // The relay itself drops the slots without a card token.
   uint8_t slots = 0;
   const uint8_t starter = run_id == this->live_card_ ? this->live_starter_ : this->live_end_starter_;
+  uint32_t &seq = run_id == this->live_card_ ? this->live_seq_ : this->live_end_seq_;
   for (int slot = 0; slot < int(relay::SLOTS); slot++)
     if (this->access_.app_key(size_t(slot)) != nullptr && this->live_wants_(slot, c.source, starter))
       slots |= uint8_t(1u << slot);
   if (slots != 0) {
     uint8_t m[LIVE_HEADER_SIZE + push::LIVE_SIGNED_SIZE];
     encode_live_header(event, flags, run_id, slots, m);
-    encode_live_record(this->a_.utc(now), c, m + LIVE_HEADER_SIZE);
-    if (!sign_live_record(this->relay_.identity(), this->random_, m + LIVE_HEADER_SIZE) ||
-        !this->relay_.send_control(m, sizeof(m)))
+    // The seq counts only the LIVEs the relay took: a send that fails goes again with the same seq.
+    encode_live_record(this->a_.utc(now), c, run_id, seq + 1, m + LIVE_HEADER_SIZE);
+    // The time of one signature in the main loop, logged once for each run.
+#ifdef USE_ESP32
+    const int64_t sign_from = esp_timer_get_time();
+#endif
+    if (!sign_live_record(this->relay_.identity(), this->random_, m + LIVE_HEADER_SIZE))
       return false;
+#ifdef USE_ESP32
+    if (run_id != this->live_timed_run_)
+      ESP_LOGI(TAG, "Live card: one signature took %u us", unsigned(esp_timer_get_time() - sign_from));
+#endif
+    this->live_timed_run_ = run_id;
+    if (!this->relay_.send_control(m, sizeof(m)))
+      return false;
+    seq++;
     this->live_sent_++;
   }
   this->live_sent_ms_ = now == 0 ? 1 : now;
@@ -465,7 +487,7 @@ bool PushEngine::live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const
 }
 
 namespace {
-const uint32_t LIVE_KEEP_MAGIC = 0x4C4B4631;  // "LKF1" read as big-endian
+const uint32_t LIVE_KEEP_MAGIC = 0x4C4B4632;  // "LKF2" read as big-endian: change it with the layout of LiveKeep
 uint32_t keep_check(const uint32_t *w, size_t n) {
   uint32_t h = 2166136261u;
   for (size_t i = 0; i < n; i++)
@@ -493,12 +515,14 @@ void PushEngine::live_keep_save_() {
   k.magic = LIVE_KEEP_MAGIC;
   if (this->live_end_owed_) {  // an unsent end first: a running card after it starts again
     k.card = this->live_end_run_;
+    k.seq = this->live_end_seq_;
     k.starter = this->live_end_starter_;
     k.ended = 1;
     k.end_flags = this->live_end_flags_;
     k.last = this->live_end_;
   } else if (this->live_card_ != 0 && this->live_started_) {
     k.card = this->live_card_;
+    k.seq = this->live_seq_;
     k.starter = this->live_starter_;
     k.last = this->live_last_;
   }
@@ -529,11 +553,13 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
     if (k.ended) {
       this->live_end_owed_ = true;
       this->live_end_run_ = k.card;
+      this->live_end_seq_ = k.seq;
       this->live_end_starter_ = k.starter;
       this->live_end_ = k.last;
       this->live_end_flags_ = k.end_flags;
     } else if (running) {
       this->live_card_ = k.card;
+      this->live_seq_ = k.seq;
       this->live_run_ = s.run_id;
       this->live_adopted_ = s.run_id == 0;  // the run started before the restart: no id
       this->live_starter_ = k.starter;
@@ -548,6 +574,7 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
       const bool bad = s.fault != Fault::NONE || (s.alerts & push::LIVE_FAULT_ALERTS);
       this->live_end_owed_ = true;
       this->live_end_run_ = k.card;
+      this->live_end_seq_ = k.seq;
       this->live_end_starter_ = k.starter;
       this->live_end_ = c;
       this->live_end_flags_ = uint8_t(push::LIVE_IMPORTANT | (bad ? push::LIVE_FAULT_END : 0));
@@ -575,11 +602,13 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
     if (this->live_started_ && !(ready && this->live_send_(push::LIVE_END, flags, this->live_card_, c, now))) {
       this->live_end_owed_ = true;
       this->live_end_run_ = this->live_card_;
+      this->live_end_seq_ = this->live_seq_;
       this->live_end_starter_ = this->live_starter_;
       this->live_end_ = c;
       this->live_end_flags_ = flags;
     }
     this->live_card_ = 0;
+    this->live_seq_ = 0;
     this->live_run_ = 0;
     this->live_adopted_ = false;
     this->live_started_ = false;
@@ -591,6 +620,7 @@ void PushEngine::live_loop_(uint32_t now, bool ready) {
     if (s.run_id == 0 || !card_state(s.state))
       return;
     this->live_card_ = this->live_run_ = s.run_id;
+    this->live_seq_ = 0;
     this->live_starter_ = s.starter_slot;
     this->live_started_ = false;
     this->live_last_ = LiveContent{};

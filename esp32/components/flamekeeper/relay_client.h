@@ -27,6 +27,7 @@ class RelayClient : public RelayControl {
   static const uint32_t BACKOFF_MAX_MS = 300000;
   static const uint32_t BACKOFF_RESET_MS = 600000;  // connected for this time: start again at 2 s
   static const uint32_t REPLACED_WAIT_MS = 60000;   // close 4001: another board took this id
+  static const uint16_t CLOSE_RELAY_OFF = 4007;     // the relay's close of each phone after LEAVE
 
   // The functions of the socket side.
   struct Io {

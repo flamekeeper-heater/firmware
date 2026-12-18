@@ -74,12 +74,17 @@ void RelayClient::leave() {
 void RelayClient::drop_link_(bool leave) {
   if (!this->linked_ && !this->trying_)
     return;
-  this->close_all_channels_(relay::CLOSE_NORMAL);
+  // LEAVE: the relay closes each phone with its own 4007. The board then ends the phone sessions on
+  // its side, and sends nothing more for them.
   const uint8_t m[2] = {0, relay::op::LEAVE};
-  if (leave && this->accepted_ && this->io_.send && this->io_.close_after_send && this->io_.send(m, sizeof(m)))
+  if (leave && this->accepted_ && this->io_.send && this->io_.close_after_send && this->io_.send(m, sizeof(m))) {
     this->io_.close_after_send();
-  else if (this->io_.disconnect)
-    this->io_.disconnect();
+    this->close_all_channels_(CLOSE_RELAY_OFF);
+  } else {
+    this->close_all_channels_(relay::CLOSE_NORMAL);
+    if (this->io_.disconnect)
+      this->io_.disconnect();
+  }
   this->linked_ = this->authed_ = this->accepted_ = this->trying_ = false;
 }
 

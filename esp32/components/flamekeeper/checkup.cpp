@@ -7,7 +7,8 @@ namespace flamekeeper {
 
 static const uint16_t U16_UNKNOWN = 0xFFFF;
 // GLW-11, OVH-6: a cool heat exchanger reads near the board, or below 40 C; below 0 C and more than
-// 20 K under the board it is a sensor fault.
+// 20 K under the board it is a sensor fault. A heat exchanger at 40 C or more and more than 10 K above
+// the board is still warm from a run: the check up cannot judge the sensors.
 static const int16_t NEAR_BOARD_C10 = 100;
 static const int16_t COOL_C10 = 400;
 static const int16_t BELOW_BOARD_C10 = 200;
@@ -20,6 +21,7 @@ static void put16(uint8_t *p, uint16_t v) {
 Checkup::Checkup(Controller &controller) : c_(controller) {
   this->c_.on_event([this](Event e, Result, uint16_t id, const char *) {
     if (e == Event::START_REFUSED && this->following_ && !this->have_) {
+      this->refused_ = true;
       this->refused_why_ = uint8_t(id);
       this->following_ = false;
       this->shown_step_ = ENDED;
@@ -38,6 +40,7 @@ Outcome Checkup::start(Source source) {
   this->r_ = CheckupReading{};
   this->have_ = false;
   this->following_ = true;
+  this->refused_ = false;
   this->refused_why_ = 0;
   this->shown_step_ = NONE;
   return o;
@@ -68,7 +71,7 @@ void Checkup::tick() {
 }
 
 uint8_t Checkup::step_() const {
-  if (this->refused_why_ != 0)
+  if (this->refused_)
     return ENDED;
   if (!this->have_)
     return this->following_ ? SELF_TEST : NONE;
@@ -76,7 +79,7 @@ uint8_t Checkup::step_() const {
 }
 
 uint8_t Checkup::why_() const {
-  if (this->refused_why_ != 0)
+  if (this->refused_)
     return REFUSED;
   if (this->step_() != ENDED)
     return 0;
@@ -89,7 +92,7 @@ static bool near(uint16_t rpm, uint16_t asked) {
 }
 
 Checkup::Verdict Checkup::verdict(Item item) const {
-  if (this->refused_why_ != 0)
+  if (this->refused_)
     return CANNOT;
   if (!this->have_)
     return NOT_YET;
@@ -116,7 +119,9 @@ Checkup::Verdict Checkup::verdict(Item item) const {
       const int16_t hx = r.hx_c10, board = r.board_c10;
       if (hx == INT16_MIN || board == INT16_MIN || (hx < 0 && hx < board - BELOW_BOARD_C10))
         return LOOK;
-      return hx < COOL_C10 || std::abs(int(hx) - int(board)) <= NEAR_BOARD_C10 ? FINE : LOOK;
+      if (hx < COOL_C10 || std::abs(int(hx) - int(board)) <= NEAR_BOARD_C10)
+        return FINE;
+      return hx - board > NEAR_BOARD_C10 ? CANNOT : LOOK;
     }
     case PUMP_ITEM:
       if (ended && r.fault == uint8_t(Fault::PUMP))
@@ -133,7 +138,7 @@ void Checkup::encode(uint8_t *out) const {
   const CheckupReading &r = this->r_;  // all unknown before the first record
   out[0] = this->step_();
   out[1] = this->why_();
-  out[2] = this->refused_why_ != 0 ? this->refused_why_ : this->why_() == FAULT ? r.fault : 0;
+  out[2] = this->refused_ ? this->refused_why_ : this->why_() == FAULT ? r.fault : 0;
   for (uint8_t i = 0; i < ITEMS; i++)
     out[3 + i] = this->verdict(Item(i));
   put16(out + 8, r.self_test_failed);

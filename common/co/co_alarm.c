@@ -22,6 +22,7 @@ void co_default_config(co_config *cfg) {
   cfg->check_off_ms = 20u * 1000u;
   cfg->check_change_pct = 30;
   cfg->check_retry_ms = 10u * 60u * 1000u;
+  cfg->check_recover_ms = 30u * 1000u;
   cfg->cold_c10 = -300;
 }
 
@@ -32,6 +33,7 @@ void co_init(co_alarm *c, const co_config *cfg) {
   c->heater_on = cfg->fitted ? 1 : 0;
   c->ratio = 0xFFFFu;
   c->ppm = CO_UNKNOWN_PPM;
+  c->check_recover = 0xFFFFu;
 }
 
 void co_set_fitted(co_alarm *c, uint8_t fitted) {
@@ -129,23 +131,28 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
   if (adc > CO_ADC_FULL)
     adc = CO_ADC_FULL;
 
-  /* Warm-up: the sensor heater is on and the code ignores the readings. */
-  if ((uint32_t) (now - c->start_ms) < k->warmup_ms) {
+  /* Warm-up: the sensor heater is on and the code ignores the readings. The flags keep the end of
+   * the warm-up and of the learning time, so the 49-day wrap of the clock does not start them again. */
+  if (!c->warmed && (uint32_t) (now - c->start_ms) < k->warmup_ms) {
     c->heater_on = 1;
     c->state = c->fault ? CO_SENSOR_FAULT : (c->alarm ? CO_ALARM : CO_WARMING_UP);
     return;
   }
+  c->warmed = 1;
 
   /* The sensor checks are judged only from check_after_ms on. Before that the alarm acts on the
    * readings, and a reading that looks open shows "warming up". */
-  int judged = (uint32_t) (now - c->start_ms) >= k->check_after_ms;
+  if ((uint32_t) (now - c->start_ms) >= k->check_after_ms)
+    c->judged = 1;
+  int judged = c->judged;
 
   /* The heater check: the heater goes off for a few seconds, and the reading must change, either
    * way (the layer's resistance can rise or fall as it cools). A failed
    * first try runs once more check_retry_ms later (a margin case passes then); a second failure
-   * latches. */
+   * latches. The alarm count stops while the heater is off. Thus a try starts only with no count. */
+  int due = !c->check_failed || (uint32_t) (now - c->check_start_ms) >= k->check_retry_ms;
   if (judged && !c->checked && !c->fault &&
-      (c->checking || !c->check_failed || (uint32_t) (now - c->check_start_ms) >= k->check_retry_ms)) {
+      (c->checking || (due && c->low_credit_ms == 0 && c->fast_credit_ms == 0))) {
     if (!c->checking) {
       c->checking = 1;
       c->check_start_ms = now;
@@ -158,6 +165,9 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
       return;
     c->checking = 0;
     c->heater_on = 1;
+    c->recovering = 1;
+    c->check_end_ms = now;
+    c->check_recover = 0xFFFFu;
     c->check_try = (uint8_t) (c->check_failed + 1u);
     c->check_shown_before = c->check_adc_before;
     c->check_adc_after = adc;
@@ -178,9 +188,14 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
     return; /* the sensor cooled for this reading: skip it */
   }
   c->heater_on = 1;
+  if (c->recovering && (uint32_t) (now - c->check_end_ms) >= k->check_recover_ms) {
+    c->recovering = 0;
+    c->check_recover = adc;
+  }
 
-  /* Plausibility: an open reading for open_ms is a sensor fault. The fault latches. */
-  if (held(&c->open, &c->open_since_ms, judged && adc < CO_OPEN_ADC, now, k->open_ms))
+  /* Plausibility: an open reading for open_ms is a sensor fault. The fault latches. A sensor that
+   * warms again after a check is not judged. */
+  if (held(&c->open, &c->open_since_ms, judged && !c->recovering && adc < CO_OPEN_ADC, now, k->open_ms))
     c->fault = 1;
   if (adc < CO_OPEN_ADC) {
     c->ratio = 0xFFFFu;
@@ -190,13 +205,16 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
   }
 
   rs = co_rs_ohm(adc);
-  /* R0 is the clean-air (highest) resistance. It decays slowly towards the reading. */
-  if (rs > c->r0) {
-    c->r0 = rs;
-    c->r0_aged_ms = now;
-  } else if ((uint32_t) (now - c->r0_aged_ms) >= CO_R0_AGE_MS) {
-    c->r0 -= (c->r0 - rs) / 64u;
-    c->r0_aged_ms = now;
+  /* R0 is the clean-air (highest) resistance. It decays slowly towards the reading. A sensor that
+   * warms again after a check does not teach R0. */
+  if (!c->recovering) {
+    if (rs > c->r0) {
+      c->r0 = rs;
+      c->r0_aged_ms = now;
+    } else if ((uint32_t) (now - c->r0_aged_ms) >= CO_R0_AGE_MS) {
+      c->r0 -= (c->r0 - rs) / 64u;
+      c->r0_aged_ms = now;
+    }
   }
   if (c->learned_ms < k->learn_ms)
     c->learned_ms += dt;

@@ -56,9 +56,8 @@ enum TuningId : uint16_t {
   M_LENGTH,            // "Carbon clear time": min at the burn-off temperature for a full drain
   M_GLOW_DRIFT = 0x173,  // "Glow plug wear alert at", %
   M_SOOT_FLOOR,          // C
-  M_BURNOFF_C,           // C
-  M_FLAME_OUT = 0x177,   // "Low flame stop temperature", C, 0 = off
-  M_SOOT_TRACK,          // on/off: track the soot buildup
+  M_BURNOFF_C,           // C (0x176 and 0x177 are not used)
+  M_SOOT_TRACK = 0x178,  // on/off: track the soot buildup
   M_GLOW_TRACK,          // on/off: watch the glow plug's drift
 };
 
@@ -78,7 +77,7 @@ class Tuning {
     StoredValue items[STORE_MAX];
   };
   // The settings kept in extra_ (all but the thermostat, altitude and trims).
-  static const size_t EXTRA = 20;
+  static const size_t EXTRA = 19;
 
   static size_t count();
   static bool info(size_t index, ParamInfo &out);
@@ -113,7 +112,7 @@ class Tuning {
   int fuel_trim_{0};
   int fan_trim_{0};
   int32_t extra_[EXTRA] = {220, 0, 20, 10, 0, 50, 30, 0, 0, 0,  // in EXTRA_IDS order
-                           115, 50, 20, 30, 135, 200, 100, 1, 1, 50};
+                           115, 50, 20, 30, 135, 200, 1, 1, 50};
 };
 
 }  // namespace flamekeeper

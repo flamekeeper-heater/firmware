@@ -104,6 +104,8 @@ enum {
   BURN_WHY_GLOW_COOLING = 24,   /* GLW-21: more than half of the glow heat budget is used */
   BURN_WHY_STILL_HOT = 25,      /* OVH-16: the heat exchanger at or above "Cooldown to" */
   BURN_WHY_GLOW_WINDOW = 26,    /* GLW-1, 24 V: the 10-minute glow allowance holds no full preheat */
+  BURN_WHY_NO_STARTS = 27,      /* the MCU takes no starts: its power-up test runs or failed, a board
+                                   check failed, or an update is prepared (LINK_STATUS_NO_STARTS) */
 };
 
 /* Why the running power is, or is not, the asked power (link_status.power_reason; the app
@@ -271,6 +273,8 @@ typedef struct {
   int16_t fall_ring[FALL_SAMPLES]; /* OVH-11: the warm-up's samples, one each FALL_SAMPLE_MS */
   uint8_t fall_n, fall_i, fall_low;
   uint32_t fall_ms;        /* when the last sample was taken */
+  uint8_t floor_low;       /* OVH-11: samples in a row under the flame rise */
+  uint32_t floor_ms;       /* when the last floor sample was taken */
   uint8_t stop_glow;       /* an asked stop after the flame: glow_at_stop_s from stop_ms */
   uint32_t stop_ms;
   uint32_t ignition_mp;    /* where the ignition ramp was at the flame (0.001 %) */

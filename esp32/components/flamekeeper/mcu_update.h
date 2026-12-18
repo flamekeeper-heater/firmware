@@ -135,6 +135,7 @@ class McuUpdate : public McuUpdater {
   bool running() const override;
   float progress() const override;
   const char *text() const override { return this->text_; }
+  void restart(uint32_t now) override;
 
   bool done() const { return this->phase_ == Phase::DONE; }
 
@@ -250,6 +251,8 @@ class McuUpdate : public McuUpdater {
   uint32_t optr_wanted_{0};
   uint16_t chip_id_{0};
   char text_[96]{};
+  uint32_t restart_ms_{0};
+  bool restart_low_{false};  // restart(): STM_NRST held low until RESET_MS
 };
 
 }  // namespace flamekeeper

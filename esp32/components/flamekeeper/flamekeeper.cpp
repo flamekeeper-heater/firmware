@@ -344,16 +344,40 @@ bool FlamekeeperHub::ha_connected_() const {
 #endif
 }
 
+// "Run started by": who started a heat run; for a session with no heat (a check up, fan only,
+// priming), its mode.
+static const char *run_started_by(const Status &s) {
+  if (s.heat_source != Source::NONE)
+    return source_name(s.heat_source);
+  if (s.run_source == Source::NONE)
+    return "Not running";
+  switch (s.mode) {
+    case Mode::CHECKUP: return "Check up";
+    case Mode::FAN: return "Fan only";
+    case Mode::PRIME: return "Priming";
+    default: return source_name(s.run_source);
+  }
+}
+
 // CO-4: one line for each heater check try that ends, for the bench figures (cold and warm).
 void FlamekeeperHub::log_co_check_() {
   const Status &s = this->status();
   const uint32_t key = uint32_t(s.co_check_try) << 24 ^ uint32_t(s.co_check_before) << 12 ^ s.co_check_after;
-  if (s.co_check_try == 0 || key == this->co_check_logged_)
+  if (s.co_check_try == 0)
     return;
-  this->co_check_logged_ = key;
-  const int fall = s.co_check_before == 0 ? 0 : 100 - int(100u * s.co_check_after / s.co_check_before);
-  ESP_LOGI(TAG, "CO heater check try %u %s: ADC %u to %u (fall %d %%), board %.1f C", s.co_check_try,
-           s.co_check_passed ? "passed" : "failed", s.co_check_before, s.co_check_after, fall, s.co_check_board_c);
+  if (key != this->co_check_logged_) {
+    this->co_check_logged_ = key;
+    this->co_recover_logged_ = false;
+    const int fall = s.co_check_before == 0 ? 0 : 100 - int(100u * s.co_check_after / s.co_check_before);
+    ESP_LOGI(TAG, "CO heater check try %u %s: ADC %u to %u (fall %d %%), board %.1f C", s.co_check_try,
+             s.co_check_passed ? "passed" : "failed", s.co_check_before, s.co_check_after, fall, s.co_check_board_c);
+  }
+  // The second line: the reading 30 s after the sensor heater came back on, once the MCU has it.
+  if (!this->co_recover_logged_ && s.co_check_recover != 0xFFFF) {
+    this->co_recover_logged_ = true;
+    ESP_LOGI(TAG, "CO heater check try %u: ADC %u 30 s after the heater came back on", s.co_check_try,
+             s.co_check_recover);
+  }
 }
 
 void FlamekeeperHub::loop() {
@@ -442,7 +466,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
         t = (s.capabilities & cap::PARAMETERS) ? h->param_status_text() : "This heater has no parameters";
         break;
       case TextKey::FIRMWARE_UPDATE_STATUS: t = firmware_update_status(s, *h); break;
-      case TextKey::RUN_STARTED_BY: t = s.heat_source == Source::NONE ? "Not running" : source_name(s.heat_source); break;
+      case TextKey::RUN_STARTED_BY: t = run_started_by(s); break;
       case TextKey::RELAY:
         t = this->board_->relay_client() != nullptr ? relay_state_name(this->board_->relay_client()->state()) : "Not available";
         break;

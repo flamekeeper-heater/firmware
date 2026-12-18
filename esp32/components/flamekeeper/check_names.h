@@ -38,8 +38,9 @@ inline void checks_text(uint8_t checks, char *out, size_t cap) {
 inline void self_test_text(uint16_t failed, char *out, size_t cap) {
   static const char *const NAMES[] = {"latch_hold",      "latch_rearm",       "static_heartbeat", "pump_hs_fault",
                                       "pump_no_current", "pump_hs_short",     "pump_hs_no_output", "glow_hs_short",
-                                      "glow_hb_hold",    "glow_hs_no_output", "glow_ls_short",     "timeout"};
-  bits_text(failed, NAMES, 12, out, cap);
+                                      "glow_hb_hold",    "glow_hs_no_output", "glow_ls_short",     "timeout",
+                                      "hx_open"};
+  bits_text(failed, NAMES, 13, out, cap);
 }
 
 // The pump stage's fault (PUMP_FAULT_* in stm32/core/pump.h).

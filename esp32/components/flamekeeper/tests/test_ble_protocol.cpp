@@ -4,6 +4,7 @@
 #include "fake_heater.h"
 
 #include "../ble_protocol.h"
+#include "../checkup.h"
 
 namespace ble = fk::ble;
 using fk::Mode;
@@ -1302,6 +1303,65 @@ static void test_support_rights() {
   CHECK(r.res() == Result::NOT_ALLOWED && r.h.st.mode == Mode::FAN);
 }
 
+// CHECKUP_START's guards, before the board looks at the heater: Bluetooth only, and the A5 confirmation.
+// The fault reset, the heater update and the setup commands reach the controller.
+static void test_checkup_and_heater_commands() {
+  Rig r;
+  r.link.t = fk::Transport::WIFI;
+  r.cmd({1, ble::op::CHECKUP_START, ble::PRIME_CONFIRM});
+  CHECK(r.res() == Result::BLUETOOTH_ONLY);
+  r.link.t = fk::Transport::BLUETOOTH;
+  r.cmd({2, ble::op::CHECKUP_START, 0x00});
+  CHECK(r.res() == Result::NOT_CONFIRMED);
+  CHECK(r.h.calls.empty());
+
+  r.h.st.fault = fk::Fault::OVERHEAT;
+  r.cmd({3, ble::op::FAULT_RESET});
+  CHECK(r.res() == Result::OK && r.h.fault_resets == 1);
+  r.cmd({4, ble::op::HEATER_UPDATE});
+  CHECK(r.res() == Result::NOT_SUPPORTED);  // this heater updates nothing by itself
+  // SETUP with its fuel rate low (3.55 Hz) above its high (1.20 Hz): refused with the reason.
+  r.cmd({5, ble::op::SETUP, 0x63, 0x01, 0x78, 0x00, 0xDC, 0x05, 0x94, 0x11, 0xDC, 0x05, 0x00, 0x00, 0x00});
+  CHECK(r.res() == Result::OUT_OF_RANGE && r.text() == "fuel rate: low must be below high");
+}
+
+// FW-63, FW-65: the check up's sensor verdict on a warm heater, and a start refused with no reason.
+static void test_checkup_verdicts() {
+  using fk::Checkup;
+  Rig r;
+  Checkup k(r.c);
+  uint8_t b[Checkup::STATUS_SIZE];
+  // A heater still warm from a run: 45 C, the board 25 C. Both sensors read: it cannot judge.
+  CHECK(k.start(Source::PHONE).accepted());
+  r.h.ck = fk::CheckupReading{};
+  r.h.ck.step = r.h.ck.at = Checkup::FAN;
+  r.h.ck.hx_c10 = 450, r.h.ck.board_c10 = 250;
+  r.h.has_ck = true;
+  k.tick();
+  CHECK(k.verdict(Checkup::SENSORS_ITEM) == Checkup::CANNOT);
+  r.h.ck.hx_c10 = 330;  // cool
+  k.tick();
+  CHECK(k.verdict(Checkup::SENSORS_ITEM) == Checkup::FINE);
+  r.h.ck.hx_c10 = -50, r.h.ck.board_c10 = 200;  // OVH-6: far under the board, below 0 C
+  k.tick();
+  CHECK(k.verdict(Checkup::SENSORS_ITEM) == Checkup::LOOK);
+  r.h.ck.hx_c10 = INT16_MIN;  // open
+  k.tick();
+  CHECK(k.verdict(Checkup::SENSORS_ITEM) == Checkup::LOOK);
+  CHECK(r.c.set_mode(Mode::OFF, Source::PHONE).accepted());
+  r.h.has_ck = false;
+
+  // The safety MCU refuses the start with no reason (busy): the status says ended, refused, as the
+  // end event does.
+  Checkup q(r.c);
+  int ends = 0;
+  q.on_end([&](uint8_t step, uint8_t why, uint8_t) { ends += step == Checkup::ENDED && why == Checkup::REFUSED; });
+  CHECK(q.start(Source::PHONE).accepted());
+  r.h.refuse_start(0);
+  q.encode(b);
+  CHECK(ends == 1 && b[0] == Checkup::ENDED && b[1] == Checkup::REFUSED && b[2] == 0 && b[3] == Checkup::CANNOT);
+}
+
 int main() {
   test_support_commands();
   test_support_rights();
@@ -1323,5 +1383,7 @@ int main() {
   test_frozen_core();
   test_param_groups();
   test_events();
+  test_checkup_and_heater_commands();
+  test_checkup_verdicts();
   return report("ble_protocol");
 }

@@ -519,6 +519,7 @@ static void test_live_card() {
   if (rec.size() == fk::push::LIVE_RECORD_SIZE) {
     CHECK(rec[4] == uint8_t(HeaterState::HEATING) && rec[6] == uint8_t(Source::PHONE));
     CHECK(rec[5] == 1);  // heat by power (the controller's default)
+    CHECK(u32(rec.data() + 29) == run && u32(rec.data() + 33) == 1);  // the run id and the seq, signed
   }
   CHECK(Rig::live_record(ls[0], 1).empty());
 
@@ -533,7 +534,7 @@ static void test_live_card() {
   if (ls.size() == 1) {
     CHECK(ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == 0 && u32(ls[0].data() + 4) == run);
     rec = Rig::live_record(ls[0], 0);
-    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[14] == 70);
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[14] == 70 && u32(rec.data() + 33) == 2);
   }
   // A room change waits for the 20 s window.
   mark = r.sent.size();
@@ -565,6 +566,10 @@ static void test_live_card() {
     CHECK(ls[0][2] == fk::push::LIVE_END && ls[0][3] == fk::push::LIVE_IMPORTANT && u32(ls[0].data() + 4) == run);
     rec = Rig::live_record(ls[0], 0);
     CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[6] == uint8_t(Source::PHONE));
+    size_t of_run = 0;  // the end's seq: this run's LIVE count, the end included
+    for (const auto &m : r.lives())
+      of_run += u32(m.data() + 4) == run ? 1 : 0;
+    CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && u32(rec.data() + 33) == of_run);
   }
   mark = r.sent.size();
   r.step(200 * SEC);
@@ -772,7 +777,7 @@ static void test_live_card_relay_down() {
 // same card continues.
 static void test_live_card_restart() {
   std::vector<uint32_t> keep(fk::PushEngine::LIVE_KEEP_WORDS, 0xA5A5A5A5u);  // what a power cut leaves
-  uint32_t card = 0;
+  uint32_t card = 0, seq = 0;
   {
     Rig r(keep.data());
     r.live_on();
@@ -783,8 +788,10 @@ static void test_live_card_restart() {
     r.step(30 * SEC);
     auto ls = r.lives();
     CHECK(!ls.empty() && ls[0][2] == fk::push::LIVE_START);
-    if (!ls.empty())
+    if (!ls.empty()) {
       card = u32(ls[0].data() + 4);
+      seq = u32(Rig::live_record(ls.back(), 0).data() + 33);
+    }
   }
   // Back with the heater off (on some boards the heater stops when the board restarts).
   std::vector<uint32_t> keep2 = keep;
@@ -800,6 +807,7 @@ static void test_live_card_restart() {
       CHECK(Rig::live_slots(ls[0]) == std::vector<int>({0}));  // the phone that started it
       auto rec = Rig::live_record(ls[0], 0);
       CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 1 && rec[6] == uint8_t(Source::PHONE));
+      CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && u32(rec.data() + 29) == card && u32(rec.data() + 33) == seq + 1);
     }
     r.step(300 * SEC);
     CHECK_EQ(r.lives().size(), 1);  // once
@@ -820,6 +828,7 @@ static void test_live_card_restart() {
     auto ls = r.lives();
     CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_UPDATE && ls[0][3] == fk::push::LIVE_IMPORTANT &&
           u32(ls[0].data() + 4) == card && Rig::live_slots(ls[0]) == std::vector<int>({0}));
+    CHECK(ls.size() == 1 && u32(Rig::live_record(ls[0], 0).data() + 33) == seq + 1);  // the seq goes on
     r.step(130 * SEC);
     CHECK(r.lives().size() == 2 && r.lives().back()[2] == fk::push::LIVE_UPDATE);  // its heartbeat
     size_t mark = r.sent.size();
@@ -827,6 +836,37 @@ static void test_live_card_restart() {
     r.step(SEC);
     ls = r.lives(mark);
     CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_END && u32(ls[0].data() + 4) == card);
+  }
+  // The end fails to go out (the relay socket refuses it), then the board restarts: the kept end goes
+  // at the first sign-in, with the seq that the failed send had.
+  std::vector<uint32_t> keep3(fk::PushEngine::LIVE_KEEP_WORDS, 0);
+  uint32_t card3 = 0, seq3 = 0;
+  {
+    Rig r(keep3.data());
+    r.live_on();
+    r.relay_up();
+    r.step(6 * SEC);
+    r.phone_start(0);
+    r.step(30 * SEC);
+    auto ls = r.lives();
+    CHECK(!ls.empty());
+    if (!ls.empty()) {
+      card3 = u32(ls[0].data() + 4);
+      seq3 = u32(Rig::live_record(ls.back(), 0).data() + 33);
+    }
+    r.link_ok = false;
+    r.heater_off();
+    r.step(10 * SEC);
+    CHECK_EQ(r.lives().size(), ls.size());
+  }
+  {
+    Rig r(keep3.data());
+    r.live_on();
+    r.relay_up();
+    r.step(SEC);
+    auto ls = r.lives();
+    CHECK(ls.size() == 1 && ls[0][2] == fk::push::LIVE_END && u32(ls[0].data() + 4) == card3);
+    CHECK(ls.size() == 1 && u32(Rig::live_record(ls[0], 0).data() + 33) == seq3 + 1);
   }
 }
 

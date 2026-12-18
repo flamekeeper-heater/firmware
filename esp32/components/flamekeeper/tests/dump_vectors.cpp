@@ -428,6 +428,32 @@ static void records() {
     record("state, a thermostat pause (heater state 9)", "state", out, n, e);
   }
 
+  // --- State: a check up runs (requested mode 4), the heater in fan only, no run ---
+  {
+    fk::Status s;
+    s.answering = true;
+    s.mode = fk::Mode::CHECKUP;
+    s.state = fk::HeaterState::FAN_ONLY;
+    s.control = fk::ControlStatus::RUNNING;
+    s.run_source = fk::Source::PHONE;  // the session's: State's run source is the heat run's
+    s.power = 45;
+    s.target_c = 21.5f;
+    uint8_t out[ble::STATE_SIZE];
+    size_t n = ble::encode_state(s, out);
+    Obj e;
+    e.add("heaterAnswering", "true").add("failsafeStopped", "false")
+        .add("thermostatPaused", "false").add("sootDraining", "false").add("requestedMode", "4")
+        .add("heatMode", num(int(s.heat_mode))).add("power", "45").add("targetC", "21.5").add("roomC", "null")
+        .add("roomSource", num(int(s.room_source))).add("heaterState", num(int(fk::HeaterState::FAN_ONLY)))
+        .add("controllerStatus", num(int(fk::ControlStatus::RUNNING)))
+        .add("fault", "0").add("primeSecondsLeft", "0").add("failsafeSecondsLeft", "null").add("runSource", "0")
+        .add("stagedChanges", "0").add("alerts", "0").add("automatic", num(s.automatic)).add("fuelLeft", "null")
+        .add("stopWaiting", "false").add("timerSlot", "null").add("runEndUtc", "null").add("runId", "0")
+        .add("heaterLogSeq", "0").add("startAtUtc", "null").add("startAtMinutes", "0")
+        .add("sootPercent", "null");
+    record("state, a check up (requested mode 4)", "state", out, n, e);
+  }
+
   // --- Telemetry ---
   {
     fk::Status s;
@@ -796,17 +822,87 @@ static void records() {
       r.h.has_ck = false;
     }
 
-    {  // EXCHANGER_MARKS: no heater marks named on this board, the flame-out check off
-      CHECK(r.c.param_set(fk::M_FLAME_OUT, 0, fk::Source::PHONE).accepted());
+    {  // CHECKUP_STATUS: a plug warning at the glow step, an end by a fan fault, a stop, a refusal
+      auto run_to = [&](const fk::CheckupReading &k) {
+        CHECK(r.a.checkup().start(fk::Source::PHONE).accepted());
+        r.h.ck = k;
+        r.h.has_ck = true;
+        r.a.checkup().tick();
+      };
+      auto after = [&](uint8_t id, const char *name, Obj &k) {
+        Bytes b = r.run({id, ble::op::CHECKUP_STATUS});
+        CHECK(b.size() == 3 + fk::Checkup::STATUS_SIZE);
+        Obj e = result_expect(b);
+        e.add("checkupStatus", k.str());
+        record(name, "result", b.data(), b.size(), e);
+        CHECK(r.c.set_mode(fk::Mode::OFF, fk::Source::PHONE).accepted());
+        r.h.has_ck = false;
+      };
+      fk::CheckupReading w;  // a 24 V plug on 12 V: the GLW-13 warning
+      w.step = w.at = fk::Checkup::GLOW;
+      w.plug_verdict = 1, w.plug_type = 24;
+      w.fan_min_target = 1500, w.fan_min_rpm = 1490, w.plug_mohm = 1850, w.glow_ca = 640, w.glow_cv = 1180;
+      w.hx_c10 = 150, w.board_c10 = 140, w.rise_ma = 300, w.supply_min_cv = 1190;
+      run_to(w);
+      Obj kw;
+      kw.add("step", "3").add("why", "0").add("code", "0").add("verdicts", "[1, 0, 2, 1, 0]")
+          .add("selfTestFailed", "0").add("fanMinAsked", "1500").add("fanMinRpm", "1490")
+          .add("fanMaxAsked", "null").add("fanMaxRpm", "null").add("fanMaxA", "null").add("plugMohm", "1850")
+          .add("plugA", "6.4").add("plugV", "11.8").add("plugType", "2").add("plugWarning", "true")
+          .add("exchangerC", "15").add("boardC", "14").add("strokePeakMa", "null").add("supplyMinV", "11.9")
+          .add("pumpLineMa", "300").add("fanLinePct", "10");
+      after(48, "result, CHECKUP_STATUS at the glow plug with the plug warning (a 24 V plug on 12 V)", kw);
+
+      fk::CheckupReading f;  // the fan stalls in the sweep
+      f.step = fk::Checkup::ENDED, f.at = fk::Checkup::SWEEP, f.fault = uint8_t(fk::Fault::FAN);
+      f.plug_verdict = 0, f.plug_type = 12;
+      f.fan_min_target = 1500, f.fan_min_rpm = 1490, f.fan_max_target = 4500, f.fan_max_rpm = 600, f.fan_max_ca = 40;
+      f.plug_mohm = 620, f.glow_ca = 1890, f.glow_cv = 1172, f.hx_c10 = 120, f.board_c10 = 130;
+      f.rise_ma = 300, f.supply_min_cv = 1185;
+      run_to(f);
+      Obj kf;
+      kf.add("step", "8").add("why", "2").add("code", num(int(fk::Fault::FAN))).add("verdicts", "[1, 2, 1, 1, 3]")
+          .add("selfTestFailed", "0").add("fanMinAsked", "1500").add("fanMinRpm", "1490")
+          .add("fanMaxAsked", "4500").add("fanMaxRpm", "600").add("fanMaxA", "0.4").add("plugMohm", "620")
+          .add("plugA", "18.9").add("plugV", "11.72").add("plugType", "1").add("plugWarning", "false")
+          .add("exchangerC", "12").add("boardC", "13").add("strokePeakMa", "null").add("supplyMinV", "11.85")
+          .add("pumpLineMa", "300").add("fanLinePct", "10");
+      after(49, "result, CHECKUP_STATUS ended by a fan fault in the sweep", kf);
+
+      fk::CheckupReading t;  // stopped (SET_MODE off) at the fan
+      t.step = fk::Checkup::ENDED, t.at = fk::Checkup::FAN;
+      t.hx_c10 = 180, t.board_c10 = 170, t.supply_min_cv = 1201;
+      run_to(t);
+      Obj kt;
+      kt.add("step", "8").add("why", "1").add("code", "0").add("verdicts", "[1, 3, 3, 1, 3]")
+          .add("selfTestFailed", "0").add("fanMinAsked", "null").add("fanMinRpm", "null")
+          .add("fanMaxAsked", "null").add("fanMaxRpm", "null").add("fanMaxA", "null").add("plugMohm", "null")
+          .add("plugA", "null").add("plugV", "null").add("plugType", "0").add("plugWarning", "false")
+          .add("exchangerC", "18").add("boardC", "17").add("strokePeakMa", "null").add("supplyMinV", "12.01")
+          .add("pumpLineMa", "null").add("fanLinePct", "10");
+      after(50, "result, CHECKUP_STATUS stopped at the fan", kt);
+
+      CHECK(r.a.checkup().start(fk::Source::PHONE).accepted());  // the safety MCU refuses: still hot
+      r.h.refuse_start(uint8_t(fk::Reason::STILL_HOT));
+      Obj kr;
+      kr.add("step", "8").add("why", "3").add("code", num(int(fk::Reason::STILL_HOT))).add("verdicts", "[3, 3, 3, 3, 3]")
+          .add("selfTestFailed", "0").add("fanMinAsked", "null").add("fanMinRpm", "null")
+          .add("fanMaxAsked", "null").add("fanMaxRpm", "null").add("fanMaxA", "null").add("plugMohm", "null")
+          .add("plugA", "null").add("plugV", "null").add("plugType", "0").add("plugWarning", "false")
+          .add("exchangerC", "null").add("boardC", "null").add("strokePeakMa", "null").add("supplyMinV", "null")
+          .add("pumpLineMa", "null").add("fanLinePct", "10");
+      after(51, "result, CHECKUP_STATUS refused by the safety MCU (still hot)", kr);
+    }
+
+    {  // EXCHANGER_MARKS: no heater marks named on this board
       Bytes xm = r.run({43, ble::op::EXCHANGER_MARKS});
       CHECK(xm.size() == 3 + ble::EXCHANGER_MARKS_SIZE);
       Obj xo;
-      xo.add("hardwareCutoff", "false").add("cooldownEndC", "null").add("glowOffC", "null").add("flameOutC", "null")
+      xo.add("hardwareCutoff", "false").add("cooldownEndC", "null").add("glowOffC", "null")
           .add("sootFloorC", "135").add("burnoffC", "200").add("derateC", "null").add("overheatStopC", "null");
       Obj xe = result_expect(xm);
       xe.add("exchangerMarks", xo.str());
       record("result, EXCHANGER_MARKS (board marks only)", "result", xm.data(), xm.size(), xe);
-      CHECK(r.c.param_set(fk::M_FLAME_OUT, 100, fk::Source::PHONE).accepted());
     }
 
     {  // GAUGE_MARKS: a heater with pump and fan settings, the fan's limit the top of its max's range
@@ -1120,7 +1216,7 @@ static void records() {
       record("result, LOG_READ of a soot reset (kind 16, a = 1)", "result", sl.data(), sl.size(), se);
     }
 
-    // --- a snapshot (LOG_DETAIL): a fast fall, its alert record carrying the reason in b ---
+    // --- a snapshot (LOG_DETAIL): a fading flame, its alert record carrying the reason in b ---
     {
       Rig sr;
       fk::Automation::Snapshot slots[fk::Automation::SNAPSHOTS]{};
@@ -1135,7 +1231,8 @@ static void records() {
       };
       CHECK(sr.c.set_mode(fk::Mode::HEAT, fk::Source::PHONE).accepted());
       sr.h.st.state = fk::HeaterState::HEATING;
-      sr.h.st.pump_hz = NAN;
+      sr.h.st.pump_hz = 1.6f;
+      sr.h.st.fan_rpm = 2075.0f;
       sr.h.st.heat_exchanger_c = 187.0f;
       tick(30 * 60 * 1000);
       while (!(sr.c.status().alerts & fk::alert::BURN)) {
@@ -1147,10 +1244,10 @@ static void records() {
       Bytes alr = sr.run({51, ble::op::LOG_READ, s0, s1, s2, s3});
       CHECK(alr[2] == 0 && alr.size() == 3 + 5 + 16 && alr[3 + 5 + 8] == uint8_t(fk::LogKind::ALERT));
       Obj ar;
-      ar.add("seq", num(seq)).add("kind", "5").add("a", "2").add("b", num(fk::snap::FAST_FALL));
+      ar.add("seq", num(seq)).add("kind", "5").add("a", "2").add("b", num(fk::snap::FADE_WARNING));
       Obj ea = result_expect(alr);
       ea.add("record", ar.str());
-      record("result, LOG_READ of a burn alert (b = reason 3, fast fall)", "result", alr.data(), alr.size(), ea);
+      record("result, LOG_READ of a burn alert (b = reason 4, fading flame)", "result", alr.data(), alr.size(), ea);
 
       Bytes c0 = {52, ble::op::LOG_DETAIL, s0, s1, s2, s3, 0};
       Obj ce;
@@ -1755,23 +1852,23 @@ static std::string relay_vectors() {
   lc.started_utc = 1794999600u;
   lc.fuel_left = 37;
   uint8_t live_rec[fk::push::LIVE_RECORD_SIZE];
-  fk::PushEngine::encode_live_record(1795000000u, lc, live_rec);
+  fk::PushEngine::encode_live_record(1795000000u, lc, 42, 1, live_rec);  // run 42, its first LIVE
   fk::PushEngine::LiveContent lu;  // everything unknown or none
   lu.state = uint8_t(fk::HeaterState::UNKNOWN);
   uint8_t live_unknown[fk::push::LIVE_RECORD_SIZE];
-  fk::PushEngine::encode_live_record(0, lu, live_unknown);
+  fk::PushEngine::encode_live_record(0, lu, 42, 2, live_unknown);
   // The same run in a thermostat pause: the heater off, heat still asked (asked bit 1).
   fk::PushEngine::LiveContent lp = lc;
   lp.state = uint8_t(fk::HeaterState::OFF);
   lp.asked = fk::push::LIVE_ASKED_PAUSE;
   uint8_t live_paused[fk::push::LIVE_RECORD_SIZE];
-  fk::PushEngine::encode_live_record(1795000900u, lp, live_paused);
+  fk::PushEngine::encode_live_record(1795000900u, lp, 42, 3, live_paused);
   // Off asked, the heater still stopping (asked bit 0).
   fk::PushEngine::LiveContent lo = lc;
   lo.state = uint8_t(fk::HeaterState::STOPPING);
   lo.asked = fk::push::LIVE_ASKED_OFF;
   uint8_t live_ending[fk::push::LIVE_RECORD_SIZE];
-  fk::PushEngine::encode_live_record(1795001800u, lo, live_ending);
+  fk::PushEngine::encode_live_record(1795001800u, lo, 42, 4, live_ending);
   // Whole frames: start, update, end, for the phone in slot 2 (run id 42, which it started).
   // The record signed by the board's relay key (REL-34), as the frames carry it.
   uint8_t live_signed[fk::push::LIVE_SIGNED_SIZE];
@@ -1881,23 +1978,23 @@ static std::string relay_vectors() {
       .add("liveRecordFields", "{\"utc\": 1795000000, \"state\": 3, \"kind\": 0, "
                                "\"source\": 2, \"fault\": 0, \"alerts\": 1, \"roomC\": 18.4, \"targetC\": 21.5, "
                                "\"power\": 60, \"runEndUtc\": 1795003500, \"burnoffEndUtc\": 0, "
-                               "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 0}")
+                               "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 0, \"runId\": 42, \"seq\": 1}")
       .add("liveRecordUnknown", q(hex(live_unknown, sizeof(live_unknown))))
       .add("liveRecordUnknownFields", "{\"utc\": 0, \"state\": 0, \"kind\": 0, "
                                       "\"source\": 0, \"fault\": 0, \"alerts\": 0, \"roomC\": null, \"targetC\": null, "
                                       "\"power\": null, \"runEndUtc\": 0, \"burnoffEndUtc\": 0, \"startedUtc\": 0, "
-                                      "\"fuelLeft\": null, \"asked\": 0}")
+                                      "\"fuelLeft\": null, \"asked\": 0, \"runId\": 42, \"seq\": 2}")
       .add("liveRecordPaused", q(hex(live_paused, sizeof(live_paused))))
       .add("liveRecordPausedFields", "{\"utc\": 1795000900, \"state\": 1, \"kind\": 0, "
                                      "\"source\": 2, \"fault\": 0, \"alerts\": 1, \"roomC\": 18.4, \"targetC\": 21.5, "
                                      "\"power\": 60, \"runEndUtc\": 1795003500, \"burnoffEndUtc\": 0, "
-                                     "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 2}")
+                                     "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 2, \"runId\": 42, \"seq\": 3}")
       .add("liveRecordEnding", q(hex(live_ending, sizeof(live_ending))))
       .add("liveRecordEndingFields", "{\"utc\": 1795001800, \"state\": 5, \"kind\": 0, "
                                      "\"source\": 2, \"fault\": 0, \"alerts\": 1, \"roomC\": 18.4, \"targetC\": 21.5, "
                                      "\"power\": 60, \"runEndUtc\": 1795003500, \"burnoffEndUtc\": 0, "
-                                     "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 1}")
-      .add("liveSignedBytes", q(hex(live_msg))).add("liveSignature", q(hex(live_signed + 29, 64)))
+                                     "\"startedUtc\": 1794999600, \"fuelLeft\": 37, \"asked\": 1, \"runId\": 42, \"seq\": 4}")
+      .add("liveSignedBytes", q(hex(live_msg))).add("liveSignature", q(hex(live_signed + fk::push::LIVE_RECORD_SIZE, 64)))
       .add("relayKeyCommand", q(hex(key_cmd))).add("relayKeyResult", q(hex(key_res)))
       .add("liveStart", q(hex(live_start))).add("liveUpdate", q(hex(live_update))).add("liveEnd", q(hex(live_end)))
       .add("pushes", pushes);

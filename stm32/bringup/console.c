@@ -162,7 +162,8 @@ static const char *const RESET[] = {"unknown", "power_on", "watchdog", "pin", "b
 static const char *const CHECK_FAIL[] = {"latch_hold",       "latch_rearm",       "static_heartbeat",
                                          "pump_hs_fault",    "pump_no_current",   "pump_hs_short",
                                          "pump_hs_no_output", "glow_hs_short",    "glow_hb_hold",
-                                         "glow_hs_no_output", "glow_ls_short",    "timeout"};
+                                         "glow_hs_no_output", "glow_ls_short",    "timeout",
+                                         "hx_open"};
 static const char *const LINK_CHECK[] = {"option_bytes", "self_test", "ntc_open"};
 static const char *const FAN_FAULT[] = {"none", "stall", "stuck_on", "uncommanded", "overspeed"};
 static const char *const PUMP_FAULT[] = {"none", "overcurrent", "low_side", "open_coil", "high_side"};

@@ -86,7 +86,7 @@ class FakeHeater : public fk::Heater {
     std::memcpy(out, mcu_snap[which], fk::MCU_SNAPSHOT_SIZE);
     return true;
   }
-  // CHK-5: the safety MCU's check-up record, as a test sets it.
+  // CHK-5: the safety MCU's check up record, as a test sets it.
   fk::CheckupReading ck;
   bool has_ck{false};
   bool checkup(fk::CheckupReading &out) const override {

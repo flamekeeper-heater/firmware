@@ -126,6 +126,7 @@ enum class Reason : uint8_t {
   GLOW_BUDGET = 24,     // more than half of the glow budget is used: the glow plug driver cools
   STILL_HOT = 25,       // the heater is still hot (NOT_OFF)
   GLOW_WINDOW = 26,     // the 24 V glow window (REFUSED)
+  NO_STARTS = 27,       // the safety MCU takes no starts (power-up test, board check, update)
 };
 
 static const size_t MCU_SNAPSHOT_SIZE = 54;  // LINK_SNAPSHOT_SIZE
@@ -292,6 +293,7 @@ struct HeaterStatus {
   bool co_check_passed{false};
   uint16_t co_check_before{0}, co_check_after{0};
   float co_check_board_c{NAN};
+  uint16_t co_check_recover{0xFFFF};  // the CO ADC reading 30 s after the sensor heater came back on (0xFFFF: unknown)
   float run_time_s{NAN};  // lifetime run time
   // The heater's own fault log (cap::FAULT_LOG), as last read: its newest entry's number (1-255,
   // 0 when empty) and its entries. Kept while the heater does not answer.

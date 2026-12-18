@@ -5,7 +5,7 @@
 #   - a 10 Ohm 25 W resistor on the pump output (about 1.2 A at 12 V: strokes, and the lowered
 #     overcurrent cut acts on it);
 #   - a 0.5 Ohm power resistor (or a 12 V glow plug) on the glow output: one 150 us probe;
-#   - the CO sensor fitted (or set fitted = false below).
+#   - the CO sensor installed (or set fitted = false below).
 # Every window is PROVISIONAL until measurements of the first boards are available. Change the
 # windows here, not in the tool. The units are those of the bring-up console (V, A, mA, C, rpm,
 # % of VDDA).

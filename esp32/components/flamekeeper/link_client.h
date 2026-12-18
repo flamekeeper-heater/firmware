@@ -58,6 +58,8 @@ class McuUpdater {
   virtual bool pending() const = 0;
   virtual float progress() const = 0;  // %
   virtual const char *text() const = 0;
+  // A pulse on STM_NRST with STM_BOOT low: the MCU starts its firmware again, its power-up test too.
+  virtual void restart(uint32_t now) = 0;
 };
 
 class LinkClient : public Heater {
@@ -72,6 +74,10 @@ class LinkClient : public Heater {
   static_assert((POLL_MS + REPLY_TIMEOUT_MS) * MISSES_DOWN < LINK_DEADMAN_MS / 2,
                 "the link is down well before the MCU's dead-man stops a burn");
   static const size_t QUEUE_MAX = 16;  // commands waiting for the link
+  // The power-up test's failed check "heat exchanger sensor open" (CHECK_FAIL_HX_OPEN, stm32/core/checks.h).
+  static const uint16_t SELF_TEST_HX_OPEN = 1u << 12;
+  static constexpr const char *HX_OPEN_TEXT =
+      "the heat exchanger sensor reads open: plug it in, then switch the heater's power off and on";
 
   explicit LinkClient(LinkTransport *transport);
 
@@ -225,6 +231,7 @@ class LinkClient : public Heater {
   uint32_t hello_count_{0};
   link_status status_{};
   link_detail detail_{};
+  bool detail_bad_logged_{false};  // a Detail record of another size was logged
   std::vector<Param> params_;
   uint8_t param_count_{0};
   size_t refresh_index_{0};

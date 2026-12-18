@@ -776,11 +776,12 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         break;
       const Controller::ExchangerParams &m = c.exchanger_params();
       const Tuning &t = c.tuning();
-      const int flame_out = t.extra(M_FLAME_OUT);
       const bool soot = t.extra(M_SOOT_TRACK) != 0;  // soot marks only when the board tracks the buildup
-      const float v[7] = {c.param_number(m.cooldown_end), c.param_number(m.glow_off),
-                          flame_out > 0 ? float(flame_out) : NAN,  soot ? float(t.extra(M_SOOT_FLOOR)) : NAN,
-                          soot ? float(t.extra(M_BURNOFF_C)) : NAN,             c.param_number(m.derate),
+      const float v[6] = {c.param_number(m.cooldown_end),
+                          c.param_number(m.glow_off),
+                          soot ? float(t.extra(M_SOOT_FLOOR)) : NAN,
+                          soot ? float(t.extra(M_BURNOFF_C)) : NAN,
+                          c.param_number(m.derate),
                           c.param_number(m.stop)};
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
       out[k++] = m.hardware_cutout ? 0x01 : 0;

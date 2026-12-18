@@ -45,7 +45,8 @@ class Checkup {
   CheckupReading r_{};
   bool have_{false};
   bool following_{false};  // started, not ended yet
-  uint8_t refused_why_{0};  // the MCU refused the start: its reason
+  bool refused_{false};     // the MCU refused the start (event 0A), with any reason, 0 included
+  uint8_t refused_why_{0};  // ...its reason
   uint8_t shown_step_{NONE};
   std::function<void(uint8_t)> step_cb_;
   std::function<void(uint8_t, uint8_t, uint8_t)> end_cb_;

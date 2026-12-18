@@ -60,6 +60,7 @@ packages:
 
 logger:
   hardware_uart: USB_SERIAL_JTAG
+  level: INFO   # the ESPHome default is DEBUG
 
 api:
   encryption: {}   # the key comes from Home Assistant at adoption

@@ -213,11 +213,12 @@ static void test_sensor_and_heat(void) {
   checks c;
   board b;
   uint32_t now;
-  /* An open sensor: the test does not arm the latch again (it can never trip). */
+  /* An open sensor: the test does not arm the latch again (it can never trip). The fail bit names
+   * the sensor, not the latch. */
   setup(&c, &b, &now);
   b.hx_c10 = (int16_t) 0x8000;
   uint32_t t = run(&c, &b, &now, 1);
-  CHECK(c.failed == CHECK_FAIL_LATCH_REARM);
+  CHECK(c.failed == CHECK_FAIL_HX_OPEN);
   CHECK(!b.latch_armed);
   CHECK(t >= 1524 && t < 1600); /* it waits for the mean to refresh first */
 

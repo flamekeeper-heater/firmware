@@ -676,6 +676,19 @@ static void checks(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
  * fuel cut, the peak follows the temperature down, at most flame_follow_c10_min a minute. A flame that
  * goes out cools much faster, so the temperature still falls flame_lost_c10 below the peak. */
 static int flame_lost(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
+  /* The floor: a flame that dies with a low peak cools only to about the start reading. That fall is
+   * too small for the two rules below. The floor applies in the run, and in the warm-up from
+   * glow_after_flame_s after the flame. A reading under the flame rise in two samples in a row is a
+   * flame-out. */
+  if ((b->step == BURN_STEP_RUNNING || since(now, b->flame_ms) >= MS(b->p.glow_after_flame_s)) &&
+      since(now, b->floor_ms) >= FALL_SAMPLE_MS) {
+    b->floor_ms = now;
+    b->floor_low = in->hx_c10 < b->start_c10 + b->p.flame_rise_c10 ? (uint8_t) (b->floor_low + 1) : 0;
+    if (b->floor_low >= 2) {
+      fault_stop(b, BURN_FAULT_FLAME_OUT, BURN_WHY_FLAME_LOST, now);
+      return 1;
+    }
+  }
   if (b->step == BURN_STEP_WARM_UP) {
     if (in->hx_c10 > b->peak_c10)
       b->peak_c10 = in->hx_c10;
@@ -808,6 +821,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
         b->peak_c10 = in->hx_c10;
         b->fuel_cut_ms = 0, b->follow_acc = 0;
         b->fall_n = b->fall_i = b->fall_low = 0;
+        b->floor_low = 0, b->floor_ms = now;
         enter(b, BURN_STEP_WARM_UP, now);
       } else if (in_step >= MS(p->ignition_s)) {
         /* A dry first attempt (air in the fuel line) also shows no rise: it gets its retry. After

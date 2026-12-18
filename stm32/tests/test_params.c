@@ -133,14 +133,25 @@ static void test_image(void) {
   uint8_t bad[PARAMS_IMAGE_MAX];
   uint16_t crc;
   /* A stored setting that this build does not have (0x12, the removed fan start speed) is dropped;
-   * the rest loads. */
+   * the rest loads. It takes the place of Pump min, which keeps its default with the flag. */
   memcpy(bad, img, n);
   bad[4] = 0x12, bad[5] = 0x00;
   crc = link_crc16(bad, n - 2);
   bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
-  CHECK(params_unpack(&b, bad, n) == PARAMS_LOADED);
+  CHECK(params_unpack(&b, bad, n) == PARAMS_LOADED_SOME_DEFAULT);
   CHECK(b.live.fan_max_rpm == 5000 && b.live.pump_min_cHz == 100);
+
+  /* An image one entry short (an older build, before a new parameter): the others load, the missing
+   * one keeps its default, and the board flags the defaults. */
+  memcpy(bad, img, n);
+  bad[3] = (uint8_t) (PARAM_COUNT - 1u);
+  size_t short_n = n - 6;
+  crc = link_crc16(bad, short_n - 2);
+  bad[short_n - 2] = (uint8_t) crc, bad[short_n - 1] = (uint8_t) (crc >> 8);
+  params_init(&b);
+  CHECK(params_unpack(&b, bad, short_n) == PARAMS_LOADED_SOME_DEFAULT);
+  CHECK(b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 600);
 
   /* A value out of its range (a range of a newer build): that value takes its default, and the
    * others load. */

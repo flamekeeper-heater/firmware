@@ -192,9 +192,11 @@ static void on_poll(void *ctx, const link_desired *want, link_status *out) {
     /* A new start number counts as handled in all cases, so a refused start gets no second try. */
     uint32_t cap_a2s = glow_bucket_cap_a2s(&s->glow);
     uint32_t free_a2s = glow_bucket_a2s(&s->glow) < cap_a2s ? cap_a2s - glow_bucket_a2s(&s->glow) : 0;
-    if (starts_refused(s))
+    if (starts_refused(s)) {
       s->start_result = LINK_BUSY;
-    else if ((want->mode == LINK_MODE_HEAT || want->mode == LINK_MODE_CHECKUP) &&
+      if (burn_is_off(b) && !b->fault_latched) /* the reason that Status shows */
+        b->fault = BURN_FAULT_NONE, b->why = BURN_WHY_NO_STARTS;
+    } else if ((want->mode == LINK_MODE_HEAT || want->mode == LINK_MODE_CHECKUP) &&
              free_a2s * 100u < cap_a2s * SAFETY_GLOW_START_FREE_PERCENT) {
       s->start_result = LINK_BUSY; /* the glow stage still needs time to cool */
       if (burn_is_off(b) && !b->fault_latched) /* the reason that Status shows, as burn_start sets it */
@@ -244,6 +246,7 @@ static void on_detail(void *ctx, link_detail *out) {
     out->co_check_before = c->check_shown_before;
     out->co_check_after = c->check_adc_after;
     out->co_check_board = c->check_c10;
+    out->co_check_recover = c->check_recover;
   }
   out->co_ppm = s->co_shown_n ? (uint16_t) ((s->co_shown_sum + s->co_shown_n / 2u) / s->co_shown_n)
                                : LINK_UNKNOWN_U16;

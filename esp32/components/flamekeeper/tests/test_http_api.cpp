@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../automation.h"
 #include "../ble_protocol.h"
 #include "../http_api.h"
 #include "fake_heater.h"
@@ -268,6 +269,36 @@ static void test_status() {
   CHECK(has(s, "\"fault\":{\"code\":6,") && has(s, "\"retrying\":false"));
 }
 
+// GET /status read back: a heat run from a phone, one alert, a CO heater check try, and the check up's
+// mode word.
+static void test_status_readback() {
+  Rig r;
+  r.c.on_refresh([](fk::Status &st) { st.alerts = 1u << 0; });
+  CHECK(r.c.set_mode(fk::Mode::HEAT, fk::Source::PHONE).accepted());
+  r.h.st.state = fk::HeaterState::HEATING;
+  r.h.st.co_check_try = 2;
+  r.h.st.co_check_passed = true;
+  r.h.st.co_check_before = 1800;
+  r.h.st.co_check_after = 1200;
+  r.h.st.co_check_board_c = 21.5f;
+  r.h.st.co_check_recover = 1750;
+  r.c.refresh();
+  std::string s = r.a.status_json();
+  CHECK(has(s, "\"state\":\"heating\"") && has(s, "\"mode\":\"heat\""));
+  CHECK(has(s, "\"run_started_by\":\"phone\"") && has(s, "\"run_ends_at\":null"));
+  CHECK(has(s, std::string("\"alerts\":[\"") + fk::alert_name(0) + "\"]"));
+  CHECK(has(s, "\"co_check\":{\"try\":2,\"passed\":true,\"before\":1800,\"after\":1200,\"board_c\":21.5,\"recover\":1750}"));
+  r.h.st.co_check_recover = 0xFFFF;  // not known yet
+  r.c.refresh();
+  CHECK(has(r.a.status_json(), "\"board_c\":21.5,\"recover\":null}"));
+  Rig q;  // a check up: no heat run
+  q.h.st.state = fk::HeaterState::FAN_ONLY;
+  q.h.st.mode = fk::Mode::CHECKUP;
+  q.c.refresh();
+  s = q.a.status_json();
+  CHECK(has(s, "\"mode\":\"check_up\"") && has(s, "\"run_started_by\":null"));
+}
+
 int main() {
   test_base64();
   test_switch_and_token();
@@ -275,5 +306,6 @@ int main() {
   test_routing_and_checks();
   test_commands();
   test_status();
+  test_status_readback();
   return report("http_api");
 }

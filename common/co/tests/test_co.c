@@ -245,9 +245,83 @@ static void test_open_while_warming(void) {
   run(&s, 10 * MIN - 2 * SEC);
   CHECK(!s.c.fault);
   CHECK_EQ(s.c.state, CO_WARMING_UP);
-  run(&s, 30 * SEC); /* after the 20 s of the heater check, 5 s open */
+  run(&s, 50 * SEC); /* the 20 s of the heater check, then 30 s of recovery: not judged */
+  CHECK(!s.c.fault);
+  run(&s, 9 * SEC); /* then 5 s open */
   CHECK(s.c.fault);
   CHECK_EQ(s.c.state, CO_SENSOR_FAULT);
+}
+
+/* CO-4: after the heater check the sensor warms again for 30 s. A high Rs then does not teach R0.
+ * The reading at 30 s is the try's recover reading, unknown until then. */
+static void test_heater_check_recovery(void) {
+  sim s;
+  sim_init(&s, 1);
+  run(&s, 10 * MIN + 10 * SEC);
+  CHECK(s.c.checking);
+  uint32_t r0 = s.c.r0;
+  run(&s, 11 * SEC);
+  CHECK(!s.c.checking && s.c.checked && co_heater_on(&s.c));
+  CHECK_EQ(s.c.check_recover, 0xFFFFu);
+  s.ratio_x1000 = 3000; /* a cool layer: a higher Rs */
+  run(&s, 10 * SEC);
+  CHECK_EQ(s.c.r0, r0);
+  s.ratio_x1000 = 1000;
+  run(&s, 18 * SEC);
+  CHECK_EQ(s.c.check_recover, 0xFFFFu);
+  run(&s, 2 * SEC);
+  CHECK_EQ(s.c.check_recover, adc_for(300000));
+  CHECK_EQ(s.c.r0, r0);
+}
+
+/* CO-4: the alarm count stops while the heater is off for the check. Thus the check waits until the
+ * count is 0. */
+static void test_heater_check_waits_for_count(void) {
+  sim s;
+  sim_init(&s, 1);
+  run(&s, 9 * MIN + 30 * SEC);
+  s.ratio_x1000 = 25; /* about 400 ppm for 30 s: half of the time to the alarm */
+  run(&s, 30 * SEC);
+  s.ratio_x1000 = 1000;
+  run(&s, 5 * SEC);
+  CHECK(!s.c.checking && co_heater_on(&s.c) && s.c.low_credit_ms > 0);
+  run(&s, 30 * SEC); /* the count falls to 0: the check starts */
+  CHECK(s.c.checking && !co_heater_on(&s.c));
+  CHECK(!s.c.alarm);
+
+  /* About 1000 ppm from 5 s before the check: the count goes on, and the alarm latches 10 s after
+   * the start of the reading. */
+  sim f;
+  sim_init(&f, 1);
+  run(&f, 9 * MIN + 55 * SEC);
+  f.ratio_x1000 = 10;
+  run(&f, 9 * SEC);
+  CHECK(!f.c.alarm && !f.c.checking);
+  run(&f, 2 * SEC);
+  CHECK(f.c.alarm && !f.c.checking);
+  CHECK_EQ(f.c.state, CO_ALARM);
+}
+
+/* A latched alarm across the 49-day wrap of the millisecond clock: no second warm-up. The state stays
+ * ALARM, and a new 1000 ppm reading still counts. */
+static void test_clock_wrap(void) {
+  sim s;
+  ok_sensor(&s);
+  s.ratio_x1000 = 8;
+  run(&s, 11 * SEC);
+  CHECK(s.c.alarm);
+  s.ratio_x1000 = 1000;
+  run(&s, 2 * MIN);
+  CHECK_EQ(co_reset(&s.c, s.now), 1);
+  s.now = s.c.start_ms - 5u * SEC; /* 5 s before the 2^32 ms since the start */
+  s.c.last_ms = s.now - SEC;
+  s.ratio_x1000 = 8;
+  run(&s, 11 * SEC);
+  CHECK(s.c.alarm);
+  CHECK_EQ(s.c.state, CO_ALARM);
+  run(&s, 3 * MIN);
+  CHECK_EQ(s.c.state, CO_ALARM);
+  CHECK(co_heater_on(&s.c));
 }
 
 static void test_cold_and_r0(void) {
@@ -328,6 +402,9 @@ int main(void) {
   test_heater_check_fails();
   test_heater_check_passes_on_retry();
   test_heater_check_reading_rises();
+  test_heater_check_recovery();
+  test_heater_check_waits_for_count();
+  test_clock_wrap();
   test_cold_and_r0();
   test_curve();
   test_set_fitted();
