@@ -42,6 +42,9 @@ class RelaySocket {
   // wss://host + path with the given subprotocol. This drops a connection that is up or in progress.
   void connect(const char *host, const char *path, const char *subprotocol);
   void disconnect();
+  // Sends what is queued, then closes with 1000 and stays down until connect(). send() refuses
+  // from here on.
+  void close_after_send();
   // One binary message; false if there is no connection or the queue is full.
   bool send(const uint8_t *data, size_t len);
   // What happened since the last call, in order, added to out.
@@ -53,6 +56,7 @@ class RelaySocket {
   bool handshake_(void *tls, const std::string &host, const std::string &path, const std::string &proto);
   bool write_frame_(void *tls, uint8_t opcode, const uint8_t *data, size_t len);
   bool next_out_(std::vector<uint8_t> &out);  // the oldest message waiting to go, if any
+  bool sent_all_and_closing_();  // close_after_send() and the outbox is empty: ends this connection
   void push_(Event &&e);
 
   SemaphoreHandle_t lock_;
@@ -61,6 +65,7 @@ class RelaySocket {
   std::string host_, path_, subprotocol_;
   uint32_t generation_{0};  // connect() and disconnect() increment it: a task with an older value stops
   std::deque<std::vector<uint8_t>> outbox_;
+  bool close_after_send_{false};
   std::deque<Event> events_;
   // The task's buffers (reserved once for each connection when it comes up; only the task uses them).
   std::vector<uint8_t> frame_;    // an outbound frame: header and masked payload, one TLS write

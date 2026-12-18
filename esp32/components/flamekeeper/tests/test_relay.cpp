@@ -180,7 +180,7 @@ struct ClientRig {
   fk::RelayClient rc{access, RNG};
   std::vector<std::string> connects;
   std::vector<std::vector<uint8_t>> sent;
-  int disconnects = 0, saves = 0;
+  int disconnects = 0, saves = 0, close_after_sends = 0;
   std::vector<std::string> events;  // "open 1 0", "close 1 1000", "frame 1 n"
   uint32_t now = 1000;
   ClientRig() {
@@ -189,7 +189,8 @@ struct ClientRig {
                [this](const uint8_t *d, size_t n) {
                  sent.emplace_back(d, d + n);
                  return true;
-               }});
+               },
+               [this]() { close_after_sends++; }});
     rc.set_channels({[this](uint8_t ch, int slot) { events.push_back("open " + std::to_string(ch) + " " + std::to_string(slot)); },
                      [this](uint8_t ch, uint16_t code) { events.push_back("close " + std::to_string(ch) + " " + std::to_string(code)); },
                      [this](uint8_t ch, const uint8_t *, size_t n) { events.push_back("frame " + std::to_string(ch) + " " + std::to_string(n)); }});
@@ -301,14 +302,25 @@ static void test_client() {
   r.step(30000);
   CHECK(r.connects.size() == tries + 1);
   CHECK(r.rc.seconds_since_connected(r.now) == 75);
-  // Off while up: the client disconnects, closes the channels and does not
-  // connect again.
+  // REL-6: AUTH alone is no sign-in; READY is. No READY in 10 s: the client disconnects.
   r.rc.connected(r.now);
   r.challenge();
+  CHECK(r.rc.authed() && !r.rc.accepted());
+  d = r.disconnects;
+  r.step(10500);
+  CHECK(r.disconnects == d + 1 && !r.rc.authed());
+  r.step(400000);
+  r.rc.connected(r.now);
+  r.challenge();
+  r.msg({0, 8});
+  CHECK(r.rc.accepted());
+  // REL-7: off while signed in: LEAVE, then the socket closes after it is sent. The client closes
+  // the channels and does not connect again.
   r.msg({0, 4, 1, 1});
   d = r.disconnects;
   CHECK(r.rc.set(false, nullptr, 0));
-  CHECK(r.disconnects == d + 1 && r.events.back() == "close 1 1000" && r.rc.state() == fk::RelayState::OFF);
+  CHECK(r.sent.back() == std::vector<uint8_t>({0, 9}) && r.close_after_sends == 1 && r.disconnects == d);
+  CHECK(r.events.back() == "close 1 1000" && r.rc.state() == fk::RelayState::OFF && !r.rc.accepted());
   tries = r.connects.size();
   r.step(400000);
   CHECK(r.connects.size() == tries);

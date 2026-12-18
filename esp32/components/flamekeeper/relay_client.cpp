@@ -53,14 +53,8 @@ bool RelayClient::set(bool on, const uint8_t *host, size_t host_len) {
   std::memcpy(this->host_, h, sizeof(h));
   const bool was = this->on_;
   this->on_ = on;
-  if (this->linked_ || this->trying_) {
-    if (!on || host_changed) {
-      this->close_all_channels_(relay::CLOSE_NORMAL);
-      if (this->io_.disconnect)
-        this->io_.disconnect();
-      this->linked_ = this->authed_ = this->trying_ = false;
-    }
-  }
+  if (!on || host_changed)
+    this->drop_link_(!on);
   if (on && (!was || host_changed)) {
     this->next_try_ms_ = 0;  // at once
     this->backoff_ms_ = BACKOFF_FIRST_MS;
@@ -71,26 +65,40 @@ bool RelayClient::set(bool on, const uint8_t *host, size_t host_len) {
   return true;
 }
 
+void RelayClient::leave() {
+  this->on_ = false;
+  this->state_ = RelayState::OFF;
+  this->drop_link_(true);
+}
+
+void RelayClient::drop_link_(bool leave) {
+  if (!this->linked_ && !this->trying_)
+    return;
+  this->close_all_channels_(relay::CLOSE_NORMAL);
+  const uint8_t m[2] = {0, relay::op::LEAVE};
+  if (leave && this->accepted_ && this->io_.send && this->io_.close_after_send && this->io_.send(m, sizeof(m)))
+    this->io_.close_after_send();
+  else if (this->io_.disconnect)
+    this->io_.disconnect();
+  this->linked_ = this->authed_ = this->accepted_ = this->trying_ = false;
+}
+
 void RelayClient::loop(uint32_t now, bool wifi_up) {
   if (!this->on_) {
     this->state_ = RelayState::OFF;
     return;
   }
   if (!wifi_up) {
-    if (this->linked_ || this->trying_) {
-      this->close_all_channels_(relay::CLOSE_NORMAL);
-      if (this->io_.disconnect)
-        this->io_.disconnect();
-      this->linked_ = this->authed_ = this->trying_ = false;
-    }
+    this->drop_link_(false);
     this->state_ = RelayState::NO_INTERNET;
     return;
   }
   if (this->linked_) {
-    if (!this->authed_ && uint32_t(now - this->linked_ms_) >= AUTH_TIMEOUT_MS) {
+    if (!this->accepted_ && uint32_t(now - this->linked_ms_) >= AUTH_TIMEOUT_MS) {
+      this->close_all_channels_(relay::CLOSE_NORMAL);
       if (this->io_.disconnect)
         this->io_.disconnect();
-      this->linked_ = this->trying_ = false;
+      this->linked_ = this->authed_ = this->trying_ = false;
       this->fail_(now, this->backoff_ms_);
       return;
     }
@@ -122,7 +130,7 @@ void RelayClient::connected(uint32_t now) {
   this->trying_ = false;
   this->no_answer_ = false;
   this->linked_ = true;
-  this->authed_ = false;
+  this->authed_ = this->accepted_ = false;
   this->linked_ms_ = now;
   this->roster_sent_ = false;
 }
@@ -144,7 +152,7 @@ void RelayClient::closed(uint16_t code, uint32_t now) {
   const bool was_linked = this->linked_;
   const bool was_authed = this->authed_;
   this->close_all_channels_(relay::CLOSE_NORMAL);
-  this->linked_ = this->authed_ = this->trying_ = false;
+  this->linked_ = this->authed_ = this->accepted_ = this->trying_ = false;
   if (!this->on_) {
     this->state_ = RelayState::OFF;
     return;
@@ -189,12 +197,14 @@ void RelayClient::message(const uint8_t *data, size_t len, uint32_t now) {
       size_t n = relay::encode_auth(this->id_, c.challenge, this->host(), this->random_, m, sizeof(m));
       if (n != 0 && this->io_.send && this->io_.send(m, n)) {
         this->authed_ = true;
-        this->authed_ms_ = now;
         this->state_ = RelayState::CONNECTED;
         this->send_roster_();
       }
       return;
     }
+    case relay::op::READY:
+      this->accepted_ = this->authed_;
+      return;
     case relay::op::OPEN: {
       if (!this->authed_)
         return;

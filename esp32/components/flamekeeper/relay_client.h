@@ -22,21 +22,18 @@ const char *relay_state_name(RelayState s);
 
 class RelayClient : public RelayControl {
  public:
-  static const uint32_t AUTH_TIMEOUT_MS = 10000;   // the relay's CHALLENGE, then the board's AUTH
+  static const uint32_t AUTH_TIMEOUT_MS = 10000;   // the relay's CHALLENGE, the board's AUTH, the relay's READY
   static const uint32_t BACKOFF_FIRST_MS = 2000;
   static const uint32_t BACKOFF_MAX_MS = 300000;
   static const uint32_t BACKOFF_RESET_MS = 600000;  // connected for this time: start again at 2 s
   static const uint32_t REPLACED_WAIT_MS = 60000;   // close 4001: another board took this id
-  // The relay sends no answer to a good AUTH, and closes at once on a bad AUTH (4002). If the socket
-  // stays open for this time after AUTH, the sign-in is valid. Then the board can send the messages
-  // that it must not lose (held pushes, a pending card end).
-  static const uint32_t SIGN_IN_SETTLE_MS = 5000;
 
   // The functions of the socket side.
   struct Io {
     std::function<void(const char *host, const char *path)> connect;  // wss://host + path, subprotocol
     std::function<void()> disconnect;
     std::function<bool(const uint8_t *, size_t)> send;  // one binary message; false if not sent
+    std::function<void()> close_after_send;  // sends what is queued, then closes (1000)
   };
   // The functions of the session side.
   struct Channels {
@@ -57,6 +54,8 @@ class RelayClient : public RelayControl {
   const relay::Identity &identity() const { return this->id_; }
   // RELAY_SET: makes the key pair at the first "on". False: the key pair generation failed.
   bool set(bool on, const uint8_t *host, size_t host_len);
+  // A factory reset: off until the restart, with LEAVE if signed in. The settings are not saved.
+  void leave();
   // The settings changed (on, host, a new key pair): the glue saves them.
   void on_settings(std::function<void()> &&cb) { this->settings_cb_ = std::move(cb); }
 
@@ -79,14 +78,16 @@ class RelayClient : public RelayControl {
   // RELAY_STATUS and the Home Assistant sensor.
   RelayState state() const { return this->state_; }
   bool authed() const { return this->authed_; }
-  bool accepted(uint32_t now) const {
-    return this->authed_ && uint32_t(now - this->authed_ms_) >= SIGN_IN_SETTLE_MS;
-  }
+  // READY came: the relay took the sign-in. Then the board can send the messages that it must not
+  // lose (held pushes, a pending card end).
+  bool accepted() const { return this->accepted_; }
   uint32_t seconds_since_connected(uint32_t now) const;
   uint8_t open_channels() const;
 
  protected:
   void fail_(uint32_t now, uint32_t wait_ms);
+  // Ends the link: LEAVE first when leave is true and the board is signed in (READY came).
+  void drop_link_(bool leave);
   void send_roster_();
   bool roster_changed_() const;
   void close_all_channels_(uint16_t code);
@@ -106,7 +107,7 @@ class RelayClient : public RelayControl {
   bool trying_{false};     // connect() called, waits for connected() or closed()
   bool no_answer_{false};  // the last try got no connection (state 4 during the next tries)
   uint32_t linked_ms_{0};
-  uint32_t authed_ms_{0};  // when AUTH went out
+  bool accepted_{false};   // READY came after AUTH
   bool ever_connected_{false};
   uint32_t last_connected_ms_{0};
   uint32_t next_try_ms_{0};

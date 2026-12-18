@@ -54,6 +54,7 @@ void RelaySocket::connect(const char *host, const char *path, const char *subpro
   this->subprotocol_ = subprotocol;
   this->generation_++;
   this->outbox_.clear();
+  this->close_after_send_ = false;
   xSemaphoreGive(this->lock_);
   if (this->task_ == nullptr) {
     // Below the main loop's priority (ESPHome's loop runs at 1), and on the other core if there is
@@ -74,14 +75,33 @@ void RelaySocket::disconnect() {
   this->host_.clear();
   this->generation_++;
   this->outbox_.clear();
+  this->close_after_send_ = false;
   xSemaphoreGive(this->lock_);
+}
+
+void RelaySocket::close_after_send() {
+  xSemaphoreTake(this->lock_, portMAX_DELAY);
+  this->close_after_send_ = true;
+  xSemaphoreGive(this->lock_);
+}
+
+bool RelaySocket::sent_all_and_closing_() {
+  xSemaphoreTake(this->lock_, portMAX_DELAY);
+  const bool done = this->close_after_send_ && this->outbox_.empty();
+  if (done) {
+    this->close_after_send_ = false;
+    this->host_.clear();
+    this->generation_++;
+  }
+  xSemaphoreGive(this->lock_);
+  return done;
 }
 
 bool RelaySocket::send(const uint8_t *data, size_t len) {
   if (len > MESSAGE_MAX)
     return false;
   xSemaphoreTake(this->lock_, portMAX_DELAY);
-  bool ok = !this->host_.empty() && this->outbox_.size() < 48;
+  bool ok = !this->host_.empty() && !this->close_after_send_ && this->outbox_.size() < 48;
   if (ok)
     this->outbox_.emplace_back(data, data + len);
   xSemaphoreGive(this->lock_);
@@ -256,6 +276,12 @@ void RelaySocket::run_() {
           ok = this->write_frame_(tls, 0x2, m.data(), m.size());
         if (!ok)
           break;
+        if (this->sent_all_and_closing_()) {
+          const uint8_t bye[2] = {0x03, 0xE8};  // 1000
+          this->write_frame_(tls, 0x8, bye, 2);
+          report = false;
+          break;
+        }
         if (ms() - last_ping >= PING_MS) {
           if (unanswered >= 2) {
             ESP_LOGW(TAG, "The relay stopped answering pings");

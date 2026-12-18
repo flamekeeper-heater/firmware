@@ -52,7 +52,8 @@ struct Rig {
                       return false;
                     sent.emplace_back(d, d + n);
                     return true;
-                  }});
+                  },
+                  []() {}});
     push.on_save([this](const fk::PushEngine::Saved &s) {
       saves++;
       last_saved = s;
@@ -77,10 +78,12 @@ struct Rig {
     ch.resize(34, 9);
     relay.message(ch.data(), ch.size(), now);
   }
-  // ...and the relay keeps the socket open: ready when the sign-in holds for the settle time.
+  // ...and the relay takes the sign-in (READY).
   void relay_up() {
     sign_in();
-    step(fk::RelayClient::SIGN_IN_SETTLE_MS);
+    const uint8_t ready[2] = {0, rl::op::READY};
+    relay.message(ready, sizeof(ready), now);
+    step(0);
   }
   // The LIVE messages sent since index `from`.
   std::vector<std::vector<uint8_t>> lives(size_t from = 0) const {

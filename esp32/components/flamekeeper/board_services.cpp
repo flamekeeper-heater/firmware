@@ -825,6 +825,7 @@ Outcome BoardServices::factory_reset() {
   }
   ESP_LOGW(TAG, "Factory reset requested: stopping the heater first");
   this->controller_->set_mode(Mode::OFF, Source::BOARD);
+  this->relay_->leave();  // the relay forgets the board before the key goes
   this->params_answered_ = false;
   this->params_reset_ok_ = false;
   Outcome o = this->controller_->heater()->reset_parameters();

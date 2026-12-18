@@ -326,7 +326,8 @@ void FlamekeeperNet::setup() {
                   this->relay_sock_.connect(host, path, fk::relay::SUBPROTOCOL);
                 },
                 [this]() { this->relay_sock_.disconnect(); },
-                [this](const uint8_t *data, size_t len) { return this->relay_sock_.send(data, len); }});
+                [this](const uint8_t *data, size_t len) { return this->relay_sock_.send(data, len); },
+                [this]() { this->relay_sock_.close_after_send(); }});
     // A channel opens inside relay_loop_: stamp it with the clock of that pass, which update_ then
     // compares against. A fresh millis() here can be later than that clock. Then the sign-in
     // deadline check underflows and closes every relay phone at once.

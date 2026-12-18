@@ -188,6 +188,8 @@ bool parse_control(const uint8_t *in, size_t len, Control &out) {
       out.channel = in[2];
       out.slot = in[3];
       return true;
+    case op::READY:
+      return len == 2;
     case op::CLOSE:
       if (len != 5 || in[2] < 1 || in[2] > CHANNELS)
         return false;

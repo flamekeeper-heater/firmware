@@ -291,9 +291,9 @@ void PushEngine::loop(uint32_t now) {
   }
   this->read_log_(now);
 
-  // The relay is ready when its sign-in is a few seconds old. The relay handles nothing before the
-  // AUTH, then ROSTER and PUSH in order. A refused AUTH closes the socket at once, and loses them.
-  const bool ready = this->relay_.accepted(now);
+  // The relay is ready when it took the sign-in (READY). Before that, a refused AUTH closes the
+  // socket at once, and loses what was sent.
+  const bool ready = this->relay_.accepted();
 
   this->live_loop_(now, ready);
   this->live_keep_save_();

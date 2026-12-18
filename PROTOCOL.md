@@ -1935,7 +1935,10 @@ certificates (and most other public sites), compiled into the firmware.
 
 - **Sign-in:** the board answers the relay's CHALLENGE at once with AUTH (its public key and an
   ECDSA P-256 SHA-256 signature over `"fk1 relay board"` ‖ the challenge ‖ u8 host length ‖ the
-  host as the board dialled it, with `:port` if any).
+  host as the board dialled it, with `:port` if any). The relay answers a good sign-in with READY
+  (`00 08`, no data) and closes a bad one with 4002. Only after READY does the board send what it
+  must not lose (held pushes, a card's end). No READY within 10 s of the connection: the board
+  closes and tries again.
 - **Roster:** right after AUTH, and again whenever a phone key is issued or revoked (`WIFI_KEY`,
   `FORGET_ME`, a factory reset) or the support key comes or goes ([Remote support
   access](#remote-support-access)), the board sends ROSTER: each key's slot and `SHA-256(T)`. An
@@ -1946,6 +1949,10 @@ certificates (and most other public sites), compiled into the firmware.
   after 10 minutes connected. After close code 4001 (another board took this id) it waits 60 s.
 - Nothing goes out while no phone is on it except `ping`, the roster when it changes, pushes and
   live card records.
+- **Leave:** when the relay is turned off (`RELAY_SET` off) or before a factory reset deletes the
+  key, a signed-in board sends LEAVE (`00 09`, no data), then closes with 1000 once it is sent. The
+  relay closes the phones with 4007 ("Reach from anywhere is off") and forgets the board: no
+  offline notice follows. A board that is not signed in sends nothing.
 
 **A phone's session on a channel** is a Wi-Fi session ([Frames](#frames), [Sign-in with a
 key](#sign-in-with-a-key)) with two differences: Info is not sent in the clear first (the board
@@ -2121,7 +2128,7 @@ again (the same card) or the run ends.
 **Who.** Every slot with a phone key whose `PUSH_PREFS` flags have bit 1: the phone that started
 the run (its key slot: the phone whose `SET_MODE` started it, over any
 transport) always; a timer's or frost protection's run with flags bit 2; any other source with
-bit 3. The relay drops the slots that have no card.
+bit 3. The relay drops the slots with no card and no start token.
 
 **Record**, 29 bytes:
 

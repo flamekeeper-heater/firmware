@@ -39,6 +39,8 @@ static const uint8_t OPEN = 0x04;
 static const uint8_t CLOSE = 0x05;
 static const uint8_t PUSH = 0x06;
 static const uint8_t LIVE = 0x07;
+static const uint8_t READY = 0x08;  // relay -> board: the sign-in holds
+static const uint8_t LEAVE = 0x09;  // board -> relay: the board turns the relay off
 }  // namespace op
 
 // Close codes the board sends on a channel.

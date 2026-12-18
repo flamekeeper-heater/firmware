@@ -193,7 +193,8 @@ static void test_drop() {
              [&](const uint8_t *d, size_t n) {
                sent.emplace_back(d, d + n);
                return true;
-             }});
+             },
+             []() {}});
   rc.set_channels({[&](uint8_t ch, int slot) { events.push_back("open " + std::to_string(ch) + " " + std::to_string(slot)); },
                    [&](uint8_t ch, uint16_t code) { events.push_back("close " + std::to_string(ch) + " " + std::to_string(code)); },
                    [](uint8_t, const uint8_t *, size_t) {}});
