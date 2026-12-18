@@ -17,7 +17,6 @@ class FakeHeater : public fk::Heater {
   uint32_t caps{fk::cap::FAN_ONLY | fk::cap::TEMPERATURE | fk::cap::PRIME | fk::cap::PRIME_STOP |
                 fk::cap::PARAMETERS};
   fk::HeaterStatus st;
-  float altitude{NAN};
   std::vector<std::string> calls;
 
   struct Param {
@@ -62,7 +61,6 @@ class FakeHeater : public fk::Heater {
       st.mode = fk::Mode::OFF;
     return fk::Outcome::ok();
   }
-  void set_altitude(float m) override { altitude = m; }
   int fuel_trim = 0, fan_trim = 0, trims_calls = 0, fault_resets = 0, plugs_fitted = 0;
   fk::Outcome glow_plug_fitted() override {
     plugs_fitted++;
@@ -126,10 +124,11 @@ class FakeHeater : public fk::Heater {
         return p.help.c_str();
     return "";
   }
+  uint16_t refuse_id{0};  // param_set refuses this parameter, as the safety MCU can
   fk::Outcome param_set(uint16_t id, int32_t v) override {
     for (auto &p : params)
       if (p.info.id == id) {
-        if (v < p.info.min || v > p.info.max)
+        if (v < p.info.min || v > p.info.max || id == refuse_id)
           return fk::Outcome::refuse(fk::Result::OUT_OF_RANGE, "out of range");
         p.value.staged = true;
         p.value.staged_value = v;
@@ -137,8 +136,16 @@ class FakeHeater : public fk::Heater {
       }
     return fk::Outcome::refuse(fk::Result::OUT_OF_RANGE, "no such parameter");
   }
+  // The safety MCU refuses the start (event 0A): the heater stays off.
+  void refuse_start(uint8_t why) {
+    st.mode = fk::Mode::OFF;
+    emit_(fk::Event::START_REFUSED, fk::Result::REFUSED, why, "");
+  }
   bool refuse_apply{false};  // the heater refuses the next applies, as the safety MCU does later
+  bool silent_apply{false};  // the heater takes the apply and never confirms it
   fk::Outcome param_apply() override {
+    if (silent_apply)
+      return fk::Outcome::ok();
     if (refuse_apply) {
       for (auto &p : params)
         p.value.staged = false;

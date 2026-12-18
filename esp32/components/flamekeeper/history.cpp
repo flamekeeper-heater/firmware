@@ -36,6 +36,7 @@ bool recording_state(HeaterState state) {
     case HeaterState::STOPPING:
     case HeaterState::COOLING:
     case HeaterState::PRIMING:
+    case HeaterState::PAUSED:  // a run the thermostat holds off: the same run, sampled at 15 s
       return true;
     default:
       return false;
@@ -237,9 +238,10 @@ void FlashRing::flush_from(const Store &ram) {
         this->any_ = true;
       }
     }
-    // Bytes 2 on first, then bytes 0-1: a record that a power cut cuts short has no valid head.
+    // Bytes 2 on first, then byte 0, then byte 1 (its high nibble is the kind): a record that a power
+    // cut cuts short has byte 1 erased, and kind 15 with bits 0-11 not 0 is no valid head.
     const size_t at = this->write_page_ * PAGE + PAGE_HEAD + this->write_slot_ * RECORD;
-    if (!this->f_.write(at + 2, rec + 2, RECORD - 2) || !this->f_.write(at, rec, 2))
+    if (!this->f_.write(at + 2, rec + 2, RECORD - 2) || !this->f_.write(at, rec, 1) || !this->f_.write(at + 1, rec + 1, 1))
       return;
     this->next_++;
     if (++this->write_slot_ == PER_PAGE) {
@@ -263,7 +265,7 @@ bool FlashRing::read(uint32_t seq, uint8_t out[RECORD]) const {
   // a power cut cut short: it is lost, and the read answer skips it.
   const uint16_t head = get_u16(out);
   const uint8_t kind = uint8_t(head >> 12);
-  return kind == MARKER ? (head & 0x0FFF) == 0 : kind <= uint8_t(HeaterState::UPDATING);
+  return kind == MARKER ? (head & 0x0FFF) == 0 : kind <= uint8_t(HeaterState::PAUSED);
 }
 
 // ---------------------------------------------------------------- Combined

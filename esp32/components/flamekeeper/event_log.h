@@ -29,6 +29,7 @@ enum class LogKind : uint8_t {
   SUPPORT = 17,          // support access: a = SupportLog, b = the hours when turned on
   MODE_CHANGED = 18,     // a mode change that is not a heat start or a stop: a = the new mode, b = heat mode (heat)
   SELF_TEST_FAILED = 19, // the safety MCU's power-up test failed (LNK-14): a = its failed checks, b = 0
+  START_REFUSED = 20,    // the safety MCU refused a start (event 0A): a = its reason (Reason), b = 0
 };
 // LogKind::SUPPORT's a.
 enum class SupportLog : uint16_t { TURNED_ON = 0, TURNED_OFF = 1, TIME_OVER = 2, OPENED = 3, CLOSED = 4 };

@@ -590,7 +590,7 @@ size_t encode_event(Event event, Result r, uint16_t id, const char *text, uint8_
     memcpy(out + n, text, len);
     return n + len;
   }
-  if (event == Event::ALERT) {  // u8 alert bit, then the text
+  if (event == Event::ALERT || event == Event::START_REFUSED) {  // u8 alert bit or reason, then the text
     size_t n = result(0, uint8_t(event), r, nullptr, out, cap);
     out[n++] = uint8_t(id);
     size_t len = text != nullptr ? strlen(text) : 0;
@@ -755,7 +755,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
                           soot ? float(t.extra(M_BURNOFF_C)) : NAN,             c.param_number(m.derate),
                           c.param_number(m.stop)};
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
-      out[k++] = m.hardware_cutoff ? 0x01 : 0;
+      out[k++] = m.hardware_cutout ? 0x01 : 0;
       for (float x : v) {
         put_u16(out + k, std::isfinite(x) ? uint16_t(int16_t(std::lround(x * 10.0f))) : 0x7FFF);
         k += 2;
@@ -1285,9 +1285,6 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         return result(req, opcode, Result::NOT_SUPPORTED, "not on this board", out, cap);
       return aux_command(req, opcode, arg, n, *x, out, cap);
     }
-    case op::BURNOFF_START:  // the board has no carbon burn-off run: a hot burn clears the soot buildup
-      return result(req, opcode, Result::NOT_SUPPORTED, "carbon burn-off runs were removed", out, cap);
-
     default:
       return result(req, opcode, Result::UNKNOWN_OPCODE, "unknown opcode", out, cap);
   }

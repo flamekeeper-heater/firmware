@@ -122,16 +122,6 @@ bool BondRecency::deserialize(const uint8_t *in, size_t len) {
   return true;
 }
 
-uint32_t passkey_from_random(const std::function<uint32_t()> &rng) {
-  // Reject the top of the range, so all passkeys have the same probability.
-  const uint32_t limit = UINT32_MAX - (UINT32_MAX % PASSKEY_LIMIT);
-  for (;;) {
-    uint32_t r = rng();
-    if (r < limit)
-      return r % PASSKEY_LIMIT;
-  }
-}
-
 void format_passkey(uint32_t key, char *out) { snprintf(out, 7, "%06u", unsigned(key % PASSKEY_LIMIT)); }
 
 bool label_pin(const PinHmac &hmac, uint32_t *pin) {

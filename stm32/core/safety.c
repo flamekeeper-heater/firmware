@@ -33,7 +33,7 @@ static void on_info(void *ctx, link_info *out) {
   out->capabilities = SAFETY_CAPABILITIES;
   out->param_count = (uint8_t) listed_count();
   out->reset_reason = s->reset_reason;
-  out->checks = s->checks;
+  out->checks = (uint8_t) (s->checks | (s->params_default ? LINK_CHECK_PARAMS_DEFAULT : 0u));
   out->self_test_failed = s->power_up_failed;
   out->self_test_peak_ma = s->power_up_peak_ma;
 #ifdef SAFETY_BENCH
@@ -107,9 +107,11 @@ static void on_poll(void *ctx, const link_desired *want, link_status *out) {
     if (starts_refused(s))
       s->start_result = LINK_BUSY;
     else if (want->mode == LINK_MODE_HEAT &&
-             free_a2s * 100u < cap_a2s * SAFETY_GLOW_START_FREE_PERCENT)
+             free_a2s * 100u < cap_a2s * SAFETY_GLOW_START_FREE_PERCENT) {
       s->start_result = LINK_BUSY; /* the glow stage still needs time to cool */
-    else {
+      if (burn_is_off(b) && !b->fault_latched) /* the reason that Status shows, as burn_start sets it */
+        b->fault = BURN_FAULT_NONE, b->why = BURN_WHY_GLOW_COOLING;
+    } else {
       s->start_result = (uint8_t) burn_start(b, want->mode, want->power, s->now, &s->in);
       if (s->start_result == LINK_OK) {
         pump_new_run(&s->pump); /* a new run: the high side gets its one re-arm again */
@@ -288,6 +290,8 @@ static int on_param_apply(void *ctx, uint8_t save) {
   int r = params_apply(&s->params, params_now(s), save);
   if (r == LINK_OK)
     take_params(s);
+  if (r == LINK_OK && save)
+    s->params_default = 0; /* the values that run are saved */
   return r;
 }
 
@@ -336,7 +340,9 @@ void safety_load_plug(safety *s, const uint8_t *image, size_t len) { plug_unpack
 void safety_load_params(safety *s, const uint8_t *image, size_t len) {
   /* At boot, before any start. After a reset with a hot heat exchanger, the sequencer can already
    * be in its cooldown. It then also uses the saved values. */
-  if (params_unpack(&s->params, image, len))
+  int r = params_unpack(&s->params, image, len);
+  s->params_default = r != PARAMS_LOADED;
+  if (r != PARAMS_REJECTED)
     take_params(s);
 }
 

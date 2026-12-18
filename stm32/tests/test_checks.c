@@ -260,6 +260,21 @@ static void test_sensor_and_heat(void) {
   CHECK(b.latch_armed);
 }
 
+/* A test that runs past its time limit fails with the timeout, and drives nothing after it. */
+static void test_timeout(void) {
+  checks c;
+  board b;
+  uint32_t now;
+  setup(&c, &b, &now);
+  run(&c, &b, &now, 1);
+  c.p.timeout_ms = 50; /* shorter than the pre-start test */
+  run(&c, &b, &now, 0);
+  CHECK(c.failed == CHECK_FAIL_TIMEOUT && !checks_busy(&c));
+  checks_obs o = observe(&b, 0, 0);
+  checks_out out = checks_step(&c, now, &o);
+  CHECK(!out.glow_en && !out.pump_pulse_us && out.heartbeat != CHECKS_HB_RUNNING);
+}
+
 int main(void) {
   test_healthy();
   test_power_up_faults();
@@ -267,5 +282,6 @@ int main(void) {
   test_stuck_low_side_drops_enable();
   test_latch_already_armed();
   test_sensor_and_heat();
+  test_timeout();
   return check_report("checks");
 }

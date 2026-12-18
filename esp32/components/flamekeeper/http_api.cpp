@@ -200,6 +200,7 @@ const char *state_word(HeaterState s) {
     case HeaterState::COOLING: return "cooling_down";
     case HeaterState::PRIMING: return "priming";
     case HeaterState::UPDATING: return "updating";
+    case HeaterState::PAUSED: return "paused";
     default: return "unknown";
   }
 }

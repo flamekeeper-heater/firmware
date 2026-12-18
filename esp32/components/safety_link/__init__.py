@@ -2,7 +2,7 @@
 (DESIGN.md; see safety_link.h).
 
 With reset_pin and boot_pin (STM_NRST, STM_BOOT) and the safety MCU's image (mcu_firmware), the
-board can update the safety MCU through its ROM bootloader ("Update heater firmware").
+board can update the safety MCU through its ROM bootloader ("Update safety chip firmware").
 
 The image is stm32/build/safety.bin. stm32/build.sh builds it (the release tools build it first).
 The build refuses an image that is missing, is older than its sources, has no vector table, or
@@ -25,6 +25,9 @@ DEPENDENCIES = ["uart", "flamekeeper"]
 
 CONF_BOOT_PIN = "boot_pin"
 CONF_MCU_FIRMWARE = "mcu_firmware"
+# Development builds: keep the whole record of the first-install probes (WDG-17), written to flash
+# at each start, and show it in the log. Other builds keep only whether an install did not finish.
+CONF_PROBE_RECORD = "probe_record"
 
 # The STM32G030K8's application flash: pages 30 and 31 hold its saved data.
 APP_SIZE = 30 * 2048
@@ -151,6 +154,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_RESET_PIN): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_BOOT_PIN): pins.internal_gpio_input_pin_schema,
             cv.Optional(CONF_MCU_FIRMWARE): MCU_FIRMWARE_SCHEMA,
+            cv.Optional(CONF_PROBE_RECORD, default=False): cv.boolean,
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -163,6 +167,8 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await uart.register_uart_device(var, config)
+    if config[CONF_PROBE_RECORD]:
+        cg.add_define("USE_SAFETY_LINK_PROBE_RECORD")
     if CONF_RESET_PIN in config:
         cg.add(var.set_reset_pin(await cg.gpio_pin_expression(config[CONF_RESET_PIN])))
         cg.add(var.set_boot_pin(await cg.gpio_pin_expression(config[CONF_BOOT_PIN])))

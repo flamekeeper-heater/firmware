@@ -177,8 +177,8 @@ static __attribute__((noinline)) void load(board *b) {
    * The defaults stay, and the next save erases and rewrites the page. */
   size_t n = hal_flash_read(HAL_PAGE_PARAMS, buf, sizeof(buf));
   if (hal_flash_unreadable(HAL_PAGE_PARAMS))
-    b->s.params.save_pending = 1;
-  else if (n > 0)
+    b->s.params.save_pending = 1, b->s.params_default = 1;
+  else
     safety_load_params(&b->s, buf, n);
   /* The fault log: the scan skips a slot that fails its CRC. An ECC error in the log (a torn slot)
    * also causes a rewrite of the page, with the loaded parameters and the good log entries. */
@@ -270,28 +270,42 @@ static void snapshot(board *b, uint8_t which, uint8_t kind, uint8_t step, uint16
 }
 
 /* The board writes the parameters, the plug record, R0 and the fault log to flash only with the heater off.
- * A flash erase stalls the CPU for longer than a heartbeat burst lasts. */
+ * A flash erase stalls the CPU for longer than a heartbeat burst lasts. One pass erases one page at
+ * most: an erase takes up to 40 ms, and the watchdog allows about 80 ms (WDG-16). The work that is
+ * left stays pending for the next pass. */
 static __attribute__((noinline)) void save(board *b) {
   if (!burn_is_off(&b->s.burn))
     return;
-  if (safety_params_save_pending(&b->s)) {
+  /* A save that fails stays pending. When both pages wait, the two take turns, so a page that
+   * fails each time does not hold back the other. */
+  int params = safety_params_save_pending(&b->s), plug = safety_plug_save_pending(&b->s);
+  if (params && (!plug || !b->plug_turn)) {
     uint8_t buf[PARAMS_IMAGE_MAX];
     size_t n = params_pack(&b->s.params, buf, sizeof(buf));
     if (n > 0 && params_page_write(b, buf, n) == 0) /* the fault log goes back after the image */
       safety_params_saved(&b->s);
+    b->plug_turn = 1;
+    return;
   }
-  /* The erase also removes the R0 log: the board writes the saved R0 back first. */
-  if (safety_plug_save_pending(&b->s) && plug_page_rewrite(b) == 0) {
-    safety_plug_saved(&b->s);
-    if (b->s.co_r0_saved != 0)
-      (void) co_log_append(b, b->s.co_r0_saved);
+  /* The erase also removes the R0 log: the board writes the saved R0 back first (no erase). */
+  if (plug) {
+    b->plug_turn = 0;
+    if (plug_page_rewrite(b) == 0) {
+      safety_plug_saved(&b->s);
+      if (b->s.co_r0_saved != 0)
+        (void) co_log_append(b, b->s.co_r0_saved);
+    }
+    return;
   }
   /* A failed write also counts as saved. The next try waits for the next change, so the board does
    * not erase a bad page again and again. */
   uint32_t r0 = safety_co_r0_to_save(&b->s);
   if (r0 != 0) {
+    int erases = b->co_log_next >= BOARD_CO_LOG_SLOTS; /* a full log: the append rewrites the page */
     (void) co_log_append(b, r0);
     safety_co_r0_saved(&b->s, r0);
+    if (erases)
+      return;
   }
   fault_log_flush(b);
 }

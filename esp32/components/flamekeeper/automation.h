@@ -65,7 +65,7 @@ static const uint16_t NO_CLOCK = 1u << 5;
 static const uint16_t FROST_NO_TEMP = 1u << 6;
 static const uint16_t BATTERY_LOW = 1u << 7;
 static const uint16_t GLOW_DRIFT = 1u << 8;
-static const uint16_t BURNOFF_DUE = 1u << 9;
+static const uint16_t CARBON_HIGH = 1u << 9;
 static const uint16_t CO_ALARM = 1u << 10;
 static const uint16_t CO_SENSOR = 1u << 11;
 static const uint16_t GLOW_PLUG_TYPE = 1u << 12;  // a run started with a plug-type warning
@@ -96,6 +96,13 @@ class Automation {
   static constexpr float CUTOFF_START_V = 0.2f;
   static constexpr float CUTOFF_CLEAR_V = 0.5f;
   static_assert(CUTOFF_CLEAR_V > CUTOFF_START_V, "a cleared alert must allow a start");
+  // While the heater starts, the supply may go this far below the cut-off (the glow plug's load).
+  static constexpr float START_SAG_12V = 1.0f;
+  static constexpr float START_SAG_24V = 2.0f;
+  // A frost run with no room temperature stops after this time.
+  static const uint32_t FROST_NO_ROOM_MS = 10 * 60 * 1000;
+  // An automatic start that the heater does not answer waits this many steps before it disarms.
+  static const uint8_t NO_REPLY_TRIES = 3;
   static const size_t TIMERS = 8;
   static const size_t TZ_MAX = 63;
   static const size_t ZONE_NAME_MAX = 40;  // the zone's IANA name, a label
@@ -314,7 +321,7 @@ class Automation {
   // Starts a run as asked. False when the controller refuses it (then it disarms, unless the run
   // only waits for the cooldown: *wait).
   bool start_(Source source, Mode mode, HeatMode heat_mode, uint8_t power, float target_c, bool *wait);
-  void stop_(Source source, const char *why);
+  void stop_(Source source);
   void restore_();
   void set_start_at_(uint32_t utc, const RunSpec &run);
   // nullptr when a run's mode fields are in range (timers and START_AT), else why not.
@@ -371,6 +378,11 @@ class Automation {
   bool stop_asked_{false};    // someone (or this) asked for off during the current run
   bool person_off_{false};    // a person did
   bool own_stop_{false};      // this stops it (low fuel), not a person
+  uint8_t no_reply_starts_{0};  // automatic starts in a row that the heater did not answer
+  uint32_t frost_no_room_ms_{0};  // a frost run has had no room temperature since (0: it has one)
+  bool start_refused_{false};     // the safety MCU refused the start of this run (event 0A)
+  const char *start_refused_text_{""};  // ...and why
+  mutable char start_text_[64]{};  // the last refusal text of start_check_
   uint32_t sensor_chosen_ms_{0};
   uint32_t wired_chosen_ms_{0};  // the wired sensor is the chosen room source since (or now, while not)
   Restore saved_settings_;

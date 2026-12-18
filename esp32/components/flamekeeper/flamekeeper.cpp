@@ -268,6 +268,8 @@ void FlamekeeperHub::setup() {
       ESP_LOGW(TAG, "Failsafe stop: %s", text);
     else if (e == Event::ALERT)
       ESP_LOGW(TAG, "Alert: %s", text);
+    else if (e == Event::START_REFUSED)
+      ESP_LOGW(TAG, "Start refused: %s", text);
     else if (e != Event::PARAM_CHANGED)
       ESP_LOGI(TAG, "Parameters: %s (%s)", text, r == Result::OK ? "ok" : "failed");
     (void) id;
@@ -379,7 +381,6 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
       case SensorKey::BOARD_TEMPERATURE: v = s.board_temp_c; break;
       case SensorKey::POWER_DEMAND: v = s.power_pct; break;
       case SensorKey::ALTITUDE: v = s.altitude_m; break;
-      case SensorKey::RUNNING_TIME: v = std::isnan(s.run_time_s) ? NAN : s.run_time_s / 3600.0f; break;
       case SensorKey::PRIMING_TIME_LEFT: v = s.prime_left_s; break;
       case SensorKey::INTAKE_TEMPERATURE: v = s.intake_c; break;
       case SensorKey::CO: v = s.co_ppm; break;
@@ -389,7 +390,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
         v = s.failsafe_left_s == UINT32_MAX ? NAN : float(s.failsafe_left_s);
         break;
       case SensorKey::FUEL_LEFT: v = s.fuel_left == 0xFF ? NAN : float(s.fuel_left); break;
-      case SensorKey::SOOT_METER: v = s.soot_pct == 0xFF ? NAN : float(s.soot_pct); break;
+      case SensorKey::CARBON_BUILDUP: v = s.soot_pct == 0xFF ? NAN : float(s.soot_pct); break;
       case SensorKey::FUEL_USED: v = float(this->automation_->meter().saved().life_fuel_ml / 1000.0); break;
       case SensorKey::RUN_FUEL_USED: v = this->automation_->meter().saved().run_fuel_ml / 1000.0f; break;
       case SensorKey::FUEL_RATE: v = fuel_rate_l_h(s, this->controller_->tuning()); break;
@@ -750,7 +751,7 @@ void FlamekeeperButton::press_action() {
     case ButtonKind::TANK_FILLED: this->hub_->automation().tank_set(100, Source::HOME_ASSISTANT); break;
     case ButtonKind::REARM_AUTOMATIC: this->hub_->automation().rearm(Source::HOME_ASSISTANT); break;
     case ButtonKind::CLEAR_ALERTS: this->hub_->automation().clear_alerts(0xFFFF); break;
-    case ButtonKind::SOOT_RESET: this->hub_->automation().soot_reset(); break;
+    case ButtonKind::CARBON_RESET: this->hub_->automation().soot_reset(); break;
     case ButtonKind::GLOW_NEW_PLUG: this->hub_->automation().glow_new_plug(); break;
     case ButtonKind::CLEAR_HEATER_FAULT_LOG: c.clear_fault_log(src); break;
   }

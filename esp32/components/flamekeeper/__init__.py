@@ -34,7 +34,7 @@ CONF_COOLDOWN_END = "cooldown_end"
 CONF_GLOW_OFF = "glow_off"
 CONF_DERATE = "derate"
 CONF_STOP = "stop"
-CONF_HARDWARE_CUTOFF = "hardware_cutoff"
+CONF_HARDWARE_CUTOUT = "hardware_cutout"
 CONF_GAUGE_MARKS = "gauge_marks"
 CONF_AUX = "aux"
 CONF_OUTPUT_PIN = "output_pin"
@@ -51,7 +51,7 @@ EXCHANGER_MARKS_SCHEMA = cv.Schema(
         cv.Optional(CONF_GLOW_OFF, default=0): cv.hex_uint16_t,
         cv.Optional(CONF_DERATE, default=0): cv.hex_uint16_t,
         cv.Optional(CONF_STOP, default=0): cv.hex_uint16_t,
-        cv.Optional(CONF_HARDWARE_CUTOFF, default=False): cv.boolean,
+        cv.Optional(CONF_HARDWARE_CUTOUT, default=False): cv.boolean,
     }
 )
 
@@ -103,7 +103,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_GAUGE_MARKS): GAUGE_MARKS_SCHEMA,
         cv.Required(CONF_AUX): cv.All(cv.ensure_list(AUX_WIRE_SCHEMA), cv.Length(min=2, max=2)),
         # The PIN (Bluetooth passkey, PROTOCOL.md) comes from the board key in this eFuse key block
-        # (the factory burns the key). A board whose block holds no key keeps a random PIN.
+        # (the factory burns the key). A board whose block holds no key has the fixed PIN 123456.
         cv.Required(CONF_PIN_EFUSE_KEY): cv.int_range(min=0, max=5),
     }
 ).extend(cv.COMPONENT_SCHEMA)
@@ -121,7 +121,7 @@ async def to_code(config):
     if CONF_EXCHANGER_MARKS in config:
         m = config[CONF_EXCHANGER_MARKS]
         cg.add(var.set_exchanger_params(m[CONF_COOLDOWN_END], m[CONF_GLOW_OFF], m[CONF_DERATE], m[CONF_STOP],
-                                        m[CONF_HARDWARE_CUTOFF]))
+                                        m[CONF_HARDWARE_CUTOUT]))
     for wire in config[CONF_AUX]:
         out = await cg.gpio_pin_expression(wire[CONF_OUTPUT_PIN])
         sense = await cg.get_variable(wire[CONF_SENSE])

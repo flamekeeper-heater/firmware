@@ -63,6 +63,13 @@ struct Rig {
     relay.set(true, nullptr, 0);
     step(0);
   }
+  // Both phones turn the live cards on (off by default): their own runs and the board's.
+  void live_on() {
+    fk::PushPrefs p;
+    p.flags = fk::push::FLAG_ON | fk::push::FLAG_LIVE | fk::push::FLAG_LIVE_BOARD;
+    push.prefs_set(0, p);
+    push.prefs_set(1, p);
+  }
   // The relay connects and the board answers its CHALLENGE.
   void sign_in() {
     relay.connected(now);
@@ -194,7 +201,7 @@ static void test_prefs_and_filters() {
   CHECK(r.push.prefs_set(0, no_burn).accepted());
   fk::PushPrefs got;
   CHECK(r.push.prefs_get(0, got) && got.alerts == no_burn.alerts && got.flags == fk::push::DEFAULT_FLAGS);
-  CHECK(fk::push::DEFAULT_FLAGS == 0x07);
+  CHECK(fk::push::DEFAULT_FLAGS == 0x01);  // live cards off until the user turns them on
   // The board keeps and returns flags bits 1-3 (the live card). It refuses bits 4-7.
   const uint8_t p2[6] = {3, 3, 3, 3, 3, 3};
   CHECK(r.access.issue_app_key(p2) != nullptr && r.access.app_key(2) != nullptr);
@@ -467,6 +474,7 @@ static void test_fan_retry_not_pushed() {
 // whose preferences take the run, as one plain record with the phones it is for.
 static void test_live_card() {
   Rig r;
+  r.live_on();
   r.relay_up();
   r.step(6 * SEC);
   // A run from Home Assistant: others' runs are off by default, so no card.
@@ -563,6 +571,7 @@ static void test_live_card() {
 
 static void test_live_card_rules() {
   Rig r;
+  r.live_on();
   r.relay_up();
   r.step(6 * SEC);
   // A timer's run: the board's runs are on by default, so both phones.
@@ -636,6 +645,7 @@ static void test_live_card_rules() {
 // A thermostat pause keeps the card (heater off, asked bit 1); off asked sets bit 0 until the end.
 static void test_live_card_pause() {
   Rig r;
+  r.live_on();
   r.relay_up();
   r.step(6 * SEC);
   CHECK(r.c.param_set(fk::T_CYCLE, 1, Source::PHONE).accepted());
@@ -676,7 +686,7 @@ static void test_live_card_pause() {
   }
   CHECK(ls[0][3] == fk::push::LIVE_IMPORTANT);  // the pause begins: important
   rec = Rig::live_record(ls.back(), 0);
-  CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::OFF) && rec[5] == 0);
+  CHECK(rec.size() == fk::push::LIVE_RECORD_SIZE && rec[4] == uint8_t(HeaterState::PAUSED) && rec[5] == 0);
   // Cool again: the same card continues, no new start.
   mark = r.sent.size();
   hold(19.0f, 6 * 60 * SEC);
@@ -712,6 +722,7 @@ static void test_live_card_pause() {
 
 static void test_live_card_relay_down() {
   Rig r;
+  r.live_on();
   r.relay_up();
   r.step(6 * SEC);
   r.phone_start(0);
@@ -749,6 +760,7 @@ static void test_live_card_restart() {
   uint32_t card = 0;
   {
     Rig r(keep.data());
+    r.live_on();
     CHECK(r.lives().empty());
     r.relay_up();
     r.step(6 * SEC);
@@ -763,6 +775,7 @@ static void test_live_card_restart() {
   std::vector<uint32_t> keep2 = keep;
   {
     Rig r(keep.data());
+    r.live_on();
     r.relay_up();
     r.step(SEC);
     auto ls = r.lives();
@@ -778,6 +791,7 @@ static void test_live_card_restart() {
   }
   {
     Rig r(keep.data());  // and not again after another restart
+    r.live_on();
     r.relay_up();
     r.step(60 * SEC);
     CHECK(r.lives().empty());
@@ -785,6 +799,7 @@ static void test_live_card_restart() {
   // Back with the heater still running (a board whose heater runs on): the same card, updated at once.
   {
     Rig r(keep2.data(), HeaterState::HEATING);
+    r.live_on();
     r.relay_up();
     r.step(SEC);
     auto ls = r.lives();

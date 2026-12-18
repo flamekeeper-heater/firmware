@@ -164,6 +164,21 @@ static void test_rail_and_open(void) {
   CHECK_EQ(s.c.state, CO_OK);
 }
 
+/* CO-3: a reading at the rail from the first reading on (no R0 learned yet) is very high CO too. A
+ * sensor fault that comes after an alarm shows, and the alarm stays latched. */
+static void test_rail_from_start(void) {
+  sim s;
+  sim_init(&s, 1);
+  s.stuck_adc = CO_ADC_FULL;
+  run(&s, 3 * MIN + 11 * SEC);
+  CHECK(s.c.r0 == 0 && s.c.alarm);
+  CHECK_EQ(s.c.state, CO_ALARM);
+  s.stuck_adc = 10;
+  run(&s, 8 * MIN);
+  CHECK(s.c.fault && s.c.alarm);
+  CHECK_EQ(s.c.state, CO_SENSOR_FAULT);
+}
+
 static void test_heater_check_fails(void) {
   sim s;
   sim_init(&s, 1);
@@ -271,6 +286,7 @@ int main(void) {
   test_noise_at_the_level();
   test_rail_and_open();
   test_open_while_warming();
+  test_rail_from_start();
   test_heater_check_fails();
   test_cold_and_r0();
   test_curve();

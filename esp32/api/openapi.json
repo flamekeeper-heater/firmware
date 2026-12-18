@@ -119,7 +119,7 @@
       "Error": {"type": "object", "required": ["error", "text"], "properties": {"error": {"type": "string", "enum": ["bad_parameter", "bad_token", "other_origin", "no_such_endpoint", "refused", "wrong_host", "too_many_wrong_tokens", "off", "busy"]}, "text": {"type": "string"}, "result": {"type": "integer", "description": "With refused: the protocol's result code"}}},
       "Status": {"type": "object", "properties": {
         "name": {"type": "string", "description": "The heater's name, as set in the app (UTF-8, at most 29 bytes)"},
-        "state": {"type": "string", "description": "unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating"},
+        "state": {"type": "string", "description": "unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating, paused (the thermostat holds the run off)"},
         "controller": {"type": "string", "description": "idle, starting, running, priming, stopping, no_reply"},
         "heater_answering": {"type": "boolean", "description": "Whether the heater answers the board"},
         "wifi_boot": {"type": ["string", "null"], "description": "What the board read for Wi-Fi at its last start: mode on, off, yaml or unread; network own, empty, bad or none; fallback none or restored (a Wi-Fi change cut short by a restart). null with no Wi-Fi"},
@@ -154,7 +154,7 @@
         "fault": {"type": ["object", "null"], "description": "The heater's fault: {\"code\", \"text\", \"retrying\"}; retrying is true while the heater is still trying again by itself. null with none. A fault is reset in the app, not here."},
         "fault_reason": {"type": ["integer", "null"], "description": "Why the heater stopped or refused a start: the safety MCU's reason code (as Telemetry byte 19). null with none"},
         "alerts": {"type": "array", "description": "The active alerts, by name"},
-        "mcu_checks": {"type": ["integer", "null"], "description": "The safety MCU's start-up check bits: 1 option bytes, 2 self-test failed, 4 sensor open; null on a board with no safety MCU or before it answers"},
+        "mcu_checks": {"type": ["integer", "null"], "description": "The safety MCU's start-up check bits: 1 option bytes, 2 self-test failed, 4 sensor open, 8 default heater settings run (the setup runs again); null on a board with no safety MCU or before it answers"},
         "self_test": {"type": ["string", "null"], "description": "The safety MCU's power-up test: the failed checks by name (pump_no_current, latch_rearm, ...), none when it passed or still runs; null as mcu_checks"},
         "self_test_peak_ma": {"type": ["integer", "null"], "description": "The peak pump current of the power-up test's last test pulse; null as mcu_checks", "x-unit": "mA"},
         "pump_fault": {"type": ["string", "null"], "description": "The pump stage's fault: none, overcurrent, low_side, open_coil, high_side; kept until a fault reset; null as mcu_checks"},

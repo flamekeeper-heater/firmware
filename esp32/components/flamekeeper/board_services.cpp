@@ -182,7 +182,6 @@ Outcome BoardServices::set_ha_room_entity(const char *id, size_t len) {
 void BoardServices::setup() {
   this->keys_pref_ = global_preferences->make_preference<KeysPref>(fnv1_hash("flamekeeper_wifi_keys"), true);
   this->pin_pref_ = global_preferences->make_preference<PinPref>(fnv1_hash("flamekeeper_user_pin"), true);
-  this->random_pin_pref_ = global_preferences->make_preference<uint32_t>(fnv1_hash("flamekeeper_ble_passkey"), true);
   this->wifi_pref_ = global_preferences->make_preference<uint8_t>(fnv1_hash("flamekeeper_wifi_mode"), true);
   this->ha_pref_ = global_preferences->make_preference<uint8_t>(fnv1_hash("flamekeeper_ha_on"), true);
   this->wifi_fallback_pref_ =
@@ -404,28 +403,16 @@ void BoardServices::load_pin_() {
       this->key_check_valid_ = key_check(hmac, &this->key_check_);
       from_key = true;
     } else {
-      ESP_LOGE(TAG, "The HMAC peripheral failed: falling back to a random PIN");
+      ESP_LOGE(TAG, "The HMAC peripheral failed: using the fixed PIN of an unprovisioned board");
     }
   } else {
-    ESP_LOGW(TAG, "eFuse key %u holds no board key (not provisioned): using a random PIN", this->efuse_key_);
+    ESP_LOGW(TAG, "eFuse key %u holds no board key (not provisioned): using the fixed PIN", this->efuse_key_);
   }
 #else
-  ESP_LOGE(TAG, "This chip has no HMAC peripheral: using a random PIN");
+  ESP_LOGE(TAG, "This chip has no HMAC peripheral: using the fixed PIN");
 #endif
-  if (!from_key) {
-    // A board without a board key (not provisioned yet) keeps a random PIN.
-    uint32_t key;
-    if (this->random_pin_pref_.load(&key) && passkey_valid(key)) {
-      this->label_pin_ = key;
-    } else {
-      this->label_pin_ = passkey_from_random([] { return random_uint32(); });
-      this->random_pin_pref_.save(&this->label_pin_);
-      settings::write();
-    }
-    char s[7];
-    format_passkey(this->label_pin_, s);
-    ESP_LOGW(TAG, "Development PIN: %s", s);
-  }
+  if (!from_key)
+    this->label_pin_ = UNPROVISIONED_PIN;  // never logged
   PinPref p{};
   this->user_pin_valid_ = this->pin_pref_.load(&p) && p.magic == PIN_MAGIC && passkey_valid(p.pin);
   this->user_pin_ = this->user_pin_valid_ ? p.pin : 0;
@@ -433,7 +420,7 @@ void BoardServices::load_pin_() {
 
 void BoardServices::dump_config() {
   ESP_LOGCONFIG(TAG, "Board services:");
-  ESP_LOGCONFIG(TAG, "  PIN: %s%s", this->key_check_valid_ ? "from the eFuse board key" : "random, kept on the board",
+  ESP_LOGCONFIG(TAG, "  PIN: %s%s", this->key_check_valid_ ? "from the eFuse board key" : "fixed (not provisioned)",
                 this->user_pin_valid_ ? " (changed by the user)" : "");
   if (this->key_check_valid_)
     ESP_LOGCONFIG(TAG, "  Board key check: %08" PRIx32, this->key_check_);  // tools/provision.py
@@ -825,9 +812,17 @@ void BoardServices::restart_soon_(const char *why) {
     restart_at_ms = 1;
 }
 
-void BoardServices::factory_reset() {
+Outcome BoardServices::factory_reset() {
   if (reset_pending)
-    return;
+    return Outcome::ok();
+  // An update of the safety MCU that runs, or that waits for its confirmation, must finish first:
+  // the reset restarts the board and resets the MCU's parameters.
+  HeaterStatus hs;
+  this->controller_->heater()->read_status(hs);
+  if (hs.update_running || hs.update_pending) {
+    ESP_LOGW(TAG, "Factory reset refused: a safety MCU update is not complete");
+    return Outcome::refuse(Result::BUSY, "a safety MCU update is not complete: try again when it is done");
+  }
   ESP_LOGW(TAG, "Factory reset requested: stopping the heater first");
   this->controller_->set_mode(Mode::OFF, Source::BOARD);
   this->params_answered_ = false;
@@ -839,6 +834,7 @@ void BoardServices::factory_reset() {
   reset_pending = true;
   reset_at_ms = millis() + RESET_DELAY_MS;
   this->params_deadline_ms_ = millis() + RESET_WAIT_MS;
+  return Outcome::ok();
 }
 
 Outcome BoardServices::factory_reset_from_app() {
@@ -856,8 +852,7 @@ Outcome BoardServices::factory_reset_from_app() {
       u->update_abort();  // the reset also removes an upload in progress
   }
   ESP_LOGW(TAG, "Factory reset from the app");
-  this->factory_reset();
-  return Outcome::ok();
+  return this->factory_reset();
 }
 
 // ---------------------------------------------------------------- the web page and HTTP API

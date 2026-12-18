@@ -116,7 +116,7 @@ class McuUpdate : public McuUpdater {
   // confirmed yet.
   void load(bool pending);
   void on_save(std::function<void(bool pending)> &&cb) { this->save_cb_ = std::move(cb); }
-  bool pending() const { return this->pending_; }
+  bool pending() const override { return this->pending_; }
 
   // The option word last read (READ_OPTIONS, WRITE_OPTIONS or an update).
   bool optr_known() const { return this->optr_known_; }

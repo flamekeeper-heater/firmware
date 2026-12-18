@@ -2,7 +2,6 @@
 
 #ifdef USE_ESP32
 
-#include <esp_heap_caps.h>
 #include <esp_bt_defs.h>
 #include <esp_gatt_common_api.h>
 
@@ -816,11 +815,8 @@ void FlamekeeperBLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if
       c.since_ms = millis();
       this->conns_.push_back(c);
       const uint8_t *a = param->connect.remote_bda;
-      // The free heap in the log shows the heap cost of each Bluetooth link.
-      ESP_LOGI(TAG, "Phone connected from %02X:%02X:%02X:%02X:%02X:%02X (%u connected; heap %u free, %u block)", a[0],
-               a[1], a[2], a[3], a[4], a[5], (unsigned) this->conns_.size(),
-               (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT),
-               (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+      ESP_LOGI(TAG, "Phone connected from %02X:%02X:%02X:%02X:%02X:%02X (%u connected)", a[0], a[1], a[2], a[3], a[4],
+               a[5], (unsigned) this->conns_.size());
       const esp_gatt_conn_params_t &cp = param->connect.conn_params;  // units 1.25 ms and 10 ms
       ESP_LOGI(TAG, "Phone link: interval %u.%02u ms, latency %u, timeout %u ms", unsigned(cp.interval * 125 / 100),
                unsigned(cp.interval * 125 % 100), unsigned(cp.latency), unsigned(cp.timeout) * 10);
@@ -836,9 +832,7 @@ void FlamekeeperBLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if
                          this->conns_.end());
       // The reason is the HCI code: 0x08 link timeout, 0x13 closed by the phone, 0x16 closed by the
       // board, 0x3D an encrypted packet failed its integrity check here.
-      ESP_LOGI(TAG, "Phone disconnected, reason 0x%02X (heap %u free, %u block)", unsigned(param->disconnect.reason),
-               (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT),
-               (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+      ESP_LOGI(TAG, "Phone disconnected, reason 0x%02X", unsigned(param->disconnect.reason));
       break;
     }
     case ESP_GATTS_WRITE_EVT:

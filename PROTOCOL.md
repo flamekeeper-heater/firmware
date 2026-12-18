@@ -145,7 +145,7 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper rev A2 |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 3. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 4. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -217,7 +217,10 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 
 **Heater state** (the backend maps its own states onto these): 0 unknown (no reply), 1 off,
 2 starting, 3 heating, 4 fan only, 5 stopping, 6 cooling down, 7 priming, 8 updating the heater's
-firmware.
+firmware, 9 paused: the heater is off while the thermostat holds a heat run because the room is
+warm enough (flags bit 6). While the heater stops or cools down at a pause, the state stays 5 or 6
+(with flags bit 6); once it is off, it is 9, not 1. The same states are in Telemetry, the
+[live card](#live-card) record and the [history](#history-of-readings) samples.
 
 **Controller status:** 0 idle, 1 starting / sending a change (also a start accepted that the heater
 has not reported yet: it still says off), 2 running, 3 priming, 4 stopping, 5 no reply from the
@@ -232,9 +235,10 @@ text is the English name of this code.
 | 2 | supply voltage low | 9 | temperature sensor |
 | 3 | supply voltage high | 10 | start failure |
 | 4 | glow plug | 11 | CO above limit |
-| 5 | fuel pump | 12 | intake air sensor |
+| 5 | fuel pump | 12 | board temperature sensor (BOARD_NTC) |
 | 6 | overheat | 13 | heater ↔ board communication |
 | 7 | fan | 14 | not used (a CO sensor fault is alert bit 11 only) |
+| | | 15 | the safety MCU's own supply or clock failed (reasons 21-23): the board needs a check |
 | | | 255 | other (see the reason) |
 
 ### Telemetry (`1003`)
@@ -251,8 +255,8 @@ every 10 s otherwise.
 | 8 | u16 | fan voltage (the fan's drive), 0.01 V |
 | 10 | u16 | fuel pump frequency, 0.01 Hz |
 | 12 | u16 | glow plug power, W: what the plug took, the mean of the last second (each pulse's width x the plug's voltage x its current, both read in the pulse) |
-| 14 | u16 | glow plug voltage, 0.01 V |
-| 16 | u16 | glow plug current, 0.01 A |
+| 14 | u16 | glow plug voltage, 0.01 V, read in the pulse |
+| 16 | u16 | glow plug current, 0.01 A, read in the pulse |
 | 18 | u8 | power the heater is running at, on State byte 3's 1-100 % scale. Ignition: where its ramp is on the power line, up to the Ignition power. Warm-up and heating: the power of the fuel line, before the fuel trims (bytes 42 and 47). Fan only: the fan's own power, after the board-hot and budget caps. 0 in every other step (off, the start checks, preheat, purge, burn-off, cooldown, priming): nothing is on the power line |
 | 19 | u8 | reason: why the heater stopped or refused a start, the safety MCU's code (`stm32/core/burn.h` `BURN_WHY_*`), 0 none |
 | 20 | u16 | CO, ppm |
@@ -329,7 +333,7 @@ after the previous result:
 | `01` | SET_MODE | u8 0 off, 1 heat, 2 fan only | Heater climate mode |
 | `02` | SET_HEAT_MODE | u8 0 power level, 1 temperature | Heat mode select |
 | `03` | SET_POWER | u8 1-100 % (0: out of range) | Power number |
-| `04` | SET_TARGET | i16 0.1 °C | Heater climate target temperature |
+| `04` | SET_TARGET | i16 0.1 °C, 5.0-35.0 °C (outside: `12`) | Heater climate target temperature |
 | `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4); a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
@@ -367,14 +371,13 @@ after the previous result:
 | `72` | METERS | | (Fuel used / Burner hours / Glow plug hours sensors), [Fuel](#fuel-meters-and-tank) |
 | `73` | TANK_SET | u8 fuel in the tank, 0-100 % (100: filled up) | Fuel tank filled button (100) |
 | `74` | ALERTS_CLEAR | u16 alert bits | Clear alerts button |
-| `75` | AUTO_REARM | | Turn frost protection and timers back on button |
+| `75` | AUTO_REARM | | Turn automatic starts back on button |
 | `76` | TIMER_GET | u8 slot | (none), [Timers](#timers) |
 | `77` | TIMER_SET | u8 slot, timer record | (none) |
 | `78` | TIMER_DELETE | u8 slot | (none) |
 | `79` | LOG_READ | u32 first sequence number wanted | (none), [Event log](#event-log) |
 | `7A` | GLOW_HEALTH | | (none), [Glow plug health](#glow-plug-health) |
 | `7B` | GLOW_NEW_PLUG | | New glow plug fitted button |
-| `7C` | BURNOFF_START | | (removed: refused with `13`; the carbon buildup clears by burning hot, [Carbon buildup](#carbon-buildup)) |
 | `7D` | RUN_UNTIL | u32 end, UTC Unix seconds (0: no end) | (none), [Run end](#run-end) |
 | `7E` | START_AT | u32 start, UTC Unix seconds (0: cancel), u16 run minutes (0: no end, 1-1440), u8 mode (1 heat, 2 fan only), u8 heat mode (0 power, 1 temperature), u8 power %, i16 target ×10 °C | (none), [Start at](#start-at) |
 | `7F` | LOG_DETAIL | u32 event log sequence number, u8 part (0 the readings, 1 the burn window) | (none), [Snapshots](#snapshots) |
@@ -451,8 +454,17 @@ Unsolicited events (request id 0) go to every subscribed phone and signed-in app
 | `06` the heater answered a fault reset | `00` cleared, or the heater's refusal | text |
 | `08` an alert came on | `00` | u8 alert bit, then the text the app shows (UTF-8, to the end) |
 | `09` setup finished ([Setup](#setup)) | `00` the heater is set up; otherwise why not (the heater refused, or did not confirm within 60 s) | text |
+| `0A` the heater refused a start | `2F` | u8 why (the safety MCU's reason code, as Telemetry byte 19; 0 none), then the text the app shows |
 
 Codes `02` and `07` are not sent and not reused.
+
+Event `0A` comes when the safety MCU answers a start with a refusal. Its why codes and texts:
+24 "the glow plug driver is cooling: try again in a few minutes" (more than half of the glow budget
+is used), 25 "the heater is still hot: it must cool down first", 26 "the glow plug needs a pause
+(24 V glow limit)"; another code gives that reason's text as for a fault, and no code gives "the
+heater refused the start". The event log gets kind 20. A run that ends this way is not "stopped
+by itself"; an automatic start (timer, frost protection, `START_AT`) turns automatic starts off
+with the text.
 
 ### The heater's fault log
 
@@ -544,13 +556,13 @@ link in the first seconds).
 
 | Offset | Field |
 |---|---|
-| 0 | flags: bit 0 the board has an overheat cut-off in hardware, which stops the heater whatever the firmware does; bits 1-7 0 |
+| 0 | flags: bit 0 the board has an overheat cut-out in hardware, which stops the heater whatever the firmware does; bits 1-7 0 |
 | 1 | cooldown end: after a stop the fan cools the heater below it |
 | 3 | glow plug off: in warm-up the glow plug goes off above it |
-| 5 | flame-out: "Flame-out temperature" (`0x7FFF` while it is off) |
+| 5 | low flame stop: "Low flame stop temperature" (`0x7FFF` while it is off) |
 | 7 | carbon builds below ("Carbon builds below"; `0x7FFF` with "Track carbon buildup" off) |
 | 9 | carbon burns off above ("Carbon burns off above"; `0x7FFF` with tracking off) |
-| 11 | throttle: above it the heater runs at its lowest power |
+| 11 | derate: above it the fuel is cut back, more the hotter it runs (OVH-15) |
 | 13 | overheat stop: above it the firmware stops the heater |
 
 They change only when a setting does: an app reads them again after an accepted `PARAM_SET` or
@@ -851,6 +863,9 @@ a function of the serial alone. Instead:
 5. The board logs a **key check**, the first four bytes of HMAC(board key, `"fk1 key check"`), in
    hex. Production computes the same value and compares, which proves the burned key without a
    pairing. It tells nothing about the PIN. `esp32/tools/provision.py` does these steps.
+
+**A board with no board key** (not provisioned yet) has the fixed PIN 123456. The board never
+logs a PIN.
 
 **Changing it:** `PIN_SET` from any app that is in. The new PIN is kept in NVS and used for new
 pairings from then on; Info byte 2 bit 1 says it was changed. A factory reset deletes it, so the
@@ -1182,7 +1197,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 |---|---|---|
 | 0 | fuel low (at or below "Low fuel alert at") | `TANK_SET` above it |
 | 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop the heater at" |
-| 2 | burn problem: a heater fault, the heater stopped by itself, a flame-out under "Flame-out temperature" (the run stopped), or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
+| 2 | burn problem: a heater fault, the heater stopped by itself, a stop under "Low flame stop temperature" (the run stopped), or the heat exchanger cooling while it burns (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
 | 3 | automatic starts disarmed after a problem | `AUTO_REARM` |
 | 4 | the Bluetooth thermometer has sent no reading for 10 minutes; or the wired sensor, the chosen room source, has none for 10 minutes (its own text) | when it sends one |
 | 5 | timers enabled, but the board does not know the time | when the time is set |
@@ -1194,7 +1209,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 11 | CO sensor fault: the heater runs without CO protection. It stops nothing and refuses no start | the sensor reading plausible again, and the fault reset |
 | 12 | glow plug type: a run started with a plug warning, on a 12 V supply: a 24 V plug (it heats less), or a plug not checked cold since it was fitted (on 24 V such a start is refused) | `GLOW_NEW_PLUG` |
 | 13 | fan-only or priming fault: fan only or priming stopped by itself with a heater fault or a reason, such as a lost link to the heater (nothing burns in either, so no burn problem); the text "fan only stopped by itself (reason)" or "priming stopped by itself (fault)", or a heater fault's text. A stop by itself with no fault and no reason raises no alert (the log has it) | `ALERTS_CLEAR` |
-| 14 | safety chip update failed: the board's own update of the heater's safety chip, the safety MCU (below), failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
+| 14 | safety chip update failed: the board's own update of the safety MCU (below) failed 3 times in a row; the text says whether the heater runs its previous firmware or cannot run until it succeeds. Rev A2 only | `HEATER_UPDATE` ("Try again") starts a new round and clears it while it tries; an update that works; the board's next start tries again |
 
 `ALERTS_CLEAR(mask)` clears only the bits that say so (bits 2, 8 and 13); the others follow their
 cause. Home Assistant has an "Alerts" text sensor with the active alerts, for its own
@@ -1216,8 +1231,8 @@ steady fuel dips 5-10 °C every half hour or so: the 15 °C line stays clear of 
 and the stop each need two readings in a row (10 s apart) past their line, so one odd reading
 neither raises the alert nor stops the heater.
 
-**Flame-out** under an absolute temperature, on every heater: once the heat exchanger has reached
-"Flame-out temperature" (`0x177`, 100 °C by default; 0 turns this off) while heating, two readings
+**Low flame stop** under an absolute temperature, on every heater: once the heat exchanger has reached
+"Low flame stop temperature" (`0x177`, 100 °C by default; 0 turns this off) while heating, two readings
 in a row under it, a second apart, stop the run (source board) as a flame-out: event log kind 4
 with fault 8 (flame-out / fuel shortage) and code 0, alert bit 2 with reason 1 (a heater fault),
 and the automatic starts off (bit 3), as for a fading flame. A start from cold is never cut (it has
@@ -1308,13 +1323,13 @@ answers `00` with no data.
 |---|---|---|---|---|
 | `0x160` | Low battery cut-off | V, 1 decimal | 0 or 9.0-28.0, 11.5 (0 = off) | Battery, basic |
 | `0x178` | Track carbon buildup | on/off | on | Maintenance, basic |
-| `0x170` | Full after | h | 5-500, 50 | Maintenance, basic |
-| `0x171` | Time to burn off | min | 10-30, 20 | Maintenance, advanced |
+| `0x170` | Carbon buildup full after | h | 5-500, 50 | Maintenance, basic |
+| `0x171` | Carbon clear time | min | 10-30, 20 | Maintenance, advanced |
 | `0x179` | Track glow plug wear | on/off | on | Maintenance, basic |
-| `0x173` | Alert when off by | % | 5-80, 30 | Maintenance, advanced |
+| `0x173` | Glow plug wear alert at | % | 5-80, 30 | Maintenance, advanced |
 | `0x174` | Carbon builds below | °C | 100-220, 160 | Maintenance, advanced |
 | `0x175` | Carbon burns off above | °C | 180-250, 220 | Maintenance, advanced |
-| `0x177` | Flame-out temperature | °C | 0-150, 100 (0 = off) | Fuel pump, advanced |
+| `0x177` | Low flame stop temperature | °C | 0-150, 100 (0 = off) | Fuel pump, advanced |
 
 The app asks for the pump size (`0x130`) at onboarding: 0.022 mL per stroke, the pump most heaters
 come with (2 kW heaters too), or another size marked on the pump, with the choice to prorate the
@@ -1339,7 +1354,7 @@ or LiFePO4 battery, 23.0 V a 24 V one):
 
 At every start the board reads the glow plug's hot resistance (glow voltage / current, the median
 over the plug's last 10 s on, once it has been on 15 s). The first 3 starts after a new plug (or
-the first ever) set the plug's baseline. When 3 starts in a row read more than "Alert when off by"
+the first ever) set the plug's baseline. When 3 starts in a row read more than "Glow plug wear alert at"
 % away from it, above or below, alert bit 8 (a plug wearing out usually reads higher). With "Track
 glow plug wear" off there is no alert (one raised clears); the readings and the baseline are still
 taken, so the record is there when it is switched on again. Where the heater reports the
@@ -1355,9 +1370,9 @@ These heaters soot up (a carbon buildup) when they burn cool for long. With "Tra
 a **carbon buildup** by the heat exchanger's temperature, while the heater burns steadily (heating,
 from 5 minutes after it began; starting, warm-up, fan only, stopping and cooling down never count):
 
-- **Under "Carbon builds below"** it grows: "Full after" hours there make 100 %, which raises alert
+- **Under "Carbon builds below"** it grows: "Carbon buildup full after" hours there make 100 %, which raises alert
   bit 9. The bit stays until the buildup is at 0 again.
-- **Above "Carbon burns off above"** it clears: "Time to burn off" minutes there clear 100 %, and
+- **Above "Carbon burns off above"** it clears: "Carbon clear time" minutes there clear 100 %, and
   the time halves for every 15 °C above it, never under 5 minutes for a full clear. Any time
   counts: 10 minutes of a 20-minute clear take half off. State flag bit 3 is set meanwhile.
 - **In between**, neither.
@@ -1372,8 +1387,7 @@ heater cleaned by hand, or one that cannot get hot enough to burn it off. Each t
 by burning or by the reset, the event log gets kind 16 (a = 0 burnt off, 1 reset), so an app can
 say when it was last cleared.
 
-There is no burn-off run any more: `BURNOFF_START` is refused with `13`, State byte 22 is 0, and the
-live card never has kind 3.
+There is no burn-off run: State byte 22 is 0, and the live card never has kind 3.
 
 ### CO
 
@@ -1429,11 +1443,12 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 16 | carbon buildup cleared (it reached 0) | 0 burnt off, 1 reset (`SOOT_RESET`) | |
 | 17 | [remote support access](#remote-support-access) | 0 turned on, 1 turned off, 2 ended by itself (its time is over), 3 a support session opened, 4 it closed | the hours (turned on) |
 | 18 | mode changed: off to fan only or priming, heat to fan only, or the heat mode while heating | the new mode (1 heat, 2 fan only, 3 priming) | heat mode when a is 1 (0 at power, 1 to temperature), else 0 |
-| 19 | the safety chip's power-up test failed (rev A2), once for each new result | its failed checks (the checks that `self_test` names in the [HTTP API](#http-api-and-the-boards-page)): bit 0 latch hold, 1 latch re-arm, 2 static heartbeat, 3 pump high-side fault, 4 pump no current, 5 pump high side on without the heartbeat, 6 pump high side off with it, 7 glow high side on with the enable low, 8 glow high side on without the heartbeat, 9 glow high side off, 10 glow low side stuck, 11 timeout | 0 |
+| 19 | the safety MCU's power-up test failed (rev A2), once for each new result | its failed checks (the checks that `self_test` names in the [HTTP API](#http-api-and-the-boards-page)): bit 0 latch hold, 1 latch re-arm, 2 static heartbeat, 3 pump high-side fault, 4 pump no current, 5 pump high side on without the heartbeat, 6 pump high side off with it, 7 glow high side on with the enable low, 8 glow high side on without the heartbeat, 9 glow high side off, 10 glow low side stuck, 11 timeout | 0 |
+| 20 | the heater refused a start (event `0A`); source: the run's | the safety MCU's why code (24 glow budget, 25 still hot, 26 the 24 V glow window, else as Telemetry byte 19) | 0 |
 
 Each accepted change of mode makes one entry, with who asked: kind 1 (heat starts), 18 (any other
 change) or 2 (off); a stop the heater makes itself is kind 3. Power, target and thermostat cycles
-make none.
+make none: a thermostat pause and its restart are the same run, with no kind 1 or 2.
 
 An app shows unknown kinds as "event n".
 
@@ -1459,7 +1474,7 @@ restarts, written to flash only on those events; a factory reset clears them.
 | 8 | automatic starts disarmed (bit 3) | 17 | glow plug type (bit 12) |
 | 9 | the Bluetooth thermometer not heard (bit 4) | 18 | fan only or priming stopped with a fault (bit 13) |
 | | | 19 | safety chip update failed (bit 14) |
-| | | 20 | the safety chip's power-up test failed (event 19; no alert) |
+| | | 20 | the safety MCU's power-up test failed (event 19; no alert) |
 
 `LOG_DETAIL(seq, part)` answers for any log entry a kept snapshot covers; otherwise `12` ("no
 readings were kept for this entry"). Part 0, the readings, 97 bytes:
@@ -1488,8 +1503,8 @@ Part 1, the heat exchanger window the burn check judged, only for reasons 3, 4 a
 | 37 | u16 | seconds the fuel and air had been steady |
 | 39 | u8 | 0 |
 
-Part 2, the safety chip's record (rev A2), for reasons 1, 2, 18 and 20 when the safety chip sent
-one (otherwise `12`, "no safety chip record was kept for this entry"), 54 bytes. The safety chip
+Part 2, the safety MCU's record (rev A2), for reasons 1, 2, 18 and 20 when the safety MCU sent
+one (otherwise `12`, "no safety chip record was kept for this entry"), 54 bytes. The safety MCU
 takes it in the millisecond a fault latches or a self-test fails, so it shows the inputs the
 decision was made on. It keeps the newest of each kind in RAM only; the board reads it once and
 keeps it here. The counts are raw:
@@ -1501,9 +1516,9 @@ keeps it here. The counts are raw:
 | 2 | u8 | run fault: the reason (Telemetry byte 19); test: 0 |
 | 3 | u8 | run fault: the sequencer step (0 off, 1 fan check, 2 preheat, 3 ignition, 4 purge, 5 warm-up, 6 running, 7 burn-off, 8 cooldown, 9 fan only, 10 priming, 11 pre-start test, 12 fan retry); test: the stage that failed (1 latch hold, 2 wait for the latch re-arm, 3 latch pulse, 4 latch confirm, 5 static high, 6 static low, 7 heartbeat running; 8 pre-start stopped, 9 glow without the heartbeat, 10 heartbeat, 11 glow on) |
 | 4 | u16 | run fault: the pump stage's fault (0 none, 1 overcurrent, 2 low side, 3 open coil, 4 high side); test: its failed checks (event 19's a) |
-| 6 | u8 | run fault: the safety chip's fault log entry; test: 0 |
+| 6 | u8 | run fault: the safety MCU's fault log entry; test: 0 |
 | 7 | u8 | lines: bit 0 OVERHEAT_N (1 the latch armed), bit 1 PUMP_HS_FLT_N (1 no high-side fault), bits 2-3 the heartbeat asked (0 stopped, 1 static high, 2 static low, 3 running), bit 4 the pump command on, bit 5 GLOW_EN, bit 6 LATCH_RESET, bit 7 the CO sensor heater. The outputs are those of the millisecond before |
-| 8 | u32 | ms since the safety chip's reset |
+| 8 | u32 | ms since the safety MCU's reset |
 | 12 | u16 | ms the heartbeat had run without a break (60000 at most) |
 | 14 | u16 x 10 | that millisecond's ADC scan, 12-bit counts of VDDA: GLOW_V, GLOW_I, PUMP_V, FAN_I, PUMP_I, NTC, BOARD, VIN, VREFINT, CO |
 | 34 | u16 | the pump's peak, mA: the stroke in progress (run fault) or the test pulse (test) |
@@ -1515,7 +1530,7 @@ keeps it here. The counts are raw:
 | 46 | u16 | the fan, rpm |
 | 48 | u16 | the fan's target, rpm |
 | 50 | u16 | run fault: seconds in that step; test: 0 |
-| 52 | u16 | VDDA, mV, as the safety chip read it |
+| 52 | u16 | VDDA, mV, as the safety MCU read it |
 
 A count is volts as count / 4095 x VDDA. PUMP_V and GLOW_V are the + wires / 19; VIN is the supply x
 6.8 / 106.8; PUMP_I is 0.45 V/A, GLOW_I 9 mV/A (between pulses), FAN_I 15 mV/A. Example: PUMP_V
@@ -1590,7 +1605,10 @@ the marker's time, then one every interval exactly. Why:
 (1-4), up to the first sample in fan only or priming: the same run as State's run id and the live
 card. A run is a heat run: it begins when heat is accepted while the heater is not heating (off,
 stopping, cooling down, fan only or priming), and a switch to fan only ends it with no marker (the
-samples' heater state shows it). Fan only and priming are sampled at 15 s like a run, but belong to
+samples' heater state shows it). A thermostat pause is the same run: the samples go on at 15 s
+through it, the heater state 5 or 6 while it stops and 9 once it is off, with no why 3 or why 5
+marker at the pause and no why 0 at the restart. The run lasts from its first start until a stop
+by the user, a timer, a fault or any other stop that is not the thermostat's. Fan only and priming are sampled at 15 s like a run, but belong to
 no run and get no why 0 marker; a start of fan only out of off gets a why 3 marker. A run's id is new after every board restart, but a
 run under way when the board restarted has no id until it ends (State's run id is 0), so it carries
 on after its why 2 marker with no why 0. A start the heater never acted on leaves no records and no
@@ -1933,7 +1951,8 @@ kept on the board with the key and deleted with it; a new key starts with the de
   whatever its event mask.
 - Flags: bit 0 notifications on (off: nothing at all); bit 1 the live card on; bit 2
   live cards for the board's own runs (timer, frost protection); bit 3 live cards for
-  others' runs (another phone, Home Assistant, the heater's own controls). Default `0x07`. Bits 4-7
+  others' runs (another phone, Home Assistant, the heater's own controls). Default `0x01`: live
+cards are off until the user turns them on. Bits 4-7
   are 0 (else `12`). A run this phone started always gets its card while bit 1 is on.
 
 ### What is pushed
@@ -1989,7 +2008,7 @@ passes it to the phones' cards unread.
 **When.** A card's run begins when the heater leaves off for starting, heating or fan only (never
 priming or a firmware update) and ends when it is off again with nothing asked of it (State's mode
 off), or another run begins. A thermostat pause is not an end: the card stays on with the heater
-off and asked bit 1, its updates and heartbeat going on, until the thermostat starts the heater
+state 9 and asked bit 1, its updates and heartbeat going on, until the thermostat starts the heater
 again (the same card) or the run ends.
 
 - `start` (event 0) once, important.

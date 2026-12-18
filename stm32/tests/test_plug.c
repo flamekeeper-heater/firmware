@@ -47,7 +47,8 @@ static void test_cold_checks(void) {
   CHECK(plug_judge(&pl, 1260, 0) == PLUG_REFUSE_RANGE);
   CHECK(judge(&pl, 11 * MIN, 12.6, 0.95, 100, 100) == PLUG_REFUSE_RANGE);
   CHECK(judge(&pl, 11 * MIN, 26.0, 3.5, 100, 100) == PLUG_REFUSE_RANGE);
-  CHECK(pl.rec.verified_v == 0);
+  CHECK(judge(&pl, 11 * MIN, 12.6, 0.0, 100, 100) == PLUG_REFUSE_RANGE); /* a shorted lead: not a 12 V plug */
+  CHECK(pl.rec.verified_v == 0 && !pl.save_pending);
 }
 
 static void test_cold_definition(void) {

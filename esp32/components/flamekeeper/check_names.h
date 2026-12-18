@@ -29,8 +29,8 @@ inline void bits_text(uint16_t v, const char *const *names, unsigned count, char
 
 // HELLO's checks bits (LINK_CHECK_*).
 inline void checks_text(uint8_t checks, char *out, size_t cap) {
-  static const char *const NAMES[] = {"option_bytes", "self_test", "ntc_open"};
-  bits_text(checks, NAMES, 3, out, cap);
+  static const char *const NAMES[] = {"option_bytes", "self_test", "ntc_open", "params_default"};
+  bits_text(checks, NAMES, 4, out, cap);
 }
 
 // The power-up test's failed checks, as the MCU's console names them (CHECK_FAIL_* in

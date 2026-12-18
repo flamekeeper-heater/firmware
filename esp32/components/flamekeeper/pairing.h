@@ -111,8 +111,8 @@ class BondRecency {
 
 static const uint32_t PASSKEY_LIMIT = 1000000;  // six digits: 000000..999999
 
-// A uniform six-digit passkey from a 32-bit random source (hardware RNG on the board).
-uint32_t passkey_from_random(const std::function<uint32_t()> &rng);
+// The PIN of a board with no board key (not provisioned yet).
+static const uint32_t UNPROVISIONED_PIN = 123456;
 inline bool passkey_valid(uint32_t key) { return key < PASSKEY_LIMIT; }
 // "012345": always six digits; out holds 7 bytes.
 void format_passkey(uint32_t key, char *out);

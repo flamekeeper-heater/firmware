@@ -67,7 +67,7 @@ const char *alert_name(uint8_t bit) {
   static const char *const NAMES[] = {"Fuel low",
                                       "Fuel too low to run",
                                       "Burn problem",
-                                      "Frost protection and timers off",
+                                      "Automatic starts off",
                                       "No reading from the room sensor",
                                       "Clock not set",
                                       "Frost protection has no room temperature",
@@ -111,9 +111,14 @@ Automation::Automation(Controller &controller) : c_(controller) {
     this->log_(to == Mode::HEAT && from != Mode::HEAT ? LogKind::RUN_STARTED : LogKind::MODE_CHANGED, source,
                uint16_t(to), b);
   });
-  this->c_.on_event([this](Event e, Result, uint16_t, const char *) {
+  this->c_.on_event([this](Event e, Result, uint16_t id, const char *text) {
     if (e == Event::FAILSAFE_STOP)
       this->stop_asked_ = true;
+    if (e == Event::START_REFUSED) {
+      this->log_(LogKind::START_REFUSED, this->c_.status().run_source, id, 0);
+      this->start_refused_ = true;
+      this->start_refused_text_ = text;  // a fixed text (the reason table's)
+    }
   });
   this->c_.on_refresh([this](Status &s) {
     s.alerts = this->alerts_;
@@ -150,9 +155,8 @@ Outcome Automation::start_check_() const {
     return Outcome::refuse(Result::REFUSED, "CO alarm: ventilate the space. Reset the heater fault only once the air is clean");
   const float cutoff = this->c_.tuning().extra(B_CUTOFF) / 10.0f;
   if (cutoff > 0.0f && s.answering && std::isfinite(s.supply_v) && s.supply_v < cutoff + CUTOFF_START_V) {
-    static char why[64];
-    std::snprintf(why, sizeof(why), "battery low (%.1f V): charge it first", s.supply_v);
-    return Outcome::refuse(Result::REFUSED, why);
+    std::snprintf(this->start_text_, sizeof(this->start_text_), "battery low (%.1f V): charge it first", s.supply_v);
+    return Outcome::refuse(Result::REFUSED, this->start_text_);
   }
   return Outcome::ok();
 }
@@ -566,7 +570,7 @@ void Automation::step_fuel_(uint32_t now, const Status &s, uint32_t utc) {
   const bool too_low = stop > 0 && left <= stop;
   this->set_alert_(alert::FUEL_STOP, too_low, "fuel too low to run: fill the tank, then tap Tank filled");
   if (too_low && s.mode != Mode::OFF && !this->stop_asked_)
-    this->stop_(Source::BOARD, "fuel too low to run");
+    this->stop_(Source::BOARD);
 }
 
 // ---------------------------------------------------------------- alerts
@@ -645,22 +649,26 @@ bool Automation::start_(Source source, Mode mode, HeatMode heat_mode, uint8_t po
   this->person_off_ = false;
   this->auto_run_ = source;
   Outcome o = this->c_.set_mode(mode, source);
-  if (o.accepted())
+  if (o.accepted()) {
+    this->no_reply_starts_ = 0;
     return true;
+  }
   this->auto_run_ = Source::NONE;
   this->restore_();
-  if (o.result == Result::NOT_OFF || o.result == Result::BUSY) {  // the heater cools down, or an update runs
+  // The heater cools down, or an update runs. A missed link reply waits a few steps.
+  if (o.result == Result::NOT_OFF || o.result == Result::BUSY ||
+      (o.result == Result::NO_REPLY && ++this->no_reply_starts_ < NO_REPLY_TRIES)) {
     *wait = true;
     return false;
   }
+  this->no_reply_starts_ = 0;
   char why[WHY_MAX];
   std::snprintf(why, sizeof(why), "%s could not start the heater: %s", source_name(source), o.reason);
   this->disarm_(why);
   return false;
 }
 
-void Automation::stop_(Source source, const char *why) {
-  (void) why;
+void Automation::stop_(Source source) {
   this->own_stop_ = true;
   this->c_.set_mode(Mode::OFF, source);
   this->own_stop_ = false;
@@ -682,6 +690,24 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
   if (s.run_id != 0 && s.run_id != this->prev_run_id_)
     this->meter_.new_run();
   this->prev_run_id_ = s.run_id;
+  // A start that the safety MCU refused (event 0A) ends with no "stopped by itself": the event and its
+  // log entry tell why. An automatic start disarms, as for a refusal by the board.
+  const bool refused = this->start_refused_ && run == Source::NONE;
+  if (refused) {
+    this->start_refused_ = false;
+    if (this->auto_run_ != Source::NONE) {
+      char why[WHY_MAX];
+      std::snprintf(why, sizeof(why), "%s could not start the heater: %s", source_name(this->auto_run_),
+                    this->start_refused_text_);
+      this->disarm_(why);
+      if (this->prev_run_ == Source::NONE) {  // the run ended before a step saw it
+        this->restore_();
+        this->auto_run_ = Source::NONE;
+        this->timer_slot_ = -1;
+        this->run_end_utc_ = 0;
+      }
+    }
+  }
   if (this->prev_run_ == Source::NONE && run != Source::NONE) {
     this->glow_read_this_run_ = false;
     this->glow_on_since_ms_ = 0;
@@ -701,7 +727,7 @@ void Automation::step_runs_(uint32_t now, const Status &s) {
   } else if (this->prev_run_ != Source::NONE && run == Source::NONE) {
     this->save_meter_();
     // Priming ends on its own when its time is up: only a fault makes that a problem.
-    if (!this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
+    if (!refused && !this->stop_asked_ && !(this->priming_run_ && s.fault == Fault::NONE)) {
       // Nothing burns in fan only or priming: a stop there with a fault or a reason (a lost link) is
       // "Fan-only or priming fault", not a burn problem. A plain stop there raises no alert.
       const bool no_burn = this->no_burn_run_(s);
@@ -940,7 +966,7 @@ void Automation::step_burn_(uint32_t now, const Status &s) {
     return;
   this->fade_low_ = 0;
   this->fading_from_c_ = NAN;
-  this->stop_(Source::BOARD, "the flame was failing");
+  this->stop_(Source::BOARD);
   this->raise_(alert::BURN,
                "the heater was stopped: its flame was failing. Check the fuel, exhaust and air intake before the "
                "next start",
@@ -948,7 +974,7 @@ void Automation::step_burn_(uint32_t now, const Status &s) {
   this->disarm_("the heater was stopped because its flame was failing");
 }
 
-// A flame-out under an absolute temperature: when this heating went past "Flame-out temperature",
+// The low flame stop: when this heating went past "Low flame stop temperature",
 // two readings in a row (a second apart) under it stop the heater as a flame-out. This check never
 // stops a start from cold, because the start is not past the temperature yet. The ignition check of
 // the heater covers a start that never gets there. Each time the heater leaves heating, it must go
@@ -973,7 +999,7 @@ void Automation::step_flame_out_(uint32_t now, const Status &s) {
     return;
   this->flame_armed_ = false;
   this->flame_low_ = 0;
-  this->stop_(Source::BOARD, "flame-out");
+  this->stop_(Source::BOARD);
   this->log_(LogKind::FAULT, Source::NONE, uint16_t(Fault::FLAME_OUT), 0);
   this->raise_(alert::BURN,
                "the heater was stopped: the flame went out. Check the fuel, exhaust and air intake before the next "
@@ -983,12 +1009,11 @@ void Automation::step_flame_out_(uint32_t now, const Status &s) {
 }
 
 void Automation::step_frost_(uint32_t now, const Status &s) {
-  (void) now;
   const Tuning &t = this->c_.tuning();
   if (t.extra(FR_ENABLED) == 0) {
     this->set_alert_(alert::FROST_NO_TEMP, false, "");
     if (this->auto_run_ == Source::FROST && s.mode != Mode::OFF && !this->stop_asked_)
-      this->stop_(Source::FROST, "frost protection turned off");
+      this->stop_(Source::FROST);
     return;
   }
   const float room = s.room_c;
@@ -996,10 +1021,18 @@ void Automation::step_frost_(uint32_t now, const Status &s) {
   const float frost = t.extra(FR_TEMP) / 10.0f;
   const float stop_at = frost + t.extra(FR_STOP_ABOVE) / 10.0f;
   if (this->auto_run_ == Source::FROST) {
-    if (!std::isnan(room) && room >= stop_at && s.mode != Mode::OFF && !this->stop_asked_)
-      this->stop_(Source::FROST, "frost protection: the room is warm enough");
+    // A frost run stops when the room is warm enough, or after FROST_NO_ROOM_MS with no room
+    // temperature.
+    if (!std::isnan(room))
+      this->frost_no_room_ms_ = 0;
+    else if (this->frost_no_room_ms_ == 0)
+      this->frost_no_room_ms_ = now == 0 ? 1 : now;
+    const bool no_room = this->frost_no_room_ms_ != 0 && uint32_t(now - this->frost_no_room_ms_) >= FROST_NO_ROOM_MS;
+    if ((no_room || (!std::isnan(room) && room >= stop_at)) && s.mode != Mode::OFF && !this->stop_asked_)
+      this->stop_(Source::FROST);
     return;
   }
+  this->frost_no_room_ms_ = 0;
   if (this->disarmed_ || s.run_source != Source::NONE || std::isnan(room) || room > frost)
     return;
   bool wait = false;
@@ -1018,7 +1051,7 @@ void Automation::step_timers_(uint32_t now, const Status &s, uint32_t utc) {
   if (utc == 0)
     return;
   if (this->run_end_utc_ != 0 && utc >= this->run_end_utc_ && s.mode != Mode::OFF && !this->stop_asked_)
-    this->stop_(Source::TIMER, "timer finished");
+    this->stop_(Source::TIMER);
 
   if (this->start_at_utc_ != 0) {
     const RunSpec &r = this->start_at_;
@@ -1306,8 +1339,10 @@ void Automation::step_battery_(uint32_t now, const Status &s) {
   // A heat run the thermostat holds off, whose restart the start check refuses (below the cut-off
   // + 0.2 V): it ends as a running heater stops.
   const bool held = this->c_.restart_refused();
-  // The glow plug pulls any battery down while the heater starts. Only a failing one goes 1 V lower.
-  const float limit = held ? cutoff + CUTOFF_START_V : starting ? cutoff - 1.0f : cutoff;
+  // The glow plug pulls any battery down while the heater starts. Only a failing one goes 1 V lower
+  // (2 V on a 24 V system: a cut-off of 18 V or more).
+  const float sag = cutoff >= Controller::SUPPLY_24V_ABOVE ? START_SAG_24V : START_SAG_12V;
+  const float limit = held ? cutoff + CUTOFF_START_V : starting ? cutoff - sag : cutoff;
   if (!(running || starting || held) || s.mode == Mode::OFF || v >= limit) {
     this->battery_low_since_ms_ = 0;
     return;
@@ -1320,7 +1355,7 @@ void Automation::step_battery_(uint32_t now, const Status &s) {
   std::snprintf(text, sizeof(text), held ? "battery low (%.1f V): the heater was not started again"
                                          : "battery low (%.1f V): the heater was stopped", v);
   this->log_(LogKind::LOW_BATTERY_STOP, Source::NONE, 0, uint32_t(std::lround(v * 1000.0f)));
-  this->stop_(Source::BOARD, "battery low");
+  this->stop_(Source::BOARD);
   this->raise_(alert::BATTERY_LOW, text);
   this->battery_low_since_ms_ = 0;
 }
@@ -1430,7 +1465,7 @@ void Automation::step_maintenance_(uint32_t now, const Status &s, float dt) {
   const bool was_draining = this->soot_draining_;
   this->soot_draining_ = false;
   if (t.extra(M_SOOT_TRACK) == 0) {  // off: nothing counts, no alert; the value is kept
-    this->set_alert_(alert::BURNOFF_DUE, false, "");
+    this->set_alert_(alert::CARBON_HIGH, false, "");
     if (was_draining)
       this->c_.refresh();
     return;
@@ -1446,7 +1481,7 @@ void Automation::step_maintenance_(uint32_t now, const Status &s, float dt) {
     if (hx < float(t.extra(M_SOOT_FLOOR))) {
       this->soot_s_ += dt;
     } else if (hx > burnoff_c && this->soot_s_ > 0.0f) {
-      // "Time to burn off" at the burn-off temperature clears it all; each 15 C above halves the
+      // "Carbon clear time" at the burn-off temperature clears it all; each 15 C above halves the
       // time, never under 5 minutes.
       const float drain_s = std::max(SOOT_DRAIN_MIN_S, float(t.extra(M_LENGTH)) * 60.0f /
                                                            std::exp2((hx - burnoff_c) / SOOT_STEP_C));
@@ -1460,11 +1495,11 @@ void Automation::step_maintenance_(uint32_t now, const Status &s, float dt) {
     this->save_maintenance_now_();
   }
   // Alert bit 9 at 100 %, until the buildup is gone again.
-  const bool due = this->soot_s_ >= full || ((this->alerts_ & alert::BURNOFF_DUE) && this->soot_s_ > 0.0f);
+  const bool due = this->soot_s_ >= full || ((this->alerts_ & alert::CARBON_HIGH) && this->soot_s_ > 0.0f);
   char text[ALERT_TEXT_MAX + 1];
   std::snprintf(text, sizeof(text), "carbon buildup is high: run the heater above %d °C for about %d min",
                 int(t.extra(M_BURNOFF_C)), int(t.extra(M_LENGTH)));
-  this->set_alert_(alert::BURNOFF_DUE, due, text);
+  this->set_alert_(alert::CARBON_HIGH, due, text);
   if (this->soot_draining_ != was_draining)
     this->c_.refresh();
 }
@@ -1481,7 +1516,7 @@ Outcome Automation::soot_reset() {
   this->soot_s_ = 0.0f;
   this->maint_.soot_s = 0;
   this->soot_draining_ = false;
-  this->set_alert_(alert::BURNOFF_DUE, false, "");
+  this->set_alert_(alert::CARBON_HIGH, false, "");
   this->log_(LogKind::SOOT_CLEARED, Source::NONE, 1, 0);
   this->save_maintenance_now_();
   this->c_.refresh();
@@ -1557,7 +1592,7 @@ void Automation::step_co_(const Status &s) {
   this->set_alert_(alert::CO_SENSOR, sensor, "CO sensor fault: the heater runs without CO protection");
   // The safety MCU stops the heater itself; this is the second layer.
   if (alarm && s.mode != Mode::OFF && !this->stop_asked_)
-    this->stop_(Source::BOARD, "CO alarm");
+    this->stop_(Source::BOARD);
 }
 
 }  // namespace flamekeeper

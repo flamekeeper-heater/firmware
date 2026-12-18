@@ -67,7 +67,6 @@ enum class SensorKey : uint8_t {
   GLOW_PLUG_CURRENT,
   POWER_DEMAND,
   ALTITUDE,
-  RUNNING_TIME,
   PRIMING_TIME_LEFT,
   INTAKE_TEMPERATURE,
   CO,
@@ -80,7 +79,7 @@ enum class SensorKey : uint8_t {
   FUEL_RATE,      // L/h at this time: the pump's frequency x the pump size (0 idle)
   BURNER_HOURS,   // lifetime, the board's own count
   GLOW_PLUG_HOURS,
-  SOOT_METER,     // % of the burn-off alert level
+  CARBON_BUILDUP,  // % of the burn-off alert level
   // The heater's fault log (on the safety MCU).
   HEATER_FAULT_LOG_ENTRIES,
   AUX1_VOLTAGE,  // unknown unless the wire is an input
@@ -100,7 +99,7 @@ enum class TextKey : uint8_t {
   RUN_STARTED_BY,
   ALERTS,
   RELAY,
-  FAULT_REASON,  // the cause in addition to the error: the safety MCU's reason (heater.h, Reason)
+  FAULT_REASON,  // the cause in addition to the fault: the safety MCU's reason (heater.h, Reason)
   CO_SENSOR,     // the CO sensor's state (not fitted, warming up, OK, alarm, sensor fault, too cold)
   // The newest entry of the heater's fault log (on the safety MCU), in words.
   LAST_HEATER_FAULT,
@@ -186,8 +185,8 @@ class FlamekeeperHub : public Component {
   }
   // The heater parameters with its heat exchanger thresholds (EXCHANGER_MARKS), from the YAML.
   void set_exchanger_params(uint16_t cooldown_end, uint16_t glow_off, uint16_t derate, uint16_t stop,
-                            bool hardware_cutoff) {
-    this->exchanger_ = Controller::ExchangerParams{cooldown_end, glow_off, derate, stop, hardware_cutoff};
+                            bool hardware_cutout) {
+    this->exchanger_ = Controller::ExchangerParams{cooldown_end, glow_off, derate, stop, hardware_cutout};
   }
   // The Home Assistant room sensor ("Room temperature sensor" in Home Assistant). The YAML gives the
   // entity until one is set in Home Assistant. set_room_entity(): false when the id is not valid.
@@ -446,7 +445,7 @@ enum class ButtonKind : uint8_t {
   TANK_FILLED,
   REARM_AUTOMATIC,
   CLEAR_ALERTS,
-  SOOT_RESET,
+  CARBON_RESET,
   GLOW_NEW_PLUG,
   // Empties the heater's fault log (on the safety MCU).
   CLEAR_HEATER_FAULT_LOG,

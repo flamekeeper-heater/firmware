@@ -38,6 +38,11 @@ typedef struct {
   double max_bucket;
   uint32_t pulses, probes;
   uint32_t last_pulse_ms;
+  /* The current squared x on-time of the last 10 periods (A2 x us), and the passes where its rms
+   * was above 15 A. The longest pulse above 100 A, above 22 A, and of all. */
+  double win_a2us[10];
+  int win_at, window_violations;
+  uint16_t max_w_100a, max_w_22a, max_w;
 } rig;
 
 static void rig_init(rig *r, double r_cold, double r_hot, double vin) {
@@ -81,6 +86,19 @@ static void period(rig *r, uint16_t power_w) {
   }
   if (c.width_us > 0)
     r->last_pulse_ms = r->now;
+  r->win_a2us[r->win_at] = c.width_us > 0 ? i * i * c.width_us : 0;
+  r->win_at = (r->win_at + 1) % 10;
+  double win = 0;
+  for (int k = 0; k < 10; k++)
+    win += r->win_a2us[k];
+  if (win > 15.0 * 15.0 * 10 * PERIOD_MS * 1000 * 1.001)
+    r->window_violations++;
+  if (i > 100 && c.width_us > r->max_w_100a)
+    r->max_w_100a = c.width_us;
+  if (i > 22 && c.width_us > r->max_w_22a)
+    r->max_w_22a = c.width_us;
+  if (c.width_us > r->max_w)
+    r->max_w = c.width_us;
   r->last_width = c.width_us;
   r->last_i = c.width_us > 0 ? i : 0;
   r->last_v = c.width_us > 0 ? r->pl.vin - i * r->pl.r_src : 0;
@@ -137,6 +155,37 @@ static void test_plug(double r_cold, double r_hot, double vin, double want_w) {
   if (check_failures)
     printf("  plug %.2f-%.2f Ohm at %.1f V: early %.1f V rms, mid %.1f W, late %.1f W\n", r_cold, r_hot,
            vin, v_rms_early, mid, late);
+}
+
+/* A cold 12 V plug on a 24 V supply: 0.15 and 0.3 Ohm at 28 V, about 165 A and 88 A with the wiring.
+ * Every pulse stays at 300 us or less above 100 A, at 1500 us or less above 22 A, at 99 % of the
+ * period or less, and the rms of any 10 periods stays at 15 A or less (GLW-4, GLW-5). The board
+ * text names this rule as the only protection of the glow FETs from such a plug. */
+static void test_cold_12v_plug_on_24v(void) {
+  const double ohms[2] = {0.15, 0.3};
+  for (int k = 0; k < 2; k++) {
+    rig r;
+    rig_init(&r, ohms[k], ohms[k], 28.0);
+    r.g.supply_24v = 1;
+    run(&r, 10000, 90);
+    CHECK(r.pulses > 100);
+    CHECK(r.cap_violations == 0 && r.rms_violations == 0 && r.window_violations == 0);
+    CHECK(r.max_w_100a <= 300 && r.max_w_22a <= 1500 && r.max_w <= 4950);
+  }
+  /* The per-pulse caps alone: with the rms cap and the power out of the way, each still holds, at
+   * exactly its limit. */
+  const double plug_ohm[3] = {0.15, 0.3, 1.5};
+  const uint16_t cap_us[3] = {300, 1500, 4950};
+  for (int k = 0; k < 3; k++) {
+    rig r;
+    rig_init(&r, plug_ohm[k], plug_ohm[k], 28.0);
+    r.g.p.i_rms_max_ca = 0xFFFF;
+    r.g.p.p_max_w = 0xFFFF;
+    r.g.p.ramp_ms = 0;
+    run(&r, 500, 0xFFFF);
+    CHECK_EQ(k == 0 ? r.max_w_100a : k == 1 ? r.max_w_22a : r.max_w, cap_us[k]);
+    CHECK(r.max_w <= cap_us[k]);
+  }
 }
 
 static void test_rms_limited(void) {
@@ -368,6 +417,7 @@ int main(void) {
   test_plug(0.2, 1.0, 26.0, 90);   /* 12 V plug, 24 V supply: short pulses at high current */
   test_plug(1.5, 4.5, 26.0, 90);   /* 24 V plug, 24 V supply */
   test_plug(1.5, 4.5, 12.6, 0);    /* 24 V plug, 12 V supply: under-heats, never over */
+  test_cold_12v_plug_on_24v();
   test_rms_limited();
   test_low_supply();
   test_probe_after_gap();

@@ -338,6 +338,35 @@ static void test_self_test_snapshot(void) {
   CHECK_EQ(read_snapshot(&b, LINK_SNAPSHOT_RUN, &r), LINK_OUT_OF_RANGE);
 }
 
+/* U6: the pump's + side reads high while the heartbeat is stopped (a shorted high side). The
+ * pre-start test of a heat start finds it: the start ends in a pump fault, and the glow never
+ * switches on. */
+static void test_pre_start_fails(void) {
+  chip_reset();
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  run(&b, 125000); /* the power-up test, and the glow budget after power-on */
+  CHECK(b.s.power_up_failed == 0);
+  esp32_polls(&b, 100); /* the MCU sees start number 1 */
+  chip.pump_hs_short = 1;
+  int glow_on = 0;
+  for (int i = 0; i < 40; i++) {
+    link_desired w = {2, LINK_MODE_HEAT, 50, 0, 0, 0}; /* a new start number: the start */
+    uint8_t p[LINK_DESIRED_SIZE];
+    link_encode_desired(&w, p);
+    chip.rx_len = link_build_request((uint8_t) (40 + i), LINK_OP_POLL, p, LINK_DESIRED_SIZE, chip.rx);
+    chip.rx_pos = 0;
+    for (int k = 0; k < 50; k++) {
+      run(&b, 1);
+      glow_on |= chip.glow_en || chip.glow_us > 0;
+    }
+  }
+  CHECK(b.s.start_result == LINK_OK);
+  CHECK(!glow_on && sim.stroke_ms == 0);
+  CHECK(b.s.burn.fault == BURN_FAULT_PUMP && b.s.burn.fault_latched && b.s.burn.step == BURN_STEP_OFF);
+  CHECK(b.s.chk.failed & CHECK_FAIL_PUMP_HS_SHORT);
+}
+
 /* GLW-6 through the board: the planner steps once per glow period, on the readings of the timer.
  * If the periods of the timer stop, the planner still steps every 10 ms, so GLOW_EN still follows
  * the burn. */
@@ -1033,6 +1062,87 @@ static void test_fault_log_page_rewrite(void) {
   CHECK(b4.s.log.count == 3 && faultlog_newest_seq(&b4.s.log) == 3 && chip.unreadable == 0);
 }
 
+/* FW-1, WDG-16: one pass erases one page at most. A parameter save, a plug record and a full fault
+ * log that wait together go out in three passes, and all of them reach the flash. */
+static void test_one_erase_per_pass(void) {
+  chip_reset();
+  board b;
+  board_init(&b, chip.now, LINK_RESET_SOFTWARE, 0);
+  run(&b, 1000);
+  fill_fault_log(b.log_next); /* after the entry of the reset */
+  b.log_next = BOARD_FAULT_LOG_SLOTS;
+  b.s.log.uptime_s = BOARD_FAULT_LOG_ERASE_S;
+  note_fault(&b, BURN_FAULT_FAN);
+  b.s.params.live.fan_max_rpm = 4800;
+  b.s.params.save_pending = 1;
+  b.s.plug.rec.verified_v = 12;
+  b.s.plug.save_pending = 1;
+  uint32_t writes = chip.flash_writes;
+  int most = 0;
+  for (int i = 0; i < 100; i++) {
+    uint32_t w = chip.flash_writes;
+    run(&b, 1);
+    if ((int) (chip.flash_writes - w) > most)
+      most = (int) (chip.flash_writes - w);
+  }
+  CHECK_EQ(most, 1);
+  CHECK(!b.s.params.save_pending && !b.s.plug.save_pending && b.s.log.unsaved == 0);
+  CHECK(chip.flash_writes - writes >= 2 && chip.flash_writes - writes <= 3);
+  board b2;
+  board_init(&b2, chip.now, LINK_RESET_POWER_ON, 0);
+  CHECK(b2.s.burn.p.fan_max_rpm == 4800 && b2.s.plug.rec.verified_v == 12);
+  link_fault_entry e;
+  CHECK(faultlog_read(&b2.s.log, 0, &e, 1) == 1 && e.code == BURN_FAULT_FAN);
+}
+
+/* U14: a page whose write fails. Its save stays pending and tries again, and the other page still
+ * saves. The page works again: the save lands. */
+static void test_flash_write_fails(void) {
+  chip_reset();
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  run(&b, 1000);
+  chip.write_fails[HAL_PAGE_PARAMS] = 1;
+  b.s.params.live.fan_max_rpm = 4800;
+  b.s.params.save_pending = 1;
+  b.s.plug.rec.verified_v = 24;
+  b.s.plug.save_pending = 1;
+  run(&b, 100);
+  CHECK(b.s.params.save_pending && !b.s.plug.save_pending);
+  CHECK(chip.flash[HAL_PAGE_PLUG][3] == 24);
+  chip.write_fails[HAL_PAGE_PARAMS] = 0;
+  run(&b, 20);
+  CHECK(!b.s.params.save_pending);
+  board b2;
+  board_init(&b2, chip.now, LINK_RESET_POWER_ON, 0);
+  CHECK(b2.s.burn.p.fan_max_rpm == 4800 && b2.s.plug.rec.verified_v == 24 && !b2.s.params_default);
+}
+
+/* FW-44: a parameter page with no image (a new board) or an unreadable one: the defaults run, and
+ * HELLO tells the ESP32. */
+static void test_params_default_flag(void) {
+  chip_reset();
+  board b;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  CHECK(b.s.params_default && b.s.checks == 0);
+  b.s.params.save_pending = 1;
+  run(&b, 20);
+  CHECK(!b.s.params.save_pending);
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  CHECK(!b.s.params_default);
+  chip.ecc_bad[HAL_PAGE_PARAMS] = 1;
+  board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
+  CHECK(b.s.params_default);
+  const uint8_t hello[1] = {LINK_MAJOR};
+  chip.rx_len = link_build_request(5, LINK_OP_HELLO, hello, 1, chip.rx);
+  chip.rx_pos = 0;
+  sim.tx_len = 0;
+  run(&b, 2);
+  link_info info;
+  CHECK(link_decode_info(link_reply_payload(sim.tx), link_reply_payload_len(sim.tx), &info));
+  CHECK(info.checks == LINK_CHECK_PARAMS_DEFAULT);
+}
+
 int main(void) {
   test_conversions();
   test_pump_oc_threshold();
@@ -1043,6 +1153,7 @@ int main(void) {
   test_pump_overcurrent();
   test_self_test_snapshot();
   test_glow_periods();
+  test_pre_start_fails();
   test_flash_only_when_off();
   test_vdda();
   test_tick_check();
@@ -1058,5 +1169,8 @@ int main(void) {
   test_fault_log_flash();
   test_fault_log_full();
   test_fault_log_page_rewrite();
+  test_one_erase_per_pass();
+  test_flash_write_fails();
+  test_params_default_flag();
   return check_report("board");
 }

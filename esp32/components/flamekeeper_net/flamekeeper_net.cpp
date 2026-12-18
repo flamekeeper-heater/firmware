@@ -363,7 +363,7 @@ void FlamekeeperNet::relay_loop_(uint32_t now, bool online) {
   for (RelaySocket::Event &e : events) {
     switch (e.kind) {
       case RelaySocket::Event::CONNECTED:
-        ESP_LOGI(TAG, "Relay connected (lowest free heap so far %u bytes)", unsigned(this->relay_sock_.handshake_min_free()));
+        ESP_LOGI(TAG, "Relay connected");
         rc->connected(now);
         break;
       case RelaySocket::Event::MESSAGE:

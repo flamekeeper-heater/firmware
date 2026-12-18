@@ -35,7 +35,7 @@ safety MCU (the link protocol between the two, and the CO alarm).
 | `esp32/components/` | The ESPHome components. `flamekeeper/` is the core: plain C++ with host tests. |
 | `esp32/tools/` | Signing, release, network flashing and a QEMU boot test. |
 | `esp32/keys/` | The project's public release key. |
-| `stm32/` | The safety MCU firmware: its core (`core/`: the burn sequencer, the glow pulse planner, the fan controller, the pump stroke driver, the interlock self-tests, the glow plug type check, the parameter table and the link glue), host-tested against a heater model; the board layer (`board/`) and the STM32G030 driver (`hal/`), not yet run on a chip. |
+| `stm32/` | The safety MCU firmware: its core (`core/`: the burn sequencer, the glow pulse planner, the fan controller, the pump stroke driver, the interlock self-tests, the glow plug type check, the parameter table and the link glue), host-tested against a heater model; the board layer (`board/`) and the STM32G030 driver (`hal/`), which run on the first rev A2 boards. |
 | `common/` | C99 shared with the safety MCU: the link codec (`link/`), the CO alarm (`co/`), the STM32G030's flash map and option bits (`g030/`), and the host tests' checks (`test/`). |
 | [PROTOCOL.md](PROTOCOL.md) | The app protocol, over Bluetooth LE and Wi-Fi. |
 | [DESIGN.md](DESIGN.md) | How the firmware is put together, and the link to the safety MCU. |
@@ -103,24 +103,30 @@ that key. To go back to official releases, flash an official image over USB.
 4. **Set it up from the app.** Open the Flamekeeper app near the heater and pair with the PIN on the
    board's label. Wi-Fi and Home Assistant stay off until you switch them on there.
 
-5. **Later updates, over Wi-Fi.** Once the board is on your network, with the heater off:
+5. **Later updates.** A release build updates through the app's board update, which checks that
+   the heater is off. A development build (`flamekeeper-rev-a2-dev.yaml`: the same board with
+   ESPHome's native OTA) also takes updates from a computer on the network, with the heater off:
 
    ```bash
-   tools/flash_signed.sh flamekeeper-rev-a2.yaml <board address>
+   tools/flash_signed.sh flamekeeper-rev-a2-dev.yaml <board address>
    ```
+
+   A board that runs a release build gets the development build over USB (step 3) or from the app.
 
 6. **The safety MCU's firmware** comes inside the ESP32's, and the board installs it by itself
    when the safety MCU runs another version, with the heater off and cold (up to 3 tries, then the
    "Safety chip update failed" alert until the board restarts, or Try again in the app). Home
-   Assistant's "Update heater firmware" starts it at once. The heater stays off until the safety MCU reports the new version.
+   Assistant's "Update safety chip firmware" starts it at once. The heater stays off until the safety MCU reports the new version.
 
 Holding BOOT for 10 seconds while the board runs is a factory reset: every paired phone, setting
-and network is forgotten. The firmware and its signing key stay. A phone paired over Bluetooth can
+and network is forgotten. The firmware and its signing key stay. The board refuses it while a
+safety MCU update runs or waits for its confirmation. A phone paired over Bluetooth can
 start the same reset from the app while the heater is off (`FACTORY_RESET`, PROTOCOL.md).
 
 ## Safety MCU firmware
 
-Needs `arm-none-eabi-gcc` (no vendor HAL or C library). It has not run on a chip yet. The ESP32
+Needs `arm-none-eabi-gcc` (no vendor HAL or C library). It runs on the first rev A2 boards; the
+details not yet checked on the chip are marked UNVERIFIED in the code. The ESP32
 image embeds `stm32/build/safety.bin` and updates the STM32 through its ROM bootloader over the link
 UART; `esp32/tools/release.sh` and `flash_signed.sh` rebuild it from the same checkout before they
 compile. A blank chip gets its option bytes and first image from the ESP32 at the first power-up

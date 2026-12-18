@@ -3,7 +3,6 @@
 #ifdef USE_ESP32
 
 #include <esp_crt_bundle.h>
-#include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_system.h>
 #include <esp_timer.h>
@@ -16,7 +15,6 @@
 #include <strings.h>
 
 #include "esphome/core/log.h"
-#include "esphome/components/flamekeeper/settings_sync.h"
 
 namespace esphome {
 namespace flamekeeper_net {
@@ -216,39 +214,16 @@ void RelaySocket::run_() {
       return same;
     };
 
-    // Do not connect when the heap is low: a failed try backs off, and the board tries again later.
-    // During the check and the handshake, the settings write waits (settings_sync.h): the two
-    // together can empty the heap.
-    flamekeeper::settings::heavy_begin();
-    const uint32_t free8 = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    const uint32_t block = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-    if (free8 < this->min_free_ || block < this->min_block_) {
-      ESP_LOGW(TAG, "Not connecting to the relay: %u bytes free (largest block %u)", unsigned(free8), unsigned(block));
-      flamekeeper::settings::heavy_end();
-      if (current())
-        this->push_({Event::CLOSED, 0, {}});
-      xSemaphoreTake(this->lock_, portMAX_DELAY);
-      if (this->generation_ == gen)
-        this->host_.clear();
-      const bool again = this->generation_ != gen && !this->host_.empty();
-      xSemaphoreGive(this->lock_);
-      if (again)
-        continue;
-      return;
-    }
     esp_tls_cfg_t cfg{};
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.timeout_ms = 10000;
     cfg.common_name = name.c_str();
     esp_tls_t *tls = esp_tls_init();
     bool up = tls != nullptr && esp_tls_conn_new_sync(name.c_str(), int(name.size()), port, &cfg, tls) == 1;
-    const uint32_t low = esp_get_minimum_free_heap_size();
-    this->handshake_min_free_ = low;
     if (up)
-      ESP_LOGI(TAG, "TLS to %s up; lowest free heap so far %u bytes; stack unused %u bytes", name.c_str(),
-               unsigned(low), unsigned(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)));
+      ESP_LOGI(TAG, "TLS to %s up; stack unused %u bytes", name.c_str(),
+               unsigned(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)));
     up = up && current() && this->handshake_(tls, host, path, proto);
-    flamekeeper::settings::heavy_end();
     uint16_t close_code = 0;
     bool report = true;
     if (up) {

@@ -135,6 +135,9 @@ enum {
 #define LINK_CHECK_OPTION_BYTES (1u << 0)
 #define LINK_CHECK_SELF_TEST (1u << 1)
 #define LINK_CHECK_NTC_OPEN (1u << 2)
+/* The saved heater parameters were missing, unreadable or refused at the last reset: the table's
+ * defaults (or some of them) run. It clears with the next apply that saves. Starts stay allowed. */
+#define LINK_CHECK_PARAMS_DEFAULT (1u << 3)
 
 #define LINK_TEXT_MAX 32
 typedef struct {

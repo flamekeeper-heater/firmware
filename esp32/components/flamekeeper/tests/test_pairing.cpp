@@ -158,23 +158,6 @@ static void test_passkey() {
   CHECK(fk::passkey_valid(0));
   CHECK(fk::passkey_valid(999999));
   CHECK(!fk::passkey_valid(1000000));
-
-  // The function rejects the top of the 32-bit range (that part favours low passkeys).
-  std::vector<uint32_t> seq = {UINT32_MAX, 4294000000u, 4293999999u};
-  size_t i = 0;
-  uint32_t k = fk::passkey_from_random([&] { return seq[i++]; });
-  CHECK_EQ(i, 3);
-  CHECK_EQ(k, 999999);
-  // Spread: a simple LCG gives every leading digit.
-  uint32_t x = 12345;
-  int digit[10] = {};
-  for (int n = 0; n < 10000; n++) {
-    uint32_t key = fk::passkey_from_random([&] { return x = x * 1664525u + 1013904223u; });
-    CHECK(fk::passkey_valid(key));
-    digit[key / 100000]++;
-  }
-  for (int d = 0; d < 10; d++)
-    CHECK(digit[d] > 800 && digit[d] < 1200);
 }
 
 static void test_label_pin() {

@@ -1,6 +1,10 @@
 // Controller: common checks, run source, the Home Assistant failsafe (only for runs started from
 // Home Assistant), room temperature with fallback.
+#include <cmath>
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <string>
 #include <vector>
 
 #include "fake_heater.h"
@@ -266,7 +270,6 @@ static void test_altitude_and_events() {
   FakeHeater h;
   fk::Controller c(&h);
   c.set_altitude(812.0f);
-  CHECK(h.altitude == 812.0f);
   c.tick(1, true);
   CHECK(c.status().altitude_m == 812.0f);  // the heater reports none: the board's
   h.st.altitude_m = 400.0f;
@@ -353,6 +356,52 @@ static void test_thermostat_in_controller() {
   CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
   CHECK(c.status().mode == Mode::OFF);
   CHECK(!c.status().thermo_paused);
+
+  // A pause shows as state 9 once the heater is off, with the run's id, through two cycles.
+  auto wait = [&](uint32_t ms) {
+    for (uint32_t end = t + ms; t < end;)
+      c.tick(t += 1000, true);
+  };
+  c.room().home_assistant(18.0f);
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  h.st.state = HeaterState::HEATING;
+  c.tick(t += 1000, true);
+  const uint32_t run = c.status().run_id;
+  CHECK(run != 0);
+  for (int cycle = 0; cycle < 2; cycle++) {
+    c.room().home_assistant(23.0f);
+    wait(11 * MIN);
+    CHECK(h.st.mode == Mode::OFF);
+    h.st.state = HeaterState::COOLING;
+    c.tick(t += 1000, true);
+    CHECK(c.status().state == HeaterState::COOLING && c.status().thermo_paused);
+    h.st.state = HeaterState::OFF;
+    c.tick(t += 1000, true);
+    CHECK(c.status().state == HeaterState::PAUSED);
+    CHECK_EQ(c.status().run_id, run);
+    c.room().home_assistant(19.0f);
+    wait(6 * MIN);
+    CHECK(h.st.mode == Mode::HEAT);
+    h.st.state = HeaterState::HEATING;
+    c.tick(t += 1000, true);
+    CHECK(c.status().state == HeaterState::HEATING);
+    CHECK_EQ(c.status().run_id, run);
+  }
+  // Fan only during a pause is a new start: it goes through the start checks, and a refusal keeps
+  // the held run.
+  c.room().home_assistant(23.0f);
+  wait(11 * MIN);
+  h.st.state = HeaterState::OFF;
+  c.tick(t += 1000, true);
+  CHECK(c.status().state == HeaterState::PAUSED);
+  h.st.supply_v = 25.0f;  // the 11.5 V cut-off does not fit this supply
+  CHECK(c.set_mode(Mode::FAN, Source::HOME_ASSISTANT).result == Result::MISMATCH);
+  CHECK(h.st.mode == Mode::OFF && c.status().thermo_paused && c.status().mode == Mode::HEAT);
+  h.st.supply_v = 12.8f;
+  CHECK(c.set_mode(Mode::FAN, Source::HOME_ASSISTANT).accepted());
+  CHECK(h.st.mode == Mode::FAN && !c.status().thermo_paused);
+  CHECK_EQ(int(c.status().run_source), int(Source::HOME_ASSISTANT));
+  CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
 
   // Warm enough at the start: armed, not started.
   FakeHeater h2;
@@ -489,12 +538,11 @@ static void test_tuning_params() {
   CHECK_EQ(c.status().altitude_trim_pct, -10);
   CHECK_EQ(c.status().fuel_trim_pct, -15);
   CHECK(c.status().altitude_smoothed_m == 2000.0f);
-  // The offset corrects the board's reading: shown, sent to the heater and trimmed on.
+  // The offset corrects the board's reading: shown and trimmed on.
   CHECK(c.param_set(fk::A_OFFSET, -500, Source::PHONE).accepted());
   c.set_altitude(1000.0f);
   c.tick(6000, true);
   CHECK(c.status().altitude_m == 500.0f);
-  CHECK(h.altitude == 500.0f);
   // Stored and loaded back.
   fk::Tuning::Store st;
   c.tuning().save(st);
@@ -543,13 +591,94 @@ static void test_tuning_params() {
   CHECK_EQ(h.fault_resets, 1);
 }
 
+// Every board setting has its Home Assistant entity in packages/flamekeeper.yaml, with the
+// setting's name, and for a number its range and step: a switch for an on/off setting.
+static void test_home_assistant_names() {
+  struct Item {
+    std::string section, name;
+    double multiply{1}, min{NAN}, max{NAN}, step{1};
+  };
+  std::map<long, Item> items;
+  std::string path = __FILE__;
+  path = path.substr(0, path.rfind('/')) + "/../../../packages/flamekeeper.yaml";
+  std::ifstream in(path);
+  CHECK(in.good());
+  std::string line, section;
+  Item item;
+  long id = -1;
+  auto keep = [&]() {
+    if (id >= 0)
+      items[id] = item;
+    item = Item();
+    item.section = section;
+    id = -1;
+  };
+  while (std::getline(in, line)) {
+    const size_t hash = line.find(" #");
+    if (hash != std::string::npos)
+      line.erase(hash);
+    if (!line.empty() && line[0] != ' ' && line[0] != '#') {
+      keep();
+      section = line.substr(0, line.find(':'));
+      item.section = section;
+      continue;
+    }
+    if (line.rfind("  - ", 0) == 0)
+      keep();
+    const size_t colon = line.find(": ");
+    if ((section != "number" && section != "switch") || colon == std::string::npos)
+      continue;
+    std::string key = line.substr(0, colon), value = line.substr(colon + 2);
+    key.erase(0, key.find_first_not_of(" -"));
+    value.erase(value.find_last_not_of(' ') + 1);
+    if (key == "name")
+      item.name = value;
+    else if (key == "parameter")
+      id = std::stol(value, nullptr, 0);
+    else if (key == "multiply")
+      item.multiply = std::stod(value);
+    else if (key == "min_value")
+      item.min = std::stod(value);
+    else if (key == "max_value")
+      item.max = std::stod(value);
+    else if (key == "step")
+      item.step = std::stod(value);
+  }
+  keep();
+  CHECK_EQ(items.size(), fk::Tuning::count());
+  for (size_t i = 0; i < fk::Tuning::count(); i++) {
+    fk::ParamInfo pi;
+    CHECK(fk::Tuning::info(i, pi));
+    auto it = items.find(pi.id);
+    if (it == items.end()) {
+      std::printf("FAIL no Home Assistant entity for 0x%X \"%s\"\n", pi.id, pi.name);
+      g_failures++;
+      continue;
+    }
+    const Item &e = it->second;
+    if (e.name != pi.name) {
+      std::printf("FAIL 0x%X: Home Assistant \"%s\", the table \"%s\"\n", pi.id, e.name.c_str(), pi.name);
+      g_failures++;
+    }
+    if (pi.unit == fk::Unit::ON_OFF) {
+      CHECK(e.section == "switch");
+      continue;
+    }
+    const double scale = std::pow(10.0, pi.decimals);
+    CHECK(e.section == "number");
+    CHECK(e.multiply == scale);
+    CHECK(std::lround(e.min * scale) == pi.min && std::lround(e.max * scale) == pi.max);
+    CHECK(std::lround(e.step * scale) == pi.step);
+  }
+}
+
 // The fault and reason table (controller.cpp): every reason the safety MCU sends has a text and an
 // alert; the fan stall is the one it retries; Home Assistant's texts.
 static void test_fault_table() {
   using fk::Fault;
   using fk::FaultAlert;
   using fk::Reason;
-  for (unsigned r = 0; r <= uint8_t(Reason::TICK); r++) {
+  for (unsigned r = 0; r <= uint8_t(Reason::GLOW_WINDOW); r++) {
     if (r == 20)
       continue;  // not used (CO-2)
     const char *t = fk::reason_text(uint8_t(r));
@@ -559,7 +688,7 @@ static void test_fault_table() {
       CHECK(std::strlen(t) <= 70);  // fits "heater fault: <fault> (<reason> again: ...)"
     }
   }
-  CHECK(fk::reason_text(uint8_t(Reason::TICK) + 1) == nullptr);  // a code not in the table yet
+  CHECK(fk::reason_text(uint8_t(Reason::GLOW_WINDOW) + 1) == nullptr);  // a code not in the table yet
   CHECK(fk::reason_text(0xFF) == nullptr);
   for (unsigned r = 0; r < 256; r++)
     CHECK(fk::reason_retried(uint8_t(r)) == (r == uint8_t(Reason::FAN_STALL) || r == uint8_t(Reason::FAN_SPIN_UP)));
@@ -700,6 +829,33 @@ static void test_setup_all_or_nothing() {
   bad.pump_size = 5000;
   CHECK(c.setup(bad, Source::PHONE).result == Result::OUT_OF_RANGE);
   CHECK_EQ(h.params[0].value.value, 10);
+  // The heater runs, or the user has staged changes: refused, nothing staged.
+  h.st.state = HeaterState::HEATING;
+  CHECK(c.setup(v, Source::PHONE).result == Result::NOT_OFF);
+  h.st.state = HeaterState::OFF;
+  h.st.params_pending = 1;
+  CHECK(c.setup(v, Source::PHONE).result == Result::BUSY);
+  h.st.params_pending = 0;
+  CHECK(!h.params[0].value.staged);
+  // The heater refuses its third value: the two staged before it are discarded.
+  h.refuse_id = 0x82;
+  CHECK(c.setup(v, Source::PHONE).result == Result::OUT_OF_RANGE);
+  CHECK(!h.params[0].value.staged && !h.params[1].value.staged && h.params[0].value.value == 10);
+  CHECK(!c.configured());
+  h.refuse_id = 0;
+  // The heater never confirms: after SETUP_WAIT_MS, event 09 with NO_REPLY, and not set up.
+  h.silent_apply = true;
+  c.tick(1000, true);
+  CHECK(c.setup(v, Source::PHONE).result == Result::STORED);
+  const size_t seen = events.size();
+  c.tick(1000 + fk::Controller::SETUP_WAIT_MS - 1, true);
+  CHECK_EQ(events.size(), seen);
+  c.tick(1000 + fk::Controller::SETUP_WAIT_MS, true);
+  CHECK(events.size() == seen + 1 && events.back().first == int(fk::Event::SETUP) &&
+        events.back().second == int(Result::NO_REPLY));
+  CHECK(!c.configured());
+  h.silent_apply = false;
+  h.param_discard();
   // All good: written, applied, set up.
   v.cutoff = 230;
   CHECK(c.setup(v, Source::PHONE).accepted());
@@ -714,6 +870,27 @@ static void test_setup_all_or_nothing() {
   CHECK(c.param_get(fk::F_PUMP_SIZE, pv) && pv.known && pv.value == 220);
   h.st.supply_v = 25.0f;  // a 24 V supply, as the 23.0 V cut-off says
   CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  CHECK(c.set_mode(Mode::OFF, Source::PHONE).accepted());
+
+  // The safety MCU says in HELLO that it runs default settings (its saved ones were missing or
+  // refused): the board is not set up, and starts are refused until SETUP runs again. The same
+  // HELLO, still read after that SETUP, does not undo it; the next HELLO without the bit leaves it.
+  std::vector<int> configured_cb;
+  c.on_configured_changed([&](bool on) { configured_cb.push_back(on); });
+  h.st.mcu_hellos = 1;
+  h.st.mcu_checks = LINK_CHECK_PARAMS_DEFAULT;
+  c.tick(1000, false);
+  CHECK(!c.configured() && configured_cb.size() == 1 && configured_cb[0] == 0);
+  fk::Outcome refused = c.set_mode(Mode::HEAT, Source::PHONE);
+  CHECK(refused.result == Result::NOT_SET_UP);
+  CHECK(std::strcmp(refused.reason, "set up needed: finish the heater's setup in the app") == 0);
+  CHECK(c.setup(v, Source::PHONE).accepted() && c.configured());
+  c.tick(2000, false);
+  CHECK(c.configured());
+  h.st.mcu_hellos = 2;
+  h.st.mcu_checks = 0;
+  c.tick(3000, false);
+  CHECK(c.configured() && c.set_mode(Mode::HEAT, Source::PHONE).accepted());
 }
 
 // At every start from off, the controller compares the low battery cut-off with the measured supply.
@@ -766,9 +943,10 @@ static void test_pump_size() {
   CHECK_EQ(h.params[1].value.value, 590);
   CHECK_EQ(h.params[2].value.value, 1000);
   CHECK(c.param_get(fk::F_PUMP_SIZE, v) && v.value == 160);
-  // A pump of 10 mL puts Pump max out of range: refused, nothing written.
+  // A pump of 0.010 mL puts Pump max above the pump's 6 Hz limit: refused, nothing written.
   fk::Outcome o = c.set_pump_size(100, true, Source::PHONE);
-  CHECK(o.result == Result::OUT_OF_RANGE && std::strstr(o.reason, "pump max") != nullptr);
+  CHECK(o.result == Result::OUT_OF_RANGE);
+  CHECK(std::strcmp(o.reason, "this pump is too small: pump max would be 9.45 Hz, above the 6 Hz pump limit") == 0);
   CHECK_EQ(h.params[1].value.value, 590);
   CHECK(!h.params[0].value.staged && !h.params[1].value.staged);
   CHECK(c.set_pump_size(5000, true, Source::PHONE).result == Result::OUT_OF_RANGE);
@@ -807,6 +985,7 @@ int main() {
   test_thermostat_in_controller();
   test_thermostat_safety();
   test_tuning_params();
+  test_home_assistant_names();
   test_fault_table();
   test_not_set_up_refuses_runs();
   test_setup_all_or_nothing();

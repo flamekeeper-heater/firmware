@@ -40,7 +40,7 @@ void LinkClient::loop(uint32_t now) {
     if (this->mcu_->owns_uart()) {
       if (!this->lent_) {
         this->lent_ = true;
-        this->down_("updating");
+        this->down_();
         this->outstanding_ = false;
       }
       return;
@@ -59,7 +59,7 @@ void LinkClient::loop(uint32_t now) {
   if (this->outstanding_ && now - this->out_ms_ >= REPLY_TIMEOUT_MS) {
     this->outstanding_ = false;
     if (this->up_ && ++this->misses_ >= MISSES_DOWN)
-      this->down_("no reply");
+      this->down_();
   }
   if (!this->outstanding_)
     this->send_next_(now);
@@ -71,7 +71,7 @@ void LinkClient::loop(uint32_t now) {
 // After the updater: the MCU did a reset, so the link starts again with HELLO.
 void LinkClient::relink_() {
   link_parser_init(&this->parser_, LINK_REPLY);
-  this->down_("updated");
+  this->down_();
   this->outstanding_ = false;
   this->polled_once_ = false;
   this->heard_ms_ = this->now_;
@@ -186,8 +186,7 @@ void LinkClient::send_next_(uint32_t now) {
   }
 }
 
-void LinkClient::down_(const char *why) {
-  (void) why;
+void LinkClient::down_() {
   this->up_ = false;
   this->have_status_ = false;
   this->status_unread_ = false;
@@ -287,6 +286,8 @@ void LinkClient::on_reply_(const uint8_t *f) {
           this->seen_running_ = true;
         if (st.start_result != LINK_OK || st.state == uint8_t(HeaterState::OFF))
           this->mode_ = LINK_MODE_OFF;
+        if (st.start_result != LINK_OK)  // the MCU's reason (or its fault's) says why
+          this->emit_(Event::START_REFUSED, Result::REFUSED, st.fault_detail, "");
       }
       break;
     }
@@ -416,7 +417,7 @@ void LinkClient::on_reply_(const uint8_t *f) {
       this->emit_(Event::PARAMS_APPLIED,
                   result == LINK_OK ? Result::OK : result == LINK_NOT_OFF ? Result::NOT_OFF : Result::REFUSED, 0,
                   result == LINK_OK       ? "saved in the heater"
-                  : result == LINK_NOT_OFF ? "wait until the heater runs or is off (most settings: until it is off)"
+                  : result == LINK_NOT_OFF ? "wait until the heater runs or is off: Pump min and max and Fan min and max apply while it runs, the rest need it off"
                                            : "the heater refused the changes");
       break;
     default:
@@ -456,7 +457,7 @@ Outcome LinkClient::clear_fault_log() {
 }
 
 uint32_t LinkClient::capabilities() const {
-  // The heater firmware update also works on an MCU that does not answer (an incomplete update).
+  // The safety MCU update also works on an MCU that does not answer (an incomplete update).
   uint32_t c = this->mcu_available_() ? cap::FIRMWARE_UPDATE : 0;
   if (!this->up_)
     return c;
@@ -489,6 +490,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
     memcpy(out.mcu_version, this->info_.version, 3);
   out.power_reason = uint8_t(PowerReason::NOT_HEATING);
   out.mcu_checks = this->info_.checks;
+  out.mcu_hellos = this->hello_count_;
   out.self_test_failed = this->info_.self_test_failed;
   out.self_test_peak_ma = this->info_.self_test_peak_ma;
   if (out.state == HeaterState::UNKNOWN)
@@ -512,6 +514,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.fault_log_count = uint8_t(this->log_.size());
   out.update_failed = this->auto_failed_;
   out.install_unfinished = this->install_unfinished_;
+  out.update_pending = this->mcu_ != nullptr && this->mcu_->pending();
   if (this->mcu_running_()) {
     out.update_running = true;
     out.update_progress = this->mcu_->progress();
@@ -579,7 +582,7 @@ Outcome LinkClient::set_mode(Mode mode) {
   if (this->mcu_running_())
     return Outcome::refuse(Result::BUSY, McuUpdater::BUSY_TEXT);
   if (!this->up_ || !this->have_status_)
-    return Outcome::refuse(Result::NO_REPLY, this->incompatible_ ? "the safety MCU speaks an unknown link version"
+    return Outcome::refuse(Result::NO_REPLY, this->incompatible_ ? "the safety chip speaks an unknown link version"
                                                                   : "the heater does not answer");
   if (this->info_.checks & LINK_CHECK_SELF_TEST) {  // no starts until the MCU resets
     char failed[64];
@@ -864,7 +867,7 @@ Outcome LinkClient::param_set(uint16_t id, int32_t value) {
   Param *p = this->param_(id);
   if (p == nullptr)
     return Outcome::refuse(Result::OUT_OF_RANGE, "no such parameter");
-  if (p->desc.flags & 0x04)
+  if (p->desc.flags & pflag::READ_ONLY)
     return Outcome::refuse(Result::REFUSED, "read-only");
   if (value < p->desc.min || value > p->desc.max ||
       (p->desc.step > 1 && (value - p->desc.min) % p->desc.step != 0))

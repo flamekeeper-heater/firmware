@@ -31,18 +31,6 @@ class RelaySocket {
   static const uint32_t PING_MS = 45000;
   // In a measurement on the classic ESP32, the handshake used 3.96 KB of a 7 KB stack: 1.6 KB to spare.
   static const uint32_t STACK_SIZE = 5632;
-  // A TLS handshake takes about 25 KB of heap on the classic ESP32 (measured), in pieces. With
-  // dynamic buffers, each received record gets a buffer of its own size. The largest is the server's
-  // certificates (2.5 KB for relay.flamekeeper.app; a long RSA chain is about 6 KB). The handshake
-  // starts only with this much free heap and a block this large, so the board always has enough
-  // heap. A handshake that still finds no room fails like any other, and the board tries again later.
-  // Defaults; a board sets its own values from its measured handshake peak (set_gate).
-  static const uint32_t MIN_FREE_TO_CONNECT = 32768;
-  static const uint32_t MIN_BLOCK_TO_CONNECT = 8192;
-  void set_gate(uint32_t min_free, uint32_t min_block) {
-    this->min_free_ = min_free;
-    this->min_block_ = min_block;
-  }
 
   struct Event {
     enum Kind : uint8_t { CONNECTED, MESSAGE, CLOSED } kind;
@@ -58,8 +46,6 @@ class RelaySocket {
   bool send(const uint8_t *data, size_t len);
   // What happened since the last call, in order, added to out.
   void poll(std::deque<Event> &out);
-  // The lowest free heap seen during the TLS handshake (for the measurements), 0 before the first.
-  uint32_t handshake_min_free() const { return this->handshake_min_free_; }
 
  protected:
   static void task_main_(void *arg);
@@ -76,8 +62,6 @@ class RelaySocket {
   uint32_t generation_{0};  // connect() and disconnect() increment it: a task with an older value stops
   std::deque<std::vector<uint8_t>> outbox_;
   std::deque<Event> events_;
-  volatile uint32_t handshake_min_free_{0};
-  uint32_t min_free_{MIN_FREE_TO_CONNECT}, min_block_{MIN_BLOCK_TO_CONNECT};
   // The task's buffers (reserved once for each connection when it comes up; only the task uses them).
   std::vector<uint8_t> frame_;    // an outbound frame: header and masked payload, one TLS write
   std::vector<uint8_t> rx_;       // bytes read, not yet a whole frame

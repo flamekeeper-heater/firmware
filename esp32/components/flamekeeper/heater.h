@@ -51,6 +51,9 @@ enum class HeaterState : uint8_t {
   COOLING = 6,
   PRIMING = 7,
   UPDATING = 8,
+  // The heater is off while the thermostat holds a heat run: the room is warm enough. The controller
+  // sets it (Status, not a backend): while the heater stops or cools down, the state stays 5 or 6.
+  PAUSED = 9,
 };
 
 // The power scale, 1..100 % (1 the low end of the heater's range, 100 its maximum), and the level the
@@ -119,6 +122,10 @@ enum class Reason : uint8_t {
   VDDA_HIGH = 21,       // the safety MCU's 3.3 V supply above 3.6 V
   VDDA_LOW = 22,        // the safety MCU's 3.3 V supply below 3.0 V, or never up after a reset
   TICK = 23,            // the safety loop's clock and the second clock disagree
+  // Why a start is refused, with no fault:
+  GLOW_BUDGET = 24,     // more than half of the glow budget is used: the glow plug driver cools
+  STILL_HOT = 25,       // the heater is still hot (NOT_OFF)
+  GLOW_WINDOW = 26,     // the 24 V glow window (REFUSED)
 };
 
 static const size_t MCU_SNAPSHOT_SIZE = 54;  // LINK_SNAPSHOT_SIZE
@@ -212,6 +219,7 @@ struct HeaterStatus {
   // what it and its controller do now
   bool answering{false};
   bool update_running{false};
+  bool update_pending{false};  // an update erased the safety MCU's flash, and its new firmware is not confirmed yet
   HeaterState state{HeaterState::UNKNOWN};
   ControlStatus control{ControlStatus::NO_REPLY};
   Fault fault{Fault::NONE};
@@ -219,7 +227,7 @@ struct HeaterStatus {
   uint16_t prime_left_s{0};
   uint8_t params_pending{0};
   bool plug_warning{false};  // the run started although the glow plug may not be the type set
-  float update_progress{NAN};  // %, heater firmware update
+  float update_progress{NAN};  // %, safety MCU update
   bool update_failed{false};   // the board's own update of the heater's firmware gave up (alert bit 14)
   // WDG-17: the safety MCU's first install stopped in this ESP32's restart. The link stays silent
   // until a power-on (alert bit 14).
@@ -229,6 +237,7 @@ struct HeaterStatus {
   bool mcu_known{false};
   uint8_t mcu_version[3]{};       // the safety MCU's firmware: major, minor, patch; 0.0.0 until it answers
   uint8_t mcu_checks{0};          // LINK_CHECK_*
+  uint32_t mcu_hellos{0};         // the safety MCU's HELLO replies heard: a new one brings new checks
   uint16_t self_test_failed{0};   // the power-up test's failed checks (check_names.h)
   uint16_t self_test_peak_ma{0};  // the peak pump current of its last test pulse
 
@@ -384,6 +393,7 @@ enum class Event : uint8_t {
   PARAMS_DEFAULTS = 0x07,  // the heater's answer to "parameters back to defaults" (factory reset)
   ALERT = 0x08,            // an alert came on (id = the alert bit)
   SETUP = 0x09,            // SETUP's outcome: OK, the board is set up; else why not
+  START_REFUSED = 0x0A,    // the safety MCU refused a start (id = its reason; the controller adds the text)
 };
 
 class HeaterListener {
@@ -417,8 +427,6 @@ class Heater {
   // Flamekeeper safety MCU). Heaters that keep their own do nothing.
   virtual Outcome reset_parameters() { return Outcome::ok(); }
 
-  // Inputs from the board: NAN when unknown.
-  virtual void set_altitude(float metres) { (void) metres; }
   // The fuel trim and the fan trim (both %, -30..30; the fuel trim includes the altitude trim)
   // the controller wants applied.
   virtual void set_trims(int fuel_pct, int fan_pct) {

@@ -101,7 +101,7 @@ input.min{width:84px;text-align:center}
 const API = '/api/http/v1', KEY = 'fk-token', UNIT = 'fk-unit', SWITCH = 'Settings › API';
 const GAL = 3.785411784;
 const $ = (id) => document.getElementById(id);
-const WORDS = { off: 'Off', starting: 'Starting', heating: 'Heating', cooling: 'Cooling down', fan_only: 'Fan only', priming: 'Priming', error: 'Fault' };
+const WORDS = { off: 'Off', starting: 'Starting', heating: 'Heating', cooling: 'Cooling down', fan_only: 'Fan only', priming: 'Priming', paused: 'Paused', error: 'Fault' };
 const BY = { phone: 'a phone', wifi_app: 'a phone on Wi-Fi', relay_app: 'a phone over the internet', home_assistant: 'Home Assistant', board: 'the board', frost: 'frost protection', timer: 'a timer', browser: 'a web browser', http_api: 'the web page or API' };
 let token = null, last = null, timer = null, unit = 'C';
 try { token = localStorage.getItem(KEY); unit = localStorage.getItem(UNIT) || (/-US$/i.test(navigator.language) ? 'F' : 'C'); } catch {}
@@ -156,7 +156,7 @@ const frac = (v, lo, hi) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
 
 function paint(s, stale) {
   document.body.classList.toggle('stale', stale);
-  const tone = s.state === 'fan_only' ? 'fan' : WORDS[s.state] ? s.state : 'off', L = s.limits, byTemp = s.heat_mode === 'temperature';
+  const tone = s.state === 'fan_only' ? 'fan' : s.state !== 'paused' && WORDS[s.state] ? s.state : 'off', L = s.limits, byTemp = s.heat_mode === 'temperature';
   const st = $('state'); st.textContent = WORDS[s.state] || s.state; st.style.color = `var(--${tone})`;
   // The arc: the target in the board range, or the power. The dot: the room on that range.
   const f = byTemp ? frac(s.target_c, L.target_min_c, L.target_max_c) : (s.power_percent ?? 0) / 100;

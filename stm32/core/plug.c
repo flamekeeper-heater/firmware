@@ -65,6 +65,8 @@ uint8_t plug_judge(plug *pl, uint16_t vin_cv, uint16_t probe_ca) {
   uint16_t r = plug_r_mohm(vin_cv, probe_ca);
   uint8_t type;
 
+  if (r == 0xFFFFu || r < 50u)
+    return PLUG_REFUSE_RANGE; /* open, or a dead short: no start, warm or cold */
   if (pl->last_cold) {
     type = plug_type_of(p, r); /* GLW-10 */
     if (type == 0)
@@ -73,8 +75,6 @@ uint8_t plug_judge(plug *pl, uint16_t vin_cv, uint16_t probe_ca) {
       pl->save_pending = 1;
     pl->rec.verified_v = type;
   } else {
-    if (r == 0xFFFFu || r < 50u)
-      return PLUG_REFUSE_RANGE; /* open, or a dead short: no start, warm or cold */
     type = pl->rec.verified_v;
     /* GLW-11: no recorded type. A reading below the 24 V plug's cold minimum is a 12 V plug on any
      * supply, warm or cold: a 24 V plug never reads less than that. */

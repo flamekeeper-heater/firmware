@@ -62,7 +62,9 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
       global_preferences->sync();  // the flag is there for a power loss
     });
     this->set_mcu_updater(&this->updater_);
-    // WDG-17: the record of the first-install probes, kept over restarts and power cuts.
+#ifdef USE_SAFETY_LINK_PROBE_RECORD
+    // WDG-17, development builds: the whole record of the first-install probes, written at each
+    // start and kept over restarts and power cuts.
     this->record_pref_ =
         global_preferences->make_preference<fk::McuUpdate::ProbeRecord>(fnv1_hash("safety_link_probe_record"));
     fk::McuUpdate::ProbeRecord record{};
@@ -75,6 +77,27 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
       this->record_pref_.save(&r);
       global_preferences->sync();  // read after a restart or a power cut
     });
+#else
+    // WDG-17: only whether an install did not finish (the loader answered a probe, and the job did
+    // not end). The flash write occurs only when this changes.
+    this->record_pref_ = global_preferences->make_preference<uint8_t>(fnv1_hash("safety_link_install_running"));
+    uint8_t running = 0;
+    if (this->record_pref_.load(&running) && running == 1) {
+      fk::McuUpdate::ProbeRecord record{};
+      record.result = fk::McuUpdate::ProbeRecord::RUNNING;
+      this->updater_.load_record(record);
+      this->install_running_ = true;
+    }
+    this->updater_.on_record([this](const fk::McuUpdate::ProbeRecord &r) {
+      const bool running = r.result == fk::McuUpdate::ProbeRecord::RUNNING;
+      if (running == this->install_running_)
+        return;
+      this->install_running_ = running;
+      const uint8_t v = running ? 1 : 0;
+      this->record_pref_.save(&v);
+      global_preferences->sync();  // read after a restart or a power cut
+    });
+#endif
 #ifdef USE_ESP32
     const esp_reset_reason_t reason = esp_reset_reason();
     // WDG-17: the probe drives no pin, and a running safety firmware drops its bytes.
@@ -106,7 +129,7 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
     }
     const char *text = this->updater_.text();
     if (std::strcmp(text, this->logged_) != 0 && std::strncmp(text, "Writing", 7) != 0) {
-      ESP_LOGI(TAG, "Heater firmware update: %s", text);
+      ESP_LOGI(TAG, "Safety MCU update: %s", text);
       std::strncpy(this->logged_, text, sizeof(this->logged_) - 1);
     }
   }
@@ -120,10 +143,12 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
     if (this->reset_pin_ != nullptr) {
       LOG_PIN("  Reset pin: ", this->reset_pin_);
       LOG_PIN("  Boot pin: ", this->boot_pin_);
-      ESP_LOGCONFIG(TAG, "  Heater firmware update: %s", this->firmware_update_text());
+      ESP_LOGCONFIG(TAG, "  Safety MCU update: %s", this->firmware_update_text());
+#ifdef USE_SAFETY_LINK_PROBE_RECORD
       char text[256];
       this->updater_.record_text(text, sizeof(text));
       ESP_LOGCONFIG(TAG, "  First install record: %s", text);
+#endif
     }
   }
 
@@ -166,6 +191,7 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
   InternalGPIOPin *boot_pin_{nullptr};
   ESPPreferenceObject pref_;
   ESPPreferenceObject record_pref_;
+  bool install_running_{false};  // the kept flag (builds without the whole probe record)
   HighFrequencyLoopRequester high_freq_;
   char logged_[96]{};
   uint32_t hellos_logged_{0};

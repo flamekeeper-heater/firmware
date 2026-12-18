@@ -305,7 +305,7 @@ static void test_readings(void) {
   CHECK(said("err"));
   cmd("par");
   run(500);
-  CHECK(said("par 0x01 Pump min = 1.60") && said("par 0x51 Overheat stop = 255.0"));
+  CHECK(said("par 0x01 Pump min = 1.00") && said("par 0x51 Overheat stop = 255.0"));
   cmd("tune");
   run(100);
   CHECK(said("tune fan_retry_wait_s = 5") && said("fan_retry_forget_s = 600"));

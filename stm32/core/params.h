@@ -76,7 +76,10 @@ void params_defaults(params *ps);                             /* every table val
 /* The flash image: magic, version, count, id/value pairs, CRC16. At most 32 entries (staged_mask). */
 #define PARAMS_IMAGE_MAX (4u + 32u * 6u + 2u)
 size_t params_pack(const params *ps, uint8_t *out, size_t cap);
-/* 1 when the image was valid and every value in range (then applied); 0 leaves the defaults. */
+/* Loads a saved image. A value out of its range takes its default, and the other values load. An
+ * entry that the image does not have keeps its value. When the values then break a rule between
+ * parameters, or the image is damaged or of another version, nothing loads. */
+enum { PARAMS_REJECTED = 0, PARAMS_LOADED = 1, PARAMS_LOADED_SOME_DEFAULT = 2 };
 int params_unpack(params *ps, const uint8_t *in, size_t len);
 
 #ifdef __cplusplus

@@ -53,10 +53,6 @@ SENSORS = {
     "glow_plug_current": (SensorKey.GLOW_PLUG_CURRENT, _s("A", 1, DEVICE_CLASS_CURRENT)),
     "power_demand": (SensorKey.POWER_DEMAND, _s("%", 0, icon="mdi:fire")),
     "altitude": (SensorKey.ALTITUDE, _s("m", 0, icon="mdi:image-filter-hdr")),
-    "running_time": (
-        SensorKey.RUNNING_TIME,
-        _s("h", 1, DEVICE_CLASS_DURATION, state_class=STATE_CLASS_TOTAL_INCREASING),
-    ),
     "priming_time_left": (SensorKey.PRIMING_TIME_LEFT, _s("s", 0, icon="mdi:timer-sand")),
     "intake_temperature": (SensorKey.INTAKE_TEMPERATURE, _s("°C", 1, DEVICE_CLASS_TEMPERATURE)),
     "carbon_monoxide": (SensorKey.CO, _s("ppm", 0, DEVICE_CLASS_CARBON_MONOXIDE)),
@@ -68,8 +64,8 @@ SENSORS = {
     "failsafe_time_left": (SensorKey.FAILSAFE_TIME_LEFT, _s("s", 0, icon="mdi:timer-alert", category=DIAG)),
     # The board's fuel and hour meters (an estimate from the pump's strokes).
     "fuel_left": (SensorKey.FUEL_LEFT, _s("%", 0, icon="mdi:gauge")),
-    # The carbon buildup (soot): % of its alert level.
-    "soot_meter": (SensorKey.SOOT_METER, _s("%", 0, icon="mdi:smoke")),
+    # The carbon buildup: % of its alert level.
+    "carbon_buildup": (SensorKey.CARBON_BUILDUP, _s("%", 0, icon="mdi:smoke")),
     "fuel_used": (
         SensorKey.FUEL_USED,
         _s("L", 2, DEVICE_CLASS_VOLUME, state_class=STATE_CLASS_TOTAL_INCREASING),

@@ -36,8 +36,8 @@ static const size_t TELEMETRY_SIZE = 52;
 // The records revision (Info flags bits 4-7) goes up by one when the layout of a record changes.
 // An app that does not know the revision reads only the frozen core (the head of Info and the update
 // path). Thus it can still update the board. A size change here without a new revision fails the build.
-static const uint8_t RECORDS_REVISION = 3;
-static_assert(RECORDS_REVISION == 3 && STATE_SIZE == 40 && TELEMETRY_SIZE == 52,
+static const uint8_t RECORDS_REVISION = 4;
+static_assert(RECORDS_REVISION == 4 && STATE_SIZE == 40 && TELEMETRY_SIZE == 52,
               "a record's layout changed: raise RECORDS_REVISION and update this check");
 // The largest result or event record: one indication at the minimum ATT MTU of 135.
 static const size_t RESULT_MAX = 132;
@@ -108,7 +108,6 @@ static const uint8_t TIMER_DELETE = 0x78;
 static const uint8_t LOG_READ = 0x79;
 static const uint8_t GLOW_HEALTH = 0x7A;
 static const uint8_t GLOW_NEW_PLUG = 0x7B;
-static const uint8_t BURNOFF_START = 0x7C;  // refused with 13
 static const uint8_t SOOT_RESET = 0x85;     // sets the soot buildup to 0, clears alert bit 9
 static const uint8_t RUN_UNTIL = 0x7D;  // u32 UTC: the current run stops then (0 = no end)
 static const uint8_t START_AT = 0x7E;   // u32 UTC start (0 = cancel), u16 run minutes (0 = no end), the run's mode

@@ -155,9 +155,9 @@ class Controller : public HeaterListener {
   struct ExchangerParams {
     uint16_t cooldown_end{0};  // a cooldown runs until the heat exchanger is under it
     uint16_t glow_off{0};      // in warm-up the glow plug goes off above it (0 or less: the heater's own rule)
-    uint16_t derate{0};        // above it the heater runs at its lowest power
+    uint16_t derate{0};        // above it the fuel is cut back (the derate, OVH-15)
     uint16_t stop{0};          // above it the firmware stops the heater
-    bool hardware_cutoff{false};  // a hardware overheat cut-off stops the heater whatever the firmware does
+    bool hardware_cutout{false};  // a hardware overheat cut-out stops the heater whatever the firmware does
   };
   void set_exchanger_params(const ExchangerParams &p) { this->exchanger_ = p; }
   const ExchangerParams &exchanger_params() const { return this->exchanger_; }
@@ -332,7 +332,10 @@ class Controller : public HeaterListener {
   bool configured_{false};
 #endif
   bool setup_pending_{false};  // the heater applies SETUP's values now
+  uint32_t mcu_hellos_seen_{0};  // the last HELLO of the safety MCU whose checks this controller read
   char mismatch_text_[96]{};   // the last MISMATCH refusal's text (Outcome keeps a pointer)
+  char setup_text_[80]{};      // the last SETUP range refusal's text
+  char pump_text_[112]{};      // the last PUMP_SIZE_SET range refusal's text
   uint32_t setup_since_ms_{0};
   std::function<void(bool)> configured_cb_;
   void setup_done_(Result r, const char *why);
@@ -366,8 +369,8 @@ class Controller : public HeaterListener {
 };
 
 const char *source_name(Source s);
-// Home Assistant's "Heater firmware" (the safety MCU's name and version, "Unknown" before it
-// answered) and "Heater firmware update status" ("Not available" without an image to install).
+// Home Assistant's "Safety chip firmware" (the safety MCU's name and version, "Unknown" before it
+// answered) and "Safety chip update status" ("Not available" without an image to install).
 const char *heater_firmware_text(const Heater &h);
 // The fuel the pump delivers now, L/h: its frequency x the pump size set (0 idle, NAN with no reply).
 float fuel_rate_l_h(const Status &s, const Tuning &t);

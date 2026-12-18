@@ -16,7 +16,7 @@ TEXTS = {
     # Set up, or "Set up needed": a heater that is not set up refuses every run (PROTOCOL.md, Setup).
     "setup": (TextKey.SETUP, "mdi:clipboard-check-outline", None),
     "error": (TextKey.ERROR, "mdi:alert-circle-outline", None),
-    # The reason for the error ("The fan stalled: trying again"), and the state of the CO sensor.
+    # The reason for the fault ("The fan stalled: trying again"), and the state of the CO sensor.
     "fault_reason": (TextKey.FAULT_REASON, "mdi:alert-circle-check-outline", None),
     "co_sensor": (TextKey.CO_SENSOR, "mdi:molecule-co", None),
     "run_started_by": (TextKey.RUN_STARTED_BY, "mdi:account-arrow-right", None),

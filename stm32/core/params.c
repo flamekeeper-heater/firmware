@@ -59,7 +59,7 @@ const param_def PARAM_TABLE[] = {
     {0x50, "Overheat derate", PARAM_UNIT_C, 1, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 1500, 2500, 50,
      F(overheat_derate_c10), 1, "Above this the fuel is cut back, up to Overheat fuel trim at Overheat stop."},
     {0x51, "Overheat stop", PARAM_UNIT_C, 1, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 1600, 2550, 50,
-     F(overheat_stop_c10), 1, "Above this it stops. The board's own latch trips at about 270 C, whatever is set."},
+     F(overheat_stop_c10), 1, "Above this it stops. The board's own overheat cut-out trips at about 270 C, whatever is set."},
     {0x53, "Overheat fuel trim", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 5, 50, 5,
      F(overheat_trim_pct), 0, "Above Overheat derate the fuel is cut back, up to this much at Overheat stop."},
     {0x52, "CO sensor fitted", PARAM_UNIT_NONE, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF | PARAM_FLAG_READ_ONLY, 0, 1,
@@ -105,11 +105,14 @@ static int in_range(const param_def *d, int32_t v) {
   return v >= d->min && v <= d->max && (d->step <= 1 || (v - d->min) % d->step == 0);
 }
 
-/* Rules between parameters; 1 when they hold. */
+/* Rules between parameters; 1 when they hold. The glow after the flame ends with the warm-up, so
+ * it is not longer than the warm-up. The ignition ramp (PMP-19: 20 % each minute, 3 s for each %)
+ * reaches the ignition power at least 15 s before the ignition time ends. */
 static int consistent(const burn_params *p) {
   return p->pump_min_cHz <= p->pump_max_cHz &&
          p->fan_min_rpm <= p->fan_max_rpm && p->overheat_derate_c10 < p->overheat_stop_c10 &&
-         p->preheat_s < p->glow_attempt_max_s && p->fan_min_rpm > p->glow_min_fan_rpm;
+         p->preheat_s < p->glow_attempt_max_s && p->fan_min_rpm > p->glow_min_fan_rpm &&
+         p->glow_after_flame_s <= p->warm_up_s && p->ignition_s >= 3u * p->ignition_pct + 15u;
 }
 
 void params_init(params *ps) {
@@ -198,11 +201,13 @@ size_t params_pack(const params *ps, uint8_t *out, size_t cap) {
 
 int params_unpack(params *ps, const uint8_t *in, size_t len) {
   if (len < 6 || in[0] != MAGIC0 || in[1] != MAGIC1 || in[2] != VERSION)
-    return 0;
+    return PARAMS_REJECTED;
   size_t count = in[3], n = 4 + count * 6 + 2;
   if (len < n || link_crc16(in, n - 2) != (uint16_t) (in[n - 2] | (in[n - 1] << 8)))
-    return 0;
-  burn_params next = ps->live;
+    return PARAMS_REJECTED;
+  burn_params next = ps->live, defaults;
+  burn_params_default(&defaults);
+  int some_default = 0;
   const uint8_t *p = in + 4;
   for (size_t i = 0; i < count; i++, p += 6) {
     uint16_t id = (uint16_t) (p[0] | (p[1] << 8));
@@ -210,12 +215,14 @@ int params_unpack(params *ps, const uint8_t *in, size_t len) {
     const param_def *d = params_find(id);
     if (d == NULL)
       continue; /* a parameter that this build does not have */
-    if (!in_range(d, v))
-      return 0;
+    if (!in_range(d, v)) { /* a range of this build that the value does not fit */
+      v = params_read_field(&defaults, d);
+      some_default = 1;
+    }
     params_write_field(&next, d, v);
   }
   if (!consistent(&next))
-    return 0;
+    return PARAMS_REJECTED;
   ps->live = next;
-  return 1;
+  return some_default ? PARAMS_LOADED_SOME_DEFAULT : PARAMS_LOADED;
 }

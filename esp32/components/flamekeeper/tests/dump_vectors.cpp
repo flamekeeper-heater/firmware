@@ -397,6 +397,35 @@ static void records() {
     record("state, a stop waits for the heater", "state", out, n, e);
   }
 
+  // --- State: a heat run the thermostat holds off, the heater off (state 9, flags bit 6) ---
+  {
+    fk::Status s;
+    s.answering = true;
+    s.mode = fk::Mode::HEAT;
+    s.heat_mode = fk::HeatMode::TEMPERATURE;
+    s.state = fk::HeaterState::PAUSED;
+    s.control = fk::ControlStatus::IDLE;
+    s.thermo_paused = true;
+    s.heat_source = fk::Source::PHONE;
+    s.power = 45;
+    s.target_c = 21.5f;
+    s.run_id = 0x00010002u;
+    uint8_t out[ble::STATE_SIZE];
+    size_t n = ble::encode_state(s, out);
+    CHECK(out[0] == 0x41 && out[9] == 9);
+    Obj e;
+    e.add("heaterAnswering", "true").add("failsafeStopped", "false")
+        .add("thermostatPaused", "true").add("sootDraining", "false").add("requestedMode", "1")
+        .add("heatMode", "1").add("power", "45").add("targetC", "21.5").add("roomC", "null")
+        .add("roomSource", num(int(s.room_source))).add("heaterState", "9").add("controllerStatus", "0")
+        .add("fault", "0").add("primeSecondsLeft", "0").add("failsafeSecondsLeft", "null").add("runSource", num(int(fk::Source::PHONE)))
+        .add("stagedChanges", "0").add("alerts", "0").add("automatic", num(s.automatic)).add("fuelLeft", "null")
+        .add("stopWaiting", "false").add("timerSlot", "null").add("runEndUtc", "null").add("runId", num(s.run_id))
+        .add("heaterLogSeq", "0").add("startAtUtc", "null").add("startAtMinutes", "0")
+        .add("sootPercent", "null");
+    record("state, a thermostat pause (heater state 9)", "state", out, n, e);
+  }
+
   // --- Telemetry ---
   {
     fk::Status s;
@@ -433,7 +462,7 @@ static void records() {
     CHECK_EQ(n, 52);
     Obj e;
     e.add("exchangerC", "187.3").add("supplyV", "12.34").add("fanRpm", "3412").add("pumpHz", "2.8")
-        .add("glowW", "76").add("powerPercent", "55").add("panelFault", "8").add("intakeC", "-12")
+        .add("glowW", "76").add("powerPercent", "55").add("faultReason", "8").add("intakeC", "-12")
         .add("coPpm", "3").add("altitudeM", "1712").add("runningSeconds", "123456").add("fanV", "7.86")
         .add("glowV", "9.5").add("glowA", "8.04").add("pressureHpa", "1013.3").add("coState", "3")
         .add("runSeconds", "8040").add("roomWiredC", "19.4").add("roomHomeAssistantC", "21.1")
@@ -446,7 +475,7 @@ static void records() {
     n = ble::encode_telemetry(u, out);
     Obj z;
     z.add("exchangerC", "null").add("supplyV", "null").add("fanRpm", "null").add("pumpHz", "null")
-        .add("glowW", "null").add("powerPercent", "null").add("panelFault", "0").add("intakeC", "null")
+        .add("glowW", "null").add("powerPercent", "null").add("faultReason", "0").add("intakeC", "null")
         .add("coPpm", "null").add("altitudeM", "null").add("runningSeconds", "null").add("fanV", "null")
         .add("glowV", "null").add("glowA", "null").add("pressureHpa", "null").add("coState", "0")
         .add("runSeconds", "0").add("roomWiredC", "null").add("roomHomeAssistantC", "null")
@@ -733,7 +762,7 @@ static void records() {
       CHECK(xm.size() == 3 + ble::EXCHANGER_MARKS_SIZE);
       Obj xo;
       xo.add("hardwareCutoff", "false").add("cooldownEndC", "null").add("glowOffC", "null").add("flameOutC", "null")
-          .add("sootFloorC", "160").add("burnoffC", "220").add("throttleC", "null").add("overheatStopC", "null");
+          .add("sootFloorC", "160").add("burnoffC", "220").add("derateC", "null").add("overheatStopC", "null");
       Obj xe = result_expect(xm);
       xe.add("exchangerMarks", xo.str());
       record("result, EXCHANGER_MARKS (board marks only)", "result", xm.data(), xm.size(), xe);
@@ -868,6 +897,17 @@ static void records() {
     Obj e5 = result_expect(ev);
     e5.add("alert", al.str());
     record("event 08, alert (fuel low)", "result", out, n, e5);
+
+    // Event 0A: the safety MCU refused a start; u8 why, then the text.
+    n = ble::encode_event(fk::Event::START_REFUSED, fk::Result::REFUSED, 25,
+                          "the heater is still hot: it must cool down first", out, sizeof(out));
+    CHECK(n == 3 + 1 + 48 && out[2] == 0x2F && out[3] == 25);
+    Bytes ev0a(out, out + n);
+    Obj sr;
+    sr.add("why", "25").add("text", q("the heater is still hot: it must cool down first"));
+    Obj e0a = result_expect(ev0a);
+    e0a.add("startRefused", sr.str());
+    record("event 0A, start refused (still hot)", "result", out, n, e0a);
 
     // Event 01 with the one parameter the heater refused: u16 id, then the text.
     n = ble::encode_event(fk::Event::PARAMS_APPLIED, fk::Result::OUT_OF_RANGE, 0x0105, "Parameter 5 refused", out,
@@ -1010,7 +1050,7 @@ static void records() {
              st2.size(), result_expect(st2));
     }
 
-    // --- the soot buildup: SOOT_RESET (logged as kind 16, a = 1), and BURNOFF_START refused ---
+    // --- the soot buildup: SOOT_RESET (logged as kind 16, a = 1) ---
     {
       Rig sr;
       Bytes rs = sr.run({52, ble::op::SOOT_RESET});
@@ -1028,9 +1068,6 @@ static void records() {
       Obj se = result_expect(sl);
       se.add("log", so.str());
       record("result, LOG_READ of a soot reset (kind 16, a = 1)", "result", sl.data(), sl.size(), se);
-      Bytes bo = sr.run({54, ble::op::BURNOFF_START, 20});
-      CHECK(bo[2] == uint8_t(fk::Result::NOT_SUPPORTED));
-      record("result, BURNOFF_START refused (the run was removed)", "result", bo.data(), bo.size(), result_expect(bo));
     }
 
     // --- a snapshot (LOG_DETAIL): a fast fall, its alert record carrying the reason in b ---

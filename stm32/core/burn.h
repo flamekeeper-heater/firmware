@@ -62,7 +62,7 @@ enum {
   BURN_FAULT_SENSOR = 9,
   BURN_FAULT_START = 10,
   BURN_FAULT_CO = 11,
-  BURN_FAULT_INTAKE_SENSOR = 12, /* TS-1: BOARD_NTC (the intake air) reads outside -40..125 C */
+  BURN_FAULT_INTAKE_SENSOR = 12, /* TS-1: BOARD_NTC (the board temperature) reads outside -40..125 C */
   /* 14: not used. A CO sensor fault is an alert only (CO-2) */
   BURN_FAULT_MCU = 15,       /* the safety MCU's own supply or clock (PWR-5, GLW-1): the board needs a check */
 };
@@ -88,11 +88,15 @@ enum {
   BURN_WHY_SELF_TEST = 16,      /* the pre-start self-test failed: the board needs a check */
   BURN_WHY_PUMP_STAGE = 17,     /* overcurrent, current between strokes, open coil, high side */
   BURN_WHY_BOARD_HOT = 18,      /* the board stayed too hot even at the lowest power */
-  BURN_WHY_PLUG_TYPE = 19,      /* the glow plug is not the type set, or its check is missing */
+  BURN_WHY_PLUG_TYPE = 19,      /* the plug-type check refused the start (GLW-10 to GLW-12) */
   /* 20: not used (CO-2) */
   BURN_WHY_VDDA_HIGH = 21,      /* PWR-5: the MCU's 3.3 V supply above 3.6 V */
   BURN_WHY_VDDA_LOW = 22,       /* PWR-5: ... below 3.0 V, or never up after a reset */
   BURN_WHY_TICK = 23,           /* GLW-1: the safety loop's tick and the second clock disagree */
+  /* A start refused with no fault (the result: busy, not off, refused). The heater stays off. */
+  BURN_WHY_GLOW_COOLING = 24,   /* GLW-21: more than half of the glow heat budget is used */
+  BURN_WHY_STILL_HOT = 25,      /* OVH-16: the heat exchanger at or above "Cooldown to" */
+  BURN_WHY_GLOW_WINDOW = 26,    /* GLW-1, 24 V: the 10-minute glow allowance holds no full preheat */
 };
 
 /* Why the running power is, or is not, the asked power (link_status.power_reason; the app
@@ -160,6 +164,7 @@ typedef struct {
   /* Flame, from the heat exchanger, 0.1 C. */
   int16_t flame_rise_c10;     /* rise over the start temperature that means flame */
   int16_t flame_lost_c10;     /* fall below the run's peak that means the flame went out */
+  int16_t flame_lost_start_c10; /* ...the same from the flame through the warm-up (OVH-11) */
   uint16_t flame_settle_s;    /* after a fuel cut, the peak can follow the fall in temperature this long */
   uint16_t flame_follow_c10_min; /* ...at most this fast (a flame that goes out cools much faster) */
   uint16_t warm_up_s;         /* fuel and fan ramp to the asked power */
@@ -236,7 +241,7 @@ typedef struct {
   uint8_t attempt;
   uint8_t rise_seen;       /* OVH-7: an ignition attempt of this start raised the heat exchanger reading */
   held rise_held, flame_held; /* OVH-7: the attempt's rise and flame rise, each held RISE_HOLD_MS */
-  uint8_t fault_latched;   /* needs burn_fault_reset() (hardware latch, CO, CO sensor) */
+  uint8_t fault_latched;   /* needs burn_fault_reset() (hardware latch, CO alarm, a stage or MCU fault) */
   uint32_t step_ms;        /* when this step began */
   held fan_low;            /* the fan below the stall speed while it must turn */
   held supply_bad;         /* the supply outside its range */
@@ -301,11 +306,11 @@ int burn_latch_causes(const burn_inputs *in, burn_cause out[BURN_CAUSES_MAX]);
 void burn_step(burn *b, uint32_t now, const burn_inputs *in);
 
 uint8_t burn_state(const burn *b);
-/* The power cap the board's temperature and the input budget (fan_budget_ma) allow now, % (100:
- * no derate). */
 /* The running power as the app shows it: 1..100 % while ignition, warm-up, running or fan only puts
  * it on the power line (level 0 is 1 %), else 0. */
 uint8_t burn_power_pct(const burn *b);
+/* The power cap the board's temperature and the input budget (fan_budget_ma) allow now, % (100:
+ * no derate). */
 uint8_t burn_power_cap(const burn *b, int16_t board_c10);
 /* Seconds of priming left (0 when not priming). */
 uint16_t burn_prime_left_s(const burn *b, uint32_t now);

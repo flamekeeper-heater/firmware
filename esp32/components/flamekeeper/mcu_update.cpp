@@ -33,15 +33,15 @@ void McuUpdate::set_image(const uint8_t *data, uint32_t size, const uint8_t vers
 
 Outcome McuUpdate::check_image() const {
   if (!this->available())
-    return Outcome::refuse(Result::NOT_SUPPORTED, "this build carries no safety MCU firmware");
+    return Outcome::refuse(Result::NOT_SUPPORTED, "this build carries no safety chip firmware");
   if (this->size_ > uint32_t(g030::APP_PAGES) * g030::PAGE_SIZE)
-    return Outcome::refuse(Result::TOO_BIG, "the safety MCU firmware would overwrite its saved data");
+    return Outcome::refuse(Result::TOO_BIG, "the safety chip firmware would overwrite its saved data");
   // The vector table: a stack in RAM and a reset handler (Thumb) in the image.
   const uint32_t sp = this->size_ >= 8 ? get_u32(this->image_) : 0;
   const uint32_t pc = this->size_ >= 8 ? get_u32(this->image_ + 4) : 0;
   if (sp <= g030::RAM_BASE || sp > g030::RAM_END || !(pc & 1u) || pc < g030::FLASH_BASE + 8 ||
       pc >= g030::FLASH_BASE + this->size_)
-    return Outcome::refuse(Result::BAD_IMAGE, "the safety MCU firmware has no valid vector table");
+    return Outcome::refuse(Result::BAD_IMAGE, "the safety chip firmware has no valid vector table");
   return Outcome::ok();
 }
 
@@ -592,7 +592,7 @@ void McuUpdate::command_ok_(uint32_t now) {
     case Step::GET_ID: {
       this->chip_id_ = n >= 2 ? uint16_t(r[0] << 8 | r[1]) : 0;
       if (this->chip_id_ != g030::CHIP_ID) {
-        this->fail_(now, "the safety MCU is not an STM32G030 (chip id 0x%03X)", unsigned(this->chip_id_));
+        this->fail_(now, "the safety chip is not an STM32G030 (chip id 0x%03X)", unsigned(this->chip_id_));
         return;
       }
       this->issue_(Step::READ_OPTIONS, now);

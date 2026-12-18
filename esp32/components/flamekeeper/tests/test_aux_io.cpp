@@ -171,6 +171,55 @@ static void test_two_second_rule() {
   CHECK(!(r.x.status(1).flags & aux::ST_FAULT));
 }
 
+// A push button toggles: a press starts heat, the next stops it. A switch (no PUSH) starts at its
+// edge and stops when it opens; a start that finds the heater cooling waits while the switch stays on.
+static void test_start_stop_input() {
+  Rig r;
+  r.set(0, aux::START_STOP, aux::PUSH);
+  r.hw.v[0] = 12.0f;
+  r.step(1000);
+  CHECK(r.h.st.mode == Mode::HEAT && r.c.status().run_source == Source::WIRED);
+  r.follow();
+  r.hw.v[0] = 0.0f;  // released: nothing
+  r.step(1000);
+  CHECK(r.h.st.mode == Mode::HEAT);
+  r.hw.v[0] = 12.0f;  // pressed again: off
+  r.step(1000);
+  CHECK(r.h.st.mode == Mode::OFF);
+  r.h.st.state = HeaterState::COOLING;
+  r.set(0, aux::START_STOP);
+  r.hw.v[0] = 0.0f;
+  r.step(1000);
+  r.hw.v[0] = 12.0f;
+  r.step(1000);
+  CHECK(r.h.st.mode == Mode::OFF);  // cooling: the start waits
+  r.h.st.state = HeaterState::OFF;
+  r.step(500);
+  CHECK(r.h.st.mode == Mode::HEAT);
+  r.follow();
+  r.hw.v[0] = 0.0f;
+  r.step(1000);
+  CHECK(r.h.st.mode == Mode::OFF);
+}
+
+// The ignition input: off refuses every start and stops a run; inverted, a low wire is on.
+static void test_ignition_input() {
+  Rig r;
+  r.set(0, aux::IGNITION, aux::INVERT);
+  r.hw.v[0] = 12.0f;  // inverted: high is off
+  r.step(1000);
+  fk::Outcome o = r.c.set_mode(Mode::FAN, Source::PHONE);
+  CHECK(o.result == Result::REFUSED && std::strcmp(o.reason, "the ignition input on AUX1 is off") == 0);
+  CHECK(std::strcmp(r.x.text(0), "Ignition: off") == 0);
+  r.hw.v[0] = 0.0f;
+  r.step(1000);
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.follow();
+  r.hw.v[0] = 12.0f;
+  r.step(1000);
+  CHECK(r.h.st.mode == Mode::OFF);
+}
+
 // A board without wires keeps the records and drives nothing.
 static void test_board_without_wires() {
   Rig r;
@@ -192,6 +241,8 @@ int main() {
   test_input_start_passes_every_check();
   test_input_stop_always_works();
   test_two_second_rule();
+  test_start_stop_input();
+  test_ignition_input();
   test_board_without_wires();
   return report("aux_io");
 }

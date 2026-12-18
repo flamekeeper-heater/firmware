@@ -88,6 +88,7 @@ done
 
 for board in "${boards[@]}"; do
   profile "$board" || die "unknown board $board"
+  $dev && die "$board is a development build (native OTA): it is never a release"
   yaml=$profile_yaml
   build="$(dirname "$yaml")/.esphome/build/$name"
   if $safety_mcu; then

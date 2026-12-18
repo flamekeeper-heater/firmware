@@ -23,6 +23,9 @@ struct SimMcu {
   uint32_t now = 0;
   bool silent = false;  // drops every request (cable unplugged, MCU hung)
   bool no_starts = false;
+  uint8_t refuse = LINK_OK;  // the answer to every start, when not LINK_OK
+  uint8_t why = 0;           // link_status.fault_detail: the reason of a refusal
+  uint8_t major = 0;         // HELLO's link major, when not 0
   uint8_t checks = 0;  // HELLO's checks byte
   uint16_t self_test_failed = 0, self_test_peak_ma = 0;
   uint8_t state = 1;    // the app protocol's heater states
@@ -81,7 +84,9 @@ struct SimMcu {
     bool start = link_start_gate_check(&gate, w->start, w->mode);
     ack = gate.last;  // the last number it acted on, also the one it records after a reset
     if (start) {
-      if (no_starts || state != 1) {
+      if (refuse != LINK_OK) {
+        start_result = refuse;
+      } else if (no_starts || state != 1) {
         start_result = LINK_BUSY;
       } else if (!off_wanted) {
         start_result = LINK_OK;
@@ -105,6 +110,7 @@ struct SimMcu {
     }
     o->state = state;
     o->fault = fault;
+    o->fault_detail = why;
     o->start_ack = ack;
     o->start_result = start_result;
     o->supply = 1240;
@@ -154,6 +160,8 @@ static void s_info(void *c, link_info *o) {
   o->checks = m->checks;
   o->self_test_failed = m->self_test_failed;
   o->self_test_peak_ma = m->self_test_peak_ma;
+  if (m->major != 0)
+    o->major = m->major;
   strcpy(o->text, "sim 1.0");
 }
 static void s_poll(void *c, const link_desired *w, link_status *o) { static_cast<SimMcu *>(c)->poll(w, o); }
@@ -581,6 +589,49 @@ static void test_refusals() {
   CHECK_EQ(q.client.capabilities(), 0);
 }
 
+// A HELLO with a link major one higher: every start is refused, and no POLL goes out.
+static void test_unknown_major() {
+  Rig r;
+  r.mcu.major = LINK_MAJOR + 1;
+  r.run(500);
+  CHECK(!r.client.up() && r.client.incompatible());
+  for (Mode m : {Mode::HEAT, Mode::FAN, Mode::PRIME}) {
+    fk::Outcome o = r.client.set_mode(m);
+    CHECK(o.result == Result::NO_REPLY && std::strcmp(o.reason, "the safety chip speaks an unknown link version") == 0);
+  }
+  r.run(2000);
+  CHECK_EQ(r.mcu.polls, 0);
+}
+
+// A start the MCU refuses: event 0A once, with the MCU's reason and the text for it.
+static void test_start_refused() {
+  Rig r;
+  fk::Controller c(&r.client);
+  std::vector<std::pair<uint16_t, std::string>> got;
+  c.on_event([&](fk::Event e, Result res, uint16_t id, const char *text) {
+    if (e == fk::Event::START_REFUSED && res == Result::REFUSED)
+      got.push_back({id, text});
+  });
+  auto run = [&](int steps) {
+    for (int i = 0; i < steps; i++) {
+      r.run(10);
+      c.tick(r.t, true);
+    }
+  };
+  run(30);
+  r.mcu.refuse = LINK_NOT_OFF;
+  r.mcu.why = uint8_t(fk::Reason::STILL_HOT);
+  CHECK(c.set_mode(Mode::HEAT, fk::Source::PHONE).accepted());
+  run(100);
+  CHECK(got.size() == 1 && got[0].first == 25 && got[0].second == "the heater is still hot: it must cool down first");
+  CHECK(c.status().mode == Mode::OFF && r.mcu.state == 1);
+  // No reason: the plain text.
+  r.mcu.why = 0;
+  CHECK(c.set_mode(Mode::HEAT, fk::Source::PHONE).accepted());
+  run(100);
+  CHECK(got.size() == 2 && got[1].first == 0 && got[1].second == "the heater refused the start");
+}
+
 static void test_params() {
   Rig r;
   int changed = 0, applied = 0;
@@ -817,7 +868,7 @@ static void test_fault_log_text() {
   e.uptime_s = 0;
   e.hx_c10 = 1500;
   fk::heater_log_text(&e, t, sizeof(t));
-  CHECK(std::strcmp(t, "#12 Safety MCU reset: watchdog, cooling down after it (heat exchanger 150.0 C, supply "
+  CHECK(std::strcmp(t, "#12 Safety chip reset: watchdog, cooling down after it (heat exchanger 150.0 C, supply "
                        "23.80 V)") == 0);
   // The safety MCU's own fault: its 3.3 V supply too low, while off.
   e.kind = fk::HEATER_LOG_FAULT;
@@ -826,7 +877,7 @@ static void test_fault_log_text() {
   e.step = 0;
   e.uptime_s = 4;
   fk::heater_log_text(&e, t, sizeof(t));
-  CHECK(std::strcmp(t, "#12 Heater controller fault: the controller's 3.3 V supply is too low, while off, 4 s after a "
+  CHECK(std::strcmp(t, "#12 Safety chip fault: the safety chip's 3.3 V supply is too low, while off, 4 s after a "
                        "reset (heat exchanger 150.0 C, supply 23.80 V)") == 0);
   // Codes it does not know, and a short buffer.
   e.kind = fk::HEATER_LOG_FAULT;
@@ -868,6 +919,8 @@ int main() {
   test_lost_link();
   test_hello_after_mcu_restart();
   test_refusals();
+  test_unknown_major();
+  test_start_refused();
   test_params();
   test_controller_on_top();
   test_fault_log();

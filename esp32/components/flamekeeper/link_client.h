@@ -39,7 +39,7 @@ enum class McuJob : uint8_t {
 class McuUpdater {
  public:
   // The refusal text for all other commands while a job runs.
-  static constexpr const char *BUSY_TEXT = "the heater firmware is being updated";
+  static constexpr const char *BUSY_TEXT = "the safety chip firmware is being updated";
 
   virtual ~McuUpdater() = default;
   virtual bool available() const = 0;              // there is an image to install
@@ -54,6 +54,8 @@ class McuUpdater {
   virtual void loop(uint32_t now) = 0;
   virtual bool owns_uart() const = 0;
   virtual bool running() const = 0;  // from begin() until the job is done or fails
+  // An update erased the MCU's flash, and the new firmware is not confirmed yet (kept over restarts).
+  virtual bool pending() const = 0;
   virtual float progress() const = 0;  // %
   virtual const char *text() const = 0;
 };
@@ -161,7 +163,7 @@ class LinkClient : public Heater {
   void send_(uint8_t op, const uint8_t *payload, size_t len, uint16_t id, uint32_t now);
   void send_next_(uint32_t now);
   void on_reply_(const uint8_t *frame);
-  void down_(const char *why);
+  void down_();
   void relink_();
   void auto_step_(uint32_t now);
   bool off_() const;

@@ -47,7 +47,7 @@ Outcome Controller::finish_(const char *what, Source source, const Outcome &outc
 // from the start uses it: that run must be one the heater can start now.
 static Outcome start_refusal(const HeaterStatus &hs) {
   if (hs.update_running)
-    return Outcome::refuse(Result::BUSY, "the heater firmware is being updated");
+    return Outcome::refuse(Result::BUSY, "the safety chip firmware is being updated");
   if (!hs.answering)
     return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
   if (hs.state != HeaterState::OFF)
@@ -108,7 +108,9 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   HeaterStatus before;
   this->heater_->read_status(before);
   const Mode was = this->user_mode_(before);
-  if (was == Mode::OFF && mode != Mode::OFF) {
+  // A heat run that the thermostat holds off has the heater off: fan only or priming is a new start.
+  const bool starts = mode != Mode::OFF && (was == Mode::OFF || (this->thermo_stopped_ && mode != Mode::HEAT));
+  if (starts) {
     const Outcome refused = this->start_check_(before, mode, source);
     if (!refused.accepted())
       return this->finish_(WHAT[m], source, refused);
@@ -139,10 +141,11 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
         this->thermostat_.disable();
     }
   } else {
-    this->thermo_stopped_ = false;
     if (mode != Mode::HEAT || this->heat_mode_ == HeatMode::POWER)
       this->heater_->set_power_demand(this->power_);  // fixed power, or the fan speed
     outcome = this->heater_->set_mode(mode);
+    if (outcome.accepted())
+      this->thermo_stopped_ = false;  // a refused start keeps the held run
   }
   HeaterStatus after;
   this->heater_->read_status(after);
@@ -150,7 +153,7 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   // A session starts when the heater goes from off to anything else. The controller keeps its source
   // until the heater is off again, whatever changes on the way (power, target, heat <-> fan,
   // thermostat cycles).
-  if (outcome.accepted() && was == Mode::OFF && now_mode != Mode::OFF) {
+  if (outcome.accepted() && starts && now_mode != Mode::OFF) {
     this->run_source_ = source;
     this->failsafe_stopped_ = false;
     this->ha_lost_ms_ = 0;
@@ -383,10 +386,9 @@ Outcome Controller::setup(const SetupValues &v, Source source) {
     h.raw = int32_t(std::lround(h.value * scale));
     if (std::fabs(h.raw - h.value * scale) > 0.01f || h.raw < info.min || h.raw > info.max ||
         (info.step > 1 && (h.raw - info.min) % info.step != 0)) {
-      static char why[80];
-      std::snprintf(why, sizeof(why), "%s: %g to %g%s", h.what, info.min / scale, info.max / scale,
-                    info.unit == Unit::RPM ? " rpm" : " Hz");
-      return bad(why);
+      std::snprintf(this->setup_text_, sizeof(this->setup_text_), "%s: %g to %g%s", h.what, info.min / scale,
+                    info.max / scale, info.unit == Unit::RPM ? " rpm" : " Hz");
+      return bad(this->setup_text_);
     }
     h.use = true;
     staged++;
@@ -479,11 +481,15 @@ Outcome Controller::set_pump_size(int32_t size, bool rescale, Source source) {
     if (k == 2) {
       raw[k] = raw[k] < info[k].min ? info[k].min : (raw[k] > info[k].max ? info[k].max : raw[k]);
     } else if (raw[k] < info[k].min || raw[k] > info[k].max) {
-      static char why[112];
       const float scale = std::pow(10.0f, float(info[k].decimals));
-      std::snprintf(why, sizeof(why), "%s: %g Hz with this pump, outside %g to %g Hz", k == 0 ? "pump min" : "pump max",
-                    raw[k] / scale, info[k].min / scale, info[k].max / scale);
-      return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, why));
+      if (k == 1 && raw[k] > info[k].max)  // the top of Pump max's range is the pump's limit (PMP-4)
+        std::snprintf(this->pump_text_, sizeof(this->pump_text_),
+                      "this pump is too small: pump max would be %g Hz, above the %g Hz pump limit", raw[k] / scale,
+                      info[k].max / scale);
+      else
+        std::snprintf(this->pump_text_, sizeof(this->pump_text_), "%s: %g Hz with this pump, outside %g to %g Hz",
+                      k == 0 ? "pump min" : "pump max", raw[k] / scale, info[k].min / scale, info[k].max / scale);
+      return this->finish_(WHAT, source, Outcome::refuse(Result::OUT_OF_RANGE, this->pump_text_));
     }
   }
   if (raw[0] >= raw[1])
@@ -592,10 +598,8 @@ void Controller::set_altitude(float measured) {
   // The board's pressure sensor reads weather as altitude: the offset setting corrects it.
   const float metres = measured + this->tuning_.altitude().offset_m;
   this->altitude_m_ = metres;
-  if (!std::isnan(metres)) {
-    this->heater_->set_altitude(metres);
+  if (!std::isnan(metres))
     this->altitude_.sample(this->now_, metres);
-  }
 }
 
 // Once a second: in temperature mode the thermostat sets the demand of a heat run. With cycling on,
@@ -707,6 +711,16 @@ void Controller::tick(uint32_t now, bool ha_connected) {
 
   HeaterStatus hs;
   this->heater_->read_status(hs);
+  // The safety MCU runs default heater settings (its saved ones were missing or refused): the heater
+  // is not set up until SETUP runs again. Each HELLO counts once, so a set-up made after it stays.
+  if (hs.mcu_hellos != this->mcu_hellos_seen_) {
+    this->mcu_hellos_seen_ = hs.mcu_hellos;
+    if ((hs.mcu_checks & LINK_CHECK_PARAMS_DEFAULT) && this->configured_) {
+      this->configured_ = false;
+      if (this->configured_cb_)
+        this->configured_cb_(false);
+    }
+  }
   const bool was_heating = this->heat_source_ != Source::NONE;
   if (this->user_mode_(hs) == Mode::OFF) {
     this->run_source_ = Source::NONE;
@@ -781,6 +795,8 @@ void Controller::refresh_() {
   s.thermo_paused = this->thermo_stopped_ && this->run_source_ != Source::NONE;
   if (s.thermo_paused && s.power_reason != uint8_t(PowerReason::FAULT))
     s.power_reason = uint8_t(PowerReason::THERMOSTAT_PAUSE);
+  if (s.thermo_paused && s.state == HeaterState::OFF)
+    s.state = HeaterState::PAUSED;  // the heater is off, and the run goes on
   // Temperature mode: the target is the thermostat's power before its ramp (from the flame on, not
   // while it stops); while the ramp still moves the demand to it, the reason is the ramp's.
   const bool phase_target = s.state == HeaterState::STOPPING || s.state == HeaterState::COOLING ||
@@ -802,6 +818,10 @@ void Controller::refresh_() {
 }
 
 void Controller::on_heater_event(Event event, Result result, uint16_t id, const char *text) {
+  if (event == Event::START_REFUSED) {  // the text of the reason (id), from the one table
+    const char *why = reason_text(uint8_t(id));
+    text = why != nullptr && why[0] != '\0' ? why : "the heater refused the start";
+  }
   for (auto &cb : this->event_cbs_)
     cb(event, result, id, text);
   if (event == Event::PARAMS_APPLIED && this->setup_pending_)  // SETUP's outcome follows the apply's
@@ -836,6 +856,7 @@ const char *heater_state_name(HeaterState s) {
     case HeaterState::COOLING: return "Cooling down";
     case HeaterState::PRIMING: return "Priming";
     case HeaterState::UPDATING: return "Updating firmware";
+    case HeaterState::PAUSED: return "Paused";
     default: return "Unknown";
   }
 }
@@ -887,7 +908,7 @@ const char *firmware_update_status(const Status &s, const Heater &h) {
 //
 // The one table for fault and reason codes. Each code has its row here, with its text and the
 // alert it raises. A known reason selects the alert. A fault with no reason (or with a reason that
-// is not in the table) raises the alert of its fault code. The texts go to Home Assistant ("Error",
+// is not in the table) raises the alert of its fault code. The texts go to Home Assistant ("Fault",
 // "Fault reason") and into the alert texts. The apps have their own words for the codes
 // (PROTOCOL.md).
 
@@ -911,9 +932,9 @@ const FaultRow FAULTS[] = {
     {Fault::TEMP_SENSOR, "Temperature sensor problem", FaultAlert::BURN},
     {Fault::START_FAILURE, "Failed to start", FaultAlert::BURN},
     {Fault::CO, "Carbon monoxide too high", FaultAlert::CO_ALARM},
-    {Fault::INTAKE_SENSOR, "Intake air sensor problem", FaultAlert::BURN},
+    {Fault::INTAKE_SENSOR, "Board temperature sensor problem", FaultAlert::BURN},
     {Fault::COMMS, "Heater not answering", FaultAlert::BURN},
-    {Fault::CONTROLLER, "Heater controller fault", FaultAlert::BURN},
+    {Fault::CONTROLLER, "Safety chip fault", FaultAlert::BURN},
 };
 
 struct ReasonRow {
@@ -943,9 +964,13 @@ const ReasonRow REASONS[] = {
     {Reason::PUMP_STAGE, "the fuel pump circuit failed", FaultAlert::BURN, false},
     {Reason::BOARD_HOT, "the heater electronics stayed too hot, even at the lowest power", FaultAlert::BURN, false},
     {Reason::PLUG_TYPE, "glow plug not recognised: let it cool 10 minutes, or check its wires", FaultAlert::BURN, false},
-    {Reason::VDDA_HIGH, "the controller's 3.3 V supply is too high", FaultAlert::BURN, false},
-    {Reason::VDDA_LOW, "the controller's 3.3 V supply is too low", FaultAlert::BURN, false},
-    {Reason::TICK, "the controller's clock check failed", FaultAlert::BURN, false},
+    {Reason::VDDA_HIGH, "the safety chip's 3.3 V supply is too high", FaultAlert::BURN, false},
+    {Reason::VDDA_LOW, "the safety chip's 3.3 V supply is too low", FaultAlert::BURN, false},
+    {Reason::TICK, "the safety chip's clock check failed", FaultAlert::BURN, false},
+    // A refused start: no fault, and no alert (event 0A gives the text).
+    {Reason::GLOW_BUDGET, "the glow plug driver is cooling: try again in a few minutes", FaultAlert::NONE, false},
+    {Reason::STILL_HOT, "the heater is still hot: it must cool down first", FaultAlert::NONE, false},
+    {Reason::GLOW_WINDOW, "the glow plug needs a pause (24 V glow limit)", FaultAlert::NONE, false},
     // A new code from the safety MCU (stm32/core/burn.h) needs a Reason value (heater.h) and a row
     // here (a new fault code: a Fault value and a FAULTS row). The loop in test_controller then
     // needs the new last code. The input budget (PWR-1, PWR-2) only limits the glow plug and the

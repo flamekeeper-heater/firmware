@@ -570,7 +570,7 @@ static void test_controller() {
   CHECK(c.set_mode(fk::Mode::HEAT, fk::Source::PHONE).accepted());
 }
 
-// What Home Assistant shows through an update ("Heater firmware", "Heater firmware update status"
+// What Home Assistant shows through an update ("Safety chip firmware", "Safety chip update status"
 // and "...progress", the controller status): offered, writing, installed, failed, not available.
 static void test_home_assistant_texts() {
   const fk::Source ha = fk::Source::HOME_ASSISTANT;

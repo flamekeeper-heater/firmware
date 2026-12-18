@@ -97,8 +97,7 @@ typedef struct {
   uint64_t energy;          /* delivered to the plug, 0.01 V x 0.01 A x us: the caller reads and clears it */
 } glow;
 
-/* At boot only. After a reset the heat budget starts empty; the burn runs the fan longer before the
- * first glow (GLW-21). */
+/* At boot only. After a reset the heat budget starts empty (GLW-21). */
 void glow_init(glow *g, const glow_params *p, uint32_t now_ms);
 /* A user's fault reset: clears the fault and its trip count. The parameters and the heat budget
  * stay (GLW-21: the budget starts empty only after an MCU reset). */

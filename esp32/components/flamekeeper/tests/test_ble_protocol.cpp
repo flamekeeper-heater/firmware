@@ -267,7 +267,7 @@ static void test_info() {
   p.name[0] = 0;
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
-  CHECK_EQ(out[2], 0x32);  // the PIN changed; not set up (bit 2); records revision 3 (bits 4-7)
+  CHECK_EQ(out[2], 0x42);  // the PIN changed; not set up (bit 2); records revision 4 (bits 4-7)
   // The heater's bits 0-3 and 5, bit 4 (the wired sensor port), bit 7 (Bluetooth thermometers),
   // bit 10 (a Home Assistant room sensor), bit 11 (the heater's fault log); bit 6 (the board's) is
   // always set.
@@ -283,10 +283,10 @@ static void test_info() {
   p.pin_changed = true;
   ble::encode_info(fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
-  CHECK_EQ(out[2], 0x32);
+  CHECK_EQ(out[2], 0x42);
   p.configured = true;  // set up: bit 2
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x36);
+  CHECK_EQ(out[2], 0x46);
   p.configured = false;
   CHECK_EQ(u16(out + 14), 0);
   // Pairing locked by failed PINs, with the seconds left.
@@ -294,11 +294,11 @@ static void test_info() {
   p.pairing_locked = true;
   p.pairing_wait_s = 300;
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x31);
+  CHECK_EQ(out[2], 0x41);
   CHECK_EQ(u16(out + 14), 300);
   p.pairing_locked = false;  // the seconds count only while locked
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x30);  // bit 3 is not used and stays 0
+  CHECK_EQ(out[2], 0x40);  // bit 3 is not used and stays 0
   CHECK_EQ(u16(out + 14), 0);
 }
 

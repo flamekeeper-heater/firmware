@@ -53,6 +53,10 @@ static void rig_init(rig *r, uint32_t start, double ambient_c) {
   r->board_c10 = 400;
   burn_params p;
   burn_params_default(&p);
+  /* The fan and pump lines that the heater model and these figures were made for. */
+  p.fan_min_rpm = 1800;
+  p.pump_min_cHz = 160;
+  p.pump_max_cHz = 550;
   burn_inputs in = inputs(r);
   burn_init(&r->b, &p, r->now, &in);
 }
@@ -185,6 +189,18 @@ static void test_full_cycle(uint32_t t0) {
     run(&r, 10 * SEC);
     CHECK(r.b.out.fan_rpm == fan0 && r.b.out.pump_cHz == pump0 && !r.b.reshape);
     CHECK_EQ(r.air_below_fuel, 0);
+    /* Pump max alone starts the reshape too; a setting off the two curves does not. */
+    q.pump_max_cHz = (uint16_t) (q.pump_max_cHz - 50);
+    burn_set_params(&r.b, &q);
+    CHECK(r.b.reshape);
+    run(&r, 10 * SEC);
+    CHECK(!r.b.reshape);
+    q.glow_after_flame_s = 30;
+    burn_set_params(&r.b, &q);
+    CHECK(!r.b.reshape);
+    q.pump_max_cHz = (uint16_t) (q.pump_max_cHz + 50);
+    burn_set_params(&r.b, &q);
+    run(&r, 10 * SEC);
   }
   burn_set_power(&r.b, 100);
   run(&r, 25 * SEC);
@@ -317,9 +333,10 @@ static void test_no_ignition(void) {
   r.b.supply_24v = 1;
   r.b.p.preheat_s = 90;
   CHECK_EQ(start(&r, HEAT, 50), 0x2F);
+  CHECK(r.b.fault == BURN_FAULT_NONE && r.b.why == BURN_WHY_GLOW_WINDOW); /* the reason Status shows */
   run(&r, 10 * MIN);
   CHECK_EQ(start(&r, HEAT, 50), 0);
-  CHECK_EQ(r.b.fault, BURN_FAULT_NONE);
+  CHECK(r.b.fault == BURN_FAULT_NONE && r.b.why == BURN_WHY_NONE);
 }
 
 /* OVH-7: a sensor that does not see the chamber. The flame lights, the reading stays the same.
@@ -364,6 +381,27 @@ static void test_flame_out(void) {
   CHECK_EQ(r.b.out.pump_cHz, 0);
   CHECK(run_until_step(&r, BURN_STEP_OFF, 20 * MIN));
   CHECK_EQ(r.b.fault, BURN_FAULT_FLAME_OUT);
+}
+
+/* OVH-11: from the flame through the warm-up, a fall of 30 C below the peak is a flame-out. The
+ * warm-up to a power below the ignition power takes fuel away, and that gets no allowance. */
+static void test_flame_out_in_warm_up(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  CHECK_EQ(start(&r, HEAT, 0), 0); /* ignition at 25 %, then down to the lowest power */
+  CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 5 * MIN));
+  r.hx_stuck = 1;
+  r.hx_stuck_c10 = (int16_t) r.m.hx_c10;
+  run(&r, 2 * SEC);
+  int16_t peak = r.b.peak_c10;
+  r.hx_stuck_c10 = (int16_t) (peak - 290);
+  run(&r, 2 * SEC);
+  CHECK_EQ(r.b.step, BURN_STEP_WARM_UP);
+  r.hx_stuck_c10 = (int16_t) (peak - 310);
+  run(&r, TICK);
+  CHECK_EQ(r.b.step, BURN_STEP_BURN_OFF);
+  CHECK(r.b.fault == BURN_FAULT_FLAME_OUT && r.b.why == BURN_WHY_FLAME_LOST);
+  CHECK_EQ(r.b.out.pump_cHz, 0);
 }
 
 static void test_flame_out_after_cut(void) {
@@ -477,6 +515,21 @@ static void test_overheat_derate_holds(void) {
   r.m.heat_gain = 0.02;
   run(&r, 10 * MIN);
   CHECK_EQ(r.b.running_power, 100);
+  CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
+}
+
+/* OVH-15: the overheat trim stops at Pump min. */
+static void test_overheat_trim_floor(void) {
+  rig r;
+  rig_init(&r, 0, 30);
+  CHECK_EQ(start(&r, HEAT, 10), 0);
+  CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
+  run(&r, 30 * SEC);
+  r.hx_stuck = 1;
+  r.hx_stuck_c10 = (int16_t) (r.b.p.overheat_stop_c10 - 10); /* a trim of about 29 % */
+  run(&r, TICK);
+  CHECK_EQ(r.b.out.pump_cHz, r.b.p.pump_min_cHz);
+  CHECK(r.b.overheat_trim > 0 && r.b.power_reason == BURN_POWER_OVERHEAT_TRIM);
   CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
 }
 
@@ -1035,6 +1088,67 @@ static void test_reset_while_hot(void) {
   CHECK_EQ(r.pump_ms > 0, 1);
 }
 
+/* Starts refused before anything runs. OVH-16: a hot heat exchanger refuses a heat start and a
+ * priming with "not off" and names the cause; fan only still starts. A cause present at the start
+ * refuses every start: an unknown intake reading with no latch, an MCU fault or the overheat latch
+ * latched at once (U9). */
+static void test_start_refused(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  r.hx_stuck = 1;
+  r.hx_stuck_c10 = (int16_t) r.b.p.cool_c10;
+  CHECK_EQ(start(&r, HEAT, 50), 0x20);
+  CHECK(r.b.fault == BURN_FAULT_NONE && r.b.why == BURN_WHY_STILL_HOT && r.b.step == BURN_STEP_OFF);
+  CHECK_EQ(start(&r, PRIME, 0), 0x20);
+  CHECK(r.b.why == BURN_WHY_STILL_HOT && r.b.step == BURN_STEP_OFF);
+  CHECK_EQ(start(&r, FAN, 40), 0);
+  burn_stop(&r.b, BURN_WHY_ASKED, r.now);
+  r.hx_stuck_c10 = (int16_t) (r.b.p.cool_c10 - 10);
+  CHECK_EQ(start(&r, PRIME, 0), 0);
+  burn_stop(&r.b, BURN_WHY_ASKED, r.now);
+
+  r.board_c10 = BURN_UNKNOWN_TEMP;
+  CHECK_EQ(start(&r, FAN, 40), 0x2F);
+  CHECK(r.b.fault == BURN_FAULT_INTAKE_SENSOR && !r.b.fault_latched);
+  r.board_c10 = 400;
+  CHECK_EQ(start(&r, FAN, 40), 0);
+  burn_stop(&r.b, BURN_WHY_ASKED, r.now);
+
+  r.mcu_fault = BURN_WHY_TICK;
+  CHECK_EQ(start(&r, FAN, 40), 0x2F);
+  CHECK(r.b.fault == BURN_FAULT_MCU && r.b.why == BURN_WHY_TICK && r.b.fault_latched);
+  r.mcu_fault = 0;
+  burn_inputs in = inputs(&r);
+  CHECK_EQ(burn_fault_reset(&r.b, &in), 0);
+  r.latch = 1;
+  CHECK_EQ(start(&r, PRIME, 0), 0x2F);
+  CHECK(r.b.fault == BURN_FAULT_OVERHEAT && r.b.why == BURN_WHY_OVERHEAT_LATCH && r.b.fault_latched);
+  CHECK_EQ(start(&r, FAN, 40), 0x2F); /* latched: refused until a fault reset */
+}
+
+/* The cooldown limit: a heat exchanger still at or above "Cooldown to" after Cooldown max is a sensor
+ * fault. One that reads within 10 K of the board thermistor has cooled to a hot ambient: no fault. */
+static void test_cooldown_limit(void) {
+  for (int hot_ambient = 0; hot_ambient < 2; hot_ambient++) {
+    rig r;
+    rig_init(&r, 0, 10);
+    r.hx_stuck = 1;
+    r.hx_stuck_c10 = 600;
+    r.board_c10 = hot_ambient ? 520 : 400;
+    burn_inputs in = inputs(&r);
+    burn_params p = r.b.p;
+    burn_init(&r.b, &p, r.now, &in); /* a reset with the heat exchanger hot: a cooldown */
+    CHECK_EQ(r.b.step, BURN_STEP_COOLDOWN);
+    run(&r, r.b.p.cooldown_max_s * SEC - SEC);
+    CHECK_EQ(r.b.step, BURN_STEP_COOLDOWN);
+    CHECK(run_until_step(&r, BURN_STEP_OFF, 2 * SEC));
+    if (hot_ambient)
+      CHECK(r.b.fault == BURN_FAULT_NONE && r.b.why == BURN_WHY_NONE);
+    else
+      CHECK(r.b.fault == BURN_FAULT_SENSOR && r.b.why == BURN_WHY_COOLDOWN_LIMIT);
+  }
+}
+
 static void test_fan_only_and_priming(void) {
   rig r;
   rig_init(&r, 0, 10);
@@ -1115,9 +1229,11 @@ int main(void) {
   test_no_ignition();
   test_no_temp_rise();
   test_flame_out();
+  test_flame_out_in_warm_up();
   test_flame_out_after_cut();
   test_board_trims();
   test_overheat_derate_holds();
+  test_overheat_trim_floor();
   test_overheat_limit();
   test_overheat_latch();
   test_latched_fault_stays();
@@ -1137,6 +1253,8 @@ int main(void) {
   test_sensor_open();
   test_board_sensor();
   test_reset_while_hot();
+  test_start_refused();
+  test_cooldown_limit();
   test_fan_only_and_priming();
   test_supply();
   test_stop_before_fuel();

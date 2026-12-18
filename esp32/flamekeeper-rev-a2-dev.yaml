@@ -1,0 +1,17 @@
+# Flamekeeper board, rev A2: the development build. It is flamekeeper-rev-a2.yaml plus:
+# * ESPHome's native OTA (port 3232), for tools/flash_signed.sh from a computer on the network. It
+#   does not check the heater state: flash only with the heater off. Every image must still carry
+#   the signature of the release key.
+# * the whole record of the safety MCU's first-install probes (WDG-17), written at each start and
+#   shown in the log.
+#
+# Never a release (tools/release.sh refuses it).
+
+packages:
+  board: !include flamekeeper-rev-a2.yaml
+
+ota:
+  - platform: esphome
+
+safety_link:
+  probe_record: true

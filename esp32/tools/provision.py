@@ -373,23 +373,19 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 def parse_log(lines: list[str]) -> dict:
     out = {"project_version": None, "pin_source": None, "key_check": None, "safety_mcu": None,
-           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None,
-           "development_pin": None}
+           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None}
     in_link = False
     for line in lines:
         if m := re.search(r"Project \S+ version (\S+)", line):
             out["project_version"] = m.group(1)
-        if "Development PIN" in line or "holds no board key" in line:
+        if "holds no board key" in line:
             out["pin_source"] = "development"
         elif "PIN: from the eFuse board key" in line and out["pin_source"] is None:
             out["pin_source"] = "efuse"
         elif "PIN: from the configuration" in line:
             out["pin_source"] = "fixed"
-        elif "PIN: random, kept on the board" in line:
-            out["pin_source"] = "development"  # the config dump's words for the same random PIN
-        # A board without a key: its random PIN, for the boards ledger (JSON only, never a note line).
-        if m := re.search(r"Development PIN: (\d{6})\b", line):
-            out["development_pin"] = m.group(1)
+        elif "PIN: fixed (not provisioned)" in line:
+            out["pin_source"] = "development"  # the config dump's words for the fixed PIN of a board with no key
         if m := re.search(r"Board key check: ([0-9a-f]{8})", line):
             out["key_check"] = m.group(1)
         # The newest HELLO: the safety MCU's version and its own checks (bit 0: the option bytes, WDG-4).
@@ -670,11 +666,12 @@ def cmd_selftest(args) -> dict:
             problems.append({"code": "serial-check", "text": f"{bad!r} was accepted"})
         except Stop:
             pass
-    lg = parse_log(["[W][board:427]: Development PIN: 012345", "[C][safety_link:080]: Safety MCU link:", "[C][safety_link:080]:   MCU: not answering",
+    lg = parse_log(["[W][board:405]: eFuse key 4 holds no board key (not provisioned): using the fixed PIN",
+                    "[C][safety_link:080]: Safety MCU link:", "[C][safety_link:080]:   MCU: not answering",
                     "[I][safety_link:075]: HELLO: Flamekeeper safety 0.1.24, checks 0x01 (option bytes), "
                     "self-test 0x0000 (none), peak 0 mA"])
     if (lg["safety_mcu"], lg["safety_version"], lg["safety_checks"], lg["safety_options"]) != (
-            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["development_pin"] != "012345":
+            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["pin_source"] != "development":
         problems.append({"code": "log", "text": f"the boot log lines are not read: {lg}"})
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":

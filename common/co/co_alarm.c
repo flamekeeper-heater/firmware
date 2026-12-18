@@ -185,7 +185,7 @@ void co_step(co_alarm *c, uint32_t now, uint16_t adc, int16_t board_c10) {
     c->learned_ms += dt;
 
   if (c->r0 == 0) {
-    c->ratio = 0xFFFFu;
+    c->ratio = 0; /* Rs 0 with no R0 learned: a reading at the rail, very high CO (CO-3) */
   } else {
     uint64_t q = (uint64_t) rs * 1000u / c->r0;
     c->ratio = (uint16_t) (q > 0xFFFEu ? 0xFFFEu : q);

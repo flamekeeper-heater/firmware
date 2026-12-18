@@ -78,7 +78,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   void on_forget_bonds(std::function<void()> &&cb) { this->forget_bonds_ = std::move(cb); }
 
   // BOOT held for 10 s: sets the settings and access to the factory state, then restarts.
-  void factory_reset();
+  Outcome factory_reset();
   Outcome factory_reset_from_app() override;
 
   // --- BoardSettings ---
@@ -164,7 +164,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   bool old_enabled_{false};
   std::string new_ssid_;
 
-  ESPPreferenceObject keys_pref_, pin_pref_, random_pin_pref_, wifi_pref_, ha_pref_, wifi_fallback_pref_,
+  ESPPreferenceObject keys_pref_, pin_pref_, wifi_pref_, ha_pref_, wifi_fallback_pref_,
       params_retry_pref_, wifi_network_pref_;
   // The reset of the heater's parameters (factory reset): asked, answered, and still to do after a restart.
   bool params_asked_{false};

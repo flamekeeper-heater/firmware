@@ -310,6 +310,20 @@ static void test_markers() {
   run(rec, 310000, 320000, U, third);
   CHECK_EQ(why_at(ring, back, r), int(h::Mark::RESUMED));
 
+  // A thermostat pause (state 9) is the same run: 15 s samples through it, with the state in the
+  // head, no marker at the stop or at the restart.
+  fk::Status paused = third;
+  paused.state = fk::HeaterState::PAUSED;
+  const uint32_t pause_from = ring.next_seq();
+  run(rec, 320000, 350000, U, paused);
+  run(rec, 350000, 380000, U, third);
+  run(rec, 380000, 410000, U, paused);
+  CHECK_EQ(ring.next_seq(), pause_from + 6);
+  for (uint32_t q = pause_from; q < pause_from + 6; q++)
+    CHECK_EQ(why_at(ring, q, r), -1);
+  ring.read(pause_from, r);
+  CHECK_EQ(fk::get_u16(r) >> 12, uint8_t(fk::HeaterState::PAUSED));
+
   // A long run: a checkpoint after every 200 samples, at the time of the sample that follows it,
   // the samples still 15 s apart; on an estimated clock it says so.
   std::vector<uint32_t> w2(h::RamRing::HEADER_WORDS + 2000, 0);  // 800 records
@@ -414,6 +428,25 @@ static void test_flash_ring() {
     uint8_t out[132];
     h::encode_read(store5, 2012, 11, out, sizeof(out));
     CHECK(fk::get_u32(out) == (cut == 0 ? 2012u : 2013u) && out[9] == 1 && val(out + 10) == 2013);
+  }
+  // A sample of a paused run (state 9) reads back from the flash after a restart.
+  {
+    std::fill(words.begin(), words.end(), 0x12345678u);
+    h::RamRing ram6(words.data(), words.size(), 0);
+    h::FlashRing fr6(flash);
+    CHECK(fr6.begin());
+    h::Combined store6(ram6, &fr6);
+    const uint32_t seq = store6.next_seq();
+    rec_of(seq, r);
+    r[0] = 0x2A, r[1] = 0x91;  // paused, 25.8 C
+    store6.append(r);
+    store6.flush();
+    std::fill(words.begin(), words.end(), 0x12345678u);
+    h::RamRing ram7(words.data(), words.size(), 0);
+    h::FlashRing fr7(flash);
+    CHECK(fr7.begin());
+    h::Combined store7(ram7, &fr7);
+    CHECK(store7.read(seq, r) && r[1] == 0x91 && val(r) == seq);
   }
 }
 

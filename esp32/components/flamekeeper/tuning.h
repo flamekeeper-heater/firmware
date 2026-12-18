@@ -52,12 +52,12 @@ enum TuningId : uint16_t {
   O_BLUETOOTH,
   O_WIRED,
   B_CUTOFF = 0x160,  // V x10, 0 = off (0x161 to 0x163 are not used)
-  M_REMINDER = 0x170,  // "Full after": h under the soot floor for 100 %
-  M_LENGTH,            // "Time to burn off": min at the burn-off temperature for a full drain
-  M_GLOW_DRIFT = 0x173,  // "Alert when off by", %
+  M_REMINDER = 0x170,  // "Carbon buildup full after": h under the soot floor for 100 %
+  M_LENGTH,            // "Carbon clear time": min at the burn-off temperature for a full drain
+  M_GLOW_DRIFT = 0x173,  // "Glow plug wear alert at", %
   M_SOOT_FLOOR,          // C
   M_BURNOFF_C,           // C
-  M_FLAME_OUT = 0x177,   // C, 0 = off
+  M_FLAME_OUT = 0x177,   // "Low flame stop temperature", C, 0 = off
   M_SOOT_TRACK,          // on/off: track the soot buildup
   M_GLOW_TRACK,          // on/off: watch the glow plug's drift
 };

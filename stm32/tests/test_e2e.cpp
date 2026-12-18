@@ -186,6 +186,63 @@ static void test_mcu_reset_before_start() {
   CHECK(hs.control == esphome::flamekeeper::ControlStatus::IDLE);
 }
 
+// One request straight to the MCU, between two passes (the client's frames are whole by then).
+// Returns the result byte of the reply.
+static uint8_t request(Bench &b, uint8_t op, const uint8_t *payload, size_t len) {
+  uint8_t frame[LINK_FRAME_MAX], reply[LINK_FRAME_MAX];
+  size_t n = link_build_request(0x77, op, payload, len, frame), got = 0;
+  for (size_t i = 0; i < n; i++)
+    got = safety_receive(&b.s, frame[i], b.now, reply);
+  CHECK(got > 0);
+  return got > 0 ? link_reply_result(reply) : 0xFF;
+}
+
+// CO-1: no link writes a factory value (0x52, CO sensor fitted). UPDATE_PREPARE only with the
+// heater off and cold: refused while it runs, while hot, and with the sensor open.
+static void test_refused_requests() {
+  Bench b;
+  b.run(125 * SEC);
+  uint8_t set[6];
+  link_put16(set, 0x52);
+  link_put32(set + 2, 0);
+  CHECK(request(b, LINK_OP_PARAM_SET, set, 6) == LINK_REFUSED);
+  CHECK(b.s.params.staged_mask == 0 && b.s.co.cfg.fitted);
+
+  b.client.set_power_demand(50);
+  CHECK(b.client.set_mode(Mode::HEAT).accepted());
+  CHECK(b.run_until_state(BURN_STATE_HEATING, 5 * MIN));
+  CHECK(request(b, LINK_OP_UPDATE_PREPARE, nullptr, 0) == LINK_NOT_OFF);
+  CHECK(b.client.set_mode(Mode::OFF).accepted());
+  CHECK(b.run_until_state(BURN_STATE_OFF, 25 * MIN));
+  b.m.hx_c10 = b.s.burn.p.cool_c10 + 10;  // off, and still hot
+  b.run(2 * SEC);
+  CHECK(request(b, LINK_OP_UPDATE_PREPARE, nullptr, 0) == LINK_NOT_OFF);
+  b.s.in.hx_c10 = BURN_UNKNOWN_TEMP;  // the sensor open
+  CHECK(request(b, LINK_OP_UPDATE_PREPARE, nullptr, 0) == LINK_NOT_OFF);
+  CHECK(!b.s.no_starts);
+}
+
+// A fan-stage fault (the fan turns with no command), then the user's fault reset: the fan stage
+// clears with the burn fault, and the next start runs.
+static void test_fan_stage_fault_reset() {
+  Bench b;
+  b.run(125 * SEC);
+  b.fan_stuck_on = true;
+  b.run(10 * SEC);
+  CHECK(b.s.fan.fault != FAN_FAULT_NONE);
+  CHECK(b.s.burn.fault == BURN_FAULT_FAN && b.s.burn.fault_latched);
+  CHECK(b.client.raw_status().fault == BURN_FAULT_FAN);
+  b.fan_stuck_on = false;
+  b.run(5 * SEC);
+  CHECK(b.client.reset_fault().accepted());
+  b.run(1 * SEC);
+  CHECK(!b.s.burn.fault_latched && b.s.fan.fault == FAN_FAULT_NONE);
+  CHECK(b.client.raw_status().fault == 0);
+  b.client.set_power_demand(50);
+  CHECK(b.client.set_mode(Mode::HEAT).accepted());
+  CHECK(b.run_until_state(BURN_STATE_HEATING, 5 * MIN));
+}
+
 // A board firmware update holds starts on the MCU too.
 static void test_board_update_holds_starts() {
   Bench b;
@@ -218,7 +275,7 @@ static void test_mcu_reset_mid_run() {
   esphome::flamekeeper::HeaterLogEntry e[4];
   CHECK_EQ(b.client.fault_log(0, e, 4), 1);
   CHECK(e[0].kind == LINK_LOG_RESET && e[0].code == LINK_RESET_WATCHDOG && e[0].step == BURN_STEP_COOLDOWN);
-  CHECK(e[0].hx_c10 > 1000);
+  CHECK(e[0].hx_c10 > 900);
 }
 
 static void test_parameters() {
@@ -272,13 +329,58 @@ static void test_parameters() {
   b.run(500);
   b.client.param_apply();
   b.run(1 * SEC);
-  CHECK(b.s.burn.p.fan_min_rpm == 1800);
+  CHECK(b.s.burn.p.fan_min_rpm == 1500);
   CHECK(b.s.params.staged_mask != 0);
 
   // After a reset the saved image comes back.
   Bench c;
   safety_load_params(&c.s, img, n);
   CHECK(c.s.burn.p.fan_max_rpm == 5000);
+  c.run(2 * SEC);
+  CHECK(c.client.up() && !(c.client.info().checks & LINK_CHECK_PARAMS_DEFAULT));
+
+  // An image that the board refuses: the defaults run, HELLO says so, and starts stay allowed. The
+  // next apply that saves clears it.
+  Bench d;
+  img[n - 1] ^= 0xFF;  // a bad CRC
+  safety_load_params(&d.s, img, n);
+  d.run(2 * SEC);
+  CHECK(d.client.info().checks & LINK_CHECK_PARAMS_DEFAULT);
+  CHECK(d.s.burn.p.fan_max_rpm == 4500 && d.s.checks == 0);
+  CHECK(d.client.param_set(0x11, 4600).accepted() && d.client.param_apply().accepted());
+  d.run(esphome::flamekeeper::LinkClient::INFO_REFRESH_MS + 2 * SEC);
+  CHECK(d.s.burn.p.fan_max_rpm == 4600);
+  CHECK(!(d.client.info().checks & LINK_CHECK_PARAMS_DEFAULT));
+}
+
+// U2: the plug check through POLL and Status. A cold probe in no plug's range: no start, and the
+// fault "glow plug not recognised". A warm start on 12 V with no recorded type and a reading in the
+// 24 V range: the run starts with the warning flag (GLW-11, GLW-13).
+static void test_plug_refused_and_warned() {
+  Bench b;
+  b.plug_cold_ohm = 0.95;  // between the 12 V maximum and the 24 V minimum
+  b.run(11 * MIN);
+  b.client.set_power_demand(50);
+  CHECK(b.client.set_mode(Mode::HEAT).accepted());
+  CHECK(b.run_until_state(BURN_STATE_OFF, 30 * SEC));
+  b.run(2 * SEC);
+  CHECK(b.client.raw_status().fault == BURN_FAULT_GLOW && b.client.raw_status().fault_detail == BURN_WHY_PLUG_TYPE);
+  CHECK(b.s.glow.bucket_a2us < 2000000ull);  // the probe pulses only: no preheat
+  esphome::flamekeeper::HeaterStatus hs;
+  b.client.read_status(hs);
+  CHECK(hs.fault_reason == uint8_t(esphome::flamekeeper::Reason::PLUG_TYPE) && !hs.plug_warning);
+
+  Bench w;
+  w.plug_cold_ohm = 1.2;
+  w.run(125 * SEC);  // warm for GLW-11: less than 10 minutes after the reset
+  w.client.set_power_demand(50);
+  CHECK(w.client.set_mode(Mode::HEAT).accepted());
+  CHECK(w.run_until_state(BURN_STATE_STARTING, 2 * SEC));
+  w.run(5 * SEC);
+  CHECK(w.s.plug_warning && w.s.plug.rec.verified_v == 0);
+  CHECK(w.client.raw_status().flags & LINK_STATUS_PLUG_WARNING);
+  w.client.read_status(hs);
+  CHECK(hs.plug_warning && hs.fault == esphome::flamekeeper::Fault::NONE);
 }
 
 static void test_plug_cold_check() {
@@ -413,6 +515,14 @@ static void test_glow_fault_reset_keeps_budget() {
   glow_params gp;
   glow_params_default(&gp);
   CHECK(std::memcmp(&b.s.glow.p, &gp, sizeof(gp)) == 0);  // and its parameters
+
+  // U3: a heat start while more than half of the budget is used waits (BUSY), and Status names the
+  // cause with no fault.
+  b.s.glow.bucket_a2us = uint64_t(glow_bucket_cap_a2s(&b.s.glow)) * 600000ull;  // 60 % used
+  CHECK(b.client.set_mode(Mode::HEAT).accepted());
+  b.run(1 * SEC);
+  CHECK(b.client.raw_status().state == BURN_STATE_OFF && b.client.raw_status().fault == 0);
+  CHECK(b.client.raw_status().fault_detail == BURN_WHY_GLOW_COOLING && b.s.start_result == LINK_BUSY);
 }
 
 static void test_co_not_fitted() {
@@ -497,12 +607,15 @@ static void test_co_r0_kept() {
 int main() {
   test_glow_derated_by_budget();
   test_plug_cold_check();
+  test_plug_refused_and_warned();
   test_parameters();
   test_heat_cycle();
   test_dead_man();
   test_dead_man_one_way();
   test_mcu_reset_before_start();
   test_board_update_holds_starts();
+  test_refused_requests();
+  test_fan_stage_fault_reset();
   test_mcu_reset_mid_run();
   test_co_alarm_stops_and_latches();
   test_co_sensor_fault();

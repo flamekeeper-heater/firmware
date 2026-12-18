@@ -25,13 +25,13 @@
 extern "C" {
 #endif
 
-/* Plain decimal numbers: SAFETY_VERSION_TEXT spells them out. */
 /* CO-10: the shown CO ppm is the mean of this many readings (one each second). */
 #define SAFETY_CO_SHOWN_S 30u
 
+/* Plain decimal numbers: SAFETY_VERSION_TEXT spells them out. */
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 25
+#define SAFETY_VERSION_PATCH 26
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -79,6 +79,7 @@ typedef struct {
   uint8_t client_major;
   uint8_t reset_reason;  /* LINK_RESET_* */
   uint8_t checks;        /* LINK_CHECK_*: start-up checks that failed (any: no starts) */
+  uint8_t params_default; /* LINK_CHECK_PARAMS_DEFAULT: the saved parameters did not all load */
   uint8_t start_result;
   uint8_t no_starts;     /* UPDATE_PREPARE agreed: no starts until the MCU resets */
   uint8_t esp_updating;  /* a board firmware update runs (LINK_WANT_UPDATING): no starts */
@@ -94,9 +95,9 @@ typedef struct {
 #ifdef SAFETY_BENCH
   /* Only in the bring-up build (stm32/bringup/): single bench actions. The core accepts them only
    * while the burn is off and no self-test runs. They go through the same stage drivers as a run,
-   * with every rule that the drivers apply there (the heartbeat bursts, the pump's arming and
-   * current checks, the glow planner's airflow, probe, caps and budget, the fan's cap, ramp and
-   * stall checks). */
+   * with every rule of those drivers. These rules are the heartbeat bursts and the pump's arming and
+   * current checks. They are also the glow planner's airflow, probe, caps and budget, and the fan's
+   * cap, ramp and stall checks. */
   struct {
     uint8_t heartbeat; /* keep the heartbeat running */
     uint16_t pump_cHz; /* strokes through the pump driver (needs the heartbeat) */
@@ -131,7 +132,8 @@ glow_cmd safety_glow_period(safety *s, uint32_t now, glow_meas *m);
  * pass's fan readings. Call it every pass, after safety_step. */
 uint16_t safety_fan_step(safety *s, uint32_t now, const fan_meas *m);
 
-/* The saved parameter image from flash, once at boot before any start (ignored when invalid). */
+/* The saved parameter image from flash, once at boot before any start (params_unpack). An image
+ * that does not load all its values sets params_default. */
 void safety_load_params(safety *s, const uint8_t *image, size_t len);
 /* 1 when the parameters changed and the board must write them (params_pack). Call
  * safety_params_saved after the write. */

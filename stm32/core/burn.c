@@ -29,6 +29,9 @@ enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3 };
  * thermistor is an open sensor (it reads -30 C or colder). Below 0 C only: after a hard run the
  * board can stay warmer than a cooled exchanger. */
 #define OVH6_BELOW_BOARD_C10 200
+/* At the cooldown limit, a heat exchanger this near the board thermistor (the intake air) has cooled
+ * to a hot ambient: the cooldown ends with no fault. */
+#define COOL_NEAR_BOARD_C10 100
 
 /* The properties of each step (indexed by BURN_STEP_*). A fan retry (step 12) is all 0 here. For
  * the state and the ACTIVE flag, it uses the step that it continues with (effective_step). */
@@ -58,7 +61,9 @@ typedef char steps_cover_every_step[sizeof(STEPS) / sizeof(STEPS[0]) == BURN_STE
 
 void burn_params_default(burn_params *p) {
   memset(p, 0, sizeof(*p));
-  p->fan_min_rpm = 1800;
+  /* The fan and pump lines of the 2 kW heater (0.022 mL pump): the leaner of the two heater sizes,
+   * for a board whose saved settings are missing or refused. */
+  p->fan_min_rpm = 1500;
   p->fan_max_rpm = 4500;
   p->fan_cool_pct = 25;
   p->fan_rpm_at_10v = FAN_RPM_AT_10V_DEFAULT;
@@ -69,9 +74,9 @@ void burn_params_default(burn_params *p) {
   p->fan_retries = 2;
   p->fan_retry_wait_s = 5;
   p->fan_retry_forget_s = 600;
-  p->pump_min_cHz = 160;
+  p->pump_min_cHz = 100;
   p->ignition_pct = 25;
-  p->pump_max_cHz = 550;
+  p->pump_max_cHz = 300;
   p->pump_prime_cHz = 800;
   p->prime_s = 60;
   p->glow_pct = 100;
@@ -85,6 +90,7 @@ void burn_params_default(burn_params *p) {
   p->purge_s = 60;
   p->flame_rise_c10 = 150;
   p->flame_lost_c10 = 400;
+  p->flame_lost_start_c10 = 300;
   p->flame_settle_s = 600;
   p->flame_follow_c10_min = 100;
   p->warm_up_s = 60;
@@ -377,12 +383,20 @@ int burn_start(burn *b, uint8_t mode, uint8_t power, uint32_t now, const burn_in
       b->fault = BURN_FAULT_SENSOR, b->why = BURN_WHY_SENSOR_OPEN;
       return R_REFUSED;
     }
-    if (in->hx_c10 >= b->p.cool_c10)
-      return R_NOT_OFF; /* still hot: for a start, the heater is not off yet */
+  }
+  /* OVH-16: still hot: for a heat start or a priming, the heater is not off yet. Fuel primed into a
+   * hot chamber can collect there. */
+  if (mode != MODE_FAN && hot(b, in)) {
+    b->why = BURN_WHY_STILL_HOT;
+    return R_NOT_OFF;
+  }
+  if (mode == MODE_HEAT) {
     /* 24 V supply: the glow plug needs at least a full preheat left in its 10-minute allowance. */
     glow_buckets_advance(b, now);
-    if (b->supply_24v && glow_window_ms(b) + MS(b->p.preheat_s) > MS(b->p.glow_window_max_s))
+    if (b->supply_24v && glow_window_ms(b) + MS(b->p.preheat_s) > MS(b->p.glow_window_max_s)) {
+      b->why = BURN_WHY_GLOW_WINDOW;
       return R_REFUSED;
+    }
   }
   b->mode = mode;
   b->power = power > 100 ? 100 : power;
@@ -645,8 +659,10 @@ static void checks(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
 /* The flame's peak, and its loss: a fall of flame_lost_c10 below the peak stops the run (returns 1).
  * Less fuel cools the heat exchanger by itself. Thus, for flame_settle_s after a fuel cut, the peak
  * follows the temperature down, at most flame_follow_c10_min a minute. A flame that goes out cools
- * much faster, so the temperature still falls flame_lost_c10 below the peak. */
+ * much faster, so the temperature still falls flame_lost_c10 below the peak. In the warm-up, a fall
+ * of flame_lost_start_c10 is a flame-out, with no allowance for the fuel that the warm-up takes off. */
 static int flame_lost(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
+  int16_t lost = b->step == BURN_STEP_WARM_UP ? b->p.flame_lost_start_c10 : b->p.flame_lost_c10;
   if (b->fuel_cut_ms != 0 && since(now, b->fuel_cut_ms) < MS(b->p.flame_settle_s) && b->peak_c10 > in->hx_c10) {
     b->follow_acc += (uint32_t) b->p.flame_follow_c10_min * dt;
     int32_t step = (int32_t) (b->follow_acc / 60000u);
@@ -656,7 +672,7 @@ static int flame_lost(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in)
   }
   if (in->hx_c10 > b->peak_c10)
     b->peak_c10 = in->hx_c10;
-  if (in->hx_c10 < b->peak_c10 - b->p.flame_lost_c10) {
+  if (in->hx_c10 < b->peak_c10 - lost) {
     fault_stop(b, BURN_FAULT_FLAME_OUT, BURN_WHY_FLAME_LOST, now);
     return 1;
   }
@@ -875,7 +891,10 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
           in->hx_c10 < p->cool_c10) {
         enter(b, BURN_STEP_OFF, now);
       } else if (in_step >= MS(p->cooldown_max_s)) {
-        if (temp_known(in->hx_c10) && b->fault == BURN_FAULT_NONE)
+        int ambient = temp_known(in->hx_c10) && temp_known(in->board_c10) &&
+                      in->hx_c10 - in->board_c10 <= COOL_NEAR_BOARD_C10 &&
+                      in->board_c10 - in->hx_c10 <= COOL_NEAR_BOARD_C10;
+        if (temp_known(in->hx_c10) && !ambient && b->fault == BURN_FAULT_NONE)
           b->fault = BURN_FAULT_SENSOR, b->why = BURN_WHY_COOLDOWN_LIMIT;
         enter(b, BURN_STEP_OFF, now);
       }

@@ -35,6 +35,7 @@ typedef struct {
   /* Hardware state. */
   uint8_t latch_armed;
   uint8_t pump_open; /* the pump's coil is open: no current in a test pulse */
+  uint8_t pump_hs_short; /* the pump's high side conducts with no heartbeat */
   uint32_t glow_next_ms; /* the glow timer's next period */
   uint32_t iwdg_refreshes;
   uint8_t rx[512]; /* what the UART will receive */
@@ -48,6 +49,7 @@ typedef struct {
   uint32_t flash_writes, flash_programs, flash_bad_programs;
   uint8_t ecc_bad[2]; /* a double ECC error somewhere in the page: reading it raises the NMI */
   uint8_t unreadable; /* what the NMI handler recorded, a bit per page */
+  uint8_t write_fails[2]; /* the erase or the write of the page fails */
   double vdda;        /* the 3.3 V rail as VREFINT reads it: 0 is the nominal VDDA */
   uint32_t clock_permille; /* the second clock against the tick (GLW-1): 0 is 1000, equal */
 } fake_chip;

@@ -22,7 +22,7 @@ void fake_chip_reset(double vin) {
 }
 
 int hb_ok(void) { return chip.hb_mode == HAL_HB_BURST && (uint32_t) (chip.now - chip.burst_ms) < 25u; }
-int pump_powered(void) { return hb_ok() && chip.latch_armed; }
+int pump_powered(void) { return chip.pump_hs_short || (hb_ok() && chip.latch_armed); }
 
 /* ---------------------------------------------------------------- the ADC */
 
@@ -104,7 +104,7 @@ size_t hal_flash_read(uint8_t page, uint8_t *out, size_t cap) {
   return n;
 }
 int hal_flash_write(uint8_t page, const uint8_t *d, size_t n) {
-  if (n > 256u)
+  if (n > 256u || chip.write_fails[page])
     return -1;
   memset(chip.flash[page], 0xFF, HAL_FLASH_PAGE_SIZE);
   memcpy(chip.flash[page], d, n);

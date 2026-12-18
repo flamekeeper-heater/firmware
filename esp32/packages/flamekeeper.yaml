@@ -22,8 +22,7 @@ esphome:
     version: ${firmware_version}
 
 preferences:
-  # The hub itself writes the settings to flash every minute. It waits while the heap is short
-  # (components/flamekeeper/settings_sync.h).
+  # The hub itself writes the settings to flash every minute (components/flamekeeper/settings_sync.h).
   flash_write_interval: never
 
 api:
@@ -41,6 +40,14 @@ api:
             if (parameter < 0 || parameter > 65535) return;
             id(heater).controller().param_set((uint16_t) parameter, value,
                                               flamekeeper::Source::HOME_ASSISTANT);
+    # The fuel in the tank, 0-100 % (100: filled up), as the apps' "Set fuel level".
+    - action: set_fuel_level
+      variables:
+        percent: int
+      then:
+        - lambda: |-
+            if (percent < 0 || percent > 100) return;
+            id(heater).automation().tank_set((uint8_t) percent, flamekeeper::Source::HOME_ASSISTANT);
 
 flamekeeper:
   id: heater
@@ -52,8 +59,6 @@ flamekeeper:
 # The board clock (PROTOCOL.md, Clock): NTP while Wi-Fi is up, the Home Assistant time while it is
 # connected, and the apps (CLOCK_SET), in that order. The zone is a setting of the board
 # (TIME_ZONE_SET). These platforms only give UTC.
-# OPEN: before boards ship, use a vendor zone at the NTP Pool (flamekeeper.pool.ntp.org) in place
-# of the public pool names below.
 time:
   - platform: homeassistant
     id: flamekeeper_time
@@ -63,7 +68,7 @@ time:
     servers:
       - 0.pool.ntp.org
       - 1.pool.ntp.org
-      - time.cloudflare.com
+      - 2.pool.ntp.org
 
 esp32_ble:
   max_connections: 3
@@ -105,10 +110,10 @@ climate:
     name: Heater
 
 switch:
-  # The on/off settings of the board (thermostat cycling, altitude fuel trim).
+  # The on/off settings of the board (Pause when warm, altitude fuel trim).
   - platform: flamekeeper
     type: parameter
-    name: Thermostat cycling
+    name: Pause when warm
     parameter: 0x116
     icon: mdi:autorenew
   - platform: flamekeeper
@@ -141,7 +146,18 @@ select:
     name: Room temperature source
 
 number:
-  # Fuel tank and frost protection (the apps show every board setting).
+  # Fuel use, frost protection and the room temperature offsets (the apps show every board setting).
+  - platform: flamekeeper
+    type: parameter
+    name: Pump size
+    parameter: 0x130
+    multiply: 10000
+    min_value: 0.01
+    max_value: 0.08
+    step: 0.0001
+    unit_of_measurement: "mL"
+    mode: box
+    icon: mdi:pump
   - platform: flamekeeper
     type: parameter
     name: Tank size
@@ -195,7 +211,7 @@ number:
     icon: mdi:thermometer-high
   - platform: flamekeeper
     type: parameter
-    name: Alert when off by
+    name: Glow plug wear alert at
     parameter: 0x173
     min_value: 5
     max_value: 80
@@ -205,7 +221,7 @@ number:
     icon: mdi:lightning-bolt-outline
   - platform: flamekeeper
     type: parameter
-    name: Full after
+    name: Carbon buildup full after
     parameter: 0x170
     min_value: 5
     max_value: 500
@@ -215,7 +231,7 @@ number:
     icon: mdi:timer-sand
   - platform: flamekeeper
     type: parameter
-    name: Time to burn off
+    name: Carbon clear time
     parameter: 0x171
     min_value: 10
     max_value: 30
@@ -225,7 +241,7 @@ number:
     icon: mdi:timer-fire
   - platform: flamekeeper
     type: parameter
-    name: Flame-out temperature
+    name: Low flame stop temperature
     parameter: 0x177
     min_value: 0
     max_value: 150
@@ -251,16 +267,71 @@ number:
     multiply: 10
     min_value: 1
     max_value: 15
-    step: 0.5
+    step: 0.1
     unit_of_measurement: "°C"
     mode: box
     icon: mdi:snowflake-thermometer
   - platform: flamekeeper
+    type: parameter
+    name: Frost protection stop above
+    parameter: 0x142
+    multiply: 10
+    min_value: 0.5
+    max_value: 10
+    step: 0.1
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer-chevron-up
+  - platform: flamekeeper
+    type: parameter
+    name: Frost protection power
+    parameter: 0x143
+    min_value: 1
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: mdi:fire
+  - platform: flamekeeper
+    type: parameter
+    name: Home Assistant temperature offset
+    parameter: 0x151
+    multiply: 10
+    min_value: -5
+    max_value: 5
+    step: 0.1
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:home-thermometer
+  - platform: flamekeeper
+    type: parameter
+    name: Bluetooth thermometer offset
+    parameter: 0x152
+    multiply: 10
+    min_value: -5
+    max_value: 5
+    step: 0.1
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:bluetooth
+  - platform: flamekeeper
+    type: parameter
+    name: Wired sensor temperature offset
+    parameter: 0x153
+    multiply: 10
+    min_value: -5
+    max_value: 5
+    step: 0.1
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer-probe
+  - platform: flamekeeper
     id: power_number
     name: Power
     mode: box
-  # The settings of the board (flamekeeper/tuning.*, ids 0x100-0x126): the same on every board. They
-  # apply at once. Keep the names: Home Assistant derives entity ids from them.
+  # The settings of the board (flamekeeper/tuning.*, ids from 0x100): the same on every board. They
+  # apply at once. Each name, range and step is the table's (tests/test_controller.cpp checks).
+  # Home Assistant derives entity ids from the names.
   - platform: flamekeeper
     type: parameter
     name: Fuel trim
@@ -324,7 +395,7 @@ number:
     icon: mdi:arrow-collapse-up
   - platform: flamekeeper
     type: parameter
-    name: Thermostat ramp up
+    name: Thermostat ramp up per minute
     parameter: 0x114
     min_value: 0
     max_value: 200
@@ -334,7 +405,7 @@ number:
     icon: mdi:trending-up
   - platform: flamekeeper
     type: parameter
-    name: Thermostat ramp down
+    name: Thermostat ramp down per minute
     parameter: 0x115
     min_value: 0
     max_value: 200
@@ -386,7 +457,7 @@ number:
     icon: mdi:timer-stop-outline
   - platform: flamekeeper
     type: parameter
-    name: Thermostat power without room temperature
+    name: Power without room temperature
     parameter: 0x11B
     min_value: 1
     max_value: 100
@@ -473,7 +544,7 @@ button:
     name: Discard setting changes
   - platform: flamekeeper
     type: firmware_update
-    name: Update heater firmware
+    name: Update safety chip firmware
   - platform: flamekeeper
     type: reset_fault
     name: Reset heater fault
@@ -482,12 +553,12 @@ button:
     name: Fuel tank filled
   - platform: flamekeeper
     type: rearm_automatic
-    name: Turn frost protection and timers back on
+    name: Turn automatic starts back on
   - platform: flamekeeper
     type: clear_alerts
     name: Clear alerts
   - platform: flamekeeper
-    type: soot_reset
+    type: carbon_reset
     name: Reset carbon buildup
   - platform: flamekeeper
     type: glow_new_plug
@@ -504,7 +575,7 @@ sensor:
       name: Room temperature
     fuel_left:
       name: Fuel left
-    soot_meter:
+    carbon_buildup:
       name: Carbon buildup
     fuel_used:
       name: Fuel used
@@ -523,9 +594,9 @@ sensor:
     fan_speed:
       name: Fan speed
     pump_frequency:
-      name: Fuel pump frequency
+      name: Fuel pump rate
     glow_plug_power:
-      name: Glow plug power
+      name: Glow plug power (measured)
     glow_plug_target_power:
       name: Glow plug target power
     glow_plug_voltage:
@@ -538,8 +609,6 @@ sensor:
       name: Power demand
     altitude:
       name: Altitude
-    running_time:
-      name: Running time
     priming_time_left:
       name: Priming time left
     intake_temperature:
@@ -549,16 +618,16 @@ sensor:
     settings_pending:
       name: Setting changes pending
     firmware_update_progress:
-      name: Heater firmware update progress
+      name: Safety chip update progress
     failsafe_time_left:
       name: Failsafe time left
     heater_fault_log_entries:
       name: Heater fault log entries
   - platform: flamekeeper_ble
     paired_phones:
-      name: Bluetooth devices
+      name: Paired phones
   - platform: wifi_signal
-    name: WiFi signal
+    name: Wi-Fi signal
     update_interval: 60s
   - platform: uptime
     name: Uptime
@@ -582,7 +651,7 @@ text_sensor:
     setup:
       name: Setup
     error:
-      name: Error
+      name: Fault
     fault_reason:
       name: Fault reason
     co_sensor:
@@ -592,11 +661,11 @@ text_sensor:
     alerts:
       name: Alerts
     heater_firmware:
-      name: Heater firmware
+      name: Safety chip firmware
     settings_status:
       name: Settings status
     firmware_update_status:
-      name: Heater firmware update status
+      name: Safety chip update status
     relay:
       name: Relay
     last_heater_fault:

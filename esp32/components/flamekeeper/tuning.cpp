@@ -19,7 +19,8 @@ struct Entry {
   const char *help;  // PARAM_HELP_MAX bytes at most (tests/test_controller.cpp checks)
 };
 
-// Raw value = the shown value x 10^decimals. The ranges are those of the Home Assistant numbers.
+// Raw value = the shown value x 10^decimals. Each setting has a Home Assistant entity with the same
+// name, range and step (packages/flamekeeper.yaml; tests/test_controller.cpp checks).
 constexpr Entry TABLE[] = {
     {{T_FUEL_TRIM, BOARD, Unit::PERCENT, 0, -LINK_TRIM_MAX_PCT, LINK_TRIM_MAX_PCT, 1, "Fuel trim", G::FUEL_PUMP, L::BASIC},
      "Adds or removes fuel at every power level, at once. Lower it if the exhaust smokes; raise it if the flame goes out."},
@@ -98,20 +99,20 @@ constexpr Entry TABLE[] = {
      "Below this the heater stops and will not start, to keep the battery able to restart it. The lowest setting is off."},
     {{M_SOOT_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track carbon buildup", G::MAINTENANCE, L::BASIC},
      "Counts carbon building up when the heater burns cool, and clearing when it burns hot. Off: no carbon buildup or alert."},
-    {{M_REMINDER, BOARD, Unit::HOURS, 0, 5, 500, 5, "Full after", G::MAINTENANCE, L::BASIC},
+    {{M_REMINDER, BOARD, Unit::HOURS, 0, 5, 500, 5, "Carbon buildup full after", G::MAINTENANCE, L::BASIC},
      "Hours of burning cold that take the carbon buildup to 100 %."},
-    {{M_LENGTH, BOARD, Unit::MINUTES, 0, 10, 30, 1, "Time to burn off", G::MAINTENANCE, L::ADVANCED},
-     "Time at that temperature to clear a full carbon buildup."},
+    {{M_LENGTH, BOARD, Unit::MINUTES, 0, 10, 30, 1, "Carbon clear time", G::MAINTENANCE, L::ADVANCED},
+     "Time above Carbon burns off above that clears a full carbon buildup."},
     {{M_GLOW_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track glow plug wear", G::MAINTENANCE, L::BASIC},
      "Watches the glow plug's resistance at each start for wear. Off: no wear alert; the readings are still taken."},
-    {{M_GLOW_DRIFT, BOARD, Unit::PERCENT, 0, 5, 80, 5, "Alert when off by", G::MAINTENANCE, L::ADVANCED},
+    {{M_GLOW_DRIFT, BOARD, Unit::PERCENT, 0, 5, 80, 5, "Glow plug wear alert at", G::MAINTENANCE, L::ADVANCED},
      "How far from its first readings the glow plug may drift, three starts in a row, before the alert."},
     {{M_SOOT_FLOOR, BOARD, Unit::CELSIUS, 0, 100, 220, 5, "Carbon builds below", G::MAINTENANCE, L::ADVANCED},
      "Burning with the heat exchanger cooler than this adds to the carbon buildup."},
     {{M_BURNOFF_C, BOARD, Unit::CELSIUS, 0, 180, 250, 5, "Carbon burns off above", G::MAINTENANCE, L::ADVANCED},
      "Burning with the heat exchanger hotter than this takes carbon off, faster the hotter it runs."},
-    {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Flame-out temperature", G::FUEL_PUMP, L::ADVANCED},
-     "After a run passes it, the heat exchanger falling under this stops the heater as a flame-out. The lowest setting is off."},
+    {{M_FLAME_OUT, BOARD, Unit::CELSIUS, 0, 0, 150, 5, "Low flame stop temperature", G::FUEL_PUMP, L::ADVANCED},
+     "After a run passes it, a heat exchanger under it stops the heater; 0 is off. The safety chip's flame-out check stays on."},
 };
 constexpr bool helps_fit() {
   for (const Entry &e : TABLE)

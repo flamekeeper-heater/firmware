@@ -13,16 +13,20 @@ fi
 
 # profile BOARD-or-YAML: sets board, profile_yaml (the YAML file), name (the ESPHome build name),
 # scheme (signing format: v1 Secure Boot V1 for the classic ESP32, v2 for the ESP32-C6), public
-# (false for a build that holds secrets: the tools never upload its release) and safety_mcu (true
-# for a build that carries the safety MCU firmware, stm32/build/safety.bin). Returns 1 for an
-# unknown profile.
+# (false for a build that holds secrets: the tools never upload its release), safety_mcu (true
+# for a build that carries the safety MCU firmware, stm32/build/safety.bin) and dev (true for a
+# development build with ESPHome's native OTA: never a release). Returns 1 for an unknown profile.
 profile() {
   public=true
   safety_mcu=false
+  dev=false
   case $(basename "$1") in
     rev-a2 | flamekeeper-rev-a2.yaml)
       board=rev-a2; profile_yaml="$ROOT/esp32/flamekeeper-rev-a2.yaml"; name=flamekeeper; scheme=v2
       safety_mcu=true ;;
+    rev-a2-dev | flamekeeper-rev-a2-dev.yaml)
+      board=rev-a2; profile_yaml="$ROOT/esp32/flamekeeper-rev-a2-dev.yaml"; name=flamekeeper; scheme=v2
+      safety_mcu=true; dev=true ;;
     *)
       declare -F extra_profile >/dev/null || return 1
       extra_profile "$1" ;;

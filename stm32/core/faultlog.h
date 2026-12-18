@@ -4,9 +4,9 @@
  * ../tests/.
  *
  * The entries use the link's format (link_fault_entry). The log adds a fault entry when the
- * sequencer's fault and why change to a value other than none: a run or a start that ended with a
- * fault, a fault latched while off, a fan stall with a retry, a dead-man stop, and each further
- * cause of a latched fault (from safety_step). The first cause of a latched fault stays the one
+ * sequencer's fault and why change to a value other than none. These are a run or a start that
+ * ended with a fault, a fault latched while off, a fan stall with a retry and a dead-man stop. Each
+ * further cause of a latched fault also adds one (from safety_step). The first cause of a latched fault stays the one
  * shown. A fault and why that the log already noted make no new entry until the burn has neither
  * in between (a new start, a fault reset). Thus a cause that persists, or a reason that goes back
  * and forth, gets one entry. At boot, the log adds a reset entry for every reset except a plain

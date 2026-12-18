@@ -128,7 +128,7 @@ struct Field {
 static const Field STATUS_FIELDS[] = {
     {"name", Type::STRING, "", false, FK_DOC("The heater's name, as set in the app (UTF-8, at most 29 bytes)")},
     {"state", Type::STRING, "", false,
-     FK_DOC("unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating")},
+     FK_DOC("unknown, off, starting, heating, fan_only, stopping, cooling_down, priming, updating, paused (the thermostat holds the run off)")},
     {"controller", Type::STRING, "", false, FK_DOC("idle, starting, running, priming, stopping, no_reply")},
     {"heater_answering", Type::BOOLEAN, "", false, FK_DOC("Whether the heater answers the board")},
     {"wifi_boot", Type::STRING, "", true,
@@ -178,8 +178,8 @@ static const Field STATUS_FIELDS[] = {
      FK_DOC("Why the heater stopped or refused a start: the safety MCU's reason code (as Telemetry byte 19). null with none")},
     {"alerts", Type::ARRAY, "", false, FK_DOC("The active alerts, by name")},
     {"mcu_checks", Type::INTEGER, "", true,
-     FK_DOC("The safety MCU's start-up check bits: 1 option bytes, 2 self-test failed, 4 sensor open; null on a "
-            "board with no safety MCU or before it answers")},
+     FK_DOC("The safety MCU's start-up check bits: 1 option bytes, 2 self-test failed, 4 sensor open, 8 default "
+            "heater settings run (the setup runs again); null on a board with no safety MCU or before it answers")},
     {"self_test", Type::STRING, "", true,
      FK_DOC("The safety MCU's power-up test: the failed checks by name (pump_no_current, latch_rearm, ...), "
             "none when it passed or still runs; null as mcu_checks")},

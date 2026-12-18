@@ -1,7 +1,8 @@
 # Flamekeeper board, rev A2: ESP32-C6-MINI-1-H8 (8 MB) next to the STM32G030 safety MCU.
 #
-# COMPILE ONLY: no board exists. The heater backend (safety_link) uses the link protocol
-# (DESIGN.md) to the safety MCU on UART1. Until an STM32 answers, the heater shows "no reply" and
+# The first rev A2 boards run a heater with this file. Some on-chip details are still unverified:
+# the code marks each one UNVERIFIED. The heater backend (safety_link) uses the link protocol
+# (DESIGN.md) to the safety MCU on UART1. Until the STM32 answers, the heater shows "no reply" and
 # refuses every start. The Home Assistant entities and the BLE service are the shared ones
 # (packages/flamekeeper.yaml).
 #
@@ -63,10 +64,10 @@ logger:
 api:
   encryption: {}   # the key comes from Home Assistant at adoption
 
-# No OTA password (a password needs a secret in the build). Every image must carry the signature
-# of the release key (signed_ota_verification above).
+# Updates go through the app (the board update checks the heater state first). The flamekeeper
+# platform opens no network port; ESPHome's native OTA is only in flamekeeper-rev-a2-dev.yaml.
 ota:
-  - platform: esphome
+  - platform: flamekeeper
 
 # No access point, captive portal or Improv: the app sets up Wi-Fi (PROTOCOL.md). ESPHome needs a
 # network here. The board never joins this one. The radio stays off (enable_on_boot: false) until
@@ -121,12 +122,12 @@ flamekeeper:
   # HMAC_UP; blocks 0-4 stay free for flash encryption and secure boot). PROTOCOL.md.
   pin_efuse_key: 5
   # The safety MCU parameters (stm32/core/params.c) that the exchanger bar of the apps shows. Its
-  # glow plug goes off by time, not by temperature. The overheat latch is in hardware.
+  # glow plug goes off by time, not by temperature. The overheat cut-out is in hardware.
   exchanger_marks:
     cooldown_end: 0x41
     derate: 0x50
     stop: 0x51
-    hardware_cutoff: true
+    hardware_cutout: true
   # Its pump and fan settings for the gauges of the apps. The limits are the tops of the Pump max
   # and Fan max ranges (6 Hz, 6000 rpm). Fan only runs over the full range of the fan.
   gauge_marks:

@@ -147,10 +147,9 @@ off -> fan only -> off          off -> pre-check -> priming -> off
   heat exchanger sensor does; a burn still burns off and cools down (TS-1).
 - After a reset with a hot heat exchanger, it cools down first; nothing restarts by itself. A fault
   reset that finds it hot (after a fan lockout) cools it down too; a fan still jammed locks out
-  again. The first heat start within 4 minutes of a reset runs the fan 30 s longer before the
-  glow, so the glow switches cool from a run the reset may have cut short (provisional).
-- Fuel follows air: the pump falls at once and rises slowly, the fan rises at once and falls
-  slowly, so the fuel never outruns the air.
+  again.
+- Fuel follows air: at a power change the fan and the fuel move together at 5 % of the power
+  line each second, the fan never below the fuel, and the fuel never above what the measured fan speed carries (FAN-11).
 - A hot board (its thermistor above 85 C) holds the fan back: the allowed fan current falls with
   the temperature, and the run is capped at the highest power level whose fan current fits. Still
   too hot at the lowest level, it stops.
@@ -173,7 +172,7 @@ current read in the last pulse scaled by the supply since:
 - The power asked (90 W, 75 W on a low supply), reached by a gentle start from about 2.5 V.
 - A heat budget for the switching transistors (I² x t, drained only while the plug is off; a heat
   start waits until half of it is free). It starts empty after an MCU reset only (a fault reset
-  keeps it): the longer fan run before the first glow stands in for it.
+  keeps it), with no extra fan run before the first glow (GLW-21).
 - Current between pulses (the low side stuck on) or repeated high-side trips: glow off at once
   and a fault that needs a reset. No airflow, a hot board or no board reading: no glow. The
   Hall speed reads 0 when no edge comes within three of its last periods (20 ms to 300 ms), so a
@@ -222,10 +221,10 @@ restart per run; a second locks out. The overcurrent cut is the ADC's watchdog, 
 pulse until 10 ms after its last: above 3.3 A on two scans in a row (40 us), its interrupt sets
 PUMP_CMD low and stops the heartbeat itself, then the driver latches the fault.
 
-`stm32/core/plug.*` finds the glow plug's type before a start heats it (a 12 V plug on a 24 V
-supply would overheat), from the resistance the first glow probe measures. There is no plug-type
-setting. On a cold plug (no glow for 10 minutes since the last glow or reset, heat exchanger near
-the board's temperature or below 40 C) it tells a 12 V plug from a 24 V one and records the type
+`stm32/core/plug.*` finds the glow plug's type before a start heats it, from the resistance the
+first glow probe measures. A 12 V plug on a 24 V supply starts, and the duty sets its power
+(GLW-13). There is no plug-type setting. On a cold plug (no glow for 10 minutes since the last
+glow or reset, heat exchanger near the board's temperature or below 40 C) it tells a 12 V plug from a 24 V one and records the type
 in a small flash record. A warm start needs a recorded type and a reading that fits it: on a 24 V
 supply, no start without them; on a 12 V supply, a warning. A 24 V plug on a 12 V supply heats
 less: a warning. A plug outside every range never starts ("glow plug not recognised").
@@ -255,8 +254,12 @@ newest first (FAULT_LOG) and Status numbers (the newest entry's number, 1-255, 0
 pump and fan ranges, the start-up and shut-down timings, the glow power and the overheat limits,
 each with a name, unit, range, step and help text. Changes are staged, then applied together only
 with the heater off, after a check of the rules between them (no minimum above its maximum);
-"apply and save" has the hardware layer write the table to flash (with a version and a CRC; an
-invalid image leaves the defaults). The glow time caps, the glow's minimum fan speed and the
+"apply and save" has the hardware layer write the table to flash (with a version and a CRC). At a
+reset, a value out of its range takes its default and the others load; a bad CRC or version, or
+values that break a rule between them, leave all the defaults. The defaults are the 2 kW heater's
+fan and pump lines, the leaner of the two sizes. In both cases HELLO reports the check bit
+`LINK_CHECK_PARAMS_DEFAULT` until the next apply that saves, and the ESP32 then asks for the setup
+again before a start. The glow time caps, the glow's minimum fan speed and the
 pump's 6 Hz ceiling are not settings.
 
 `stm32/board/` runs the core on the chip through a small hardware interface (`hal.h`): the ADC
@@ -277,10 +280,9 @@ on VDDA moves one sample by up to 16 counts. The current inputs stay single samp
 cuts keep their speed.
 
 `stm32/hal/` is that interface on the STM32G030's registers (no vendor HAL, no C library), with the
-start-up code, the linker script and `main`. It is built, but has not run on a chip yet: the clock
-tree, the alternate functions, the DMA requests, the ADC order, scan time and pick instants, the
-overcurrent cut's latency and the flash programming all need checking on the first board or a
-NUCLEO-G031K8.
+start-up code, the linker script and `main`. It runs on the first rev A2 boards. Some details still
+need a check on the chip, each marked UNVERIFIED in the code: among them the ADC scan time and pick
+instants, and the option-byte write (WDG-13).
 
 `stm32/bringup/` is the bring-up image (`build.sh bringup`): the production start-up, board layer
 and core, plus a text console on the link UART that sits between the board layer and the chip's
@@ -320,7 +322,7 @@ release manifest.
 **The safety MCU** is updated by the ESP32 with the image its own build carries (`mcu_update.*` on
 `stm32_boot.*`): by itself whenever the MCU reports another version, with the heater off and cold
 (3 tries, 1 and 10 minutes apart, then alert bit 14 until the board restarts; `link_client.h`), or
-at once from Home Assistant's "Update heater firmware". That image is `stm32/build/safety.bin`
+at once from Home Assistant's "Update safety chip firmware". That image is `stm32/build/safety.bin`
 from the same checkout (`safety_link`'s `mcu_firmware:`; the release tools build it first), and the
 ESPHome build refuses one that is missing, older than its sources, has no vector table, or whose
 HELLO text is not the version in `stm32/core/safety.h`. An update:

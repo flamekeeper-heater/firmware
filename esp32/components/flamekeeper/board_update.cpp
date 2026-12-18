@@ -46,7 +46,7 @@ Outcome BoardUpdate::heater_check_() const {
   HeaterStatus hs;  // the heater's own status, at this time
   this->c_.heater()->read_status(hs);
   if (hs.update_running)
-    return Outcome::refuse(Result::BUSY, "the heater firmware is being updated");
+    return Outcome::refuse(Result::BUSY, "the safety chip firmware is being updated");
   if (this->c_.status().mode != Mode::OFF)
     return Outcome::refuse(Result::NOT_OFF, "turn the heater off first");
   // A heater that does not answer cannot run on a command from this board: the update can continue.

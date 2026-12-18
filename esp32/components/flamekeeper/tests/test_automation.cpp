@@ -329,6 +329,137 @@ static void test_frost() {
   r.step(3 * SEC);
   CHECK(r.c.status().mode == Mode::OFF);
   CHECK(r.c.status().alerts & al::FROST_NO_TEMP);
+
+  // A frost run that loses its room temperature: it stops 10 minutes after the last reading goes
+  // stale (10 minutes after the reading).
+  Rig n;
+  n.set(fk::FR_ENABLED, 1);
+  n.probe = 2.0f;
+  n.step(3 * SEC);
+  CHECK(n.c.status().run_source == Source::FROST);
+  n.heater_follows();
+  n.probe = NAN;
+  n.step(19 * MIN);
+  CHECK(n.c.status().mode == Mode::HEAT && (n.c.status().alerts & al::FROST_NO_TEMP));
+  n.step(2 * MIN);
+  CHECK(n.c.status().mode == Mode::OFF);
+  n.heater_follows();
+  n.step(3 * SEC);
+  CHECK(!n.a.disarmed() && !(n.c.status().alerts & al::BURN));
+
+  // Frost protection turned off during its run: the run stops, and frost protection stays off.
+  Rig o;
+  o.set(fk::FR_ENABLED, 1);
+  o.probe = 2.0f;
+  o.step(3 * SEC);
+  o.heater_follows();
+  o.step(3 * SEC);
+  o.set(fk::FR_ENABLED, 0);
+  o.step(2 * SEC);
+  CHECK(o.c.status().mode == Mode::OFF);
+  o.heater_follows();
+  o.step(60 * SEC);
+  CHECK(o.c.status().mode == Mode::OFF && !(o.c.status().alerts & al::BURN));
+}
+
+// An automatic start the heater does not answer waits a few steps (a missed link reply), then
+// disarms.
+static void test_no_reply_start() {
+  Rig r;
+  r.h.st.answering = false;
+  r.probe = 2.0f;
+  r.set(fk::FR_ENABLED, 1);
+  r.step(1500);
+  CHECK(!r.a.disarmed() && r.c.status().mode == Mode::OFF);
+  r.h.st.answering = true;
+  r.step(2 * SEC);
+  CHECK(r.c.status().run_source == Source::FROST && !r.a.disarmed());
+  Rig q;
+  q.h.st.answering = false;
+  q.probe = 2.0f;
+  q.set(fk::FR_ENABLED, 1);
+  q.step(5 * SEC);
+  CHECK(q.a.disarmed());
+}
+
+// The safety MCU refuses a start (event 0A): log kind 20 with its reason, no "stopped by itself". An
+// automatic start disarms with the reason. A refused Start-at is dropped.
+static void test_start_refused() {
+  Rig r;
+  uint32_t mark = r.a.log().newest();
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.step(SEC);
+  r.h.refuse_start(uint8_t(fk::Reason::GLOW_BUDGET));
+  r.step(2 * SEC);
+  CHECK(r.c.status().mode == Mode::OFF);
+  fk::LogRecord recs[8];
+  const size_t n = r.a.log().read(mark + 1, recs, 8);
+  bool logged = false;
+  for (size_t i = 0; i < n; i++)
+    logged = logged || (recs[i].kind == uint8_t(fk::LogKind::START_REFUSED) && recs[i].a == 24 &&
+                        recs[i].source == uint8_t(Source::PHONE) && recs[i].b == 0);
+  CHECK(logged);
+  CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, mark), 0);
+  CHECK(!(r.c.status().alerts & al::BURN));
+
+  Rig f;
+  f.probe = 2.0f;
+  f.set(fk::FR_ENABLED, 1);
+  f.step(2 * SEC);
+  CHECK(f.c.status().run_source == Source::FROST);
+  f.h.refuse_start(uint8_t(fk::Reason::GLOW_BUDGET));
+  f.step(2 * SEC);
+  CHECK(f.a.disarmed());
+  std::string text;
+  for (const auto &a : f.alerts)
+    if (a.first == 3)
+      text = a.second;
+  CHECK(text.find("could not start the heater: the glow plug driver is cooling") != std::string::npos);
+  CHECK(!(f.c.status().alerts & al::BURN));
+
+  // A Start-at refused by the board (low battery, not a wait): dropped, and disarmed.
+  Rig s;
+  s.set(fk::B_CUTOFF, 115);
+  CHECK(set_clock_tz(s.a, MON_0600_CET, BERLIN, fk::ClockSource::APP, s.now).accepted());
+  s.step(2 * SEC);
+  const uint32_t utc = s.a.utc(s.c.now());
+  CHECK(s.a.start_at(utc + 60, {30, 1, 0, 40, 0}).accepted());
+  s.h.st.supply_v = 11.6f;
+  s.step(70 * SEC);
+  CHECK(s.c.status().mode == Mode::OFF && s.a.start_at_get().utc == 0 && s.a.disarmed());
+}
+
+// A heat run that the thermostat holds off and starts again, twice: one run, with no RUN_STARTED,
+// STOP_ASKED or "stopped by itself" in the board's log.
+static void test_pause_cycles_log() {
+  Rig r;
+  r.set(fk::T_CYCLE, 1);
+  r.probe = 18.0f;
+  CHECK(r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
+  CHECK(r.c.set_target(21.0f, Source::PHONE).accepted());
+  CHECK(r.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  r.heater_follows();
+  r.step(5 * SEC);
+  const uint32_t mark = r.a.log().newest();
+  const uint32_t run = r.c.status().run_id;
+  for (int cycle = 0; cycle < 2; cycle++) {
+    r.probe = 23.0f;
+    r.step(11 * MIN);
+    CHECK(r.h.st.mode == Mode::OFF);
+    r.heater_follows();
+    r.step(5 * SEC);
+    CHECK(r.c.status().state == HeaterState::PAUSED && r.c.status().run_source == Source::PHONE);
+    r.probe = 19.0f;
+    r.step(6 * MIN);
+    CHECK(r.h.st.mode == Mode::HEAT);
+    r.heater_follows();
+    r.step(5 * SEC);
+  }
+  CHECK_EQ(r.c.status().run_id, run);
+  CHECK_EQ(r.logged(fk::LogKind::RUN_STARTED, mark), 0);
+  CHECK_EQ(r.logged(fk::LogKind::STOP_ASKED, mark), 0);
+  CHECK_EQ(r.logged(fk::LogKind::STOPPED_BY_ITSELF, mark), 0);
+  CHECK(!(r.c.status().alerts & al::BURN));
 }
 
 // A board firmware update refuses every start: frost protection waits for it, armed.
@@ -381,9 +512,9 @@ static void test_rearm_by_steady_run() {
 static void test_disarm_on_doubt() {
   Rig r;
   r.probe = 2.0f;
-  r.h.st.answering = false;  // the heater does not answer: the automatic start is refused
+  r.h.st.answering = false;  // the heater does not answer: the automatic start is refused (3 tries)
   r.set(fk::FR_ENABLED, 1);
-  r.step(3 * SEC);
+  r.step(5 * SEC);
   CHECK(r.a.disarmed());
   CHECK(r.c.status().alerts & al::AUTO_OFF);
   CHECK(r.c.status().automatic & fk::automatic::DISARMED);
@@ -1332,6 +1463,20 @@ static void test_low_battery() {
   for (size_t i = 0; i < n; i++)
     logged = logged || (recs[i].kind == uint8_t(fk::LogKind::LOW_BATTERY_STOP) && recs[i].b == 11300);
   CHECK(logged);
+  // On 24 V (a cut-off of 18 V or more) the start may go 2 V below the cut-off.
+  {
+    Rig b;
+    b.set(fk::B_CUTOFF, 230);
+    b.h.st.supply_v = 25.6f;
+    CHECK(b.c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    b.h.st.state = HeaterState::STARTING;
+    b.h.st.supply_v = 21.2f;
+    b.step(60 * SEC);
+    CHECK(b.c.status().mode == Mode::HEAT);
+    b.h.st.supply_v = 20.9f;
+    b.step(35 * SEC);
+    CHECK(b.c.status().mode == Mode::OFF);
+  }
   // Cut-off 0: no protection.
   r.set(fk::B_CUTOFF, 0);
   r.h.st.supply_v = 9.0f;
@@ -1440,7 +1585,7 @@ static void test_glow_health() {
 
 // "Track glow plug wear" off: the readings and the baseline continue, with no alert, and a raised
 // alert clears. On again: the next drifted start raises the alert. A reading below the baseline
-// counts the same as one above it. "Alert when off by" has no 0.
+// counts the same as one above it. "Glow plug wear alert at" has no 0.
 static void test_glow_tracking() {
   Rig r;
   glow_start(r, 1.0f);
@@ -1493,7 +1638,7 @@ static void test_soot_meter() {
   // 100 %: the alert.
   r.h.st.heat_exchanger_c = 150.0f;
   r.step(9 * 3600 * SEC);
-  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  CHECK(r.c.status().alerts & fk::alert::CARBON_HIGH);
   CHECK(r.alerted(9));
   CHECK_EQ(r.c.status().soot_pct, 100);
   // 10 minutes just above 220 C drain half. The length setting (20 min) drains all of it. The alert
@@ -1502,7 +1647,7 @@ static void test_soot_meter() {
   r.step(10 * MIN);
   CHECK(r.c.status().soot_pct >= 48 && r.c.status().soot_pct <= 50);
   CHECK(r.c.status().soot_draining);
-  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  CHECK(r.c.status().alerts & fk::alert::CARBON_HIGH);
   // 15 C hotter halves the time: 5 more minutes drain the other half.
   r.h.st.heat_exchanger_c = 235.5f;
   r.step(5 * MIN);
@@ -1510,7 +1655,7 @@ static void test_soot_meter() {
   r.step(20 * SEC);
   CHECK_EQ(r.c.status().soot_pct, 0);
   CHECK(!r.c.status().soot_draining);
-  CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
+  CHECK(!(r.c.status().alerts & fk::alert::CARBON_HIGH));
   // However hot, a full drain takes 5 minutes at least.
   r.h.st.heat_exchanger_c = 150.0f;
   r.step(5 * 3600 * SEC);
@@ -1556,33 +1701,33 @@ static void test_soot_meter() {
 // meter also makes a log entry.
 static void test_soot_tracking_and_reset() {
   Rig r;
-  r.set(fk::M_REMINDER, 5);  // "Full after" 5 h
+  r.set(fk::M_REMINDER, 5);  // "Carbon buildup full after" 5 h
   heat_at(r, 150.0f);
   r.step(5 * 3600 * SEC);
-  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  CHECK(r.c.status().alerts & fk::alert::CARBON_HIGH);
   CHECK(r.alerts.back().second.find("above 220 °C for about 20 min") != std::string::npos);
   const uint32_t kept = r.a.maintenance().soot_s;
   r.set(fk::M_SOOT_TRACK, 0);
   r.step(2 * SEC);
-  CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
+  CHECK(!(r.c.status().alerts & fk::alert::CARBON_HIGH));
   CHECK_EQ(r.c.status().soot_pct, 0xFF);
   r.step(3600 * SEC);  // the burn stays cold: nothing counts
   r.h.st.heat_exchanger_c = 250.0f;
   r.step(10 * MIN);    // nor hot
   CHECK(r.a.maintenance().soot_s >= kept && r.a.maintenance().soot_s <= kept + 2);
   CHECK(!r.c.status().soot_draining);
-  CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
+  CHECK(!(r.c.status().alerts & fk::alert::CARBON_HIGH));
   r.h.st.heat_exchanger_c = 150.0f;
   r.set(fk::M_SOOT_TRACK, 1);
   r.step(2 * SEC);
   CHECK(r.c.status().soot_pct >= 100);
-  CHECK(r.c.status().alerts & fk::alert::BURNOFF_DUE);
+  CHECK(r.c.status().alerts & fk::alert::CARBON_HIGH);
   // The reset.
   const uint32_t mark = r.a.log().newest();
   CHECK(r.a.soot_reset().accepted());
   r.step(2 * SEC);
   CHECK_EQ(r.c.status().soot_pct, 0);
-  CHECK(!(r.c.status().alerts & fk::alert::BURNOFF_DUE));
+  CHECK(!(r.c.status().alerts & fk::alert::CARBON_HIGH));
   CHECK_EQ(r.logged(fk::LogKind::SOOT_CLEARED, mark), 1);
   // Burnt clean: one entry when it reaches 0.
   r.step(1800 * SEC);  // 10 %
@@ -1591,7 +1736,7 @@ static void test_soot_tracking_and_reset() {
   r.step(5 * MIN);
   CHECK_EQ(r.c.status().soot_pct, 0);
   CHECK_EQ(r.logged(fk::LogKind::SOOT_CLEARED, mark2), 1);
-  // "Full after" has no 0.
+  // "Carbon buildup full after" has no 0.
   CHECK(r.c.param_set(fk::M_REMINDER, 0, Source::PHONE).result == Result::OUT_OF_RANGE);
   // The names that the apps show, from the described table. The table has no step (0x176).
   auto name = [](uint16_t id) {
@@ -1601,8 +1746,8 @@ static void test_soot_tracking_and_reset() {
         return std::string(info.name);
     return std::string();
   };
-  CHECK(name(0x170) == "Full after");
-  CHECK(name(0x171) == "Time to burn off");
+  CHECK(name(0x170) == "Carbon buildup full after");
+  CHECK(name(0x171) == "Carbon clear time");
   CHECK(name(0x174) == "Carbon builds below");
   CHECK(name(0x175) == "Carbon burns off above");
   CHECK(name(0x178) == "Track carbon buildup");
@@ -2042,13 +2187,6 @@ static void test_automation_commands() {
   CHECK_EQ(n, 3 + 7 + 2);
   CHECK_EQ(u16(out + 7), 1);
   CHECK_EQ(out[9], 1);
-  // BURNOFF_START: the board has no burn-off run. It refuses the command and starts nothing. State
-  // byte 22 bit 0 stays 0.
-  CHECK(cmd({7, ble::op::BURNOFF_START, 12}) && out[2] == uint8_t(Result::NOT_SUPPORTED));
-  CHECK(r.c.status().mode == Mode::OFF);
-  uint8_t st[ble::STATE_SIZE];
-  ble::encode_state(r.c.status(), st);
-  CHECK_EQ(st[22] & 0x01, 0);
   // SOOT_RESET over the app protocol.
   CHECK(cmd({8, ble::op::SOOT_RESET}) && out[2] == 0);
   // Telemetry byte 30: the CO state.
@@ -2506,6 +2644,9 @@ int main() {
   test_tank_and_low_fuel();
   test_priming_no_burn_alert();
   test_frost();
+  test_no_reply_start();
+  test_start_refused();
+  test_pause_cycles_log();
   test_frost_waits_for_board_update();
   test_disarm_on_doubt();
   test_restored_after_restart();

@@ -141,7 +141,7 @@ template <class Bench> struct HeaterBench : CoreRig<Bench> {
 
   // The board.
   int16_t board_c10 = 350;
-  double plug_heat = 0, last_glow_i = 0;  // the glow plug: 0.2 Ohm cold to 1.0 Ohm hot
+  double plug_heat = 0, last_glow_i = 0;  // the glow plug: plug_cold_ohm cold, 0.8 Ohm more hot
   uint16_t fan_duty = 0;
   int hb_running_ms = 0;  // the heartbeat detector
   int latch_armed = 0;    // the overheat latch
@@ -189,7 +189,8 @@ template <class Bench> struct HeaterBench : CoreRig<Bench> {
   bool hb_ok() const { return hb_running_ms >= 1; }
   bool pump_plus() const { return hb_ok() && latch_armed && !pump_hs; }  // the pump's + side
   double vin() const { return m.supply_cv / 100.0; }
-  double plug_ohm() const { return 0.2 + 0.8 * plug_heat; }
+  double plug_cold_ohm = 0.2;
+  double plug_ohm() const { return plug_cold_ohm + 0.8 * plug_heat; }
   double plug_amps() const { return vin() / (plug_ohm() + 0.02); }  // 0.02 Ohm of wiring
   double motor_v() const { return fan_stuck_on ? vin() : fan_duty / 1000.0 * vin(); }
 

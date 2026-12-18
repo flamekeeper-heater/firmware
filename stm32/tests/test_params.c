@@ -44,7 +44,7 @@ static void test_stage_apply(void) {
   params ps;
   params_init(&ps);
   CHECK(params_set(&ps, 0x02, 450) == LINK_STORED);
-  CHECK(ps.live.pump_max_cHz == 550); /* staged, not applied */
+  CHECK(ps.live.pump_max_cHz == 300); /* staged, not applied */
   CHECK(params_staged(&ps, (size_t) (params_find(0x02) - PARAM_TABLE)) == 450);
   /* Every value in range fits the staged 16 bits, signed or not. */
   for (size_t i = 0; i < PARAM_COUNT; i++) {
@@ -60,7 +60,7 @@ static void test_stage_apply(void) {
   CHECK(params_apply(&ps, PARAM_NOW_NONE, 0) == LINK_NOT_OFF); /* the heater starts or stops */
   CHECK(params_set(&ps, 0x20, 30) == LINK_STORED);          /* with an off-only row: */
   CHECK(params_apply(&ps, PARAM_NOW_LIVE, 0) == LINK_NOT_OFF); /* refused while it runs */
-  CHECK(ps.live.pump_max_cHz == 550);
+  CHECK(ps.live.pump_max_cHz == 300);
   params_discard(&ps);
   CHECK(params_set(&ps, 0x02, 450) == LINK_STORED);
   CHECK(params_apply(&ps, PARAM_NOW_LIVE, 0) == LINK_OK);   /* FAN-13: pump max alone, while it runs */
@@ -75,7 +75,7 @@ static void test_stage_apply(void) {
   CHECK(params_set(&ps, 0x01, 400) == LINK_STORED); /* pump min 4 Hz, below max 4.5 Hz: allowed */
   CHECK(params_set(&ps, 0x02, 300) == LINK_STORED); /* max 3 Hz: then min > max */
   CHECK(params_apply(&ps, 1, 1) == LINK_OUT_OF_RANGE);
-  CHECK(ps.live.pump_min_cHz == 160 && ps.live.pump_max_cHz == 450);
+  CHECK(ps.live.pump_min_cHz == 100 && ps.live.pump_max_cHz == 450);
   CHECK(params_set(&ps, 0x01, 200) == LINK_STORED);
   CHECK(params_apply(&ps, 1, 1) == LINK_OK);
   CHECK(ps.live.pump_min_cHz == 200 && ps.live.pump_max_cHz == 300 && ps.save_pending);
@@ -86,6 +86,13 @@ static void test_stage_apply(void) {
   params_discard(&ps);
   CHECK(ps.staged_mask == 0);
   CHECK(ps.live.overheat_stop_c10 == 2550);
+  /* The glow after the flame ends with the warm-up: not longer than it. */
+  CHECK(params_set(&ps, 0x31, 70) == LINK_STORED && params_apply(&ps, 1, 0) == LINK_OUT_OF_RANGE);
+  CHECK(params_set(&ps, 0x24, 70) == LINK_STORED && params_apply(&ps, 1, 0) == LINK_OK);
+  /* PMP-19: the ramp reaches the ignition power 15 s before the ignition time ends (3 s each %). */
+  CHECK(params_set(&ps, 0x26, 50) == LINK_STORED && params_apply(&ps, 1, 0) == LINK_OUT_OF_RANGE);
+  CHECK(params_set(&ps, 0x21, 165) == LINK_STORED && params_apply(&ps, 1, 0) == LINK_OK);
+  CHECK(ps.live.ignition_pct == 50 && ps.live.ignition_s == 165);
 
   /* Signed values (temperatures) round-trip. */
   CHECK(params_set(&ps, 0x41, 400) == LINK_STORED);
@@ -98,7 +105,7 @@ static void test_stage_apply(void) {
   CHECK(ps.live.co_fitted == 0);
 
   params_defaults(&ps);
-  CHECK(ps.live.pump_max_cHz == 550 && ps.live.cool_c10 == 500 && ps.save_pending);
+  CHECK(ps.live.pump_max_cHz == 300 && ps.live.cool_c10 == 500 && ps.save_pending);
   CHECK(ps.live.co_fitted == 0);  /* the factory's value stays through a reset to defaults */
 }
 
@@ -132,17 +139,29 @@ static void test_image(void) {
   crc = link_crc16(bad, n - 2);
   bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
-  CHECK(params_unpack(&b, bad, n) == 1);
-  CHECK(b.live.fan_max_rpm == 5000 && b.live.pump_min_cHz == 160);
+  CHECK(params_unpack(&b, bad, n) == PARAMS_LOADED);
+  CHECK(b.live.fan_max_rpm == 5000 && b.live.pump_min_cHz == 100);
 
-  /* An image with a correct CRC but a value out of range: the load refuses all of it. */
+  /* A value out of its range (a range of a newer build): that value takes its default, and the
+   * others load. */
   memcpy(bad, img, n);
-  bad[4 + 2] = 0xFF, bad[4 + 3] = 0xFF; /* the first value: 65535 */
+  bad[4 + 2] = 0xFF, bad[4 + 3] = 0xFF; /* the first value, Pump min: 655.35 Hz */
   crc = link_crc16(bad, n - 2);
   bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
-  CHECK(params_unpack(&b, bad, n) == 0);
-  CHECK(b.live.pump_min_cHz == 160);
+  b.live.pump_min_cHz = 200;
+  CHECK(params_unpack(&b, bad, n) == PARAMS_LOADED_SOME_DEFAULT);
+  CHECK(b.live.pump_min_cHz == 100 && b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 600);
+
+  /* Values in range that break a rule between parameters: nothing loads. */
+  memcpy(bad, img, n);
+  size_t at = 4 + (size_t) (params_find(0x21) - PARAM_TABLE) * 6; /* Ignition time: 20 s */
+  bad[at + 2] = 20, bad[at + 3] = 0;
+  crc = link_crc16(bad, n - 2);
+  bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
+  params_init(&b);
+  CHECK(params_unpack(&b, bad, n) == PARAMS_REJECTED);
+  CHECK(b.live.fan_max_rpm == 4500 && b.live.ignition_s == 90);
 
   /* Blank flash. */
   memset(bad, 0xFF, sizeof(bad));

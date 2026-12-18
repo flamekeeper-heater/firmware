@@ -47,9 +47,9 @@ void heater_log_text(const HeaterLogEntry *e, char *out, size_t cap) {
   if (e->kind == HEATER_LOG_RESET) {
     const char *r = name(RESET, e->code);
     if (r != nullptr)
-      o.add("Safety MCU reset: %s", r);
+      o.add("Safety chip reset: %s", r);
     else
-      o.add("Safety MCU reset: code %u", unsigned(e->code));
+      o.add("Safety chip reset: code %u", unsigned(e->code));
     const char *st = name(STEP, e->step);
     if (e->step != 0)
       st != nullptr ? o.add(", %s after it", st) : o.add(", step %u after it", unsigned(e->step));
