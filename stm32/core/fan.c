@@ -6,7 +6,8 @@
 void fan_params_default(fan_params *p) {
   memset(p, 0, sizeof(*p));
   p->v_max_cv = 1000;
-  p->rpm_at_v_max = FAN_RPM_AT_10V_DEFAULT;
+  p->rpm_at_v_max = FAN_RPM_AT_10V;
+  p->ff_pct = 100;
   p->kp_permille_per_krpm = 300;
   p->ki_permille_per_krpm_s = 300;
   p->ramp_ms = 1000;
@@ -110,7 +111,7 @@ static uint16_t step(fan *f, uint32_t now_ms, uint16_t target_rpm, uint16_t open
   int32_t cap = fan_duty_cap(f, m->vin_cv);
   int32_t err = 0, integ = 0, want = open_permille;
   if (open_permille == 0) {
-    int32_t ff = (int32_t) ((uint64_t) target_rpm * p->v_max_cv * 1000u /
+    int32_t ff = (int32_t) ((uint64_t) target_rpm * p->v_max_cv * 10u * p->ff_pct /
                             ((uint64_t) p->rpm_at_v_max * (m->vin_cv ? m->vin_cv : 1u)));
     err = (int32_t) target_rpm - (int32_t) m->rpm;
     integ = f->integ + (int32_t) p->ki_permille_per_krpm_s * err * (int32_t) dt / 1000;

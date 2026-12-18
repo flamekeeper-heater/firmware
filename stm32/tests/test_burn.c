@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../core/burn.h"
+#include "../core/fan.h"
 #include "heater_model.h"
 #include "../../common/test/check.h"
 
@@ -537,8 +538,8 @@ static void test_board_trims(void) {
   burn_set_power(&r.b, 100);
   for (int i = 0; i < 3000; i++)
     tick(&r);
-  CHECK(r.b.p.fan_max_rpm * 130 / 100 > r.b.p.fan_rpm_at_10v);
-  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_rpm_at_10v);
+  CHECK(r.b.p.fan_max_rpm * 130 / 100 > FAN_RPM_AT_10V);
+  CHECK_EQ(r.b.out.fan_rpm, FAN_RPM_AT_10V);
   CHECK_EQ(r.b.out.pump_cHz, 600);
   CHECK(r.b.fuel_trim_applied > 0 && r.b.fuel_trim_applied < 30);
   CHECK_EQ(r.b.power_reason, BURN_POWER_FAN_BEHIND); /* FAN-11: the fuel follows the air the fan carries */

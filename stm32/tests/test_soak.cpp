@@ -673,7 +673,7 @@ struct Bench : HeaterBench<Bench> {
     pump_params_default(&pp);
     checks_params cp;
     checks_params_default(&cp);
-    fp.rpm_at_v_max = s.burn.p.fan_rpm_at_10v;
+    fp.ff_pct = s.burn.p.fan_ramp_pct;
     cp.rearm_max_c10 = s.burn.p.overheat_derate_c10;
     if (std::memcmp(&gp, &s.glow.p, sizeof(gp)) || std::memcmp(&fp, &s.fan.p, sizeof(fp)) ||
         std::memcmp(&pp, &s.pump.p, sizeof(pp)) || std::memcmp(&cp, &s.chk.p, sizeof(cp)))

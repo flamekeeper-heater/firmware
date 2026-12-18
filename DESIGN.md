@@ -257,8 +257,10 @@ each with a name, unit, range, step and help text. Changes are staged, then appl
 with the heater off, after a check of the rules between them (no minimum above its maximum);
 "apply and save" has the hardware layer write the table to flash (with a version and a CRC). At a
 reset, a value out of its range takes its default and the others load; a bad CRC or version, or
-values that break a rule between them, leave all the defaults. The defaults are the 2 kW heater's
-fan and pump lines, the leaner of the two sizes. In both cases HELLO reports the check bit
+values that break a rule between them, leave all the defaults. A setting the saved table does not
+hold (one a newer build added) takes its default; only a missing fuel rate or fan speed (Pump min
+and max, Fan min and max, the setup's figures) counts as defaults. The defaults are the 2 kW heater's
+fan and pump lines, the leaner of the two sizes. In these cases HELLO reports the check bit
 `LINK_CHECK_PARAMS_DEFAULT` until the next apply that saves, and the ESP32 then asks for the setup
 again before a start. The glow time caps, the glow's minimum fan speed and the
 pump's 6 Hz ceiling are not settings.

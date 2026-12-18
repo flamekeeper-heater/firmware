@@ -258,7 +258,7 @@ static void on_detail(void *ctx, link_detail *out) {
  * whether the sensor is there (CO-1). A change (heater off only) starts the alarm again. */
 static void take_params(safety *s) {
   burn_set_params(&s->burn, &s->params.live);
-  s->fan.p.rpm_at_v_max = s->burn.p.fan_rpm_at_10v;
+  s->fan.p.ff_pct = s->burn.p.fan_ramp_pct;
   s->chk.p.rearm_max_c10 = s->burn.p.overheat_derate_c10; /* OVH-2: the latch re-arms below Overheat derate */
   co_set_fitted(&s->co, s->burn.p.co_fitted);
 }

@@ -151,7 +151,7 @@ typedef struct {
   /* Fan, rpm. Power 0..100 % maps linearly onto min..max (heat), fan_only_min..max (fan only). */
   uint16_t fan_min_rpm, fan_max_rpm; /* the fan check and preheat run at fan_min_rpm */
   uint16_t fan_cool_pct;      /* cooldown speed, % on the min..max line */
-  uint16_t fan_rpm_at_10v;    /* this fan's speed at 10 V: the fan loop's feed-forward (fan.h) */
+  uint8_t fan_ramp_pct;       /* "Fan ramp-up": the fan loop's feed-forward, % of the duty a speed needs (fan.h) */
   uint16_t glow_min_fan_rpm;  /* no glow below this MEASURED speed (GLW-14) */
   uint16_t fan_stall_rpm;     /* measured below this while the fan must turn: stalled */
   uint16_t fan_spin_up_ms;    /* time the fan gets to reach glow_min_fan_rpm */

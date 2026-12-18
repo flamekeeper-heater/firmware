@@ -245,7 +245,7 @@ static void test_freed_after_a_short_freeze(void) {
 /* The first board's fan, fitted to its readings at 12 V and 2 Hall pulses each turn: 725 rpm at 2.0 V,
  * 1378 at 3.01 V, 1546 at 3.2 V and 2425 at 4.66 V. It has about 1 V of friction. It coasts from
  * 1750 to about 500 rpm in 2.5 s. */
-static void rig_init_board1(rig *r) {
+static void rig_init_first_board(rig *r) {
   memset(r, 0, sizeof(*r));
   fan_params p;
   fan_params_default(&p);
@@ -293,7 +293,7 @@ static void test_strong_fan(void) {
  * fell to about 1050 rpm: the integral must still rise, or it holds the fan below its command. */
 static void test_step_down(void) {
   rig r;
-  rig_init_board1(&r);
+  rig_init_first_board(&r);
   r.mo.vin = 11.1;
   run(&r, 40000, 3500);
   CHECK(fabs(r.mo.rpm - 3500) < 60);
@@ -303,13 +303,33 @@ static void test_step_down(void) {
 
   /* From rest to his Fan max, 4800 rpm, under the 10 V cap at 12 V: no overshoot. */
   rig q;
-  rig_init_board1(&q);
+  rig_init_first_board(&q);
   double peak = start_peak(&q, 4800);
   run(&q, 10000, 4800);
   CHECK(q.f.fault == FAN_FAULT_NONE);
   CHECK(peak < 4800 * 1.1);
   CHECK(fabs(q.mo.rpm - 4800) < 60);
 }
+
+/* "Fan ramp-up" scales the feed-forward: from 1500 to 3500 rpm, 150 % gets near the new speed
+ * sooner than 50 %, and both settle on it (the integral finishes what the feed-forward leaves). */
+static uint32_t ms_to_near(uint8_t ff_pct) {
+  rig r;
+  rig_init_first_board(&r);
+  r.f.p.ff_pct = ff_pct;
+  run(&r, 20000, 1500);
+  uint32_t ms = 0;
+  while (r.mo.rpm < 3500 * 0.95 && ms < 30000) {
+    tick(&r, 3500);
+    ms += TICK;
+  }
+  run(&r, 20000, 3500);
+  CHECK(r.f.fault == FAN_FAULT_NONE);
+  CHECK(fabs(r.mo.rpm - 3500) < 60);
+  return ms;
+}
+
+static void test_ramp_up(void) { CHECK(ms_to_near(150) < ms_to_near(50)); }
 
 static void test_off_is_off(void) {
   rig r;
@@ -331,6 +351,7 @@ int main(void) {
   test_freed_after_a_short_freeze();
   test_off_is_off();
   test_strong_fan();
+  test_ramp_up();
   test_step_down();
   return check_report("fan");
 }

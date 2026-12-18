@@ -26,13 +26,14 @@
 extern "C" {
 #endif
 
-/* The speed of the fan at 10 V (the first board's fan: 4790 rpm at 8.9 V), until a heater sets its own
- * (parameter 0x14). */
-#define FAN_RPM_AT_10V_DEFAULT 5350u
+/* The speed of the fan at 10 V (the first board's fan: 4790 rpm at 8.9 V): the feed-forward's scale
+ * and the top of the fan trim (FAN-12). */
+#define FAN_RPM_AT_10V 5350u
 
 typedef struct {
   uint16_t v_max_cv;            /* the motor's highest average voltage, 0.01 V (FAN-1: 10 V) */
   uint16_t rpm_at_v_max;        /* the speed it reaches there: the feed-forward's scale */
+  uint8_t ff_pct;               /* the feed-forward, as a share of the duty that speed needs ("Fan ramp-up") */
   uint16_t kp_permille_per_krpm; /* proportional gain: duty permille per 1000 rpm of error */
   uint16_t ki_permille_per_krpm_s; /* integral gain: duty permille per 1000 rpm of error per s */
   uint16_t ramp_ms;             /* duty from 0 to its cap in no less than this */

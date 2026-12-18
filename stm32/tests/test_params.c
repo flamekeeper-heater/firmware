@@ -142,16 +142,19 @@ static void test_image(void) {
   CHECK(params_unpack(&b, bad, n) == PARAMS_LOADED_SOME_DEFAULT);
   CHECK(b.live.fan_max_rpm == 5000 && b.live.pump_min_cHz == 100);
 
-  /* An image one entry short (an older build, before a new parameter): the others load, the missing
-   * one keeps its default, and the board flags the defaults. */
-  memcpy(bad, img, n);
+  /* An image saved before Fan ramp-up (0x16) was added: every saved value loads, 0x16 keeps its
+   * default, and the board stays set up (no flag). */
+  size_t at16 = 4 + (size_t) (params_find(0x16) - PARAM_TABLE) * 6;
+  memcpy(bad, img, at16);
+  memcpy(bad + at16, img + at16 + 6, n - at16 - 6);
   bad[3] = (uint8_t) (PARAM_COUNT - 1u);
   size_t short_n = n - 6;
   crc = link_crc16(bad, short_n - 2);
   bad[short_n - 2] = (uint8_t) crc, bad[short_n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
-  CHECK(params_unpack(&b, bad, short_n) == PARAMS_LOADED_SOME_DEFAULT);
-  CHECK(b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 600);
+  CHECK(params_unpack(&b, bad, short_n) == PARAMS_LOADED);
+  CHECK(b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 600 && b.live.pump_min_cHz == a.live.pump_min_cHz);
+  CHECK(b.live.fan_ramp_pct == 100);
 
   /* A value out of its range (a range of a newer build): that value takes its default, and the
    * others load. */
@@ -172,7 +175,7 @@ static void test_image(void) {
   bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
   CHECK(params_unpack(&b, bad, n) == PARAMS_REJECTED);
-  CHECK(b.live.fan_max_rpm == 4500 && b.live.ignition_s == 90);
+  CHECK(b.live.fan_max_rpm == 4500 && b.live.ignition_s == 120);
 
   /* Blank flash. */
   memset(bad, 0xFF, sizeof(bad));

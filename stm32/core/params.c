@@ -26,10 +26,10 @@ const param_def PARAM_TABLE[] = {
      "Fan speed at the lowest power"},
     {0x11, "Fan max", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_BASIC, 0, 1200, 6000, 50, F(fan_max_rpm), 0,
      "Fan speed at the highest power"},
-    {0x14, "Fan speed at 10 V", PARAM_UNIT_RPM, 0, PARAM_GROUP_FAN, PARAM_LEVEL_EXPERT, OFF, 3000, 15000, 50,
-     F(fan_rpm_at_10v), 0, "How fast this fan turns at 10 V. The fan control starts from it: too low makes the fan overshoot."},
     {0x15, "Fan cooldown", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_FAN, PARAM_LEVEL_ADVANCED, OFF, 15, 100, 5,
      F(fan_cool_pct), 0, "Fan speed while it cools down after a run, as a power. Near the overheat limit the fan runs at max."},
+    {0x16, "Fan ramp-up", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_FAN, PARAM_LEVEL_EXPERT, OFF, 50, 200, 5, F(fan_ramp_pct), 0,
+     "How hard the fan drives to reach a new speed. Higher gets there sooner and can overshoot; lower creeps up."},
     {0x20, "Preheat time", PARAM_UNIT_S, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 10, 270, 5, F(preheat_s), 0,
      "Glow plug heating before fuel goes in. Longer helps in the cold."},
     {0x21, "Ignition time", PARAM_UNIT_S, 0, PARAM_GROUP_START, PARAM_LEVEL_ADVANCED, OFF, 20, 240, 5,
@@ -200,6 +200,9 @@ size_t params_pack(const params *ps, uint8_t *out, size_t cap) {
   return n;
 }
 
+/* Pump min and max, Fan min and max: the fuel rate and fan speed that SETUP writes. */
+static int setup_param(uint16_t id) { return id == 0x01 || id == 0x02 || id == 0x10 || id == 0x11; }
+
 int params_unpack(params *ps, const uint8_t *in, size_t len) {
   if (len < 6 || in[0] != MAGIC0 || in[1] != MAGIC1 || in[2] != VERSION)
     return PARAMS_REJECTED;
@@ -224,8 +227,11 @@ int params_unpack(params *ps, const uint8_t *in, size_t len) {
     params_write_field(&next, d, v);
     seen |= 1u << (d - PARAM_TABLE);
   }
-  if (seen != 0xFFFFFFFFu >> (32u - PARAM_COUNT))
-    some_default = 1;
+  /* A parameter missing from the image (one this build added) keeps its default. Only a missing fuel
+   * rate or fan speed, the setup's figures, flags the defaults: the user must see those. */
+  for (size_t i = 0; i < PARAM_COUNT; i++)
+    if (!(seen & (1u << i)) && setup_param(PARAM_TABLE[i].id))
+      some_default = 1;
   if (!consistent(&next))
     return PARAMS_REJECTED;
   ps->live = next;

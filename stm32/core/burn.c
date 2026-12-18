@@ -73,7 +73,7 @@ void burn_params_default(burn_params *p) {
   p->fan_min_rpm = 1500;
   p->fan_max_rpm = 4500;
   p->fan_cool_pct = 25;
-  p->fan_rpm_at_10v = FAN_RPM_AT_10V_DEFAULT;
+  p->fan_ramp_pct = 100;
   p->glow_min_fan_rpm = 1000;
   p->fan_stall_rpm = 200;
   p->fan_spin_up_ms = 10000;
@@ -88,7 +88,7 @@ void burn_params_default(burn_params *p) {
   p->prime_s = 60;
   p->glow_pct = 100;
   p->preheat_s = 30;
-  p->ignition_s = 90;
+  p->ignition_s = 120;
   p->glow_after_flame_s = 30;
   p->glow_at_stop_s = 30;
   p->glow_attempt_max_s = 280;
@@ -164,8 +164,8 @@ static uint32_t air_carried_mp(const burn_params *p, uint16_t rpm) {
  * stops at this fan's speed at 10 V (the drive's top) and at the least speed the glow accepts. */
 static uint16_t trimmed_fan(const burn *b, uint16_t rpm) {
   uint32_t t = (uint32_t) rpm * (uint32_t) (100 + b->fan_trim) / 100u;
-  if (t > b->p.fan_rpm_at_10v)
-    t = b->p.fan_rpm_at_10v;
+  if (t > FAN_RPM_AT_10V)
+    t = FAN_RPM_AT_10V;
   return (uint16_t) (t > b->p.glow_min_fan_rpm ? t : b->p.glow_min_fan_rpm);
 }
 
