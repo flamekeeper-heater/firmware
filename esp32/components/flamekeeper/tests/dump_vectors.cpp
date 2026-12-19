@@ -296,7 +296,7 @@ static void records() {
     CHECK_EQ(s.fault_log_seq, 7);
     CHECK(s.run_source == fk::Source::PHONE);
     Obj e;
-    e.add("heaterAnswering", "true").add("failsafeStopped", "false")
+    e.add("heaterAnswering", "true").add("failsafeStopped", "false").add("selfTestFailed", "false")
         .add("thermostatPaused", "false").add("sootDraining", "false").add("requestedMode", num(int(fk::Mode::HEAT)))
         .add("heatMode", num(int(fk::HeatMode::POWER))).add("power", "45").add("targetC", "21.5")
         .add("roomC", "19.3").add("roomSource", num(int(fk::RoomSource::WIRED)))
@@ -346,15 +346,16 @@ static void records() {
     s.run_end_utc = odd ? 1768199400u : 0;
     s.run_id = odd ? 0xA5C30007u : 0x00010001u;
     s.thermo_paused = odd;  // bit 6
+    s.self_test_failed = odd ? 0x10 : 0;  // bit 2: the pump drew no current at power-up
     s.fault_log_seq = odd ? 201 : 0;
     s.start_at_utc = odd ? 1768195800u : 0;
     s.start_at_min = odd ? 45 : 0;
     uint8_t out[ble::STATE_SIZE];
     size_t n = ble::encode_state(s, out);
-    CHECK_EQ(out[0], m | (odd ? 0x40 : 0));
+    CHECK_EQ(out[0], m | (odd ? 0x44 : 0));
     auto b = [&](int bit) { return std::string((m >> bit) & 1 ? "true" : "false"); };
     Obj e;
-    e.add("heaterAnswering", b(0)).add("failsafeStopped", b(1))
+    e.add("heaterAnswering", b(0)).add("failsafeStopped", b(1)).add("selfTestFailed", odd ? "true" : "false")
         .add("thermostatPaused", odd ? "true" : "false").add("sootDraining", b(3)).add("requestedMode", num(int(s.mode)))
         .add("heatMode", num(int(s.heat_mode))).add("power", num(s.power)).add("targetC", odd ? "35" : "5")
         .add("roomC", odd ? "-3.2" : "null").add("roomSource", num(int(s.room_source)))
@@ -387,7 +388,7 @@ static void records() {
     size_t n = ble::encode_state(s, out);
     CHECK(out[22] == 0x01 && out[0] == 0x00 && out[1] == 0 && out[9] == 0 && out[10] == 5);
     Obj e;
-    e.add("heaterAnswering", "false").add("failsafeStopped", "false")
+    e.add("heaterAnswering", "false").add("failsafeStopped", "false").add("selfTestFailed", "false")
         .add("thermostatPaused", "false").add("sootDraining", "false").add("requestedMode", "0")
         .add("heatMode", "0").add("power", "45").add("targetC", "21.5").add("roomC", "null")
         .add("roomSource", num(int(s.room_source))).add("heaterState", "0").add("controllerStatus", "5")
@@ -416,7 +417,7 @@ static void records() {
     size_t n = ble::encode_state(s, out);
     CHECK(out[0] == 0x41 && out[9] == 9);
     Obj e;
-    e.add("heaterAnswering", "true").add("failsafeStopped", "false")
+    e.add("heaterAnswering", "true").add("failsafeStopped", "false").add("selfTestFailed", "false")
         .add("thermostatPaused", "true").add("sootDraining", "false").add("requestedMode", "1")
         .add("heatMode", "1").add("power", "45").add("targetC", "21.5").add("roomC", "null")
         .add("roomSource", num(int(s.room_source))).add("heaterState", "9").add("controllerStatus", "0")
@@ -441,7 +442,7 @@ static void records() {
     uint8_t out[ble::STATE_SIZE];
     size_t n = ble::encode_state(s, out);
     Obj e;
-    e.add("heaterAnswering", "true").add("failsafeStopped", "false")
+    e.add("heaterAnswering", "true").add("failsafeStopped", "false").add("selfTestFailed", "false")
         .add("thermostatPaused", "false").add("sootDraining", "false").add("requestedMode", "4")
         .add("heatMode", num(int(s.heat_mode))).add("power", "45").add("targetC", "21.5").add("roomC", "null")
         .add("roomSource", num(int(s.room_source))).add("heaterState", num(int(fk::HeaterState::FAN_ONLY)))
@@ -1482,10 +1483,12 @@ static void records() {
     st.heat_exchanger_c = 21.4f, st.fan_rpm = 1450, st.pump_hz = 1.2f, st.glow_w = 84, st.glow_a = 7.8f;
     st.glow_target_w = 90;
     st.room_c = 18.5f, st.supply_v = 12.25f, st.power_pct = 1;
+    st.co_state = uint8_t(fk::CoState::WARMING_UP), st.co_ppm = 0;  // no CO value yet
     rec.tick(1000, 1768194000u, true, st);  // records 1000 (marker) and 1001
     st.state = fk::HeaterState::HEATING;
     st.heat_exchanger_c = 96.3f, st.fan_rpm = 2650, st.pump_hz = 2.35f, st.glow_w = 0, st.glow_a = 0, st.power_pct = 45;
     st.glow_target_w = 0;
+    st.co_state = uint8_t(fk::CoState::OK), st.co_ppm = 12;  // 10 ppm in 5 ppm steps
     rec.tick(16000, 1768194015u, true, st);  // 1002
     st.heat_exchanger_c = NAN, st.intake_c = -3.0f;
     rec.tick(31000, 1768194030u, true, st);  // 1003
@@ -1500,11 +1503,11 @@ static void records() {
           "{\"first\": 1000, \"next\": 1004, \"intervalS\": 15, \"records\": ["
           "{\"marker\": true, \"utc\": 1768194000, \"why\": 0}, "
           "{\"state\": 2, \"heatExchangerC\": 21.4, \"fanRpm\": 1450, \"pumpHz\": 1.2, \"glowW\": 84, "
-          "\"glowA\": 7.8, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 1, \"glowTargetW\": 90}, "
+          "\"glowA\": 7.8, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 1, \"glowTargetW\": 90, \"coPpm\": null}, "
           "{\"state\": 3, \"heatExchangerC\": 96.3, \"fanRpm\": 2650, \"pumpHz\": 2.35, \"glowW\": 0, "
-          "\"glowA\": 0, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45, \"glowTargetW\": 0}, "
+          "\"glowA\": 0, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45, \"glowTargetW\": 0, \"coPpm\": 10}, "
           "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2650, \"pumpHz\": 2.35, \"glowW\": 0, "
-          "\"glowA\": 0, \"intakeC\": -3, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45, \"glowTargetW\": 0}]}");
+          "\"glowA\": 0, \"intakeC\": -3, \"roomC\": 18.5, \"supplyV\": 12.25, \"powerPercent\": 45, \"glowTargetW\": 0, \"coPpm\": 10}]}");
     record("result, HISTORY_READ a marker and three samples", "result", out.data(), out.size(), e);
     Bytes none = r.run({0x58, ble::op::HISTORY_READ, 0xEC, 0x03, 0, 0, 11});  // from 1004: nothing newer
     CHECK(none[2] == 0 && none.size() == 13 && none[12] == 0);
@@ -1532,10 +1535,10 @@ static void records() {
           "{\"first\": 2000, \"next\": 2004, \"intervalS\": 15, \"records\": ["
           "{\"marker\": true, \"utc\": 1768190001, \"why\": 0, \"estimated\": true}, "
           "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
-          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}, "
+          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null, \"coPpm\": null}, "
           "{\"marker\": true, \"utc\": 1768194000, \"why\": 1, \"estimated\": false}, "
           "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
-          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}]}");
+          "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null, \"coPpm\": null}]}");
     record("result, HISTORY_READ an estimated marker, then the clock set", "result", out.data(), out.size(), e);
   }
   {
@@ -1560,7 +1563,7 @@ static void records() {
     Obj e = result_expect(out);
     const char *sample =
         "{\"state\": 3, \"heatExchangerC\": null, \"fanRpm\": 2100, \"pumpHz\": null, \"glowW\": null, "
-        "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}";
+        "\"glowA\": null, \"intakeC\": null, \"roomC\": 19, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null, \"coPpm\": null}";
     std::string h = std::string("{\"first\": 3198, \"next\": 3208, \"intervalS\": 15, \"records\": [") + sample +
                     ", " + sample + ", " + sample +
                     ", {\"marker\": true, \"utc\": 1768197000, \"why\": 4, \"estimated\": false}, " + sample +
@@ -1594,7 +1597,7 @@ static void records() {
     Obj e = result_expect(out);
     const char *sample =
         "{\"state\": 1, \"heatExchangerC\": null, \"fanRpm\": 0, \"pumpHz\": null, \"glowW\": null, "
-        "\"glowA\": null, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null}";
+        "\"glowA\": null, \"intakeC\": null, \"roomC\": 18.5, \"supplyV\": 12.5, \"powerPercent\": 20, \"glowTargetW\": null, \"coPpm\": null}";
     std::string h = std::string("{\"first\": 4242, \"next\": 4246, \"intervalS\": 15, \"records\": [") + sample +
                     ", {\"marker\": true, \"utc\": 1768197615, \"why\": 5, \"estimated\": false, \"intervalS\": 300}, " +
                     sample + ", " + sample + "]}";
@@ -1641,7 +1644,7 @@ static void records() {
       uint8_t rec[ble::STATE_SIZE];
       size_t n = ble::encode_state(st, rec);
       Obj e;
-      e.add("heaterAnswering", "true").add("failsafeStopped", "false")
+      e.add("heaterAnswering", "true").add("failsafeStopped", "false").add("selfTestFailed", "false")
           .add("thermostatPaused", "false").add("requestedMode", num(int(st.mode)))
           .add("heatMode", num(int(st.heat_mode))).add("power", num(st.power)).add("targetC", "21.5")
           .add("roomC", "null").add("roomSource", num(int(fk::RoomSource::WIRED)))
