@@ -77,7 +77,7 @@ class LinkClient : public Heater {
   // The power-up test's failed check "heat exchanger sensor open" (CHECK_FAIL_HX_OPEN, stm32/core/checks.h).
   static const uint16_t SELF_TEST_HX_OPEN = 1u << 12;
   static constexpr const char *HX_OPEN_TEXT =
-      "the heat exchanger sensor reads open: plug it in, then switch the heater's power off and on";
+      "the heat exchanger sensor reads open: plug it in, then test again";
 
   explicit LinkClient(LinkTransport *transport);
 
