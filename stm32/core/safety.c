@@ -140,8 +140,7 @@ static void checkup_note(safety *s, uint32_t now) {
     k->glow_cv = s->detail.glow_v, k->glow_ca = s->detail.glow_a; /* the last pulse */
   if (is == LINK_CHECKUP_SWEEP) {
     /* CHK-2: the mean of the last 5 s of each hold. */
-    uint32_t ramp_ms = 100000u / (b->p.change_percent_s ? b->p.change_percent_s : 1u);
-    uint32_t max_end = 2u * CHECKUP_HOLD_MS + ramp_ms;
+    uint32_t max_end = 2u * CHECKUP_HOLD_MS + CHECKUP_SWEEP_MS;
     int i = in_step >= CHECKUP_HOLD_MS - 5000u && in_step < CHECKUP_HOLD_MS ? 0
             : in_step >= max_end - 5000u                                       ? 1
                                                                                 : -1;

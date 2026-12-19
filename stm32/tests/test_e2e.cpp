@@ -306,12 +306,12 @@ static void test_parameters() {
   }
   CHECK(std::strlen(b.client.param_help(0x11)) > 10);
   esphome::flamekeeper::ParamValue v;
-  CHECK(b.client.param_get(0x11, v) && v.known && v.value == 4500);
+  CHECK(b.client.param_get(0x11, v) && v.known && v.value == 4800);
 
   // The app stages the change, then applies it with the heater off: the sequencer runs with it.
   CHECK(b.client.param_set(0x11, 5000).accepted());
   b.run(1 * SEC);
-  CHECK(b.s.burn.p.fan_max_rpm == 4500);
+  CHECK(b.s.burn.p.fan_max_rpm == 4800);
   CHECK(b.client.raw_status().flags & LINK_STATUS_PARAMS_STAGED);
   CHECK(b.client.param_apply().accepted());
   b.run(1 * SEC);
@@ -336,7 +336,7 @@ static void test_parameters() {
   b.run(500);
   b.client.param_apply();
   b.run(1 * SEC);
-  CHECK(b.s.burn.p.fan_min_rpm == 1500);
+  CHECK(b.s.burn.p.fan_min_rpm == 1400);
   CHECK(b.s.params.staged_mask != 0);
 
   // After a reset the saved image comes back.
@@ -353,7 +353,7 @@ static void test_parameters() {
   safety_load_params(&d.s, img, n);
   d.run(2 * SEC);
   CHECK(d.client.info().checks & LINK_CHECK_PARAMS_DEFAULT);
-  CHECK(d.s.burn.p.fan_max_rpm == 4500 && d.s.checks == 0);
+  CHECK(d.s.burn.p.fan_max_rpm == 4800 && d.s.checks == 0);
   CHECK(d.client.param_set(0x11, 4600).accepted() && d.client.param_apply().accepted());
   d.run(esphome::flamekeeper::LinkClient::INFO_REFRESH_MS + 2 * SEC);
   CHECK(d.s.burn.p.fan_max_rpm == 4600);

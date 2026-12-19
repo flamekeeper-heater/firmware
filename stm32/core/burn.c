@@ -70,8 +70,8 @@ void burn_params_default(burn_params *p) {
   memset(p, 0, sizeof(*p));
   /* The fan and pump lines of the 2 kW heater (0.022 mL pump): the leaner of the two heater sizes,
    * for a board whose saved settings are missing or refused. */
-  p->fan_min_rpm = 1500;
-  p->fan_max_rpm = 4500;
+  p->fan_min_rpm = 1400;
+  p->fan_max_rpm = 4800;
   p->fan_cool_pct = 25;
   p->fan_ramp_pct = 100;
   p->glow_min_fan_rpm = 1000;
@@ -81,9 +81,9 @@ void burn_params_default(burn_params *p) {
   p->fan_retries = 2;
   p->fan_retry_wait_s = 5;
   p->fan_retry_forget_s = 600;
-  p->pump_min_cHz = 100;
+  p->pump_min_cHz = 75;
   p->ignition_pct = 25;
-  p->pump_max_cHz = 300;
+  p->pump_max_cHz = 360;
   p->pump_prime_cHz = 800;
   p->prime_s = 60;
   p->glow_pct = 100;
@@ -104,7 +104,7 @@ void burn_params_default(burn_params *p) {
   p->overheat_derate_c10 = 2350;
   p->overheat_stop_c10 = 2500;
   p->overheat_trim_pct = 30;
-  p->cool_c10 = 500;
+  p->cool_c10 = 600;
   p->cooldown_min_s = 60;
   p->cooldown_max_s = 1200;
   p->burn_off_s = 30;
@@ -119,7 +119,7 @@ void burn_params_default(burn_params *p) {
   p->level10_fan_ma = 3900;
   p->board_stop_c10 = 1050;
   p->board_stop_ms = 10000;
-  p->change_percent_s = 5;
+  p->change_mp_s = 2500;
   p->co_fitted = 1; /* the safe side: a board without the sensor shows a sensor fault until set */
 }
 
@@ -870,7 +870,9 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
 
     case BURN_STEP_RUNNING: {
       uint32_t want = (uint32_t) capped_power(b, in) * 1000u;
-      uint32_t step = (uint32_t) p->change_percent_s * dt;
+      uint32_t step = (uint32_t) p->change_mp_s * dt + b->ramp_rest;
+      b->ramp_rest = step % 1000u;
+      step /= 1000u;
       int fan_behind = 0;
       uint32_t sent_before = b->fuel_sent_mp;
       /* FAN-11: fan and fuel move together at one rate, up and down. The fan is never below the fuel,
@@ -984,7 +986,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_CHECK_SWEEP: {
-      uint32_t ramp_ms = 100000u / (p->change_percent_s ? p->change_percent_s : 1u); /* FAN-11 */
+      uint32_t ramp_ms = CHECKUP_SWEEP_MS; /* CHK-2 */
       if (in_step < CHECKUP_HOLD_MS)
         o->fan_rpm = p->fan_min_rpm;
       else if (in_step < CHECKUP_HOLD_MS + ramp_ms)

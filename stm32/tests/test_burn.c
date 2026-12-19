@@ -56,6 +56,7 @@ static void rig_init(rig *r, uint32_t start, double ambient_c) {
   burn_params_default(&p);
   /* The fan and pump lines that the heater model and these figures were made for. */
   p.fan_min_rpm = 1800;
+  p.fan_max_rpm = 4500;
   p.pump_min_cHz = 160;
   p.pump_max_cHz = 550;
   burn_inputs in = inputs(r);
@@ -136,27 +137,27 @@ static void test_full_cycle(uint32_t t0) {
   CHECK_EQ(r.b.running_power, 50);
   CHECK(r.m.hx_c10 > 900 && r.m.hx_c10 < 2400);
 
-  /* More power (FAN-11): fan and fuel rise together at 5 %/s, the fuel never above what the
+  /* More power (FAN-11): fan and fuel rise together at 2.5 %/s, the fuel never above what the
    * measured fan carries. */
   burn_set_power(&r.b, 100);
   int fuel_ahead = 0;
-  for (int i = 0; i < (int) (12 * SEC / TICK); i++) {
+  for (int i = 0; i < (int) (24 * SEC / TICK); i++) {
     run(&r, TICK);
     int carried = (int) r.m.fan_rpm <= 1800 ? 0 : (int) ((r.m.fan_rpm - 1800) * 100 / (4500 - 1800));
     if (r.b.running_power > carried + 3) /* the 2 % margin, and the model's own rounding */
       fuel_ahead++;
-    if (i == 4 * SEC / TICK)
+    if (i == 8 * SEC / TICK)
       CHECK(r.b.out.fan_rpm < r.b.p.fan_max_rpm && r.b.running_power < 80);
   }
   CHECK_EQ(fuel_ahead, 0);
-  run(&r, 3 * SEC);
+  run(&r, 6 * SEC);
   CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm);
   CHECK_EQ(r.b.out.pump_cHz, r.b.p.pump_max_cHz);
-  /* Less power: both fall together at 5 %/s. */
+  /* Less power: both fall together at 2.5 %/s. */
   burn_set_power(&r.b, 20);
-  run(&r, 4 * SEC);
+  run(&r, 8 * SEC);
   CHECK(r.b.running_power > 70 && r.b.running_power < 85);
-  run(&r, 14 * SEC);
+  run(&r, 28 * SEC);
   CHECK_EQ(r.b.running_power, 20);
   CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 20 / 100);
   CHECK_EQ(r.air_below_fuel, 0);
@@ -171,7 +172,7 @@ static void test_full_cycle(uint32_t t0) {
     burn_set_params(&r.b, &q);
     int jumps = 0, fuel_first = 0;
     uint16_t fan_was = fan0, pump_was = pump0;
-    for (int i = 0; i < (int) (10 * SEC / TICK); i++) {
+    for (int i = 0; i < (int) (20 * SEC / TICK); i++) {
       run(&r, TICK);
       jumps += abs((int) r.b.out.fan_rpm - fan_was) > 100 || abs((int) r.b.out.pump_cHz - pump_was) > 10;
       fuel_first += r.b.out.pump_cHz > pump0 && r.b.out.fan_rpm < 1800 + 600 + (4500 - 1800 - 600) * 20 / 100;
@@ -187,24 +188,24 @@ static void test_full_cycle(uint32_t t0) {
     burn_set_params(&r.b, &q);
     run(&r, TICK);
     CHECK(r.b.out.fan_rpm == fan_was && r.b.out.pump_cHz < pump_was);
-    run(&r, 10 * SEC);
+    run(&r, 20 * SEC);
     CHECK(r.b.out.fan_rpm == fan0 && r.b.out.pump_cHz == pump0 && !r.b.reshape);
     CHECK_EQ(r.air_below_fuel, 0);
     /* Pump max alone starts the reshape too; a setting off the two curves does not. */
     q.pump_max_cHz = (uint16_t) (q.pump_max_cHz - 50);
     burn_set_params(&r.b, &q);
     CHECK(r.b.reshape);
-    run(&r, 10 * SEC);
+    run(&r, 20 * SEC);
     CHECK(!r.b.reshape);
     q.glow_after_flame_s = 30;
     burn_set_params(&r.b, &q);
     CHECK(!r.b.reshape);
     q.pump_max_cHz = (uint16_t) (q.pump_max_cHz + 50);
     burn_set_params(&r.b, &q);
-    run(&r, 10 * SEC);
+    run(&r, 20 * SEC);
   }
   burn_set_power(&r.b, 100);
-  run(&r, 25 * SEC);
+  run(&r, 50 * SEC);
 
   /* The sequencer refuses a second start while the heater runs. */
   CHECK_EQ(start(&r, HEAT, 30), 0x20);
@@ -960,10 +961,10 @@ static void test_budget_fan_cap(void) {
   r.b.fan_budget_ma = 1400;
   run(&r, TICK);
   CHECK_EQ(r.b.running_power, 44); /* the fuel steps down at once */
-  run(&r, 20 * SEC);
+  run(&r, 40 * SEC);
   CHECK_EQ(r.b.out.fan_rpm, 1800 + (4500 - 1800) * 44 / 100);
   r.b.fan_budget_ma = 0xFFFFu;
-  run(&r, 30 * SEC);
+  run(&r, 60 * SEC);
   CHECK_EQ(r.b.running_power, 100);
   CHECK_EQ(r.air_below_fuel, 0);
 }

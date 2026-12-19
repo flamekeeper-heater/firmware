@@ -135,6 +135,7 @@ enum {
 /* The check up (CHK-1 to CHK-3): the glow time, the fan holds, the pump step and the purge. */
 #define CHECKUP_GLOW_MS 5000u
 #define CHECKUP_HOLD_MS 10000u
+#define CHECKUP_SWEEP_MS 20000u /* CHK-2: Fan min to Fan max */
 #define CHECKUP_PUMP_MS 500u   /* at CHECKUP_PUMP_CHZ: exactly one stroke */
 #define CHECKUP_PUMP_CHZ 100u
 #define CHECKUP_PURGE_MS 10000u
@@ -209,8 +210,9 @@ typedef struct {
   uint16_t level1_fan_ma, level6_fan_ma, level10_fan_ma; /* the recorded fan currents */
   int16_t board_stop_c10;      /* even at the lowest power, this hot this long: stop */
   uint16_t board_stop_ms;
-  /* A power change while heating: fan and fuel move together at this rate (FAN-11). */
-  uint8_t change_percent_s;
+  /* A power change while heating: fan and fuel move together at this rate, 0.001 % of the power line
+   * each second (FAN-11). */
+  uint16_t change_mp_s;
 
   uint8_t co_fitted;           /* CO-1: the CO sensor is fitted; the only authority on its presence */
 } burn_params;
@@ -296,6 +298,7 @@ typedef struct {
   uint8_t glow_on;
   uint32_t fuel_mp, air_mp; /* running: the pump's and the fan's power, milli-percent */
   uint32_t fuel_sent_mp;     /* the pump rate sent, on the power line, after the trim (OVH-15) */
+  uint32_t ramp_rest;        /* FAN-11: the part of a step below 0.001 %, kept for the next step */
   uint16_t fan_cmd, pump_cmd; /* running: the fan speed and pump rate asked, before the trims */
   uint8_t reshape;           /* FAN-13: running toward a changed fan or pump curve */
   uint32_t level_ma[10];   /* the fan current recorded at each power level 1..10 (from p) */

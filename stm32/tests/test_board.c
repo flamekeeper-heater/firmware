@@ -878,7 +878,7 @@ static void test_flash_ecc_error(void) {
   chip.ecc_bad[HAL_PAGE_PARAMS] = chip.ecc_bad[HAL_PAGE_PLUG] = 1;
   uint32_t writes = chip.flash_writes;
   board_init(&b, chip.now, LINK_RESET_POWER_ON, 0);
-  CHECK(b.s.burn.p.fan_max_rpm == 4500 && b.s.burn.p.co_fitted == 1);
+  CHECK(b.s.burn.p.fan_max_rpm == 4800 && b.s.burn.p.co_fitted == 1);
   CHECK(b.s.plug.rec.verified_v == 0 && b.s.co_r0_saved == 0 && b.s.co.r0 == 0);
   /* The next pass with the heater off erases and rewrites both. */
   run(&b, 20);
@@ -886,7 +886,7 @@ static void test_flash_ecc_error(void) {
   CHECK(!chip.ecc_bad[0] && !chip.ecc_bad[1] && log_slots_used() == 0);
   board b2;
   board_init(&b2, chip.now, LINK_RESET_POWER_ON, 0);
-  CHECK(b2.s.burn.p.fan_max_rpm == 4500 && b2.s.plug.rec.verified_v == 0 && chip.unreadable == 0);
+  CHECK(b2.s.burn.p.fan_max_rpm == 4800 && b2.s.plug.rec.verified_v == 0 && chip.unreadable == 0);
 }
 
 /* ---------------------------------------------------------------- the fault log in flash */
@@ -1085,7 +1085,7 @@ static void test_fault_log_page_rewrite(void) {
   chip.ecc_bad[HAL_PAGE_PARAMS] = 1;
   board b3;
   board_init(&b3, chip.now, LINK_RESET_POWER_ON, 0);
-  CHECK(b3.s.burn.p.fan_max_rpm == 4500 && b3.s.params.save_pending && b3.s.log.count == 3);
+  CHECK(b3.s.burn.p.fan_max_rpm == 4800 && b3.s.params.save_pending && b3.s.log.count == 3);
   run(&b3, 20);
   CHECK(chip.flash_writes == 3 && !chip.ecc_bad[HAL_PAGE_PARAMS] && chip.unreadable == 0);
   CHECK(fault_slots_used() == 3 && b3.log_next == 3);

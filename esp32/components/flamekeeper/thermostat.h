@@ -15,8 +15,8 @@ struct ThermostatSettings {
   float integral_min{0.0f};   // integral (reset) time in minutes; 0 = proportional only
   float min_power{1.0f};      // demand limits, percent (1..100, 1 the low end)
   float max_power{100.0f};
-  float ramp_up{20.0f};       // slew limits, percent per minute (0 = unlimited)
-  float ramp_down{20.0f};
+  float ramp_up{10.0f};       // slew limits, percent per minute (0 = unlimited)
+  float ramp_down{10.0f};
   bool cycle{false};          // may the thermostat stop and restart the heater?
   float stop_above{1.5f};     // cycle: stop when room >= target + stop_above
   float start_below{1.0f};    // cycle: start again when room <= target - start_below

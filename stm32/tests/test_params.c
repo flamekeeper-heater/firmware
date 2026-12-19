@@ -44,7 +44,7 @@ static void test_stage_apply(void) {
   params ps;
   params_init(&ps);
   CHECK(params_set(&ps, 0x02, 450) == LINK_STORED);
-  CHECK(ps.live.pump_max_cHz == 300); /* staged, not applied */
+  CHECK(ps.live.pump_max_cHz == 360); /* staged, not applied */
   CHECK(params_staged(&ps, (size_t) (params_find(0x02) - PARAM_TABLE)) == 450);
   /* Every value in range fits the staged 16 bits, signed or not. */
   for (size_t i = 0; i < PARAM_COUNT; i++) {
@@ -60,7 +60,7 @@ static void test_stage_apply(void) {
   CHECK(params_apply(&ps, PARAM_NOW_NONE, 0) == LINK_NOT_OFF); /* the heater starts or stops */
   CHECK(params_set(&ps, 0x20, 30) == LINK_STORED);          /* with an off-only row: */
   CHECK(params_apply(&ps, PARAM_NOW_LIVE, 0) == LINK_NOT_OFF); /* refused while it runs */
-  CHECK(ps.live.pump_max_cHz == 300);
+  CHECK(ps.live.pump_max_cHz == 360);
   params_discard(&ps);
   CHECK(params_set(&ps, 0x02, 450) == LINK_STORED);
   CHECK(params_apply(&ps, PARAM_NOW_LIVE, 0) == LINK_OK);   /* FAN-13: pump max alone, while it runs */
@@ -75,7 +75,7 @@ static void test_stage_apply(void) {
   CHECK(params_set(&ps, 0x01, 400) == LINK_STORED); /* pump min 4 Hz, below max 4.5 Hz: allowed */
   CHECK(params_set(&ps, 0x02, 300) == LINK_STORED); /* max 3 Hz: then min > max */
   CHECK(params_apply(&ps, 1, 1) == LINK_OUT_OF_RANGE);
-  CHECK(ps.live.pump_min_cHz == 100 && ps.live.pump_max_cHz == 450);
+  CHECK(ps.live.pump_min_cHz == 75 && ps.live.pump_max_cHz == 450);
   CHECK(params_set(&ps, 0x01, 200) == LINK_STORED);
   CHECK(params_apply(&ps, 1, 1) == LINK_OK);
   CHECK(ps.live.pump_min_cHz == 200 && ps.live.pump_max_cHz == 300 && ps.save_pending);
@@ -105,7 +105,7 @@ static void test_stage_apply(void) {
   CHECK(ps.live.co_fitted == 0);
 
   params_defaults(&ps);
-  CHECK(ps.live.pump_max_cHz == 300 && ps.live.cool_c10 == 500 && ps.save_pending);
+  CHECK(ps.live.pump_max_cHz == 360 && ps.live.cool_c10 == 600 && ps.save_pending);
   CHECK(ps.live.co_fitted == 0);  /* the factory's value stays through a reset to defaults */
 }
 
@@ -113,7 +113,7 @@ static void test_image(void) {
   params a, b;
   params_init(&a);
   params_set(&a, 0x11, 5000);
-  params_set(&a, 0x41, 600);
+  params_set(&a, 0x41, 700);
   params_set(&a, 0x22, 1);
   CHECK(params_apply(&a, 1, 1) == LINK_OK);
   uint8_t img[PARAMS_IMAGE_MAX];
@@ -127,7 +127,7 @@ static void test_image(void) {
   img[10] ^= 0x40;
   params_init(&b);
   CHECK(params_unpack(&b, img, n) == 0);
-  CHECK(b.live.fan_max_rpm == 4500);
+  CHECK(b.live.fan_max_rpm == 4800);
   img[10] ^= 0x40;
 
   uint8_t bad[PARAMS_IMAGE_MAX];
@@ -140,7 +140,7 @@ static void test_image(void) {
   bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
   CHECK(params_unpack(&b, bad, n) == PARAMS_LOADED_SOME_DEFAULT);
-  CHECK(b.live.fan_max_rpm == 5000 && b.live.pump_min_cHz == 100);
+  CHECK(b.live.fan_max_rpm == 5000 && b.live.pump_min_cHz == 75);
 
   /* An image saved before Fan ramp-up (0x16) was added: every saved value loads, 0x16 keeps its
    * default, and the board stays set up (no flag). */
@@ -153,7 +153,7 @@ static void test_image(void) {
   bad[short_n - 2] = (uint8_t) crc, bad[short_n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
   CHECK(params_unpack(&b, bad, short_n) == PARAMS_LOADED);
-  CHECK(b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 600 && b.live.pump_min_cHz == a.live.pump_min_cHz);
+  CHECK(b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 700 && b.live.pump_min_cHz == a.live.pump_min_cHz);
   CHECK(b.live.fan_ramp_pct == 100);
 
   /* A value out of its range (a range of a newer build): that value takes its default, and the
@@ -165,7 +165,7 @@ static void test_image(void) {
   params_init(&b);
   b.live.pump_min_cHz = 200;
   CHECK(params_unpack(&b, bad, n) == PARAMS_LOADED_SOME_DEFAULT);
-  CHECK(b.live.pump_min_cHz == 100 && b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 600);
+  CHECK(b.live.pump_min_cHz == 75 && b.live.fan_max_rpm == 5000 && b.live.cool_c10 == 700);
 
   /* Values in range that break a rule between parameters: nothing loads. */
   memcpy(bad, img, n);
@@ -175,7 +175,7 @@ static void test_image(void) {
   bad[n - 2] = (uint8_t) crc, bad[n - 1] = (uint8_t) (crc >> 8);
   params_init(&b);
   CHECK(params_unpack(&b, bad, n) == PARAMS_REJECTED);
-  CHECK(b.live.fan_max_rpm == 4500 && b.live.ignition_s == 120);
+  CHECK(b.live.fan_max_rpm == 4800 && b.live.ignition_s == 120);
 
   /* Blank flash. */
   memset(bad, 0xFF, sizeof(bad));
