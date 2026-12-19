@@ -24,7 +24,7 @@ uint8_t i8_of(float v, float step) {
   float x = std::round(v / step);
   return uint8_t(int8_t(x < -127 ? -127 : (x > 127 ? 127 : x)));
 }
-const uint32_t MAGIC = 0x32484B46;  // "FKH2": the RAM ring's header and the flash pages' layout mark
+const uint32_t MAGIC = 0x33484B46;  // "FKH3": the RAM ring's header and the flash pages' layout mark
 const uint32_t SALT = 0xA5C3E1F7;
 }  // namespace
 
@@ -60,6 +60,9 @@ void encode_sample(const Status &s, uint8_t out[RECORD]) {
   out[8] = u8_of(s.supply_v, 0.125f);
   out[9] = u8_of(s.power_pct, 1.0f);
   out[10] = u8_of(s.glow_target_w, 1.0f);
+  // CO in 5 ppm steps (254: 1270 ppm or more), known only while the sensor reads (OK or alarm).
+  const bool co_reads = s.co_state == uint8_t(CoState::OK) || s.co_state == uint8_t(CoState::ALARM);
+  out[11] = co_reads ? u8_of(s.co_ppm, 5.0f) : 0xFF;
 }
 
 void encode_marker(uint32_t utc, Mark why, bool estimated, uint32_t interval_s, uint8_t out[RECORD]) {

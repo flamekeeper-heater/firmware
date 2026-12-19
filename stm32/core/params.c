@@ -62,6 +62,9 @@ const param_def PARAM_TABLE[] = {
      F(overheat_stop_c10), 1, "Above this it stops. The board's own overheat cut-out trips at about 270 C, whatever is set."},
     {0x53, "Overheat fuel trim", PARAM_UNIT_PERCENT, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 5, 50, 5,
      F(overheat_trim_pct), 0, "Above Overheat derate the fuel is cut back, up to this much at Overheat stop."},
+    {0x54, "Exchanger NTC resistance", PARAM_UNIT_KOHM, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF, 20, 100, 1,
+     F(hx_ntc_k), 0,
+     "At 25 C. The board's own overheat cut-out is fixed for 50 k: with another sensor it trips elsewhere, not as designed."},
     {0x52, "CO sensor installed", PARAM_UNIT_NONE, 0, PARAM_GROUP_OTHER, PARAM_LEVEL_EXPERT, OFF | PARAM_FLAG_READ_ONLY, 0, 1,
      1, F(co_fitted), 0, "Whether this board was built with the CO sensor, set at the factory. An unplugged sensor is a fault."},
 };

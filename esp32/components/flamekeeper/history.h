@@ -1,4 +1,4 @@
-// History of readings (PROTOCOL.md, HISTORY_READ). The board writes one 11-byte record every 15 s
+// History of readings (PROTOCOL.md, HISTORY_READ). The board writes one 12-byte record every 15 s
 // while the heater is not off, and for an hour after each run. At other times with the heater off,
 // it writes one record every 5 minutes. The records go into a ring that a board restart does not
 // clear (RTC or LP memory). On boards with a history partition, they also go into a flash ring.
@@ -18,7 +18,7 @@ namespace esphome {
 namespace flamekeeper {
 namespace history {
 
-static const size_t RECORD = 11;
+static const size_t RECORD = 12;
 static const uint32_t INTERVAL_S = 15;
 // While the heater is off, outside the hour after a run. These samples belong to no run.
 static const uint32_t IDLE_INTERVAL_S = 300;
@@ -32,7 +32,7 @@ enum class Mark : uint8_t { RUN = 0, CLOCK_SET = 1, BOARD_RESTART = 2, RESUMED =
 // the ring always holds a time for its records.
 static const uint32_t CHECKPOINT_EVERY = 200;
 // The most records one HISTORY_READ answer carries (a result record holds 132 bytes).
-static const uint8_t READ_MAX = 11;
+static const uint8_t READ_MAX = 10;
 
 // A packed sample of the status (PROTOCOL.md). An unknown reading gets the top value of its field.
 void encode_sample(const Status &s, uint8_t out[RECORD]);

@@ -399,6 +399,10 @@ static void test_state_and_telemetry() {
   ble::encode_state(s, out);
   CHECK_EQ(out[0], 0x43);  // bit 6: the thermostat holds the run off
   s.thermo_paused = false;
+  s.self_test_failed = 1u << 4;  // the pump drew no current at power-up
+  ble::encode_state(s, out);
+  CHECK_EQ(out[0], 0x07);  // bit 2: starts refused until a reset tests again
+  s.self_test_failed = 0;
   ble::encode_state(s, out);
   CHECK_EQ(out[1], 1);
   CHECK_EQ(out[2], 1);

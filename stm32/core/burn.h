@@ -215,6 +215,7 @@ typedef struct {
   uint16_t change_mp_s;
 
   uint8_t co_fitted;           /* CO-1: the CO sensor is fitted; the only authority on its presence */
+  uint8_t hx_ntc_k;            /* OVH-9: the exchanger sensor's resistance at 25 C, kOhm (B 3950 K) */
 } burn_params;
 
 void burn_params_default(burn_params *p);

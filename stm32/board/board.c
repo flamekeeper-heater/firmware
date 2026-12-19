@@ -12,7 +12,7 @@ typedef char second_clock_agrees[HAL_SECOND_CLOCK_HZ == SAFETY_CLOCK_HZ && HAL_S
 static burn_inputs read_inputs(board *b, uint16_t vin_cv) {
   burn_inputs in;
   memset(&in, 0, sizeof(in));
-  in.hx_c10 = analog_hx_c10_x32(b->ntc_x32);
+  in.hx_c10 = analog_hx_c10_x32(b->ntc_x32, b->s.burn.p.hx_ntc_k);
   in.fan_rpm = hal_hall_rpm();
   in.supply_cv = vin_cv;
   /* The core sets overheat_latch from the latch readings (OVH-1). It sets co_alarm from its own CO
@@ -340,7 +340,7 @@ void board_ms(board *b, uint32_t now) {
     o.glow_v_cv = analog_div19_cv(b->raw[HAL_ADC_GLOW_V], v);
     o.pump_peak_ma = analog_pump_ma(hal_pump_peak_raw(), v);
     o.glow_ca = analog_glow_ca(b->raw[HAL_ADC_GLOW_I], v);
-    o.hx_c10 = analog_hx_c10_x32(b->ntc_x32);
+    o.hx_c10 = analog_hx_c10_x32(b->ntc_x32, b->s.burn.p.hx_ntc_k);
   }
   pump_meas pm;
   pm.vin_cv = vin;

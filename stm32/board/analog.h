@@ -36,7 +36,7 @@ uint16_t analog_pump_oc_raw(uint16_t ma, uint16_t vdda_mv);
 
 /* The thermistors (ratiometric: VDDA cancels). Open or out of range: ANALOG_UNKNOWN_TEMP. */
 int16_t analog_hx_c10(uint16_t raw);     /* OVH-6: colder than -30 C = open (OVH-9: scan-corrected) */
-int16_t analog_hx_c10_x32(uint32_t raw_x32); /* the same, from 1/32 count (OVH-14) */
+int16_t analog_hx_c10_x32(uint32_t raw_x32, uint8_t ntc_k); /* the same, from 1/32 count (OVH-14), for a sensor of ntc_k at 25 C */
 int16_t analog_board_c10(uint16_t raw);  /* TS-1: outside -40..125 C = a sensor fault */
 
 #ifdef __cplusplus

@@ -121,6 +121,7 @@ void burn_params_default(burn_params *p) {
   p->board_stop_ms = 10000;
   p->change_mp_s = 2500;
   p->co_fitted = 1; /* the safe side: a board without the sensor shows a sensor fault until set */
+  p->hx_ntc_k = 50;
 }
 
 static void enter(burn *b, uint8_t step, uint32_t now) {

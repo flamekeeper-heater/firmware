@@ -736,10 +736,11 @@ bool LinkClient::take_mcu_snapshot(uint8_t which, uint8_t *out) {
 Outcome LinkClient::reset_fault() {
   if (!this->up_ || !this->have_status_)
     return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
-  // OVH-2: an exchanger sensor open at power-up refuses all starts until the MCU resets. When that is
-  // the only failed check and the sensor reads again, a pulse on STM_NRST runs the power-up test again.
-  if ((this->info_.checks & LINK_CHECK_SELF_TEST) && this->info_.self_test_failed == SELF_TEST_HX_OPEN) {
-    if (int16_t(this->status_.heat_exchanger) == LINK_UNKNOWN_I16)
+  // A failed power-up self-test refuses all starts until the MCU resets (a pump unplugged at power-up,
+  // OVH-2's open exchanger sensor). With the heater off, a pulse on STM_NRST runs the whole test again:
+  // it passes, or it fails and refuses as before. An open sensor must read again first.
+  if (this->info_.checks & LINK_CHECK_SELF_TEST) {
+    if (this->info_.self_test_failed == SELF_TEST_HX_OPEN && int16_t(this->status_.heat_exchanger) == LINK_UNKNOWN_I16)
       return Outcome::refuse(Result::REFUSED, HX_OPEN_TEXT);
     if (this->mcu_ != nullptr && !this->mcu_running_() && this->status_.state == uint8_t(HeaterState::OFF)) {
       this->mcu_->restart(this->now_);

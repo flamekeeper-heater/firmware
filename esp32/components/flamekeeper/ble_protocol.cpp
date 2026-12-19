@@ -505,7 +505,8 @@ bool valid_name(const uint8_t *s, size_t len) {
 }
 
 size_t encode_state(const Status &s, uint8_t *out) {
-  out[0] = (s.answering ? 0x01 : 0) | (s.failsafe_stopped ? 0x02 : 0) | (s.soot_draining ? 0x08 : 0) |
+  out[0] = (s.answering ? 0x01 : 0) | (s.failsafe_stopped ? 0x02 : 0) | (s.self_test_failed != 0 ? 0x04 : 0) |
+           (s.soot_draining ? 0x08 : 0) |
            (s.board_updating ? 0x10 : 0) | (s.relay_phones != 0 ? 0x20 : 0) | (s.thermo_paused ? 0x40 : 0) |
            (s.support_on ? 0x80 : 0);
   out[1] = uint8_t(s.mode);
@@ -862,7 +863,7 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
       if (store == nullptr)
         return result(req, opcode, Result::NOT_SUPPORTED, "this board keeps no history", out, cap);
       if (arg[4] == 0)
-        return result(req, opcode, Result::OUT_OF_RANGE, "ask for 1 to 11 records", out, cap);
+        return result(req, opcode, Result::OUT_OF_RANGE, "ask for 1 to 10 records", out, cap);
       size_t k = result(req, opcode, Result::OK, nullptr, out, cap);
       return k + history::encode_read(*store, get_u32(arg), arg[4], out + k, cap - k);
     }

@@ -74,14 +74,30 @@ static int16_t lookup(const ntc_point *t, unsigned n, uint32_t raw, unsigned shi
   return ANALOG_UNKNOWN_TEMP;
 }
 
-int16_t analog_hx_c10_x32(uint32_t raw_x32) {
+/* A sensor of ntc_k at 25 C (B 3950 K) reads as a 50 k one would at the same temperature: undo the
+ * scan correction (OVH-9), scale the resistance by 50 / ntc_k, and correct again. In 1/32 count. */
+static uint32_t as_50k(uint32_t raw_x32, uint8_t ntc_k) {
+  const uint64_t full = 4095u * 32u, offset = 4256000u; /* 13.3 counts x 32, x 10000 */
+  uint64_t d = (uint64_t) raw_x32 * 10000u;
+  d = d > offset ? (d - offset) / 9907u : 0;
+  uint64_t d50 = full * d * 50u / (d * 50u + (uint64_t) ntc_k * (full - d));
+  return (uint32_t) ((d50 * 9907u + offset) / 10000u);
+}
+
+int16_t analog_hx_c10_x32(uint32_t raw_x32, uint8_t ntc_k) {
+  /* OVH-6: open on the input's own counts, whatever the sensor (a 100 k sensor reads open below
+   * about -17 C). */
+  if (raw_x32 > (uint32_t) HX_NTC[0].raw * 32u)
+    return ANALOG_UNKNOWN_TEMP;
+  if (ntc_k != 50)
+    raw_x32 = as_50k(raw_x32, ntc_k);
   const unsigned n = sizeof(HX_NTC) / sizeof(HX_NTC[0]);
   if (raw_x32 < (uint32_t) HX_NTC[n - 1].raw * 32u)
     return HX_NTC[n - 1].c10; /* hotter than the table, or shorted: reads as hot, never unknown */
   return lookup(HX_NTC, n, raw_x32, 5); /* colder than the table's -30 C: open (OVH-6) */
 }
 
-int16_t analog_hx_c10(uint16_t raw) { return analog_hx_c10_x32((uint32_t) raw * 32u); }
+int16_t analog_hx_c10(uint16_t raw) { return analog_hx_c10_x32((uint32_t) raw * 32u, 50); }
 
 int16_t analog_board_c10(uint16_t raw) {
   int16_t c = lookup(BOARD_NTC, sizeof(BOARD_NTC) / sizeof(BOARD_NTC[0]), raw, 0);

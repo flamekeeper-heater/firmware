@@ -999,7 +999,8 @@ struct PulseOnly : fk::McuUpdater {
 
 // OVH-2: the exchanger sensor open at power-up (self-test bit 12). Starts are refused with the
 // text that says what to do. With the sensor read again, a fault reset restarts the MCU (STM_NRST),
-// so its power-up test runs again. With another failed check, the reset path does not change.
+// so its power-up test runs again. Any other failed check (a pump unplugged at power-up): a reset
+// with the heater off runs the test again too.
 static void test_hx_open_at_power_up() {
   Rig r;
   PulseOnly pulse;
@@ -1029,13 +1030,13 @@ static void test_hx_open_at_power_up() {
   CHECK(r.client.up() && r.client.set_mode(Mode::HEAT).accepted());
   CHECK(r.client.set_mode(Mode::OFF).accepted());
   r.run(1000);
-  // Another failed check as well: the board needs checking, and a reset does not restart the MCU.
+  // The pump drew no current at power-up (it was unplugged): refused until a reset tests again.
   r.mcu.checks = LINK_CHECK_SELF_TEST;
-  r.mcu.self_test_failed = fk::LinkClient::SELF_TEST_HX_OPEN | (1u << 4);
+  r.mcu.self_test_failed = 1u << 4;
   r.mcu.reset();
   r.run(1000);
   CHECK(std::strstr(r.client.set_mode(Mode::HEAT).reason, "the board needs checking") != nullptr);
-  CHECK(r.client.reset_fault().result == Result::REFUSED && pulse.restarts == 1);
+  CHECK(r.client.reset_fault().accepted() && pulse.restarts == 2);
 }
 
 // The check up and the other modes: one at a time, each refusal with its own text.

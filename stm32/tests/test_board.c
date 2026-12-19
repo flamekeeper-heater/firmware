@@ -107,6 +107,11 @@ static void test_conversions(void) {
   CHECK(analog_hx_c10(4069) == ANALOG_UNKNOWN_TEMP);
   CHECK(analog_hx_c10(4062) != ANALOG_UNKNOWN_TEMP);
   CHECK(analog_hx_c10(50) == 3500);                  /* shorted or very hot: reads hot */
+  /* "Exchanger sensor resistance": a 100 k or a 20 k sensor reads its own temperature. Counts from
+   * the B-equation with the scan correction: 100 k at 200 C reads 2500, 20 k at 250 C reads 520. */
+  int16_t k100 = analog_hx_c10_x32(2500u * 32u, 100), k20 = analog_hx_c10_x32(520u * 32u, 20);
+  CHECK(k100 >= 1980 && k100 <= 2020 && k20 >= 2480 && k20 <= 2520);
+  CHECK(analog_hx_c10_x32(4069u * 32u, 100) == ANALOG_UNKNOWN_TEMP); /* open stays open */
   /* The board thermistor. */
   int16_t b25 = analog_board_c10(2048);
   CHECK(b25 >= 245 && b25 <= 255);

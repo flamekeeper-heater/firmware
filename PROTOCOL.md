@@ -189,7 +189,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 
 | Offset | Type | Field |
 |---|---|---|
-| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 0; bit 3 carbon is burning off now (the heat exchanger above "Carbon burns off above" while the [carbon buildup](#carbon-buildup) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise; bit 7 [remote support access](#remote-support-access) is on |
+| 0 | u8 | flags: bit 0 heater answering; bit 1 the last stop came from the failsafe; bit 2 the safety chip's start-up self-test failed: every start is refused until `FAULT_RESET` (heater off) runs it again, which an app offers as "Test again"; bit 3 carbon is burning off now (the heat exchanger above "Carbon burns off above" while the [carbon buildup](#carbon-buildup) is above 0); bit 4 board firmware update running (from `UPDATE_BEGIN` until it ends or is dropped); bit 5 a phone is connected through the internet relay; bit 6 thermostat pause: a heat run the thermostat holds off because the room is warm enough (from its stop, through that cooldown, until it starts the heater again; also a run that begins warm enough), never set otherwise; bit 7 [remote support access](#remote-support-access) is on |
 | 1 | u8 | requested mode: 0 off, 1 heat, 2 fan only, 3 priming, 4 check up ([Check up](#check-up)) |
 | 2 | u8 | heat mode: 0 power level, 1 temperature |
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
@@ -337,7 +337,7 @@ after the previous result:
 | `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4), 4 the intake air; a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
-| `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone, and clears a fault shown that needs no reset (a refused start) at once. `2F` at once when the heater shows no fault; otherwise `00` when asked, and event `06` brings the heater's own answer |
+| `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone, and clears a fault shown that needs no reset (a refused start) at once. `2F` at once when the heater shows no fault; otherwise `00` when asked, and event `06` brings the heater's own answer. After a failed start-up self-test (Info checks bit 1, starts refused), with the heater off: `00`, the safety chip restarts and runs the whole self-test again (about 2 s, then the link comes back); it passes and starts work, or it fails and refuses as before. An open exchanger sensor must read again first, else `2F` with its text. An app offers this as "Test again" |
 | `0A` | HEATER_LOG | u8 first entry wanted, counted back from the newest (0 = the newest) | (none), [The heater's fault log](#the-heaters-fault-log) |
 | `0B` | HEATER_LOG_CLEAR | | (none) |
 | `0F` | EXCHANGER_MARKS | | (none), [Exchanger marks](#exchanger-marks) |
@@ -346,7 +346,7 @@ after the previous result:
 | `12` | HEATER_UPDATE | | (none): "Try again" for alert bit 14, on any link. The board's update of the safety MCU (rev A2, [Board firmware updates](#board-firmware-updates)) now, a new round of 3 tries; bit 14 goes off while it tries and comes on again (event `08`) if the round fails. `13` on a board that does not update its own heater controller, `20` unless the heater is off and cold (off, no run asked, the heat exchanger below 50 °C; the safety MCU also checks, and if it refuses, the board asks again a minute later), `22` while an update (the heater's or the board's) runs, `2F` when the heater already runs the board's version, `21` when the heater does not answer and there is no unfinished update of the board's own to take up |
 | `13` | CHECKUP_START | u8 `A5` = "the user confirmed they are at the heater" | (none), [Check up](#check-up) |
 | `14` | CHECKUP_STATUS | | (none): 40 bytes, [Check up](#check-up) |
-| `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-11) | (none), [History of readings](#history-of-readings) |
+| `0E` | HISTORY_READ | u32 first record wanted, u8 most records (1-10) | (none), [History of readings](#history-of-readings) |
 | `0D` | BOARD_IDS | | (none); answers u8 n ‖ the board's serial number, n bytes of printable ASCII (n = 0: this board has none) ‖ u8[6] Wi-Fi MAC ‖ u8[6] Bluetooth address (the public identity address), both most significant byte first, as printed. Signed in only, on any link; never in Info. The serial is the one production writes into the eFuse user-data block (printable ASCII, zero-padded, at most 32) on a board it provisions with a board key ([The PIN](#the-pin)); a board without that key has none |
 | `0C` | SET_NAME | the heater's name, its UTF-8 bytes, 0-29 (the whole argument; 0 bytes puts the board's default back) | Heater name text; refused with `12` for more than 29 bytes, bytes that are not UTF-8 (cut short, overlong, surrogates, above U+10FFFF) or control characters (U+0000-001F, U+007F-009F). Stored on the board (a factory reset clears it); Info, the Bluetooth name and the HTTP API's status follow at once |
 | `20` | PARAM_DESCRIBE | u8 index | |
@@ -522,7 +522,7 @@ the same for one parameter found by its id, `12` for an unknown id):
 | 1 | u8 | count (parameters in the table) |
 | 2 | u16 | id (stable for this board; used by GET and SET) |
 | 4 | u8 | flags: bit 0 the heater must be off to apply it (a heater setting without it also applies while the heater runs, runs fan only or primes, never while it starts or stops: FAN-13); bit 1 board setting, applied at once (no APPLY needed); bit 2 read-only; bit 3 the default is known (offset 21) |
-| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W), 16 mL per stroke. An app shows an unknown unit as a plain number |
+| 5 | u8 | unit: 0 none, 1 s, 2 %, 3 Hz, 4 rpm, 5 °C (a temperature), 6 W, 7 m, 8 min, 9 on/off, 10 °C difference (a band or offset: x1.8 in °F, no +32), 11 L (a volume: an app may show US gallons, x0.264172), 12 mL (shown as is), 13 V, 14 h, 15 % of 90 W (an app may show the watts: value x 0.9 W), 16 mL per stroke, 17 kΩ. An app shows an unknown unit as a plain number |
 | 6 | u8 | decimals (display value = raw / 10^decimals) |
 | 7 | u8 | group, below (the settings menu it is in) |
 | 8 | u8 | level: 0 basic (always shown), 1 advanced (in the Advanced menus), 2 expert (only with Expert mode on); an app shows an unknown level as expert |
@@ -1640,19 +1640,19 @@ bit for it.
 
 | Board | In memory | In flash |
 |---|---|---|
-| ESP32 (8,000 bytes of RTC slow memory) | 725 records: 3.0 h running, or 2.5 days off | none |
-| Rev A2 (16,000 bytes of LP SRAM; 1 MB partition) | 1,452 records, 6.0 h | 89,760 records: 374 h running, or 311 days off |
+| ESP32 (8,000 bytes of RTC slow memory) | 665 records: 2.8 h running, or 2.3 days off | none |
+| Rev A2 (16,000 bytes of LP SRAM; 1 MB partition) | 1,331 records, 5.5 h | 81,600 records: 340 h running, or 283 days off |
 
 The hour after a run takes 240 records of these: after one long run the ESP32 ring holds its last
-2.0 hours and the hour after it, and a day off takes 288 more. Markers take a few more: one per run,
+1.8 hours and the hour after it, and a day off takes 288 more. Markers take a few more: one per run,
 one where the slow rate starts, and a checkpoint every 200 samples (50 minutes running, 16.7 hours
 off), so that the oldest records the ring holds can always be placed in time.
 
-`HISTORY_READ` (`0E`): u32 first record wanted, u8 most records (1-11). Signed in only, on any
+`HISTORY_READ` (`0E`): u32 first record wanted, u8 most records (1-10; more gives 10). Signed in only, on any
 link. Answers u32 first (the first record in this answer: the one asked for, or the oldest kept
 if that is gone) ‖ u32 next (the number the next record will get) ‖ u8 interval, s (15: a marker's
 interval when its bytes 8-9 are 0) ‖ u8 n ‖
-n records of 11 bytes, in order. n = 0 when nothing is newer. Ask again from first + n until first
+n records of 12 bytes, in order. n = 0 when nothing is newer. Ask again from first + n until first
 reaches next; one request at a time. A `first` above the number asked for means the records between
 are gone (dropped out, or lost to a power cut).
 
@@ -1670,12 +1670,13 @@ A record, little-endian:
 | 8 | u8 | supply, 0.125 V steps |
 | 9 | u8 | power the heater runs at, % (Telemetry byte 18's scale) |
 | 10 | u8 | glow plug target power, W (Telemetry byte 50) |
+| 11 | u8 | carbon monoxide, 5 ppm steps (254: 1270 ppm or more), while the CO sensor reads (OK or alarm); 255 otherwise (no sensor, warming up, learning, too cold, sensor fault) |
 
 Unknown readings are 255 in the u8 fields and -128 in the i8 ones. A **marker** (state 15) gives
 the time of the sample that follows it: bytes 2-5 are its UTC time (u32, 0 while the board does not
 know the time), byte 6 why, byte 7 bit 0 the time is an estimate (the board's clock was not
 trusted: restored after a power cut), bytes 8-9 the segment's interval in s (u16; 0 for the
-answer's interval, 15; 300 at the slow rate), byte 10 is 0. Every marker starts a segment: its first sample is at
+answer's interval, 15; 300 at the slow rate), bytes 10-11 are 0. Every marker starts a segment: its first sample is at
 the marker's time, then one every interval exactly. Why:
 
 | why | Meaning |
