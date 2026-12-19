@@ -1127,13 +1127,13 @@ static void records() {
       add(0x80, fk::Unit::HERTZ, 1, 5, 30, 10);
       add(0x81, fk::Unit::HERTZ, 1, 20, 60, 40);
       add(0x82, fk::Unit::RPM, 0, 1000, 3000, 1500);
-      add(0x83, fk::Unit::RPM, 0, 3000, 5000, 4000);
+      add(0x83, fk::Unit::RPM, 0, 3000, 6000, 4000);
       su.c.set_gauge_params({0x80, 0x81, 9, 0x82, 0x83, 0, 0, 0});
       Bytes rf = su.run({55, ble::op::SET_MODE, 1});
       CHECK(rf[2] == uint8_t(fk::Result::NOT_SET_UP));
       record("result, SET_MODE refused: not set up (2D)", "result", rf.data(), rf.size(), result_expect(rf));
-      // 5 kW, 12 V: fuel 1.20-4.30 Hz, fan 1450-4800 rpm, pump 22.0 mL, cut-off 11.5 V, altitude on.
-      Bytes sc = {56, ble::op::SETUP, 120, 0, 0xAE, 0x01, 0xAA, 0x05, 0xC0, 0x12, 220, 0, 115, 0, 1};
+      // 5 kW, 12 V: fuel 1.20-4.20 Hz, fan 1450-5250 rpm, pump 22.0 mL, cut-off 11.5 V, altitude on.
+      Bytes sc = {56, ble::op::SETUP, 120, 0, 0xA4, 0x01, 0xAA, 0x05, 0x82, 0x14, 220, 0, 115, 0, 1};
       Obj scc;
       scc.add("requestId", num(sc[0])).add("opcode", num(sc[1])).add("args", q(hex(sc.data() + 2, sc.size() - 2)));
       record("command SETUP (5 kW, 12 V)", "command", sc.data(), sc.size(), scc);
