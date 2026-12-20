@@ -30,6 +30,10 @@ of this repository.
       Burns the serial and the board key with the keychain master key, reads the board back, and
       adds a line to the register. A board that does not read back as expected exits 6, with its
       problems and no label. Exits 5 before it opens a port when BURN_ENABLED is False.
+  provision.py verify --serial S --confirm-mac MAC [--port P] [--log-seconds N]
+      Reads a burned board and checks the serial, key block 5 and the key check in its boot log.
+      When all are right, adds a verified line to the register (once for each serial). Writes no
+      eFuse. Refused (exit 1) when a check fails or the register gives the serial to another board.
   provision.py selftest
       Checks the PIN computation and the burn commands on virtual eFuses. No board.
 
@@ -653,25 +657,56 @@ def cmd_burn(args) -> dict:
     run_steps(args.serial, board_key(master, args.serial), ["--port", board["port"]], yes=args.yes)
     after = read_board(board["port"], args.log_seconds)
     lab = label(master, args.serial, after["bluetooth"])
-    e = after["efuse"]
-    problems = []
-    if e["serial"] != args.serial or not e["serial_locked"]:
-        problems.append({"code": "serial-not-burned", "text": "the board does not read back the serial"})
-    if e["key5_purpose"] != "HMAC_UP" or not e["key5_protected"]:
-        problems.append({"code": "key-not-burned", "text": "key block 5 is not a protected HMAC key"})
-    if after["log"]["key_check"] != lab["key_check"]:
-        problems.append({"code": "key-check", "text": f"the board's key check is {after['log']['key_check']}, "
-                                                      f"not {lab['key_check']}"})
-    entry = {"serial": args.serial, "mac": after["mac"], "date": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-             "firmware": after["log"]["project_version"], "key_id": key_info["id"], "verified": not problems}
-    local_dir().mkdir(parents=True, exist_ok=True)
-    with open(local_dir() / "register.jsonl", "a") as f:
-        f.write(json.dumps(entry) + "\n")
+    problems = burned_problems(after, args.serial, lab)
+    add_to_register(args.serial, after, key_info, not problems)
     if problems:
         raise Stop(6, problems[0]["code"], "the board was burned but does not read back as expected: " +
                    "; ".join(p["text"] for p in problems), mode="burn", problems=problems, serial=args.serial,
                    key=key_info, board=after)
     return {"mode": "burn", "result": "ok", "problems": [], "serial": args.serial, "key": key_info, "board": after,
+            "label": lab}
+
+
+def burned_problems(board: dict, serial: str, lab: dict) -> list[dict]:
+    """What a burned board reads back wrong: the serial, key block 5 or the key check in its boot log."""
+    e = board["efuse"]
+    problems = []
+    if e["serial"] != serial or not e["serial_locked"]:
+        problems.append({"code": "serial-not-burned", "text": "the board does not read back the serial"})
+    if e["key5_purpose"] != "HMAC_UP" or not e["key5_protected"]:
+        problems.append({"code": "key-not-burned", "text": "key block 5 is not a protected HMAC key"})
+    if board["log"]["key_check"] != lab["key_check"]:
+        problems.append({"code": "key-check", "text": f"the board's key check is {board['log']['key_check']}, "
+                                                      f"not {lab['key_check']}"})
+    return problems
+
+
+def add_to_register(serial: str, board: dict, key_info: dict, verified: bool) -> None:
+    entry = {"serial": serial, "mac": board["mac"], "date": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+             "firmware": board["log"]["project_version"], "key_id": key_info["id"], "verified": verified}
+    local_dir().mkdir(parents=True, exist_ok=True)
+    with open(local_dir() / "register.jsonl", "a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def cmd_verify(args) -> dict:
+    """Checks a burned board again and adds a verified line to the register. Writes no eFuse."""
+    check_serial(args.serial)
+    master, key_info = master_key("keychain")
+    board = read_board(args.port, args.log_seconds)
+    if board["mac"] != args.confirm_mac.lower():
+        raise Stop(1, "wrong-board", f"--confirm-mac {args.confirm_mac} is not this board ({board['mac']})")
+    if any(x.get("serial") == args.serial and x.get("mac") != board["mac"] for x in register()):
+        return {"mode": "verify", "result": "refused", "board": board, "problems": [
+            {"code": "serial-used", "text": f"the register gives the serial {args.serial} to another board"}]}
+    lab = label(master, args.serial, board["bluetooth"])
+    problems = burned_problems(board, args.serial, lab)
+    if problems:
+        return {"mode": "verify", "result": "refused", "problems": problems, "serial": args.serial, "key": key_info,
+                "board": board}
+    if not any(x.get("serial") == args.serial and x.get("verified") for x in register()):
+        add_to_register(args.serial, board, key_info, True)
+    return {"mode": "verify", "result": "ok", "problems": [], "serial": args.serial, "key": key_info, "board": board,
             "label": lab}
 
 
@@ -702,6 +737,13 @@ def cmd_selftest(args) -> dict:
             "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["pin_source"] != "fixed" or lg["pairings"] != {
             "app_keys": 0, "app_key_slots": 8, "bonds": 0, "bond_slots": 8}:
         problems.append({"code": "log", "text": f"the boot log lines are not read: {lg}"})
+    # A provisioned board's boot log as the release build (logger level INFO) prints it: no CONFIG lines.
+    provisioned = ["[I][board:407]: PIN: from the eFuse board key. Board key check: e8252f62",
+                   "[C][board:420]: Board services:", "[C][board:421]:   PIN: from the eFuse board key",
+                   "[C][board:431]:   Board key check: 00000000"]
+    lg = parse_log([x for x in provisioned if x[1] in "EWI"])
+    if (lg["pin_source"], lg["key_check"]) != ("efuse", "e8252f62"):
+        problems.append({"code": "log-info", "text": f"the INFO boot log gives no key check: {lg}"})
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":
         problems.append({"code": "simulation", "text": sim["text"]})
@@ -787,13 +829,18 @@ def main() -> int:
     p.add_argument("--confirm-mac", required=True)
     p.add_argument("--yes", action="store_true", help="no espefuse prompt (the caller asked first)")
     board_opts(p)
+    p = sub.add_parser("verify")
+    p.add_argument("--serial", required=True)
+    p.add_argument("--confirm-mac", required=True)
+    board_opts(p)
     sub.add_parser("selftest")
     if "--json" in sys.argv[1:]:  # accepted before or after the command
         sys.argv.remove("--json")
         sys.argv.insert(1, "--json")
     as_json = "--json" in sys.argv[1:2]
     handlers = {"plan": cmd_plan, "read": cmd_read, "label": cmd_label, "next-serial": cmd_next_serial,
-                "ports": cmd_ports, "master-key": cmd_master_key, "burn": cmd_burn, "selftest": cmd_selftest}
+                "ports": cmd_ports, "master-key": cmd_master_key, "burn": cmd_burn, "verify": cmd_verify,
+                "selftest": cmd_selftest}
     command = next((a for a in sys.argv[1:] if a in handlers), None)
     code = 0
     try:

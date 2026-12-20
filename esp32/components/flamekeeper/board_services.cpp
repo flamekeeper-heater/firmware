@@ -402,6 +402,11 @@ void BoardServices::load_pin_() {
       this->label_pin_ = pin;
       this->key_check_valid_ = key_check(hmac, &this->key_check_);
       from_key = true;
+      // INFO: the release builds log no CONFIG lines, and tools/provision.py reads this line.
+      if (this->key_check_valid_)
+        ESP_LOGI(TAG, "PIN: from the eFuse board key. Board key check: %08" PRIx32, this->key_check_);
+      else
+        ESP_LOGI(TAG, "PIN: from the eFuse board key. Board key check: failed");
     } else {
       ESP_LOGE(TAG, "The HMAC peripheral failed: using the fixed PIN of an unprovisioned board");
     }
@@ -423,7 +428,7 @@ void BoardServices::dump_config() {
   ESP_LOGCONFIG(TAG, "  PIN: %s%s", this->key_check_valid_ ? "from the eFuse board key" : "fixed (not provisioned)",
                 this->user_pin_valid_ ? " (changed by the user)" : "");
   if (this->key_check_valid_)
-    ESP_LOGCONFIG(TAG, "  Board key check: %08" PRIx32, this->key_check_);  // tools/provision.py
+    ESP_LOGCONFIG(TAG, "  Board key check: %08" PRIx32, this->key_check_);
   ESP_LOGCONFIG(TAG, "  Wi-Fi keys: %u phone apps", this->access_.count(KeyKind::APP));
   if (this->relay_) {
     char id[relay::ID_TEXT_SIZE + 1] = "(none yet)";
