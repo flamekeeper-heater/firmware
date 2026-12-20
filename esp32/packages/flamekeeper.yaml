@@ -13,7 +13,7 @@
 # with a reason in the log.
 
 substitutions:
-  firmware_version: "1.0.0"
+  firmware_version: "1.0.1"
   room_temperature_entity: ""
 
 esphome:
