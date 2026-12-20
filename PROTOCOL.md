@@ -73,9 +73,11 @@ Info byte 0 is the protocol major (1). From firmware 1.0.0 every change is backw
 The WebSocket path `/api/v1` and subprotocol `flamekeeper.v1` are fixed names.
 
 **Records revision and the frozen core.** Info flags bits 4-7 are the records revision: one more
-whenever a record's layout changes (State, Telemetry and the others; a build-time check ties it to
-their sizes). An app that does not know the revision reads only the **frozen core**, which never
-changes, and offers the board firmware update: Info's 16-byte head (protocol major, board, flags,
+whenever a record gets new fields at its end (State, Telemetry and the others; a build-time check
+ties it to their sizes). An app that does not know the revision reads the start of each record that
+it knows and ignores the bytes after it; it keeps all its functions. The **frozen core** never
+changes, so an app that does not know the protocol major can still offer the board firmware update:
+Info's 16-byte head (protocol major, board, flags,
 capabilities with bit 8, Wi-Fi and Home Assistant state, version, build, pairing wait), the
 Command and Result framing (request id, opcode, code, then data or text), `UPDATE_BEGIN`,
 `UPDATE_STATUS`, `UPDATE_FINISH` and `UPDATE_ABORT` (`90`-`93`) with their arguments and answers,

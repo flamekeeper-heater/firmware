@@ -33,9 +33,9 @@ static const size_t INFO_FIXED = 16;
 static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX + 3;
 static const size_t STATE_SIZE = 40;
 static const size_t TELEMETRY_SIZE = 52;
-// The records revision (Info flags bits 4-7) goes up by one when the layout of a record changes.
-// An app that does not know the revision reads only the frozen core (the head of Info and the update
-// path). Thus it can still update the board. A size change here without a new revision fails the build.
+// The records revision (Info flags bits 4-7) goes up by one when a record gets new fields at its end.
+// An app that does not know the revision reads the start of the record that it knows. A size change
+// here without a new revision fails the build.
 static const uint8_t RECORDS_REVISION = 4;
 static_assert(RECORDS_REVISION == 4 && STATE_SIZE == 40 && TELEMETRY_SIZE == 52,
               "a record's layout changed: raise RECORDS_REVISION and update this check");
