@@ -58,6 +58,12 @@ Info byte 0 is the protocol major (1). From firmware 1.0.0 every change is backw
 - The app protocol, the HTTP API and the Home Assistant entities change only by addition: new
   opcodes, new fields at the end of a record, new settings. Nothing that a release has shipped is
   changed or removed. An app ignores the opcodes, fields and codes that it does not know.
+- Apps already released accept extra bytes at the end of Info, State, Telemetry, the Result record
+  and most replies: a new field goes there. These replies have an exact length check and must not
+  grow: `WIFI_KEY` (49 bytes), `HA_STATUS` (1), `HA_KEY` (32), `HTTP_API_STATUS` (1) and
+  `PUSH_PREFS_GET` (4). New data for them needs a new opcode.
+- The `HISTORY_READ` records (12 bytes) and the `LOG_READ` records (16 bytes) carry no record
+  length, so they must not grow. A longer record needs a new opcode.
 - An update keeps the settings, the pairings and the history.
 - A change that older apps cannot ignore is a new major. An app that does not know the major shows
   "update the app" and sends nothing (the service UUID stays the same so it can say so).
