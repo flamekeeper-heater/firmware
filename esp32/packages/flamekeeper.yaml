@@ -5,7 +5,7 @@
 #   board_model   Device Information "Model Number" over BLE, for example "Flamekeeper rev A2"
 #   board_id      the project name's board part, for example flamekeeper_rev_a2
 # The release script (tools/release.sh) also sets firmware_version: the "major.minor.patch" that
-# Info reports and the update manifests compare (0.1.0 for builds made by hand). Optional:
+# Info reports and the update manifests compare (the default below for builds made by hand). Optional:
 #   room_temperature_entity  a Home Assistant temperature sensor for the room reading, until one is
 #                            set in Home Assistant ("Room temperature sensor"); empty by default
 # This file declares every entity, so the entity list is the same on every board. A value that a
@@ -13,7 +13,7 @@
 # with a reason in the log.
 
 substitutions:
-  firmware_version: "0.1.0"
+  firmware_version: "1.0.0"
   room_temperature_entity: ""
 
 esphome:

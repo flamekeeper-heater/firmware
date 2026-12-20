@@ -53,12 +53,18 @@ records) for a client's decoders to be tested against.
 
 ## Versioning
 
-Info byte 0 is the protocol major (1). Until the apps' first public release there is no backward
-compatibility: layouts, opcodes and codes change in place when a cleaner design needs it, and the
-apps change with the firmware. From that release, new fields go only on the end of a record and
-anything older apps cannot ignore is a new major; an app that does not know the major shows
-"update the app" and sends nothing (the service UUID stays the same so it can say so). The
-WebSocket path `/api/v1` and subprotocol `flamekeeper.v1` are fixed names.
+Info byte 0 is the protocol major (1). From firmware 1.0.0 every change is backward compatible:
+
+- The app protocol, the HTTP API and the Home Assistant entities change only by addition: new
+  opcodes, new fields at the end of a record, new settings. Nothing that a release has shipped is
+  changed or removed. An app ignores the opcodes, fields and codes that it does not know.
+- An update keeps the settings, the pairings and the history.
+- A change that older apps cannot ignore is a new major. An app that does not know the major shows
+  "update the app" and sends nothing (the service UUID stays the same so it can say so).
+- The link between the two chips is not a public interface and can change in place. A new board
+  firmware must still update a safety MCU that runs firmware from any 1.x release.
+
+The WebSocket path `/api/v1` and subprotocol `flamekeeper.v1` are fixed names.
 
 **Records revision and the frozen core.** Info flags bits 4-7 are the records revision: one more
 whenever a record's layout changes (State, Telemetry and the others; a build-time check ties it to

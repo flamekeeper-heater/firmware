@@ -27,8 +27,11 @@ board after any change to the ESPHome components or YAML.
   `UPDATE_PREPARE` succeeds.
 - **Keep the core plain C++** (`components/flamekeeper/`): no ESPHome or ESP-IDF headers in files the
   host tests build. ESPHome glue goes in the hub and the platform files.
-- **Protocols change in place** until the app's first release: no compatibility shims, no version
-  bumps. After that, follow the versioning rules in PROTOCOL.md and DESIGN.md.
+- **Backward compatibility from 1.0.0** (PROTOCOL.md, Versioning). The app protocol, the HTTP API
+  and the Home Assistant entities change only by addition: new opcodes, new fields at the end of a
+  record, new settings. Nothing that a release has shipped is changed or removed. An update keeps
+  the settings, the pairings and the history. The link between the two chips can change in place,
+  but a new board firmware must still update a safety MCU that runs firmware from any 1.x release.
 - **Golden vectors.** `tests/dump_vectors.cpp` produces the bytes app developers test against. A
   change to its output is a protocol change: say so in the commit message.
 - **ESPHome is pinned** to 2026.10.2 (`esp32/tools/common.sh`, README.md). `board_services.cpp`
