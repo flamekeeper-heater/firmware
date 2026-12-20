@@ -392,7 +392,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 def parse_log(lines: list[str]) -> dict:
     out = {"project_version": None, "pin_source": None, "key_check": None, "safety_mcu": None,
-           "safety_version": None, "safety_checks": None, "safety_options": None, "first_install": None,
+           "safety_version": None, "safety_checks": None, "safety_options": None, "self_test": None,
+           "self_test_failed": None, "self_test_peak_ma": None, "first_install": None,
            "pairings": None}
     in_link = False
     for line in lines:
@@ -415,6 +416,11 @@ def parse_log(lines: list[str]) -> dict:
             out["safety_version"] = m.group(1)
             out["safety_checks"] = int(m.group(2), 16)
             out["safety_options"] = "wrong" if out["safety_checks"] & 1 else "ok"
+        # The power-up self-test word, the failed checks by name and the peak pump current.
+        if m := re.search(r"self-test 0x([0-9A-Fa-f]{4}) \(([^)]*)\), peak (\d+) mA", line):
+            out["self_test"] = int(m.group(1), 16)
+            out["self_test_failed"] = [] if m.group(2) == "none" else m.group(2).split()
+            out["self_test_peak_ma"] = int(m.group(3))
         # The first-install record (WDG-17) as it was before this start: what the last probe did.
         if m := re.search(r"First install record before this start: (.+)$", line):
             out["first_install"] = m.group(1).strip()
@@ -739,10 +745,13 @@ def cmd_selftest(args) -> dict:
         problems.append({"code": "log", "text": f"the boot log lines are not read: {lg}"})
     # A provisioned board's boot log as the release build (logger level INFO) prints it: no CONFIG lines.
     provisioned = ["[I][board:407]: PIN: from the eFuse board key. Board key check: e8252f62",
+                   "[I][safety_link:126]: HELLO: Flamekeeper safety 0.1.37, checks 0x0A (self_test params_default), "
+                   "self-test 0x0010 (pump_no_current), peak 11 mA",
                    "[C][board:420]: Board services:", "[C][board:421]:   PIN: from the eFuse board key",
                    "[C][board:431]:   Board key check: 00000000"]
     lg = parse_log([x for x in provisioned if x[1] in "EWI"])
-    if (lg["pin_source"], lg["key_check"]) != ("efuse", "e8252f62"):
+    if (lg["pin_source"], lg["key_check"], lg["self_test"], lg["self_test_failed"], lg["self_test_peak_ma"]) != (
+            "efuse", "e8252f62", 0x10, ["pump_no_current"], 11):
         problems.append({"code": "log-info", "text": f"the INFO boot log gives no key check: {lg}"})
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":
@@ -775,6 +784,9 @@ def text_report(out: dict) -> str:
             lines.append(f"  Boot log ({lg['seconds']} s): version {lg['project_version']}, PIN {lg['pin_source']}, "
                          f"key check {lg['key_check']}, safety MCU {lg['safety_mcu']}, "
                          f"safety {lg['safety_version']} option bytes {lg['safety_options']}")
+            if lg.get("self_test") is not None:
+                lines.append(f"  Self-test: {', '.join(lg['self_test_failed']) or 'passed'}, "
+                             f"peak pump current {lg['self_test_peak_ma']} mA")
             if lg.get("first_install"):
                 lines.append(f"  First install record: {lg['first_install']}")
         if b.get("never_burn"):
