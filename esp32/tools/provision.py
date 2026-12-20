@@ -26,8 +26,10 @@ of this repository.
   provision.py ports
       The connected ESP32-C6 USB ports and their MAC addresses (no port is opened).
   provision.py master-key status|create|backup FILE
-  provision.py burn --serial S --confirm-mac MAC [--port P] [--yes]
-      Locked (BURN_ENABLED): exits 5 before it opens a port.
+  provision.py burn --serial S --confirm-mac MAC [--port P] [--yes] [--log-seconds N]
+      Burns the serial and the board key with the keychain master key, reads the board back, and
+      adds a line to the register. A board that does not read back as expected exits 6, with its
+      problems and no label. Exits 5 before it opens a port when BURN_ENABLED is False.
   provision.py selftest
       Checks the PIN computation and the burn commands on virtual eFuses. No board.
 
@@ -35,7 +37,8 @@ Each command takes --json: one JSON object on stdout ("format": 1), for every ex
 "result" and "problems" [{"code", "text"}]. Progress goes to stderr; it never holds the PIN, the QR
 text or a boot log line.
 Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error, 4 master key
-missing or keychain refused, 5 burn locked, 6 simulation or internal error.
+missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
+internal error.
 
 The board key is never shown and never written to a file: espefuse reads it from a pipe. The PIN is
 in the output for the label only. The test master key is public: SHA-256("flamekeeper test master
@@ -71,9 +74,8 @@ from pathlib import Path
 
 FORMAT = 1
 CHIP = "esp32c6"
-# The burn stays off until boards exist that production must provision. To enable it is a change
-# to this file.
-BURN_ENABLED = False
+# Production burns the serial and the board key. Set to False to lock the burn (exit 5).
+BURN_ENABLED = True
 
 KEY_BLOCK = "BLOCK_KEY5"  # flamekeeper-rev-a2.yaml pin_efuse_key: 5
 KEY_PURPOSE = "KEY_PURPOSE_5"
@@ -667,7 +669,8 @@ def cmd_burn(args) -> dict:
         f.write(json.dumps(entry) + "\n")
     if problems:
         raise Stop(6, problems[0]["code"], "the board was burned but does not read back as expected: " +
-                   "; ".join(p["text"] for p in problems))
+                   "; ".join(p["text"] for p in problems), mode="burn", problems=problems, serial=args.serial,
+                   key=key_info, board=after)
     return {"mode": "burn", "result": "ok", "problems": [], "serial": args.serial, "key": key_info, "board": after,
             "label": lab}
 
@@ -702,12 +705,6 @@ def cmd_selftest(args) -> dict:
     sim = simulate("FKA2-2650-0001")
     if sim["result"] != "ok":
         problems.append({"code": "simulation", "text": sim["text"]})
-    try:
-        cmd_burn(argparse.Namespace())
-        problems.append({"code": "burn-unlocked", "text": "the burn is not locked"})
-    except Stop as e:
-        if e.code != 5:
-            problems.append({"code": "burn-unlocked", "text": str(e)})
     return {"result": "refused" if problems else "ok", "problems": problems, "simulation": sim}
 
 
