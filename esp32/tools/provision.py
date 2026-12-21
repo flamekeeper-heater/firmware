@@ -526,7 +526,13 @@ def read_running(port: str | None, log_seconds: float) -> dict:
     """The board from the running firmware's STATUS (no restart), else read_board (restarts it)."""
     port = port or find_port()
     note(f"asking the board on {port} for its status")
-    return usb_status(port, log_seconds) or read_board(port, log_seconds)
+    board = usb_status(port, log_seconds)
+    usb_mac = next((p["mac"] for p in usb_ports() if p["port"] == port), None)
+    if board and usb_mac and board["mac"] != usb_mac:
+        # Firmware 1.0.2 gives a wrong MAC in STATUS; the USB serial number is the chip's own.
+        note(f"STATUS gives MAC {board['mac']}, the USB port {usb_mac}: reading the eFuses")
+        board = None
+    return board or read_board(port, log_seconds)
 
 
 def log_complete(lg: dict) -> bool:

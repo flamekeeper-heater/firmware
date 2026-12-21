@@ -731,8 +731,9 @@ void BoardServices::usb_poll_() {
 }
 
 void BoardServices::usb_status_() {
+  // The 6-byte factory MAC. esp_efuse_mac_get_default writes 8 bytes (EUI-64) on a chip with 802.15.4.
   uint8_t mac[6] = {};
-  esp_efuse_mac_get_default(mac);
+  esp_read_mac(mac, ESP_MAC_EFUSE_FACTORY);
   BoardIds ids;
   this->board_ids(ids);
   for (char &c : ids.serial)
