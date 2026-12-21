@@ -436,9 +436,17 @@ def parse_log(lines: list[str]) -> dict:
     return out
 
 
+def log_complete(lg: dict) -> bool:
+    """The boot log holds all that the tool reads: the PIN line, the pairings and a HELLO with the
+    result of the power-up self-test. A HELLO sent while the test runs gives no failed check and a
+    peak of 0 mA; a passed test always has a peak (PMP-13)."""
+    return (lg["pin_source"] is not None and lg["pairings"] is not None and lg["self_test"] is not None
+            and (lg["self_test"] != 0 or lg["self_test_peak_ma"] > 0))
+
+
 def boot_log(port: str, seconds: float) -> dict:
-    """Opens the port after the restart and reads the log. The lines stay here: a development board
-    logs its PIN."""
+    """Opens the port after the restart and reads the log until it is complete (log_complete), for
+    at most `seconds`. The lines stay here: a development board logs its PIN."""
     import serial
 
     lines: list[str] = []
@@ -465,8 +473,11 @@ def boot_log(port: str, seconds: float) -> dict:
             except (serial.SerialException, OSError):
                 break
             *done, buf = buf.split(b"\n")
-            lines += [ANSI.sub("", x.decode(errors="replace")) for x in done]
-    return {"seconds": seconds, **parse_log(lines)}
+            if done:
+                lines += [ANSI.sub("", x.decode(errors="replace")) for x in done]
+                if log_complete(parse_log(lines)):
+                    break
+    return {"seconds": round(seconds - max(0.0, end - time.monotonic()), 1), **parse_log(lines)}
 
 
 # --- Read -------------------------------------------------------------------------------------
@@ -750,6 +761,12 @@ def cmd_selftest(args) -> dict:
                    "[C][board:420]: Board services:", "[C][board:421]:   PIN: from the eFuse board key",
                    "[C][board:431]:   Board key check: 00000000"]
     lg = parse_log([x for x in provisioned if x[1] in "EWI"])
+    # The read ends with the PIN, the pairings and a finished self-test; not on a HELLO from a running test.
+    pairings = "[I][flamekeeper_ble:443]: Pairings: 0 of 8 app keys, 0 of 8 bonds"
+    running = "[I][safety_link:126]: HELLO: Flamekeeper safety 0.1.37, checks 0x00 (none), self-test 0x0000 (none), peak 0 mA"
+    if (log_complete(lg) or not log_complete(parse_log(provisioned[:2] + [pairings]))
+            or log_complete(parse_log([provisioned[0], running, pairings]))):
+        problems.append({"code": "log-complete", "text": "the end of the boot log reading is wrong"})
     if (lg["pin_source"], lg["key_check"], lg["self_test"], lg["self_test_failed"], lg["self_test_peak_ma"]) != (
             "efuse", "e8252f62", 0x10, ["pump_no_current"], 11):
         problems.append({"code": "log-info", "text": f"the INFO boot log gives no key check: {lg}"})
