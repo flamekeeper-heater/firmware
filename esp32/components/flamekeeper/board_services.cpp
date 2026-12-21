@@ -21,6 +21,12 @@
 
 #include <esp_attr.h>
 #include <esp_efuse.h>
+#include <esp_efuse_table.h>
+#include <esp_flash_encrypt.h>
+#include <esp_secure_boot.h>
+#ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
+#include <driver/usb_serial_jtag.h>
+#endif
 #include <esp_partition.h>
 #include <esp_mac.h>
 #if SOC_HMAC_SUPPORTED
@@ -402,6 +408,7 @@ void BoardServices::load_pin_() {
       this->label_pin_ = pin;
       this->key_check_valid_ = key_check(hmac, &this->key_check_);
       from_key = true;
+      this->pin_from_key_ = true;
       // INFO: the release builds log no CONFIG lines, and tools/provision.py reads this line.
       if (this->key_check_valid_)
         ESP_LOGI(TAG, "PIN: from the eFuse board key. Board key check: %08" PRIx32, this->key_check_);
@@ -457,6 +464,7 @@ void BoardServices::dump_config() {
 
 void BoardServices::loop(uint32_t now) {
   settings::loop(now);
+  this->usb_poll_();
   if (this->history_rec_ && now - this->history_ms_ >= 1000) {
     this->history_ms_ = now;
     Automation *a = this->controller_->automation();
@@ -697,6 +705,75 @@ void BoardServices::support_session(bool open) {
   Automation *a = this->controller_->automation();
   if (a != nullptr)
     a->log_event(LogKind::SUPPORT, Source::SUPPORT, uint16_t(open ? SupportLog::OPENED : SupportLog::CLOSED), 0);
+}
+
+// tools/provision.py sends "status" and a line end on the USB port (logger on USB Serial/JTAG). The
+// board answers with one INFO line, "STATUS " and a JSON object, without a restart. The answer only
+// reads: it holds no PIN and no key, and nothing on the USB port writes an eFuse.
+void BoardServices::usb_poll_() {
+#ifdef USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG
+  uint8_t buf[32];
+  int n;
+  while ((n = usb_serial_jtag_read_bytes(buf, sizeof(buf), 0)) > 0) {
+    for (int i = 0; i < n; i++) {
+      const char c = char(buf[i]);
+      if (c == '\r' || c == '\n') {
+        this->usb_line_[this->usb_len_] = 0;
+        if (strcmp(this->usb_line_, "status") == 0)
+          this->usb_status_();
+        this->usb_len_ = 0;
+      } else if (this->usb_len_ < sizeof(this->usb_line_) - 1) {
+        this->usb_line_[this->usb_len_++] = c;
+      }
+    }
+  }
+#endif
+}
+
+void BoardServices::usb_status_() {
+  uint8_t mac[6] = {};
+  esp_efuse_mac_get_default(mac);
+  BoardIds ids;
+  this->board_ids(ids);
+  for (char &c : ids.serial)
+    if (c == '"' || c == '\\')
+      c = '?';  // keeps the JSON valid for a serial that production did not write
+  Pairings p;
+  this->pairings(p);
+  const esp_efuse_block_t key = esp_efuse_block_t(EFUSE_BLK_KEY0 + this->efuse_key_);
+  const esp_efuse_purpose_t purpose = esp_efuse_get_key_purpose(key);
+  const bool key_empty = esp_efuse_key_block_unused(key);
+  const bool key_protected = esp_efuse_get_key_dis_read(key) && esp_efuse_get_key_dis_write(key);
+  const bool serial_locked = esp_efuse_read_field_bit(ESP_EFUSE_WR_DIS_BLOCK_USR_DATA);
+  uint8_t usr[SERIAL_MAX] = {};
+  esp_efuse_read_block(EFUSE_BLK3, usr, 0, SERIAL_MAX * 8);
+  bool block3_empty = true;
+  for (uint8_t b : usr)
+    block3_empty = block3_empty && b == 0;
+  char check[12] = "null";
+  if (this->key_check_valid_)
+    snprintf(check, sizeof(check), "\"%08" PRIx32 "\"", this->key_check_);
+  const Status &s = this->controller_->status();
+  const Heater *h = this->controller_->heater();
+#ifdef ESPHOME_PROJECT_VERSION
+  const char *version = ESPHOME_PROJECT_VERSION;
+#else
+  const char *version = "";
+#endif
+  // Names as in tools/provision.py. "mcu_hellos" 0: the safety MCU has not answered yet.
+  ESP_LOGI(TAG,
+           "STATUS {\"version\":\"%s\",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"serial\":\"%s\","
+           "\"block3_empty\":%s,\"serial_locked\":%s,\"key_block\":%u,\"key_purpose\":%d,\"key_empty\":%s,"
+           "\"key_protected\":%s,\"secure_boot\":%s,\"flash_encryption\":%s,\"pin\":\"%s\",\"key_check\":%s,\"app_keys\":%u,\"app_key_slots\":%u,"
+           "\"bonds\":%u,\"bond_slots\":%u,\"mcu_hellos\":%" PRIu32 ",\"mcu\":\"%s\",\"mcu_checks\":%u,"
+           "\"self_test\":%u,\"self_test_peak_ma\":%u}",
+           version, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ids.serial, block3_empty ? "true" : "false",
+           serial_locked ? "true" : "false", unsigned(this->efuse_key_), int(purpose), key_empty ? "true" : "false",
+           key_protected ? "true" : "false", esp_secure_boot_enabled() ? "true" : "false",
+           esp_flash_encryption_enabled() ? "true" : "false", this->pin_from_key_ ? "efuse" : "fixed", check, unsigned(p.app_keys),
+           unsigned(p.app_key_slots), unsigned(p.bonds), unsigned(p.bond_slots), s.mcu_hellos,
+           h != nullptr ? h->firmware_text() : "", unsigned(s.mcu_checks), unsigned(s.self_test_failed),
+           unsigned(s.self_test_peak_ma));
 }
 
 void BoardServices::pairings(Pairings &out) const {

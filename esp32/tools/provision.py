@@ -52,8 +52,10 @@ Local files (FLAMEKEEPER_PROVISION_DIR, default ~/Library/Application Support/Fl
 register.jsonl, one line for each burned board; never-burn, one MAC address on each line (the
 development boards).
 
-Opening the USB port of an ESP32-C6 restarts the board. "read" and "plan" use this: esptool reads in
-download mode, then the board restarts and the tool reads its boot log.
+The board is read first from the running firmware: the tool sends "status" on the USB port and
+the firmware answers with one STATUS line (board_services.cpp), with no restart ("source":
+"status"). A firmware with no answer is read the slow way: esptool reads in download mode, then the
+board restarts and the tool reads its boot log.
 """
 
 from __future__ import annotations
@@ -436,6 +438,97 @@ def parse_log(lines: list[str]) -> dict:
     return out
 
 
+def open_quiet(port: str, end: float):
+    """Opens the port with no restart of the board, or gives None at time `end`."""
+    import serial
+
+    while time.monotonic() < end:
+        try:
+            # DTR and RTS low before the open: pyserial raises both on open, and the C6's USB
+            # Serial/JTAG then restarts the chip into its download mode, with no app log.
+            conn = serial.Serial(None, 115200, timeout=0.2)
+            conn.port = port
+            conn.dtr = False
+            conn.rts = False
+            conn.open()
+            return conn
+        except (serial.SerialException, OSError):
+            time.sleep(0.3)  # the USB port comes back after a restart
+    return None
+
+
+SELF_TEST_NAMES = ["latch_hold", "latch_rearm", "static_heartbeat", "pump_hs_fault", "pump_no_current", "pump_hs_short",
+                   "pump_hs_no_output", "glow_hs_short", "glow_hb_hold", "glow_hs_no_output", "glow_ls_short", "timeout",
+                   "hx_open"]  # check_names.h, bit 0 first
+KEY_PURPOSES = {0: "USER", 8: "HMAC_UP"}  # esp_efuse_purpose_t; others by number
+
+
+def status_board(port: str, st: dict, seconds: float) -> dict:
+    """The board, in the shape of read_board, from the firmware's STATUS answer."""
+    mcu = st["mcu"] if st["mcu_hellos"] else None
+    m = re.search(r"Flamekeeper safety (\d+\.\d+\.\d+)", mcu or "")
+    checks = st["mcu_checks"] if mcu else None
+    log = {"seconds": seconds, **parse_log([])}
+    log.update(project_version=st["version"] or None, pin_source=st["pin"], key_check=st["key_check"],
+               safety_mcu=mcu, safety_version=m.group(1) if m else None, safety_checks=checks,
+               safety_options=None if checks is None else "wrong" if checks & 1 else "ok",
+               pairings={k: st[k] for k in ("app_keys", "app_key_slots", "bonds", "bond_slots")})
+    if mcu:
+        log.update(self_test=st["self_test"], self_test_peak_ma=st["self_test_peak_ma"],
+                   self_test_failed=[n for i, n in enumerate(SELF_TEST_NAMES) if st["self_test"] >> i & 1])
+    bluetooth = bluetooth_of(st["mac"])
+    b = bytes.fromhex(bluetooth.replace(":", ""))
+    return {"port": port, "chip": "ESP32-C6", "chip_revision": None, "mac": st["mac"], "bluetooth": bluetooth,
+            "default_name": f"Flamekeeper {b[4]:02X}{b[5]:02X}",
+            "efuse": {"serial": st["serial"] or None, "block3_empty": st["block3_empty"],
+                      "serial_locked": st["serial_locked"], "key5_purpose": KEY_PURPOSES.get(st["key_purpose"], str(st["key_purpose"])),
+                      "key5_empty": st["key_empty"], "key5_protected": st["key_protected"],
+                      "secure_boot": st["secure_boot"], "flash_encryption": st["flash_encryption"]},
+            "firmware": None, "log": log, "never_burn": st["mac"] in never_burn(), "source": "status"}
+
+
+def usb_status(port: str, seconds: float, first: float = 4) -> dict | None:
+    """Asks the running firmware for its STATUS on the USB port, with no restart. None when no
+    answer comes within `first` seconds (an older firmware, or no app running). Asks again until the
+    safety MCU's self-test has a result, for at most `seconds`."""
+    start = time.monotonic()
+    conn = open_quiet(port, start + first)
+    if conn is None:
+        return None
+    st, buf, asked = None, b"", 0.0
+    with conn:
+        while True:
+            now = time.monotonic()
+            done = st is not None and log_complete(status_board(port, st, 0)["log"])
+            if done or now - start >= (seconds if st is not None else first):
+                break
+            if now - asked >= 1:
+                conn.write(b"status\n")
+                asked = now
+            try:
+                buf += conn.read(4096)
+            except OSError:
+                break
+            *lines, buf = buf.split(b"\n")
+            for line in lines:
+                text = ANSI.sub("", line.decode(errors="replace"))
+                if (i := text.find("STATUS {")) >= 0:
+                    try:
+                        st = json.loads(text[i + 7:])
+                    except ValueError:
+                        pass
+    if st is None:
+        return None
+    return status_board(port, st, round(time.monotonic() - start, 1))
+
+
+def read_running(port: str | None, log_seconds: float) -> dict:
+    """The board from the running firmware's STATUS (no restart), else read_board (restarts it)."""
+    port = port or find_port()
+    note(f"asking the board on {port} for its status")
+    return usb_status(port, log_seconds) or read_board(port, log_seconds)
+
+
 def log_complete(lg: dict) -> bool:
     """The boot log holds all that the tool reads: the PIN line, the pairings and a HELLO with the
     result of the power-up self-test. A HELLO sent while the test runs gives no failed check and a
@@ -451,18 +544,7 @@ def boot_log(port: str, seconds: float) -> dict:
 
     lines: list[str] = []
     end = time.monotonic() + seconds
-    conn = None
-    while conn is None and time.monotonic() < end:
-        try:
-            # DTR and RTS low before the open: pyserial raises both on open, and the C6's USB
-            # Serial/JTAG then restarts the chip into its download mode, with no app log.
-            conn = serial.Serial(None, 115200, timeout=0.2)
-            conn.port = port
-            conn.dtr = False
-            conn.rts = False
-            conn.open()
-        except (serial.SerialException, OSError):
-            time.sleep(0.3)  # the USB port comes back after the restart
+    conn = open_quiet(port, end)
     if conn is None:
         return {"seconds": seconds, **parse_log([])}
     buf = b""
@@ -623,7 +705,7 @@ def resolve_serial(arg: str) -> tuple[str, bool]:
 def cmd_plan(args) -> dict:
     serial, assigned = resolve_serial(args.serial)
     master, key_info = master_key(args.key)
-    board = read_board(args.port, args.log_seconds)
+    board = read_running(args.port, args.log_seconds)
     problems = board_problems(board, serial)
     sim = simulate(serial)
     if sim["result"] != "ok":
@@ -634,7 +716,7 @@ def cmd_plan(args) -> dict:
 
 
 def cmd_read(args) -> dict:
-    return {"result": "ok", "board": read_board(args.port, args.log_seconds)}
+    return {"result": "ok", "board": read_running(args.port, args.log_seconds)}
 
 
 def cmd_label(args) -> dict:
@@ -662,7 +744,7 @@ def cmd_burn(args) -> dict:
         raise Stop(5, "burn-locked", "the burn is locked in this build (BURN_ENABLED): use plan")
     check_serial(args.serial)
     master, key_info = master_key("keychain")
-    board = read_board(args.port, 0)
+    board = read_running(args.port, 0)
     if board["mac"] != args.confirm_mac.lower():
         raise Stop(1, "wrong-board", f"--confirm-mac {args.confirm_mac} is not this board ({board['mac']})")
     problems = board_problems(board, args.serial)
@@ -672,7 +754,7 @@ def cmd_burn(args) -> dict:
     if sim["result"] != "ok":
         raise Stop(6, "simulation", sim["text"])
     run_steps(args.serial, board_key(master, args.serial), ["--port", board["port"]], yes=args.yes)
-    after = read_board(board["port"], args.log_seconds)
+    after = read_running(board["port"], args.log_seconds)
     lab = label(master, args.serial, after["bluetooth"])
     problems = burned_problems(after, args.serial, lab)
     add_to_register(args.serial, after, key_info, not problems)
@@ -710,7 +792,7 @@ def cmd_verify(args) -> dict:
     """Checks a burned board again and adds a verified line to the register. Writes no eFuse."""
     check_serial(args.serial)
     master, key_info = master_key("keychain")
-    board = read_board(args.port, args.log_seconds)
+    board = read_running(args.port, args.log_seconds)
     if board["mac"] != args.confirm_mac.lower():
         raise Stop(1, "wrong-board", f"--confirm-mac {args.confirm_mac} is not this board ({board['mac']})")
     if any(x.get("serial") == args.serial and x.get("mac") != board["mac"] for x in register()):
@@ -767,6 +849,15 @@ def cmd_selftest(args) -> dict:
     if (log_complete(lg) or not log_complete(parse_log(provisioned[:2] + [pairings]))
             or log_complete(parse_log([provisioned[0], running, pairings]))):
         problems.append({"code": "log-complete", "text": "the end of the boot log reading is wrong"})
+    st = json.loads('{"version":"1.0.2","mac":"aa:bb:cc:dd:1a:29","serial":"FKA2-2650-0001","block3_empty":false,'
+                    '"serial_locked":true,"key_block":5,"key_purpose":8,"key_empty":false,"key_protected":true,'
+                    '"secure_boot":false,"flash_encryption":false,"pin":"efuse","key_check":"e8252f62","app_keys":0,'
+                    '"app_key_slots":8,"bonds":0,"bond_slots":8,"mcu_hellos":2,"mcu":"Flamekeeper safety 0.1.37",'
+                    '"mcu_checks":10,"self_test":16,"self_test_peak_ma":11}')
+    b = status_board("PORT", st, 0.4)
+    if (burned_problems(b, "FKA2-2650-0001", lab) or not log_complete(b["log"])
+            or b["log"]["self_test_failed"] != ["pump_no_current"] or b["bluetooth"] != "aa:bb:cc:dd:1a:2b"):
+        problems.append({"code": "status", "text": f"the STATUS answer is not read: {b}"})
     if (lg["pin_source"], lg["key_check"], lg["self_test"], lg["self_test_failed"], lg["self_test_peak_ma"]) != (
             "efuse", "e8252f62", 0x10, ["pump_no_current"], 11):
         problems.append({"code": "log-info", "text": f"the INFO boot log gives no key check: {lg}"})

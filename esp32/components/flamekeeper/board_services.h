@@ -149,6 +149,12 @@ class BoardServices : public BoardSettings, public SupportControl {
   uint32_t label_pin_{0};
   uint32_t key_check_{0};
   bool key_check_valid_{false};
+  bool pin_from_key_{false};
+  // The provisioning status on the USB port (tools/provision.py): the line asked so far.
+  char usb_line_[16]{};
+  uint8_t usb_len_{0};
+  void usb_poll_();
+  void usb_status_();
   uint32_t user_pin_{0};
   bool user_pin_valid_{false};
 
