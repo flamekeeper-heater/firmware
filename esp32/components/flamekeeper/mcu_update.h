@@ -80,6 +80,7 @@ class McuUpdate : public McuUpdater {
   static const uint8_t SYNC_TRIES = 5;        // 0x7F per entry
   static const uint8_t ENTRY_TRIES = 3;       // pin entries in a row without a sync
   static const uint8_t COMMAND_TRIES = 3;     // NACKs in a row on one command
+  static const uint8_t OPTION_READS = 3;      // reads of the option bytes after a write, before a failure
   static const uint8_t PAGE_TRIES = 3;        // writes of one page that read back wrong
   static const uint8_t REENTRY_MAX = 8;       // re-entries after a lost reply, per job
   static const uint8_t PROBE_TRIES = 3;       // FIRST_INSTALL: 0x7F before the loader answered
@@ -250,7 +251,7 @@ class McuUpdate : public McuUpdater {
   uint8_t options_[g030::OPTION_SIZE]{};  // as read, then as written
   bool optr_known_{false};
   uint32_t optr_{0};
-  uint32_t optr_wanted_{0};
+  uint8_t option_reads_{0};  // CHECK_OPTIONS reads that differed
   uint16_t chip_id_{0};
   char text_[96]{};
   uint32_t restart_ms_{0};

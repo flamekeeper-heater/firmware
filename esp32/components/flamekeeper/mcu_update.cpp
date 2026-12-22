@@ -290,6 +290,7 @@ void McuUpdate::record_text(char *out, size_t size) const {
 
 void McuUpdate::after_option_write_(uint32_t now) {
   this->step_ = Step::CHECK_OPTIONS;
+  this->option_reads_ = 0;
   this->boot_.clear_stray();  // the re-sync's bytes alone (WDG-17 record)
   if (this->job_ == McuJob::FIRST_INSTALL)
     this->record_.resync = 1;
@@ -322,7 +323,6 @@ void McuUpdate::first_install_(uint32_t now) {
                 unsigned(this->optr_));
     return;
   }
-  this->optr_wanted_ = wanted;
   put_u32(this->options_, wanted);
   put_u32(this->options_ + 4, ~wanted);
   this->set_text_("Writing the option bytes");
@@ -639,14 +639,14 @@ void McuUpdate::command_ok_(uint32_t now) {
         this->fail_(now, "the option bytes do not read as value and complement: not written");
         return;
       }
-      this->optr_wanted_ = g030::optr_required(this->optr_);
+      const uint32_t wanted = g030::optr_required(this->optr_);
       if (as_required) {
         this->set_text_("Option bytes 0x%08X: already as required", unsigned(this->optr_));
         this->leave_by_go_(now);
         return;
       }
-      put_u32(this->options_, this->optr_wanted_);
-      put_u32(this->options_ + 4, ~this->optr_wanted_);
+      put_u32(this->options_, wanted);
+      put_u32(this->options_ + 4, ~wanted);
       this->set_text_("Writing the option bytes");
       this->issue_(Step::WRITE_OPTIONS, now);
       return;
@@ -716,8 +716,18 @@ void McuUpdate::command_ok_(uint32_t now) {
     case Step::CHECK_OPTIONS: {
       this->optr_ = get_u32(r);
       if (n != g030::OPTION_SIZE || std::memcmp(r, this->options_, g030::OPTION_SIZE) != 0) {
-        this->fail_(now, "the option bytes read back 0x%08X, not 0x%08X", unsigned(this->optr_),
-                    unsigned(this->optr_wanted_));
+        // Read Memory has no checksum: a byte that changed on the line reads right the next time.
+        if (++this->option_reads_ < OPTION_READS) {
+          this->issue_(now);
+          return;
+        }
+        size_t at = 0;  // the first double word that differs
+        while (at + 8 < g030::OPTION_SIZE && std::memcmp(r + at, this->options_ + at, 8) == 0)
+          at += 8;
+        // At most 79 characters with "Failed: ": the record's text holds no more.
+        this->fail_(now, "option bytes +0x%02X read back %08X %08X, not %08X %08X", unsigned(at),
+                    unsigned(get_u32(r + at)), unsigned(get_u32(r + at + 4)),
+                    unsigned(get_u32(this->options_ + at)), unsigned(get_u32(this->options_ + at + 4)));
         return;
       }
       this->set_text_("Option bytes written and read back: 0x%08X", unsigned(this->optr_));

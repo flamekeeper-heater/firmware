@@ -88,6 +88,7 @@ struct SimStm32 : public fk::BootPort {
   size_t app_status_len = LINK_STATUS_SIZE;  // shorter: an application of an older build
   size_t app_detail_len = LINK_DETAIL_SIZE;  // ... the same for the Detail record
   bool option_write_ignored = false;  // the bootloader ACKs an option write but changes nothing
+  int option_misreads = 0;  // so many reads of the option bytes after their write give one wrong bit at +0x2C
   int wrong_baud_reply = -1;  // >= 0: a loader at a wrong baud: each byte before the sync gets this
   int wrong_baud_after_options = -1;  // >= 0: wrong_baud_reply from the reset after an option write
   int in_count = 0, out_count = 0, commands = 0, write_count = 0;
@@ -370,8 +371,10 @@ struct SimStm32 : public fk::BootPort {
             return this->nack();
           const uint32_t n = uint32_t(v[0]) + 1;
           this->emit(Boot::ACK);
+          const bool misread = this->address == OPT_BASE && this->option_writes > 0 && this->option_misreads > 0;
+          this->option_misreads -= misread;
           for (uint32_t i = 0; i < n; i++)
-            this->emit(this->peek(this->address + i));
+            this->emit(uint8_t(this->peek(this->address + i) ^ (misread && i == 0x2C ? 0x10 : 0)));
           return this->idle();
         }
         if (this->cmd == Boot::WRITE) {

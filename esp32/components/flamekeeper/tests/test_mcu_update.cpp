@@ -991,6 +991,21 @@ static void test_first_install() {
     CHECK_EQ(r.mcu.option_writes + r.mcu.erases + r.mcu.writes, 0);
     CHECK(s.no_pins());
   }
+  for (int misreads : {1, 100}) {
+    // The option bytes read back with a wrong bit: once, a second read passes; each time, no erase
+    // follows, and the record names the double word.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    r.mcu.option_misreads = misreads;
+    Start s(r, true);
+    s.run(60000);
+    CHECK_EQ(r.mcu.option_writes, 1);
+    CHECK_EQ(s.upd.done(), misreads == 1);
+    if (misreads > 1) {
+      CHECK(contains(s.record(), "Failed: option bytes +0x28 read back 000000FF FFFFFF10, not 000000FF FFFFFF00"));
+      CHECK_EQ(r.mcu.erases + r.mcu.writes, 0);
+    }
+  }
   {
     // The option write ACKed but not taken: the read-back refuses, and no erase follows.
     Rig r;
