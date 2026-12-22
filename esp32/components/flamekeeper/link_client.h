@@ -59,6 +59,7 @@ class McuUpdater {
   virtual float progress() const = 0;  // %
   virtual const char *text() const = 0;
   // FIRST_INSTALL's probe record, kept over restarts (McuUpdate::ProbeRecord): its result and text.
+  static const uint8_t INSTALL_FAILED = 4;  // ProbeRecord::FAILED
   virtual uint8_t install_result() const { return 0; }
   virtual const char *install_text() const { return ""; }
   // A pulse on STM_NRST with STM_BOOT low: the MCU starts its firmware again, its power-up test too.
@@ -119,8 +120,9 @@ class LinkClient : public Heater {
   bool mcu_install(uint8_t &result, const char *&text) const override {
     if (this->mcu_ == nullptr)
       return false;
-    result = this->mcu_->install_result();
-    text = this->mcu_->install_text();
+    // An install that a restart stopped: the record says RUNNING, but nothing runs until a power-on.
+    result = this->install_unfinished_ ? McuUpdater::INSTALL_FAILED : this->mcu_->install_result();
+    text = this->install_unfinished_ ? INSTALL_UNFINISHED_TEXT : this->mcu_->install_text();
     return true;
   }
   Outcome start_firmware_update() override { return this->start_mcu_job(McuJob::UPDATE); }

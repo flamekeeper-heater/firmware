@@ -88,7 +88,7 @@ class McuUpdate : public McuUpdater {
   // Kept over restarts (NVS): the starts of the ESP32 and the last FIRST_INSTALL (WDG-17).
   struct ProbeRecord {
     static const uint8_t STARTS = 4;
-    enum Result : uint8_t { NONE, RUNNING, NO_ANSWER, DONE, FAILED };
+    enum Result : uint8_t { NONE, RUNNING, NO_ANSWER, DONE, FAILED = INSTALL_FAILED };
     uint8_t starts[STARTS];  // reset reasons (esp_reset_reason_t), newest first; bit 7: the start probed
     uint8_t reason;          // the reset reason of the start that probed last
     uint8_t result;          // Result. RUNNING: the loader answered, and the job did not end

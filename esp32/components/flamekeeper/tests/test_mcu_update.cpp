@@ -865,6 +865,11 @@ static void test_first_install() {
     fk::HeaterStatus st;
     again.client.read_status(st);
     CHECK(st.install_unfinished && !st.answering);
+    uint8_t install = 0;  // USB STATUS: nothing runs until the power-on
+    const char *text = "";
+    CHECK(again.client.mcu_install(install, text));
+    CHECK_EQ(install, fk::McuUpdate::ProbeRecord::FAILED);
+    CHECK(contains(text, "switch the board off and on"));
     CHECK(contains(again.client.firmware_update_text(), "switch the board off and on"));
     CHECK(again.client.start_firmware_update().result == Result::NOT_OFF);
     CHECK(again.no_pins());
