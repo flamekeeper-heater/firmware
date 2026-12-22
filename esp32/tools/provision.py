@@ -42,7 +42,7 @@ Each command takes --json: one JSON object on stdout ("format": 1), for every ex
 text or a boot log line.
 Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error, 4 master key
 missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
-internal error, 7 no STATUS answer (read --no-restart).
+internal error, 7 no STATUS or CHECKUP answer (read --no-restart, checkup).
 
 The board key is never shown and never written to a file: espefuse reads it from a pipe. The PIN is
 in the output for the label only. The test master key is public: SHA-256("flamekeeper test master
@@ -60,7 +60,9 @@ no answer); its "mcu_install" gives the safety MCU's first install (none, runnin
 failed, with the job's text), null on a firmware without it.
 
 The firmware also takes "checkup a5", "checkup stop" and "checkup" on the USB port (PROTOCOL.md,
-Check up): one CHECKUP line with the CHECKUP_STATUS record in hex and the refusal.
+Check up): one CHECKUP line with the CHECKUP_STATUS record in hex and the refusal. The checkup
+command drives them: it starts the check up, reads it each second up to its end, and stops it on
+SIGINT.
 """
 
 from __future__ import annotations
@@ -74,6 +76,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import struct
 import subprocess
 import sys
@@ -749,6 +752,72 @@ def cmd_plan(args) -> dict:
             "writes": shown_steps(serial), "simulation": sim, "label": label(master, serial, board["bluetooth"])}
 
 
+CHECKUP_STEPS = {1: "self-test", 2: "fan", 3: "glow plug", 4: "fan sweep", 5: "pump stroke", 6: "purge",
+                 7: "done", 8: "ended early"}  # CHECKUP_STATUS byte 0
+CHECKUP_LIMIT_S = 150  # the check up is about 50 s: past this the tool stops it
+
+
+def checkup_line(conn, buf: bytearray, ask: bytes, wait: float) -> dict | None:
+    """Sends one checkup line and gives the CHECKUP answer, or None within `wait` seconds."""
+    conn.write(ask + b"\n")
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        buf += conn.read(4096)
+        while b"\n" in buf:
+            line, _, rest = bytes(buf).partition(b"\n")
+            buf[:] = rest
+            text = ANSI.sub("", line.decode(errors="replace"))
+            if (i := text.find("CHECKUP {")) >= 0:
+                try:
+                    return json.loads(text[i + 8:])
+                except ValueError:
+                    pass
+    return None
+
+
+def cmd_checkup(args) -> dict:
+    """Runs the check up through the firmware's USB commands (CHK-1), with no restart. SIGINT stops
+    it, and the tool waits for its end."""
+    if not args.yes:
+        raise Stop(1, "not-confirmed", "the fan turns, the plug glows and the pump strokes: confirm with --yes")
+    port = args.port or find_port()
+    conn = open_quiet(port, time.monotonic() + 4)
+    if conn is None:
+        raise Stop(3, "port", f"cannot open {port}")
+    buf = bytearray()
+    with conn:
+        ck = checkup_line(conn, buf, b"checkup a5", 4)
+        if ck is None:
+            raise Stop(7, "no-checkup", f"no CHECKUP answer on {port}: a firmware without the command")
+        if ck["refused"] is not None:
+            return {"result": "refused", "problems": [{"code": "checkup-refused", "text": ck["refused"]["text"]}],
+                    "checkup": ck}
+        start, shown, stop_at = time.monotonic(), None, None
+        while True:
+            try:
+                step = int(ck["record"][:2], 16)
+                if step != shown and step in CHECKUP_STEPS:
+                    note(f"check up: {CHECKUP_STEPS[step]}")
+                    shown = step
+                if step in (7, 8):
+                    break
+                now = time.monotonic()
+                if stop_at is None and now - start > CHECKUP_LIMIT_S:
+                    note("check up: no end in time, stopping it")
+                    stop_at = now - 5
+                if stop_at is not None and now - stop_at >= 5:  # again each 5 s until it ends
+                    stop_at = now
+                    ck = checkup_line(conn, buf, b"checkup stop", 2) or ck
+                    continue
+                time.sleep(1)
+                ck = checkup_line(conn, buf, b"checkup", 2) or ck
+            except KeyboardInterrupt:
+                signal.signal(signal.SIGINT, signal.SIG_IGN)  # the stop must reach the board
+                note("check up: stopping it")
+                stop_at = time.monotonic() - 5
+    return {"result": "ok", "problems": [], "checkup": ck}
+
+
 def cmd_read(args) -> dict:
     return {"result": "ok", "board": read_running(args.port, args.log_seconds, restart=not args.no_restart)}
 
@@ -990,13 +1059,16 @@ def main() -> int:
     p.add_argument("--confirm-mac", required=True)
     board_opts(p)
     sub.add_parser("selftest")
+    p = sub.add_parser("checkup")
+    p.add_argument("--port")
+    p.add_argument("--yes", action="store_true", help="the user confirmed the check up")
     if "--json" in sys.argv[1:]:  # accepted before or after the command
         sys.argv.remove("--json")
         sys.argv.insert(1, "--json")
     as_json = "--json" in sys.argv[1:2]
     handlers = {"plan": cmd_plan, "read": cmd_read, "label": cmd_label, "next-serial": cmd_next_serial,
                 "ports": cmd_ports, "master-key": cmd_master_key, "burn": cmd_burn, "verify": cmd_verify,
-                "selftest": cmd_selftest}
+                "selftest": cmd_selftest, "checkup": cmd_checkup}
     command = next((a for a in sys.argv[1:] if a in handlers), None)
     code = 0
     try:
