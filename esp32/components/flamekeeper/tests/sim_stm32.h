@@ -88,7 +88,7 @@ struct SimStm32 : public fk::BootPort {
   size_t app_status_len = LINK_STATUS_SIZE;  // shorter: an application of an older build
   size_t app_detail_len = LINK_DETAIL_SIZE;  // ... the same for the Detail record
   bool option_write_ignored = false;  // the bootloader ACKs an option write but changes nothing
-  int option_misreads = 0;  // so many reads of the option bytes after their write give one wrong bit at +0x2C
+  int option_misreads = 0;  // so many reads of the option bytes after their write give one wrong bit at +0x1C
   int wrong_baud_reply = -1;  // >= 0: a loader at a wrong baud: each byte before the sync gets this
   int wrong_baud_after_options = -1;  // >= 0: wrong_baud_reply from the reset after an option write
   int in_count = 0, out_count = 0, commands = 0, write_count = 0;
@@ -374,7 +374,7 @@ struct SimStm32 : public fk::BootPort {
           const bool misread = this->address == OPT_BASE && this->option_writes > 0 && this->option_misreads > 0;
           this->option_misreads -= misread;
           for (uint32_t i = 0; i < n; i++)
-            this->emit(uint8_t(this->peek(this->address + i) ^ (misread && i == 0x2C ? 0x10 : 0)));
+            this->emit(uint8_t(this->peek(this->address + i) ^ (misread && i == 0x1C ? 0x10 : 0)));
           return this->idle();
         }
         if (this->cmd == Boot::WRITE) {
@@ -441,8 +441,14 @@ struct SimStm32 : public fk::BootPort {
       if (n > OPT_SIZE)
         return this->nack();
       if (!this->option_write_ignored) {
+        // RM0454 3.4.2: the page is erased, and only the option registers (FLASH_OPTR, WRP1A, WRP1B)
+        // are written, with complements that the chip makes. The other words stay erased.
         std::memset(this->opt, 0xFF, OPT_SIZE);
-        std::memcpy(this->opt, data, n);
+        for (uint32_t at : {0x00u, 0x18u, 0x20u}) {
+          const uint32_t v = fk::get_u32(data + at) & (at == 0 ? 0xFFFFFFFFu : 0x007F007Fu);
+          fk::put_u32(this->opt + at, v);
+          fk::put_u32(this->opt + at + 4, ~v);
+        }
       }
       this->later(WRITE_MS, Boot::ACK);
       this->reset_after_reply = true;

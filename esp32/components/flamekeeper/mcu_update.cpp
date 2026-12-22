@@ -1,8 +1,10 @@
 #include "mcu_update.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #include "bytes.h"
 
@@ -715,15 +717,24 @@ void McuUpdate::command_ok_(uint32_t now) {
       return;
     case Step::CHECK_OPTIONS: {
       this->optr_ = get_u32(r);
-      if (n != g030::OPTION_SIZE || std::memcmp(r, this->options_, g030::OPTION_SIZE) != 0) {
+      // The loader writes only the option registers of the chip: FLASH_OPTR, WRP1A and WRP1B
+      // (RM0454 3.4.2). The reserved words and bits do not keep what was sent, so they are not compared.
+      static const struct {
+        uint8_t at;
+        uint32_t bits;
+      } WORDS[] = {{0x00, 0xFFFFFFFF}, {0x18, 0x007F007F}, {0x20, 0x007F007F}};
+      const auto *bad = std::find_if(std::begin(WORDS), std::end(WORDS), [&](const auto &w) {
+        const uint8_t *sent = this->options_ + w.at;
+        return ((get_u32(r + w.at) ^ get_u32(sent)) & w.bits) != 0 ||
+               ((get_u32(r + w.at + 4) ^ get_u32(sent + 4)) & w.bits) != 0;
+      });
+      if (bad != std::end(WORDS)) {
         // Read Memory has no checksum: a byte that changed on the line reads right the next time.
         if (++this->option_reads_ < OPTION_READS) {
           this->issue_(now);
           return;
         }
-        size_t at = 0;  // the first double word that differs
-        while (at + 8 < g030::OPTION_SIZE && std::memcmp(r + at, this->options_ + at, 8) == 0)
-          at += 8;
+        const size_t at = bad->at;
         // At most 79 characters with "Failed: ": the record's text holds no more.
         this->fail_(now, "option bytes +0x%02X read back %08X %08X, not %08X %08X", unsigned(at),
                     unsigned(get_u32(r + at)), unsigned(get_u32(r + at + 4)),

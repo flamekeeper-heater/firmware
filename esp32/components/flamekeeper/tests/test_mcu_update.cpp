@@ -501,7 +501,7 @@ static void test_option_bytes() {
     CHECK_EQ(r.mcu.optr, CONFIGURED_OPTR);
     CHECK(!r.mcu.optverr);
     CHECK_EQ(fk::get_u32(r.mcu.opt + 4), ~CONFIGURED_OPTR);
-    CHECK_EQ(fk::get_u32(r.mcu.opt + 8), 0x000000FFu);  // the other words kept
+    CHECK_EQ(fk::get_u32(r.mcu.opt + 0x18), 0x0000007Fu);  // no page write-protected
     CHECK(contains(r.text(), "DEFEE1AA"));
     CHECK_EQ(r.mcu.erases + r.mcu.writes, 0);
     CHECK(r.runs(1));
@@ -827,7 +827,7 @@ static void test_first_install() {
     CHECK_EQ(r.mcu.option_writes, 1);
     CHECK_EQ(r.mcu.optr, CONFIGURED_OPTR);
     CHECK_EQ(fk::get_u32(r.mcu.opt + 4), ~CONFIGURED_OPTR);
-    CHECK_EQ(fk::get_u32(r.mcu.opt + 8), 0x000000FFu);  // the other words kept
+    CHECK_EQ(fk::get_u32(r.mcu.opt + 0x18), 0x0000007Fu);  // no page write-protected
     CHECK(r.flash_matches());
     CHECK(r.mcu.saved_pages_intact());
     CHECK(s.client.up() && s.client.info().version[1] == 2);
@@ -1002,7 +1002,7 @@ static void test_first_install() {
     CHECK_EQ(r.mcu.option_writes, 1);
     CHECK_EQ(s.upd.done(), misreads == 1);
     if (misreads > 1) {
-      CHECK(contains(s.record(), "Failed: option bytes +0x28 read back 000000FF FFFFFF10, not 000000FF FFFFFF00"));
+      CHECK(contains(s.record(), "Failed: option bytes +0x18 read back 0000007F FFFFFF90, not 000000FF FFFFFF00"));
       CHECK_EQ(r.mcu.erases + r.mcu.writes, 0);
     }
   }
