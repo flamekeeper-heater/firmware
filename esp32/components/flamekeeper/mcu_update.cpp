@@ -1,10 +1,8 @@
 #include "mcu_update.h"
 
-#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <iterator>
 
 #include "bytes.h"
 
@@ -718,35 +716,37 @@ void McuUpdate::command_ok_(uint32_t now) {
     case Step::CHECK_OPTIONS: {
       this->optr_ = get_u32(r);
       // The loader writes only the option registers of the chip: FLASH_OPTR, WRP1A and WRP1B
-      // (RM0454 3.4.2). The reserved words and bits do not keep what was sent, so they are not compared.
-      static const struct {
-        uint8_t at;
-        uint32_t bits;
-      } WORDS[] = {{0x00, 0xFFFFFFFF}, {0x18, 0x007F007F}, {0x20, 0x007F007F}};
-      const auto *bad = std::find_if(std::begin(WORDS), std::end(WORDS), [&](const auto &w) {
-        const uint8_t *sent = this->options_ + w.at;
-        return ((get_u32(r + w.at) ^ get_u32(sent)) & w.bits) != 0 ||
-               ((get_u32(r + w.at + 4) ^ get_u32(sent + 4)) & w.bits) != 0;
-      });
-      if (bad != std::end(WORDS)) {
+      // (RM0454 3.4.2). FLASH_OPTR must read back as sent. WRP1A and WRP1B keep only the bits of a
+      // page number (32 pages: 5 bits): they must protect no page. The chip protects the pages from
+      // START to END, and no page when a word and its complement do not match.
+      static const uint32_t PAGE_BITS = 0x001F001F;
+      const bool optr_ok = std::memcmp(r, this->options_, 8) == 0;
+      const auto protects = [r](size_t at) {
+        const uint32_t v = get_u32(r + at);
+        return ((v ^ ~get_u32(r + at + 4)) & PAGE_BITS) == 0 && (v & 0x1F) <= (v >> 16 & 0x1F);
+      };
+      const size_t wrp = protects(0x18) ? 0x18 : protects(0x20) ? 0x20 : 0;
+      if (!optr_ok || wrp != 0) {
         // Read Memory has no checksum: a byte that changed on the line reads right the next time.
         if (++this->option_reads_ < OPTION_READS) {
           this->issue_(now);
           return;
         }
-        const size_t at = bad->at;
         // At most 79 characters with "Failed: ": the record's text holds no more.
-        this->fail_(now, "option bytes +0x%02X read back %08X %08X, not %08X %08X", unsigned(at),
-                    unsigned(get_u32(r + at)), unsigned(get_u32(r + at + 4)),
-                    unsigned(get_u32(this->options_ + at)), unsigned(get_u32(this->options_ + at + 4)));
+        if (!optr_ok)
+          this->fail_(now, "option bytes read back %08X %08X, not %08X %08X", unsigned(this->optr_),
+                      unsigned(get_u32(r + 4)), unsigned(get_u32(this->options_)),
+                      unsigned(get_u32(this->options_ + 4)));
+        else
+          this->fail_(now, "option word +0x%02X protects pages: %08X %08X", unsigned(wrp), unsigned(get_u32(r + wrp)),
+                      unsigned(get_u32(r + wrp + 4)));
         return;
       }
-      for (size_t at = 0; this->option_note_cb_ && at < g030::OPTION_SIZE; at += 8) {
-        if (at == WORDS[0].at || at == WORDS[1].at || at == WORDS[2].at ||
-            std::memcmp(r + at, this->options_ + at, 8) == 0)
+      for (size_t at = 8; this->option_note_cb_ && at < g030::OPTION_SIZE; at += 8) {
+        if (std::memcmp(r + at, this->options_ + at, 8) == 0)
           continue;
         char line[80];
-        snprintf(line, sizeof(line), "Reserved option word +0x%02X reads %08X %08X, %08X %08X sent", unsigned(at),
+        snprintf(line, sizeof(line), "Option word +0x%02X reads %08X %08X, %08X %08X sent", unsigned(at),
                  unsigned(get_u32(r + at)), unsigned(get_u32(r + at + 4)), unsigned(get_u32(this->options_ + at)),
                  unsigned(get_u32(this->options_ + at + 4)));
         this->option_note_cb_(line);

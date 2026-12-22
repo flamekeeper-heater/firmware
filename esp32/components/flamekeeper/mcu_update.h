@@ -144,7 +144,7 @@ class McuUpdate : public McuUpdater {
 
   void load_record(const ProbeRecord &r) { this->record_ = r; }
   void on_record(std::function<void(const ProbeRecord &)> &&cb) { this->record_cb_ = std::move(cb); }
-  // After an option write: one line for each reserved word that does not read back as sent.
+  // After an option write: one line for each word that does not read back as sent.
   void on_option_note(std::function<void(const char *)> &&cb) { this->option_note_cb_ = std::move(cb); }
   const ProbeRecord &record() const { return this->record_; }
   // Whether this start of the ESP32 probes (WDG-17): at a power-on, and at any other start unless

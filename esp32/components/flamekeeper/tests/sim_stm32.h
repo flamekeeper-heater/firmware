@@ -88,7 +88,8 @@ struct SimStm32 : public fk::BootPort {
   size_t app_status_len = LINK_STATUS_SIZE;  // shorter: an application of an older build
   size_t app_detail_len = LINK_DETAIL_SIZE;  // ... the same for the Detail record
   bool option_write_ignored = false;  // the bootloader ACKs an option write but changes nothing
-  int option_misreads = 0;  // so many reads of the option bytes after their write give one wrong bit at +0x1C
+  int option_misreads = 0;  // so many reads of the option bytes after their write give one wrong bit at +0x04
+  uint32_t wrp1a_after = 0;  // not 0: WRP1A after the option write
   int wrong_baud_reply = -1;  // >= 0: a loader at a wrong baud: each byte before the sync gets this
   int wrong_baud_after_options = -1;  // >= 0: wrong_baud_reply from the reset after an option write
   int in_count = 0, out_count = 0, commands = 0, write_count = 0;
@@ -107,8 +108,9 @@ struct SimStm32 : public fk::BootPort {
     fk::put_u32(this->opt, value);
     fk::put_u32(this->opt + 4, ~value);
     for (uint32_t i = 8; i < OPT_SIZE; i += 8) {  // the other option words, at their reset values
-      fk::put_u32(this->opt + i, 0x000000FFu);
-      fk::put_u32(this->opt + i + 4, ~0x000000FFu);
+      const uint32_t v = i == 0x18 || i == 0x20 ? 0xFF00FF3Fu : 0x000000FFu;  // WRP1A as a new chip reads
+      fk::put_u32(this->opt + i, v);
+      fk::put_u32(this->opt + i + 4, ~v);
     }
     this->option_load();
   }
@@ -374,7 +376,7 @@ struct SimStm32 : public fk::BootPort {
           const bool misread = this->address == OPT_BASE && this->option_writes > 0 && this->option_misreads > 0;
           this->option_misreads -= misread;
           for (uint32_t i = 0; i < n; i++)
-            this->emit(uint8_t(this->peek(this->address + i) ^ (misread && i == 0x1C ? 0x10 : 0)));
+            this->emit(uint8_t(this->peek(this->address + i) ^ (misread && i == 0x04 ? 0x10 : 0)));
           return this->idle();
         }
         if (this->cmd == Boot::WRITE) {
@@ -442,10 +444,13 @@ struct SimStm32 : public fk::BootPort {
         return this->nack();
       if (!this->option_write_ignored) {
         // RM0454 3.4.2: the page is erased, and only the option registers (FLASH_OPTR, WRP1A, WRP1B)
-        // are written, with complements that the chip makes. The other words stay erased.
+        // are written, with complements that the chip makes. The other words stay erased. A page
+        // number has 5 bits (32 pages): a chip gave 0000001F FFFFFFE0 for FF00FF3F 00FF00C0.
         std::memset(this->opt, 0xFF, OPT_SIZE);
         for (uint32_t at : {0x00u, 0x18u, 0x20u}) {
-          const uint32_t v = fk::get_u32(data + at) & (at == 0 ? 0xFFFFFFFFu : 0x007F007Fu);
+          const uint32_t v = at == 0                                 ? fk::get_u32(data)
+                             : at == 0x18 && this->wrp1a_after != 0 ? this->wrp1a_after
+                                                                    : fk::get_u32(data + at) & 0x001F001Fu;
           fk::put_u32(this->opt + at, v);
           fk::put_u32(this->opt + at + 4, ~v);
         }

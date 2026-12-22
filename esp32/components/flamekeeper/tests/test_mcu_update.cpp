@@ -501,7 +501,7 @@ static void test_option_bytes() {
     CHECK_EQ(r.mcu.optr, CONFIGURED_OPTR);
     CHECK(!r.mcu.optverr);
     CHECK_EQ(fk::get_u32(r.mcu.opt + 4), ~CONFIGURED_OPTR);
-    CHECK_EQ(fk::get_u32(r.mcu.opt + 0x18), 0x0000007Fu);  // no page write-protected
+    CHECK_EQ(fk::get_u32(r.mcu.opt + 0x18), 0x0000001Fu);  // no page write-protected
     CHECK(contains(r.text(), "DEFEE1AA"));
     CHECK_EQ(r.mcu.erases + r.mcu.writes, 0);
     CHECK(r.runs(1));
@@ -826,12 +826,12 @@ static void test_first_install() {
     s.upd.on_option_note([&](const char *line) { notes.push_back(line); });
     s.run(60000);
     CHECK(s.upd.done());
-    CHECK_EQ(notes.size(), 13u);  // the 16 double words without FLASH_OPTR, WRP1A and WRP1B
-    CHECK(!notes.empty() && notes[0] == "Reserved option word +0x08 reads FFFFFFFF FFFFFFFF, 000000FF FFFFFF00 sent");
+    CHECK_EQ(notes.size(), 15u);  // each double word but FLASH_OPTR
+    CHECK(notes.size() > 2 && notes[2] == "Option word +0x18 reads 0000001F FFFFFFE0, FF00FF3F 00FF00C0 sent");
     CHECK_EQ(r.mcu.option_writes, 1);
     CHECK_EQ(r.mcu.optr, CONFIGURED_OPTR);
     CHECK_EQ(fk::get_u32(r.mcu.opt + 4), ~CONFIGURED_OPTR);
-    CHECK_EQ(fk::get_u32(r.mcu.opt + 0x18), 0x0000007Fu);  // no page write-protected
+    CHECK_EQ(fk::get_u32(r.mcu.opt + 0x18), 0x0000001Fu);  // no page write-protected
     CHECK(r.flash_matches());
     CHECK(r.mcu.saved_pages_intact());
     CHECK(s.client.up() && s.client.info().version[1] == 2);
@@ -1006,9 +1006,20 @@ static void test_first_install() {
     CHECK_EQ(r.mcu.option_writes, 1);
     CHECK_EQ(s.upd.done(), misreads == 1);
     if (misreads > 1) {
-      CHECK(contains(s.record(), "Failed: option bytes +0x18 read back 0000007F FFFFFF90, not 000000FF FFFFFF00"));
+      CHECK(contains(s.record(), "Failed: option bytes read back DEFEE1AA 21011E45, not DEFEE1AA 21011E55"));
       CHECK_EQ(r.mcu.erases + r.mcu.writes, 0);
     }
+  }
+  {
+    // Pages 0 to 31 write-protected after the option write: a failure that names the word.
+    Rig r;
+    blank(r, SimStm32::FACTORY_OPTR);
+    r.mcu.wrp1a_after = 0x001F0000;
+    Start s(r, true);
+    s.run(60000);
+    CHECK(s.upd.failed());
+    CHECK(contains(s.record(), "Failed: option word +0x18 protects pages: 001F0000 FFE0FFFF"));
+    CHECK_EQ(r.mcu.erases + r.mcu.writes, 0);
   }
   {
     // The option write ACKed but not taken: the read-back refuses, and no erase follows.
