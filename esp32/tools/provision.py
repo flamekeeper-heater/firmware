@@ -455,19 +455,22 @@ def parse_log(lines: list[str]) -> dict:
     return out
 
 
-def open_quiet(port: str, end: float):
-    """Opens the port with no restart of the board, or gives None at time `end`."""
+def open_quiet(port: str, end: float, restart: bool = False):
+    """Opens the port, or gives None at time `end`. The board restarts into its app with `restart`,
+    and does not restart without it."""
     import serial
 
     while time.monotonic() < end:
         try:
-            # DTR and RTS low before the open: pyserial raises both on open, and the C6's USB
-            # Serial/JTAG then restarts the chip into its download mode, with no app log.
+            # The C6's USB Serial/JTAG resets the chip while DTR is low and RTS is high. macOS raises
+            # both lines at the open, then pyserial sets DTR first and RTS second. Thus DTR stays high
+            # until RTS is low, or goes low first when the restart is wanted.
             conn = serial.Serial(None, 115200, timeout=0.2)
             conn.port = port
-            conn.dtr = False
+            conn.dtr = not restart
             conn.rts = False
             conn.open()
+            conn.dtr = False
             return conn
         except (serial.SerialException, OSError):
             time.sleep(0.3)  # the USB port comes back after a restart
@@ -572,13 +575,13 @@ def log_complete(lg: dict) -> bool:
 
 
 def boot_log(port: str, seconds: float) -> dict:
-    """Opens the port after the restart and reads the log until it is complete (log_complete), for
+    """Restarts the board into its app and reads the log until it is complete (log_complete), for
     at most `seconds`. The lines stay here: a development board logs its PIN."""
     import serial
 
     lines: list[str] = []
     end = time.monotonic() + seconds
-    conn = open_quiet(port, end)
+    conn = open_quiet(port, end, restart=True)
     if conn is None:
         return {"seconds": seconds, **parse_log([])}
     buf = b""
@@ -871,6 +874,8 @@ def cmd_burn(args) -> dict:
     if sim["result"] != "ok":
         raise Stop(6, "simulation", sim["text"])
     run_steps(args.serial, board_key(master, args.serial), ["--port", board["port"]], yes=args.yes)
+    if conn := open_quiet(board["port"], time.monotonic() + 8, restart=True):  # the app reads the new key
+        conn.close()
     after = read_running(board["port"], args.log_seconds)
     lab = label(master, args.serial, after["bluetooth"])
     problems = burned_problems(after, args.serial, lab)
