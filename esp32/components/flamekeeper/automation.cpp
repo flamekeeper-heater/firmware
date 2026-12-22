@@ -79,7 +79,10 @@ Automation::Automation(Controller &controller) : c_(controller), checkup_(contro
   this->c_.set_automation(this);
   this->checkup_.on_step([this](uint8_t step) { this->c_.emit_event(Event::CHECKUP_STEP, Result::OK, step, ""); });
   this->checkup_.on_end([this](uint8_t step, uint8_t why, uint8_t looks) {
-    this->log_(LogKind::CHECKUP, Source::PHONE, step, uint32_t(why) << 8 | looks);
+    this->log_(LogKind::CHECKUP, this->checkup_.source(), step, uint32_t(why) << 8 | looks);
+    // CHK-1: a check up from the USB port tests a board before it meets its heater: no plug type stays.
+    if (this->checkup_.source() == Source::USB)
+      this->c_.heater()->glow_plug_fitted();
   });
   // Low fuel refuses every start, from every source.
   this->c_.add_start_check([this](Source, Mode) { return this->start_check_(); });

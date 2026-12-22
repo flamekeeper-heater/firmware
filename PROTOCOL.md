@@ -618,7 +618,7 @@ maximum setting's range. Read with the exchanger marks, and again after an accep
 ### Check up
 
 A short run that the safety MCU drives itself, for the setup's "everything plugged in" step, before
-priming: no fuel burns, the plug never gets hot. About 60 s on the default fan line.
+priming: no fuel burns, the plug never gets hot. About 50 s on the default fan line.
 
 1. Self-test: the interlock test that comes before every start (State: starting).
 2. Fan: up to Fan min (`0x10`); the plug may glow only once the fan turns at 1000 rpm or more
@@ -627,12 +627,17 @@ priming: no fuel burns, the plug never gets hot. About 60 s on the default fan l
    (GLW-10 to GLW-13): a cold heater finds and stores its plug type here. A plug the check refuses
    glows no more. The glow counts in the start's glow limits (GLW-1, GLW-21); above 85 °C on the board
    it does not glow (GLW-15), and the glow plug part cannot be judged.
-4. Fan sweep: Fan min held 10 s, the ramp to Fan max (`0x11`) at 5 % a second (FAN-11), Fan max held
-   10 s. The plug cools in the air.
+4. Fan sweep: Fan min held 5 s, the ramp to Fan max (`0x11`) at 5 % a second (FAN-11), Fan max held
+   5 s. The plug cools in the air.
 5. Pump: one stroke, the fan at Fan max.
 6. Purge: the fan at Fan max for 10 s, then off.
 
-- `CHECKUP_START(A5)`: over Bluetooth only (`28`); `23` without `A5`. Refused as any start from off
+- `CHECKUP_START(A5)`: over Bluetooth only (`28`); `23` without `A5`. The board's USB port starts it
+  too, for provisioning: the line `checkup a5` (source 12), with every start check but the set-up
+  (`2D`): the safety MCU runs it on its default parameters, and at its end the board clears the plug
+  type that the plug check stored. `checkup stop` stops it, `checkup` reads it; each answers one log
+  line, `CHECKUP {"step","end","why","verdicts","record","refused"}`, with the `CHECKUP_STATUS`
+  bytes in hex. Refused as any start from off
   (`20` not off, still hot, a latched fault, the supply, the fuel stop, an update, the start checks'
   own texts); a refusal of the safety MCU comes as event `0A`, and the check up ends with why 3.
   State's mode is 4 from the start to the end.
@@ -652,7 +657,7 @@ a board restart. Unknown values: `0xFFFF` (u16), `0x8000` (i16).
 | 3 | u8 × 5 | verdicts: self-test, fan, glow plug, temperature sensors, pump. 0 not judged yet, 1 fine, 2 look again, 3 cannot judge (the check up ended first, or no reading) |
 | 8 | u16 | the self-test's failed checks (bits as `self_test` in State); 0 until the self-test ends |
 | 10 | u16 | Fan min: the speed asked, rpm |
-| 12 | u16 | ...the speed measured, rpm: the mean of the hold's last 5 s |
+| 12 | u16 | ...the speed measured, rpm: the mean of the hold's last 3 s |
 | 14 | u16 | Fan max: the speed asked, rpm |
 | 16 | u16 | ...the speed measured, rpm |
 | 18 | u16 | the fan current at Fan max, 0.01 A |
@@ -1518,7 +1523,7 @@ from `first` on (or the oldest kept, if `first` is older). Record, 16 bytes:
 | 0 | u32 | sequence number |
 | 4 | u32 | UTC Unix seconds (0: the board did not know the time) |
 | 8 | u8 | kind, below |
-| 9 | u8 | source (the State byte 12 codes, and 11 the support tool; 0 the board itself) |
+| 9 | u8 | source (the State byte 12 codes, 11 the support tool and 12 a tool on the USB port; 0 the board itself) |
 | 10 | u16 | a |
 | 12 | u32 | b |
 

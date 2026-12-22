@@ -60,7 +60,7 @@ static Outcome start_refusal(const HeaterStatus &hs) {
 Outcome Controller::start_check_(const HeaterStatus &before, Mode mode, Source source) {
   if (this->board_updating_)
     return Outcome::refuse(Result::BUSY, "the board is installing a firmware update");
-  if (!this->configured_)
+  if (!this->configured_ && !this->start_not_set_up_)
     return Outcome::refuse(Result::NOT_SET_UP, "set up needed: finish the heater's setup in the app");
   // Check the low battery cut-off against the measured supply. A cut-off for the other system never
   // trips, or never lets the heater start. A supply above 18 V is a 24 V system, and a cut-off of
@@ -850,6 +850,7 @@ const char *source_name(Source s) {
     case Source::TIMER: return "Timer";
     case Source::WIRED: return "A wired input";
     case Source::SUPPORT: return "Remote support";
+    case Source::USB: return "USB port";
     default: return "None";
   }
 }

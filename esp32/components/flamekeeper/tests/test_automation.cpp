@@ -2708,6 +2708,20 @@ static void test_checkup() {
   q.step(1000);
   q.a.checkup().encode(b);
   CHECK(b[0] == Checkup::ENDED && b[1] == Checkup::REFUSED && b[2] == 25 && b[3] == Checkup::CANNOT && b[7] == Checkup::CANNOT);
+  CHECK_EQ(r.h.plugs_fitted, 0);
+
+  // CHK-1: a board that is not set up refuses the check up from a phone, and runs it from the USB
+  // port; at its end the plug type is cleared.
+  Rig u;
+  u.c.load_configured(false);
+  CHECK(u.a.checkup().start(Source::PHONE).result == Result::NOT_SET_UP);
+  u.c.set_start_not_set_up(true);
+  CHECK(u.a.checkup().start(Source::USB).accepted());
+  u.c.set_start_not_set_up(false);
+  u.h.ck.step = Checkup::DONE, u.h.ck.at = Checkup::PURGE;
+  u.h.has_ck = true;
+  u.step(1000);
+  CHECK_EQ(u.h.plugs_fitted, 1);
 }
 
 int main() {

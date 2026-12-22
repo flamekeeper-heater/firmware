@@ -139,11 +139,11 @@ static void checkup_note(safety *s, uint32_t now) {
   if (is == LINK_CHECKUP_GLOW && s->detail.glow_a != 0 && s->detail.glow_a != LINK_UNKNOWN_U16)
     k->glow_cv = s->detail.glow_v, k->glow_ca = s->detail.glow_a; /* the last pulse */
   if (is == LINK_CHECKUP_SWEEP) {
-    /* CHK-2: the mean of the last 5 s of each hold. */
+    /* CHK-2: the mean of the end of each hold. */
     uint32_t max_end = 2u * CHECKUP_HOLD_MS + CHECKUP_SWEEP_MS;
-    int i = in_step >= CHECKUP_HOLD_MS - 5000u && in_step < CHECKUP_HOLD_MS ? 0
-            : in_step >= max_end - 5000u                                       ? 1
-                                                                                : -1;
+    int i = in_step >= CHECKUP_HOLD_MS - CHECKUP_MEAN_MS && in_step < CHECKUP_HOLD_MS ? 0
+            : in_step >= max_end - CHECKUP_MEAN_MS                                    ? 1
+                                                                                      : -1;
     if (i >= 0) {
       s->checkup_rpm_sum[i] += s->in.fan_rpm;
       s->checkup_rpm_n[i]++;

@@ -129,6 +129,8 @@ class Controller : public HeaterListener {
   // The phone key slot behind the next set_mode (the command handler sets it around the call, -1
   // after). The controller keeps it as the run's starter when that call starts a run.
   void set_start_slot(int slot) { this->start_slot_ = slot; }
+  // The next start may run on a heater that is not set up (CHK-1: a check up from the USB port).
+  void set_start_not_set_up(bool on) { this->start_not_set_up_ = on; }
   Outcome set_heat_mode(HeatMode mode, Source source);
   Outcome set_power(int percent, Source source);  // 1..100 %
   Outcome set_target(float celsius, Source source);
@@ -312,6 +314,7 @@ class Controller : public HeaterListener {
   uint32_t run_stop_ms_{0};  // when the stop was asked (0: the run continues); the run time stops there
   Source run_source_{Source::NONE};   // the session's
   Source heat_source_{Source::NONE};  // the heat run's
+  bool start_not_set_up_{false};  // set_start_not_set_up
   int start_slot_{-1};  // the phone key slot asking for the next start (set_start_slot)
   int run_slot_{-1};    // ...and the one that started this run
   bool failsafe_stopped_{false};

@@ -29,6 +29,7 @@ class Checkup {
   void tick();
   void encode(uint8_t *out) const;
   Verdict verdict(Item item) const;
+  Source source() const { return this->source_; }
 
   // A new step (and the end): the step.
   void on_step(std::function<void(uint8_t)> &&cb) { this->step_cb_ = std::move(cb); }
@@ -45,6 +46,7 @@ class Checkup {
   CheckupReading r_{};
   bool have_{false};
   bool following_{false};  // started, not ended yet
+  Source source_{Source::NONE};  // who started the last check up
   bool refused_{false};     // the MCU refused the start (event 0A), with any reason, 0 included
   uint8_t refused_why_{0};  // ...its reason
   uint8_t shown_step_{NONE};

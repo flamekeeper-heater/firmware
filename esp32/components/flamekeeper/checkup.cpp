@@ -40,6 +40,7 @@ Outcome Checkup::start(Source source) {
   this->r_ = CheckupReading{};
   this->have_ = false;
   this->following_ = true;
+  this->source_ = source;
   this->refused_ = false;
   this->refused_why_ = 0;
   this->shown_step_ = NONE;

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "automation.h"
 #include "ble_protocol.h"
 #include "crypto.h"
 #include "kept_memory.h"
@@ -721,6 +722,8 @@ void BoardServices::usb_poll_() {
         this->usb_line_[this->usb_len_] = 0;
         if (strcmp(this->usb_line_, "status") == 0)
           this->usb_status_();
+        else if (strncmp(this->usb_line_, "checkup", 7) == 0 && (this->usb_line_[7] == 0 || this->usb_line_[7] == ' '))
+          this->usb_checkup_(this->usb_line_[7] == ' ' ? this->usb_line_ + 8 : "");
         this->usb_len_ = 0;
       } else if (this->usb_len_ < sizeof(this->usb_line_) - 1) {
         this->usb_line_[this->usb_len_++] = c;
@@ -775,6 +778,39 @@ void BoardServices::usb_status_() {
            unsigned(p.app_key_slots), unsigned(p.bonds), unsigned(p.bond_slots), s.mcu_hellos,
            h != nullptr ? h->firmware_text() : "", unsigned(s.mcu_checks), unsigned(s.self_test_failed),
            unsigned(s.self_test_peak_ma));
+}
+
+// "checkup a5" starts the check up (CHK-1: the a5 is the user's confirmation, as over Bluetooth),
+// "checkup stop" stops it, "checkup" reads it. The answer is one CHECKUP line with the CHECKUP_STATUS
+// record.
+void BoardServices::usb_checkup_(const char *arg) {
+  Automation *a = this->controller_->automation();
+  if (a == nullptr)
+    return;
+  if (strcmp(arg, "a5") == 0) {
+    this->controller_->set_start_not_set_up(true);
+    this->usb_refused_ = a->checkup().start(Source::USB);
+    this->controller_->set_start_not_set_up(false);
+  } else if (strcmp(arg, "stop") == 0) {
+    this->usb_refused_ = this->controller_->status().mode == Mode::CHECKUP
+                             ? this->controller_->set_mode(Mode::OFF, Source::USB)
+                             : Outcome::refuse(Result::REFUSED, "no check up runs");
+  } else if (arg[0] != 0) {
+    this->usb_refused_ = Outcome::refuse(Result::NOT_CONFIRMED, "checkup a5 starts it, checkup stop stops it");
+  }
+  uint8_t rec[Checkup::STATUS_SIZE];
+  a->checkup().encode(rec);
+  char hex[2 * Checkup::STATUS_SIZE + 1];
+  for (size_t i = 0; i < Checkup::STATUS_SIZE; i++)
+    snprintf(hex + 2 * i, 3, "%02x", rec[i]);
+  char refused[96] = "null";
+  if (!this->usb_refused_.accepted())
+    snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(this->usb_refused_.result),
+             this->usb_refused_.reason);
+  const uint8_t step = rec[0];
+  ESP_LOGI(TAG, "CHECKUP {\"step\":%u,\"end\":%u,\"why\":%u,\"verdicts\":[%u,%u,%u,%u,%u],\"record\":\"%s\",\"refused\":%s}",
+           unsigned(step), unsigned(step == Checkup::DONE || step == Checkup::ENDED ? step : 0), unsigned(rec[1]),
+           unsigned(rec[3]), unsigned(rec[4]), unsigned(rec[5]), unsigned(rec[6]), unsigned(rec[7]), hex, refused);
 }
 
 void BoardServices::pairings(Pairings &out) const {

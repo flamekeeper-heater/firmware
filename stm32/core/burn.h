@@ -134,7 +134,8 @@ enum {
 
 /* The check up (CHK-1 to CHK-3): the glow time, the fan holds, the pump step and the purge. */
 #define CHECKUP_GLOW_MS 5000u
-#define CHECKUP_HOLD_MS 10000u
+#define CHECKUP_HOLD_MS 5000u /* CHK-2: each hold of the sweep */
+#define CHECKUP_MEAN_MS 3000u /* CHK-2: the mean of each hold's end */
 #define CHECKUP_SWEEP_MS 20000u /* CHK-2: Fan min to Fan max */
 #define CHECKUP_PUMP_MS 500u   /* at CHECKUP_PUMP_CHZ: exactly one stroke */
 #define CHECKUP_PUMP_CHZ 100u
