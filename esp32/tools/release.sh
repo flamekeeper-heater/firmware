@@ -2,7 +2,7 @@
 # Builds, signs and describes a firmware release for the board updates of the app
 # (PROTOCOL.md):
 #
-#   release.sh VERSION [--notes FILE] [--out DIR] [BOARD...]
+#   release.sh VERSION [--notes FILE] [--out DIR] [--usb DIR] [BOARD...]
 #
 # VERSION is "major.minor.patch". BOARD is a board profile (common.sh; default rev-a2). For each
 # board, the script does these steps. It builds the safety MCU firmware from the same checkout when
@@ -12,6 +12,9 @@
 #
 #   DIR/<board>/<version>.bin    the signed image, as the app sends it
 #   DIR/<board>/manifest.json    version, build time, size, SHA-256, URL, notes, minimum protocol
+#
+# With --usb DIR (rev-a2 only), it also writes DIR/<version>: the first USB install's pieces from the
+# same build (usb_flash.py build --app), with the signed image above as the app.
 #
 #   release.sh upload VERSION [--out DIR]
 #
@@ -73,11 +76,13 @@ version=${1:-}
 shift
 notes=""
 out="$ROOT/dist"
+usb=""
 boards=()
 while [[ $# -gt 0 ]]; do
   case $1 in
     --notes) notes=$(cat "$2"); shift 2 ;;
     --out) out=$2; shift 2 ;;
+    --usb) usb=$2; shift 2 ;;
     -*) die "unknown argument: $1" ;;
     *) boards+=("$1"); shift ;;
   esac
@@ -129,5 +134,10 @@ json.dump(m, open(path, "w"), indent=2)
 open(path, "a").write("\n")
 PY
   echo "   $signed: $size bytes, SHA-256 $sha, build $built"
+  if [[ -n $usb ]]; then
+    [[ $board == rev-a2 ]] || die "--usb: only for rev-a2"
+    "$HERE/usb_flash.py" build --out "$usb/$version" --version "$version" --app "$signed" >&2 ||
+      die "$board: the USB pieces were not written"
+  fi
 done
 echo "Manifests and images in $out"

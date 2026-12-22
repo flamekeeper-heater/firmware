@@ -11,6 +11,9 @@
       checks the signature and the app slot. Writes DIR/build.json and the four pieces: bootloader,
       partition table, otadata and the signed app. A new build replaces DIR as a whole, and only
       once it is complete; DIR must be empty, missing or an earlier build of this tool.
+  usb_flash.py build --out DIR --version X.Y.Z --app SIGNED
+      No build: the pieces of the last build, with SIGNED as the app (release.sh --usb gives its
+      signed release image). SIGNED must hold that build's app and verify with the release key.
   usb_flash.py write --from DIR [--port P]
       Reads the chip and its eFuses (read only), refuses a board with secure boot or flash
       encryption on, writes the four pieces in one esptool call, reads each one back, then restarts
@@ -100,14 +103,22 @@ def cmd_build(args) -> dict:
     if dirty and not args.allow_dirty:
         raise Stop(1, "dirty", "the checkout has changes that are not committed: commit them (or --allow-dirty)")
 
-    note("building the safety MCU image")
-    bash("build_safety_mcu", "the safety MCU build")
+    if args.app:
+        if not args.version:
+            raise Stop(2, "usage", "--app needs --version: the version of the release that SIGNED is")
+        app = Path(args.app).resolve()
+        if not app.read_bytes().startswith((BUILD / "firmware.ota.bin").read_bytes()):
+            raise Stop(1, "app-mismatch", f"{app} does not hold the app of the last build: build again")
+    else:
+        note("building the safety MCU image")
+        bash("build_safety_mcu", "the safety MCU build")
     m = re.search(rb"Flamekeeper safety ([0-9.]+)", SAFETY_BIN.read_bytes())
     safety_version = m.group(1).decode() if m else None
-    note(f"building {PROFILE}")
-    version_arg = f'-s firmware_version "{args.version}"' if args.version else ""
-    bash(f'cd "$ROOT/esp32" && uv run --quiet --with "esphome==$ESPHOME_VERSION" esphome -q {version_arg} '
-         f'-s update_public_key "$KEYS/release_public.bin" compile {PROFILE}', "the ESPHome build")
+    if not args.app:
+        note(f"building {PROFILE}")
+        version_arg = f'-s firmware_version "{args.version}"' if args.version else ""
+        bash(f'cd "$ROOT/esp32" && uv run --quiet --with "esphome==$ESPHOME_VERSION" esphome -q {version_arg} '
+             f'-s update_public_key "$KEYS/release_public.bin" compile {PROFILE}', "the ESPHome build")
     info = json.loads((BUILD.parent / "build_info.json").read_text())
     firmware_version = args.version or read_version()
 
@@ -121,8 +132,11 @@ def cmd_build(args) -> dict:
                 raise Stop(1, "build", f"the build's flash_args lists {name}, which this tool does not know")
             dest = tmp / f"{kind}.bin"
             if kind == "app":
-                note("signing the app")
-                bash(f'"$HERE/signing_key.sh" sign v2 "{BUILD / "firmware.ota.bin"}" "{dest}"', "signing")
+                if args.app:
+                    shutil.copyfile(args.app, dest)
+                else:
+                    note("signing the app")
+                    bash(f'"$HERE/signing_key.sh" sign v2 "{BUILD / "firmware.ota.bin"}" "{dest}"', "signing")
                 bash(f'"$HERE/signing_key.sh" verify v2 "{dest}"', "the signature check")
                 bash(f'fits_app_slot "{dest}" "{BUILD.parent}"', "the app slot check")
             else:
@@ -267,6 +281,7 @@ def main() -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--version", help="the firmware version (MAJOR.MINOR.PATCH); default the profile's")
     p.add_argument("--allow-dirty", action="store_true", help="build a checkout with changes that are not committed")
+    p.add_argument("--app", help="no build: the last build's pieces with this signed app (release.sh --usb)")
     p = sub.add_parser("write")
     p.add_argument("--from", dest="from_dir", required=True)
     p.add_argument("--port")
