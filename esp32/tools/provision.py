@@ -280,8 +280,17 @@ def efuse_json(text: str) -> dict:
     return json.loads(text[text.index("{"):])
 
 
+def wait_ports(seconds: float = 1.5) -> list[dict]:
+    """The USB ports, looked for again for `seconds` while there is none: a blank ESP32 restarts all
+    the time, and its port goes away for about 0.5 s every 5 s."""
+    end = time.monotonic() + seconds
+    while not (ports := usb_ports()) and time.monotonic() < end:
+        time.sleep(0.1)
+    return ports
+
+
 def find_port() -> str:
-    ports = usb_ports()
+    ports = wait_ports()
     if len(ports) != 1:
         raise Stop(3, "port", f"{len(ports)} ESP32-C6 USB ports found: connect one board, or give --port",
                    ports=ports)
@@ -840,7 +849,7 @@ def cmd_label(args) -> dict:
 
 
 def cmd_ports(args) -> dict:
-    return {"result": "ok", "ports": usb_ports()}
+    return {"result": "ok", "ports": wait_ports()}
 
 
 def cmd_next_serial(args) -> dict:

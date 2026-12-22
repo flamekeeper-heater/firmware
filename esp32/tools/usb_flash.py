@@ -23,9 +23,10 @@ No command writes an eFuse. The unsigned app is never written: a board that stop
 a write holds no app that refuses the signed updates. Program the safety MCU (stm32/tools/program.py)
 before the first write: SWCLK is the safety MCU's BOOT0 pin, and a running ESP32 image drives it.
 
-Two hand steps on a rev A2 board (docs: the first USB install). Before the write: a blank ESP32
-restarts for ever and does not show on USB, so hold SW_BOOT through a power cycle (the supply and USB
-both off, then on) and release it once the port shows (provision.py ports). After the write the
+A blank ESP32 restarts for ever, and its USB port goes away for a moment at each restart: the write
+waits for the port and tries again until it catches the chip. If that fails, hold SW_BOOT through a
+power cycle (the supply and USB both off, then on), release it once the port shows (provision.py
+ports) and write again (docs: the first USB install). After the write the
 tool restarts the chip into the app. A chip that SW_BOOT put in its download mode stays in its
 loader until the supply and USB are both off, then on again; a USB replug alone does not restart a
 board on its supply. A board that runs this firmware enters the download mode through its USB port
@@ -178,15 +179,39 @@ def load_build(folder: Path) -> dict:
     return b
 
 
+CHIP_TRIES = 4
+PORT_WAIT_S = 8  # a blank ESP32's port is there for about 5 s, then gone for about 0.5 s
+
+
+def wait_restart(port: str) -> None:
+    """Waits until the port is new: gone, then back. A blank ESP32 restarts all the time, and esptool
+    catches it just after a restart. Ends after PORT_WAIT_S in any case."""
+    end = time.monotonic() + PORT_WAIT_S
+    gone = False
+    while time.monotonic() < end:
+        there = any(p["port"] == port for p in provision.usb_ports())
+        if there and gone:
+            time.sleep(0.2)
+            return
+        gone = gone or not there
+        time.sleep(0.05)
+
+
 def cmd_write(args) -> dict:
     folder = Path(args.from_dir).resolve()
     build = load_build(folder)
     port = args.port or provision.find_port()
-    note(f"reading the chip on {port} (it restarts in its download mode)")
-    r = provision.run_tool("esptool", ["--port", port, "--after", "no-reset", "chip-id"], check=False)
-    text = r.stdout + r.stderr
-    m = re.search(r"(ESP32-[A-Z0-9]+)", text)
-    if r.returncode != 0 or not m:
+    for left in reversed(range(CHIP_TRIES)):  # nothing is written yet: a new try is safe
+        note(f"reading the chip on {port} (it restarts in its download mode)")
+        r = provision.run_tool("esptool", ["--port", port, "--after", "no-reset", "chip-id"], check=False)
+        text = r.stdout + r.stderr
+        m = re.search(r"(ESP32-[A-Z0-9]+)", text)
+        if r.returncode == 0 and m:
+            break
+        if left:
+            note("no answer: waiting for the chip's next restart")
+            wait_restart(port)
+    else:
         raise Stop(3, "no-download-mode", f"the chip on {port} did not enter its download mode: hold SW_BOOT "
                    f"through a power cycle (supply and USB off, then on), release it once the port shows, and run "
                    f"again ({text.strip()[-200:]})")
