@@ -741,6 +741,16 @@ void McuUpdate::command_ok_(uint32_t now) {
                     unsigned(get_u32(this->options_ + at)), unsigned(get_u32(this->options_ + at + 4)));
         return;
       }
+      for (size_t at = 0; this->option_note_cb_ && at < g030::OPTION_SIZE; at += 8) {
+        if (at == WORDS[0].at || at == WORDS[1].at || at == WORDS[2].at ||
+            std::memcmp(r + at, this->options_ + at, 8) == 0)
+          continue;
+        char line[80];
+        snprintf(line, sizeof(line), "Reserved option word +0x%02X reads %08X %08X, %08X %08X sent", unsigned(at),
+                 unsigned(get_u32(r + at)), unsigned(get_u32(r + at + 4)), unsigned(get_u32(this->options_ + at)),
+                 unsigned(get_u32(this->options_ + at + 4)));
+        this->option_note_cb_(line);
+      }
       this->set_text_("Option bytes written and read back: 0x%08X", unsigned(this->optr_));
       if (this->job_ == McuJob::FIRST_INSTALL) {
         this->start_erase_(now);

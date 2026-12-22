@@ -61,6 +61,7 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
       this->pref_.save(&v);
       global_preferences->sync();  // the flag is there for a power loss
     });
+    this->updater_.on_option_note([](const char *line) { ESP_LOGW(TAG, "%s", line); });
     this->set_mcu_updater(&this->updater_);
 #ifdef USE_SAFETY_LINK_PROBE_RECORD
     // WDG-17, development builds: the whole record of the first-install probes, written at each

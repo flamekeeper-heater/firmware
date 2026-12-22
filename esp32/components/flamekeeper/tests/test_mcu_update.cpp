@@ -822,8 +822,12 @@ static void test_first_install() {
     Rig r;
     blank(r, SimStm32::FACTORY_OPTR);
     Start s(r, true);
+    std::vector<std::string> notes;
+    s.upd.on_option_note([&](const char *line) { notes.push_back(line); });
     s.run(60000);
     CHECK(s.upd.done());
+    CHECK_EQ(notes.size(), 13u);  // the 16 double words without FLASH_OPTR, WRP1A and WRP1B
+    CHECK(!notes.empty() && notes[0] == "Reserved option word +0x08 reads FFFFFFFF FFFFFFFF, 000000FF FFFFFF00 sent");
     CHECK_EQ(r.mcu.option_writes, 1);
     CHECK_EQ(r.mcu.optr, CONFIGURED_OPTR);
     CHECK_EQ(fk::get_u32(r.mcu.opt + 4), ~CONFIGURED_OPTR);
