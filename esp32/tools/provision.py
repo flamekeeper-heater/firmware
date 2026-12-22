@@ -785,6 +785,10 @@ def cmd_checkup(args) -> dict:
     if conn is None:
         raise Stop(3, "port", f"cannot open {port}")
     buf = bytearray()
+
+    def on_term(signum, frame):  # SIGTERM stops the check up as SIGINT does
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, on_term)
     with conn:
         ck = checkup_line(conn, buf, b"checkup a5", 4)
         if ck is None:
@@ -813,6 +817,7 @@ def cmd_checkup(args) -> dict:
                 ck = checkup_line(conn, buf, b"checkup", 2) or ck
             except KeyboardInterrupt:
                 signal.signal(signal.SIGINT, signal.SIG_IGN)  # the stop must reach the board
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 note("check up: stopping it")
                 stop_at = time.monotonic() - 5
     return {"result": "ok", "problems": [], "checkup": ck}
