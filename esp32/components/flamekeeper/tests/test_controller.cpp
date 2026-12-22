@@ -617,6 +617,17 @@ static void test_tuning_params() {
   h.st.fault = fk::Fault::GLOW_PLUG;
   CHECK(c.reset_fault(Source::PHONE).accepted());
   CHECK_EQ(h.fault_resets, 1);
+  // The self-test runs again only when it failed, with the heater off: it never clears a run's fault.
+  h.st.answering = true;
+  h.st.state = fk::HeaterState::OFF;
+  CHECK(c.rerun_self_test(Source::USB).result == Result::REFUSED);
+  h.st.self_test_failed = 1u << 4;
+  h.st.state = fk::HeaterState::COOLING;
+  CHECK(c.rerun_self_test(Source::USB).result == Result::NOT_OFF);
+  CHECK_EQ(h.fault_resets, 1);
+  h.st.state = fk::HeaterState::OFF;
+  CHECK(c.rerun_self_test(Source::USB).accepted());
+  CHECK_EQ(h.fault_resets, 2);
 }
 
 // Every board setting has its Home Assistant entity in packages/flamekeeper.yaml, with the

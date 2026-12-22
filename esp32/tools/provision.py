@@ -34,6 +34,10 @@ of this repository.
       Reads a burned board and checks the serial, key block 5 and the key check in its boot log.
       When all are right, adds a verified line to the register (once for each serial). Writes no
       eFuse. Refused (exit 1) when a check fails or the register gives the serial to another board.
+  provision.py retest [--port P]
+      Runs the safety MCU's failed start-up self-test again (heater off), with no restart of the
+      ESP32, and gives the new result and the supply voltage. For a board that got its 12 V after
+      USB. Exit 1 when the test fails again ("no-supply" below 9 V) or the firmware refuses it.
   provision.py selftest
       Checks the PIN computation and the burn commands on virtual eFuses. No board.
 
@@ -42,7 +46,7 @@ Each command takes --json: one JSON object on stdout ("format": 1), for every ex
 text or a boot log line.
 Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error, 4 master key
 missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
-internal error, 7 no STATUS or CHECKUP answer (read --no-restart, checkup).
+internal error, 7 no STATUS, CHECKUP or SELFTEST answer (read --no-restart, checkup, retest).
 
 The board key is never shown and never written to a file: espefuse reads it from a pipe. The PIN is
 in the output for the label only. The test master key is public: SHA-256("flamekeeper test master
@@ -57,7 +61,8 @@ the firmware answers with one STATUS line (board_services.cpp), with no restart 
 "status"). A firmware with no answer is read the slow way: esptool reads in download mode, then the
 board restarts and the tool reads its boot log. read --no-restart reads STATUS only (exit 7 with
 no answer); its "mcu_install" gives the safety MCU's first install (none, running, no_answer, done,
-failed, with the job's text), null on a firmware without it.
+failed, with the job's text), null on a firmware without it. "supply_v" in "log" is the supply that
+the safety MCU measures, null when unknown.
 
 The firmware also takes "checkup a5", "checkup stop" and "checkup" on the USB port (PROTOCOL.md,
 Check up): one CHECKUP line with the CHECKUP_STATUS record in hex and the refusal. The checkup
@@ -494,7 +499,7 @@ def status_board(port: str, st: dict, seconds: float) -> dict:
                safety_options=None if checks is None else "wrong" if checks & 1 else "ok",
                pairings={k: st[k] for k in ("app_keys", "app_key_slots", "bonds", "bond_slots")})
     if mcu:
-        log.update(self_test=st["self_test"], self_test_peak_ma=st["self_test_peak_ma"],
+        log.update(self_test=st["self_test"], self_test_peak_ma=st["self_test_peak_ma"], supply_v=st.get("supply_v"),
                    self_test_failed=[n for i, n in enumerate(SELF_TEST_NAMES) if st["self_test"] >> i & 1])
     bluetooth = bluetooth_of(st["mac"])
     b = bytes.fromhex(bluetooth.replace(":", ""))
@@ -769,8 +774,8 @@ CHECKUP_STEPS = {1: "self-test", 2: "fan", 3: "glow plug", 4: "fan sweep", 5: "p
 CHECKUP_LIMIT_S = 150  # the check up is about 50 s: past this the tool stops it
 
 
-def checkup_line(conn, buf: bytearray, ask: bytes, wait: float) -> dict | None:
-    """Sends one checkup line and gives the CHECKUP answer, or None within `wait` seconds."""
+def usb_answer(conn, buf: bytearray, ask: bytes, tag: str, wait: float) -> dict | None:
+    """Sends one line and gives the firmware's `tag` answer, or None within `wait` seconds."""
     conn.write(ask + b"\n")
     end = time.monotonic() + wait
     while time.monotonic() < end:
@@ -779,9 +784,9 @@ def checkup_line(conn, buf: bytearray, ask: bytes, wait: float) -> dict | None:
             line, _, rest = bytes(buf).partition(b"\n")
             buf[:] = rest
             text = ANSI.sub("", line.decode(errors="replace"))
-            if (i := text.find("CHECKUP {")) >= 0:
+            if (i := text.find(tag + " {")) >= 0:
                 try:
-                    return json.loads(text[i + 8:])
+                    return json.loads(text[i + len(tag) + 1:])
                 except ValueError:
                     pass
     return None
@@ -802,7 +807,7 @@ def cmd_checkup(args) -> dict:
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, on_term)
     with conn:
-        ck = checkup_line(conn, buf, b"checkup a5", 4)
+        ck = usb_answer(conn, buf, b"checkup a5", "CHECKUP", 4)
         if ck is None:
             raise Stop(7, "no-checkup", f"no CHECKUP answer on {port}: a firmware without the command")
         if ck["refused"] is not None:
@@ -823,16 +828,54 @@ def cmd_checkup(args) -> dict:
                     stop_at = now - 5
                 if stop_at is not None and now - stop_at >= 5:  # again each 5 s until it ends
                     stop_at = now
-                    ck = checkup_line(conn, buf, b"checkup stop", 2) or ck
+                    ck = usb_answer(conn, buf, b"checkup stop", "CHECKUP", 2) or ck
                     continue
                 time.sleep(1)
-                ck = checkup_line(conn, buf, b"checkup", 2) or ck
+                ck = usb_answer(conn, buf, b"checkup", "CHECKUP", 2) or ck
             except KeyboardInterrupt:
                 signal.signal(signal.SIGINT, signal.SIG_IGN)  # the stop must reach the board
                 signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 note("check up: stopping it")
                 stop_at = time.monotonic() - 5
     return {"result": "ok", "problems": [], "checkup": ck}
+
+
+RETEST_LIMIT_S = 40  # the test takes about 2 s; the firmware reads the MCU's result again each 30 s
+
+
+def cmd_retest(args) -> dict:
+    """Runs the safety MCU's failed start-up self-test again, and waits for its result."""
+    port = args.port or find_port()
+    conn = open_quiet(port, time.monotonic() + 4)
+    if conn is None:
+        raise Stop(3, "port", f"cannot open {port}")
+    buf = bytearray()
+    with conn:
+        asked = usb_answer(conn, buf, b"selftest", "SELFTEST", 4)
+        if asked is None:
+            raise Stop(7, "no-selftest", f"no SELFTEST answer on {port}: a firmware without the command")
+        if asked["refused"] is not None:
+            return {"result": "refused", "problems": [{"code": "retest-refused", "text": asked["refused"]["text"]}]}
+        note("the safety MCU runs its self-test again")
+        end = time.monotonic() + RETEST_LIMIT_S
+        while time.monotonic() < end:
+            time.sleep(1)
+            st = usb_answer(conn, buf, b"status", "STATUS", 2)
+            if st and st["mcu_hellos"] > asked["mcu_hellos"] and st["supply_v"] is not None:
+                board = status_board(port, st, 0)
+                if log_complete(board["log"]):
+                    problems = self_test_problems(board["log"])
+                    return {"result": "refused" if problems else "ok", "problems": problems, "board": board}
+    raise Stop(6, "retest-no-result", f"no self-test result in {RETEST_LIMIT_S} s")
+
+
+def self_test_problems(lg: dict) -> list[dict]:
+    if not lg["self_test"]:
+        return []
+    if lg["supply_v"] < 9:  # PMP-13: the pump check needs 9 V or more
+        return [{"code": "no-supply", "text": f"the self-test needs 12 V: the board's supply is {lg['supply_v']:.1f} V"}]
+    return [{"code": "self-test", "text": f"the self-test failed: {', '.join(lg['self_test_failed'])} "
+                                          f"(peak {lg['self_test_peak_ma']} mA, supply {lg['supply_v']:.1f} V)"}]
 
 
 def cmd_read(args) -> dict:
@@ -1081,13 +1124,15 @@ def main() -> int:
     p = sub.add_parser("checkup")
     p.add_argument("--port")
     p.add_argument("--yes", action="store_true", help="the user confirmed the check up")
+    p = sub.add_parser("retest")
+    p.add_argument("--port")
     if "--json" in sys.argv[1:]:  # accepted before or after the command
         sys.argv.remove("--json")
         sys.argv.insert(1, "--json")
     as_json = "--json" in sys.argv[1:2]
     handlers = {"plan": cmd_plan, "read": cmd_read, "label": cmd_label, "next-serial": cmd_next_serial,
                 "ports": cmd_ports, "master-key": cmd_master_key, "burn": cmd_burn, "verify": cmd_verify,
-                "selftest": cmd_selftest, "checkup": cmd_checkup}
+                "selftest": cmd_selftest, "checkup": cmd_checkup, "retest": cmd_retest}
     command = next((a for a in sys.argv[1:] if a in handlers), None)
     code = 0
     try:

@@ -6,6 +6,7 @@
 #include <soc/soc_caps.h>
 
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -724,6 +725,8 @@ void BoardServices::usb_poll_() {
           this->usb_status_();
         else if (strncmp(this->usb_line_, "checkup", 7) == 0 && (this->usb_line_[7] == 0 || this->usb_line_[7] == ' '))
           this->usb_checkup_(this->usb_line_[7] == ' ' ? this->usb_line_ + 8 : "");
+        else if (strcmp(this->usb_line_, "selftest") == 0)
+          this->usb_self_test_();
         this->usb_len_ = 0;
       } else if (this->usb_len_ < sizeof(this->usb_line_) - 1) {
         this->usb_line_[this->usb_len_++] = c;
@@ -759,6 +762,9 @@ void BoardServices::usb_status_() {
     snprintf(check, sizeof(check), "\"%08" PRIx32 "\"", this->key_check_);
   const Status &s = this->controller_->status();
   const Heater *h = this->controller_->heater();
+  char supply[12] = "null";  // no value while the safety MCU does not answer
+  if (s.answering && !std::isnan(s.supply_v))
+    snprintf(supply, sizeof(supply), "%.2f", s.supply_v);
   // FIRST_INSTALL's record (McuUpdate::ProbeRecord::Result order).
   static const char *const INSTALL[] = {"none", "running", "no_answer", "done", "failed"};
   char install[120] = "null";
@@ -782,14 +788,26 @@ void BoardServices::usb_status_() {
            "\"block3_empty\":%s,\"serial_locked\":%s,\"key_block\":%u,\"key_purpose\":%d,\"key_empty\":%s,"
            "\"key_protected\":%s,\"secure_boot\":%s,\"flash_encryption\":%s,\"pin\":\"%s\",\"key_check\":%s,\"app_keys\":%u,\"app_key_slots\":%u,"
            "\"bonds\":%u,\"bond_slots\":%u,\"mcu_hellos\":%" PRIu32 ",\"mcu\":\"%s\",\"mcu_checks\":%u,"
-           "\"self_test\":%u,\"self_test_peak_ma\":%u,\"mcu_install\":%s}",
+           "\"self_test\":%u,\"self_test_peak_ma\":%u,\"mcu_install\":%s,\"supply_v\":%s}",
            version, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ids.serial, block3_empty ? "true" : "false",
            serial_locked ? "true" : "false", unsigned(this->efuse_key_), int(purpose), key_empty ? "true" : "false",
            key_protected ? "true" : "false", esp_secure_boot_enabled() ? "true" : "false",
            esp_flash_encryption_enabled() ? "true" : "false", this->pin_from_key_ ? "efuse" : "fixed", check, unsigned(p.app_keys),
            unsigned(p.app_key_slots), unsigned(p.bonds), unsigned(p.bond_slots), s.mcu_hellos,
            h != nullptr ? h->firmware_text() : "", unsigned(s.mcu_checks), unsigned(s.self_test_failed),
-           unsigned(s.self_test_peak_ma), install);
+           unsigned(s.self_test_peak_ma), install, supply);
+}
+
+// "selftest" runs the safety MCU's failed start-up self-test again (PMP-13), with the heater off: the
+// safety MCU restarts. The answer is one SELFTEST line: the refusal or null, and the number of HELLO
+// replies before the restart. The result is in STATUS after a later HELLO.
+void BoardServices::usb_self_test_() {
+  const uint32_t hellos = this->controller_->status().mcu_hellos;
+  const Outcome o = this->controller_->rerun_self_test(Source::USB);
+  char refused[96] = "null";
+  if (!o.accepted())
+    snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(o.result), o.reason);
+  ESP_LOGI(TAG, "SELFTEST {\"mcu_hellos\":%" PRIu32 ",\"refused\":%s}", hellos, refused);
 }
 
 // "checkup a5" starts the check up (CHK-1: the a5 is the user's confirmation, as over Bluetooth),

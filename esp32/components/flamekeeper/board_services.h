@@ -156,6 +156,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   void usb_poll_();
   void usb_status_();
   void usb_checkup_(const char *arg);
+  void usb_self_test_();
   Outcome usb_refused_{};  // the refusal of the last check up asked on the USB port
   uint32_t user_pin_{0};
   bool user_pin_valid_{false};

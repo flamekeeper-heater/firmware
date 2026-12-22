@@ -301,6 +301,23 @@ Outcome Controller::reset_fault(Source source) {
   return this->finish_("reset heater fault", source, this->heater_->reset_fault());
 }
 
+Outcome Controller::rerun_self_test(Source source) {
+  // reset_fault() runs the test only when it failed and the heater is off; in other states it clears
+  // a fault.
+  HeaterStatus hs;
+  this->heater_->read_status(hs);
+  Outcome o = Outcome::ok();
+  if (!hs.answering)
+    o = Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
+  else if (hs.self_test_failed == 0)
+    o = Outcome::refuse(Result::REFUSED, "the self-test has not failed");
+  else if (hs.state != HeaterState::OFF)
+    o = Outcome::refuse(Result::NOT_OFF, "turn the heater off first");
+  else
+    o = this->heater_->reset_fault();
+  return this->finish_("run the self-test again", source, o);
+}
+
 // ---------------------------------------------------------------- the heater's fault log
 
 size_t Controller::fault_log(size_t from, HeaterLogEntry *out, size_t max) const {

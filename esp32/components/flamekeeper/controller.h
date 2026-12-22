@@ -144,6 +144,8 @@ class Controller : public HeaterListener {
   Outcome param_apply(Source source);
   Outcome param_discard(Source source);
   Outcome reset_fault(Source source);
+  // Runs a failed start-up self-test again, with the heater off. It clears no fault.
+  Outcome rerun_self_test(Source source);
 
   // --- the heater's own fault log (cap::FAULT_LOG): read, and cleared as a request ---
   size_t fault_log(size_t from, HeaterLogEntry *out, size_t max) const;
