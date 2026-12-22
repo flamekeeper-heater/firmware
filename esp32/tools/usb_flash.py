@@ -123,7 +123,8 @@ def cmd_build(args) -> dict:
     firmware_version = args.version or read_version()
 
     settings, pairs = flash_args()
-    tmp = Path(tempfile.mkdtemp(prefix=out.name + ".", dir=out.parent if out.parent.exists() else None))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=out.name + ".", dir=out.parent))
     try:
         images = []
         for offset, name in pairs:
