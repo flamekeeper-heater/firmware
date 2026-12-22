@@ -71,6 +71,13 @@ api:
 ota:
   - platform: flamekeeper
 
+# safe_mode confirms a new build after 1 minute; without it there is no app rollback. After 10 starts
+# that each ran for less than 1 minute, it starts the board with no app connection, no USB commands
+# and no safety MCU link. That state repairs nothing here, so it lasts 1 s: the restart at its end
+# clears the count, and the board starts as usual.
+safe_mode:
+  reboot_timeout: 1s
+
 # No access point, captive portal or Improv: the app sets up Wi-Fi (PROTOCOL.md). ESPHome needs a
 # network here. The board never joins this one. The radio stays off (enable_on_boot: false) until
 # the app sets a network. The board saves that network, and it replaces this one.
