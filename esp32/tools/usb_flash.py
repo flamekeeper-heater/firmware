@@ -35,7 +35,7 @@ by itself, and starts the app after the write.
 Each command takes --json: one JSON object on stdout ("format": 1), for every exit code, with
 "result" and "problems" [{"code", "text"}]. Progress goes to stderr; it never holds the PIN or a boot
 log line (the tool reads no boot log). Exit codes as provision.py: 0 ok, 1 refused (see "problems"),
-2 usage, 3 no board or port error (nothing written), 6 internal error; and 8: the write or its read-back
+2 usage, 3 no board, port error or another run ("board-busy") (nothing written), 6 internal error; and 8: the write or its read-back
 failed once the write began, so the flash may hold a part of the pieces (write again).
 """
 
@@ -320,6 +320,8 @@ def main() -> int:
     try:
         args = ap.parse_args()
         command = args.command
+        if command == "write":
+            provision.lock_board("usb_flash.py write")
         out = {"build": cmd_build, "write": cmd_write}[command](args)
         if out.get("result") == "refused":
             code = 1

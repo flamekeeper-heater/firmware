@@ -51,12 +51,16 @@ Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error,
 missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
 internal error, 7 no STATUS, CHECKUP or SELFTEST answer (read --no-restart, checkup, retest).
 
+One run at a time: plan, read, burn, verify, checkup, retest and usb_flash.py write hold a lock from
+before the first access to a port until they end. A second run opens no port and stops with exit 3,
+"board-busy".
+
 The board key is never shown and never written to a file: espefuse reads it from a pipe. The PIN is
 in the output for the label only. The test master key is public: SHA-256("flamekeeper test master
 key"); its PINs are not real ones, and the burn refuses it.
 
 Local files (FLAMEKEEPER_PROVISION_DIR, default ~/Library/Application Support/Flamekeeper/provision):
-register.jsonl, one line for each burned board; never-burn, one MAC address on each line (the
+register.jsonl, one line for each burned board; board.lock, the run that uses the board; never-burn, one MAC address on each line (the
 development boards).
 
 The board is read first from the running firmware: the tool sends "status" on the USB port and
@@ -78,6 +82,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import fcntl
 import hashlib
 import hmac
 import json
@@ -252,6 +257,28 @@ def local_dir() -> Path:
     return Path(d) if d else Path.home() / "Library/Application Support/Flamekeeper/provision"
 
 
+LOCK_FDS: list[int] = []  # the board lock of this run; its esptool and espefuse calls hold it too
+
+
+def lock_board(command: str) -> None:
+    """One run at a time with a board, for the whole command: two on one port break each other's
+    transfer. One lock for all ports, because a port can come back with another name. It ends with
+    the run and its tool calls, in any case. Taken before any port is opened."""
+    path = local_dir() / "board.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        holder = os.pread(fd, 200, 0).decode(errors="replace").strip()
+        os.close(fd)
+        raise Stop(3, "board-busy", f"another run uses the board ({holder or 'starting'}): this one opened no port. "
+                                    "Wait until it ends, then run again")
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, f"{command}, pid {os.getpid()}, from {dt.datetime.now():%H:%M:%S}".encode(), 0)
+    LOCK_FDS.append(fd)
+
+
 def register() -> list[dict]:
     path = local_dir() / "register.jsonl"
     if not path.exists():
@@ -278,7 +305,7 @@ def next_serial(today: dt.date | None = None) -> str:
 
 
 def run_tool(module: str, args: list[str], check: bool = True) -> subprocess.CompletedProcess:
-    r = subprocess.run([sys.executable, "-m", module, *args], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", module, *args], capture_output=True, text=True, pass_fds=LOCK_FDS)
     if check and r.returncode != 0:
         raise Stop(3, "tool", f"{module} {' '.join(args[:6])} failed: {(r.stderr or r.stdout).strip()[-400:]}")
     return r
@@ -710,7 +737,7 @@ def run_steps(serial: str, key: bytes, target: list[str], yes: bool) -> None:
         writer = threading.Thread(target=feed, daemon=True)
         writer.start()
         cmd = [sys.executable, "-m", "espefuse", "--chip", CHIP, *target, *(["--do-not-confirm"] if yes else []), *args]
-        r = subprocess.run(cmd, capture_output=yes, text=True)
+        r = subprocess.run(cmd, capture_output=yes, text=True, pass_fds=LOCK_FDS)
         if writer.is_alive():  # espefuse stopped before it read the key: open the pipe to free the writer
             fd = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
             writer.join(timeout=5)
@@ -1060,6 +1087,21 @@ def lost_port_burn() -> str | None:
     return None
 
 
+def second_run() -> str | None:
+    """A read during another run must stop with no port opened. Gives what is wrong, or None."""
+    with tempfile.TemporaryDirectory() as work:
+        env = {**os.environ, "FLAMEKEEPER_PROVISION_DIR": work}
+        lock = os.open(Path(work) / "board.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        codes = []
+        for held in (True, False):
+            fcntl.flock(lock, fcntl.LOCK_EX if held else fcntl.LOCK_UN)
+            r = subprocess.run([sys.executable, __file__, "--json", "read", "--no-restart", "--port", "/dev/no-board"],
+                               capture_output=True, text=True, env=env)
+            codes.append(json.loads(r.stdout)["problems"][0]["code"])
+        os.close(lock)
+    return None if codes[0] == "board-busy" and codes[1] != "board-busy" else f"a second run ended with {codes}"
+
+
 def cmd_selftest(args) -> dict:
     # The same values as tests/test_provision.cpp.
     lab = label(TEST_MASTER_KEY, "FKA2-2650-0001", "aa:bb:cc:dd:1a:2b")
@@ -1112,6 +1154,8 @@ def cmd_selftest(args) -> dict:
     if (lg["pin_source"], lg["key_check"], lg["self_test"], lg["self_test_failed"], lg["self_test_peak_ma"]) != (
             "efuse", "e8252f62", 0x10, ["pump_no_current"], 11):
         problems.append({"code": "log-info", "text": f"the INFO boot log gives no key check: {lg}"})
+    if wrong := second_run():
+        problems.append({"code": "second-run", "text": wrong})
     if wrong := lost_port_burn():
         problems.append({"code": "lost-port-burn", "text": wrong})
     sim = simulate("FKA2-2650-0001")
@@ -1226,6 +1270,8 @@ def main() -> int:
     try:
         args = ap.parse_args()
         command = args.command
+        if command in ("plan", "read", "burn", "verify", "checkup", "retest"):
+            lock_board(f"provision.py {command}")
         out = handlers[command](args)
         if out.get("result") == "refused":
             code = 1
