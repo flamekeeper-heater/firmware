@@ -58,6 +58,9 @@ class McuUpdater {
   virtual bool pending() const = 0;
   virtual float progress() const = 0;  // %
   virtual const char *text() const = 0;
+  // FIRST_INSTALL's probe record, kept over restarts (McuUpdate::ProbeRecord): its result and text.
+  virtual uint8_t install_result() const { return 0; }
+  virtual const char *install_text() const { return ""; }
   // A pulse on STM_NRST with STM_BOOT low: the MCU starts its firmware again, its power-up test too.
   virtual void restart(uint32_t now) = 0;
 };
@@ -113,6 +116,13 @@ class LinkClient : public Heater {
   uint32_t capabilities() const override;
   void read_status(HeaterStatus &out) const override;
   const char *firmware_text() const override { return this->info_.text; }
+  bool mcu_install(uint8_t &result, const char *&text) const override {
+    if (this->mcu_ == nullptr)
+      return false;
+    result = this->mcu_->install_result();
+    text = this->mcu_->install_text();
+    return true;
+  }
   Outcome start_firmware_update() override { return this->start_mcu_job(McuJob::UPDATE); }
   // The board updates the safety MCU automatically (rev A2, safety_link). It does this when the MCU
   // reports a version that is not the version of the image in this build, the heater is off and

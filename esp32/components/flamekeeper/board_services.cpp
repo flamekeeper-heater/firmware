@@ -759,6 +759,18 @@ void BoardServices::usb_status_() {
     snprintf(check, sizeof(check), "\"%08" PRIx32 "\"", this->key_check_);
   const Status &s = this->controller_->status();
   const Heater *h = this->controller_->heater();
+  // FIRST_INSTALL's record (McuUpdate::ProbeRecord::Result order).
+  static const char *const INSTALL[] = {"none", "running", "no_answer", "done", "failed"};
+  char install[120] = "null";
+  uint8_t install_result = 0;
+  const char *install_text = "";
+  if (h != nullptr && h->mcu_install(install_result, install_text)) {
+    int n = snprintf(install, sizeof(install), "{\"result\":\"%s\",\"text\":\"",
+                     install_result < 5 ? INSTALL[install_result] : "none");
+    for (const char *c = install_text; *c != 0 && n < int(sizeof(install)) - 3; c++)
+      install[n++] = *c == '"' || *c == '\\' ? '?' : *c;
+    install[n++] = '"', install[n++] = '}', install[n] = 0;
+  }
 #ifdef ESPHOME_PROJECT_VERSION
   const char *version = ESPHOME_PROJECT_VERSION;
 #else
@@ -770,33 +782,36 @@ void BoardServices::usb_status_() {
            "\"block3_empty\":%s,\"serial_locked\":%s,\"key_block\":%u,\"key_purpose\":%d,\"key_empty\":%s,"
            "\"key_protected\":%s,\"secure_boot\":%s,\"flash_encryption\":%s,\"pin\":\"%s\",\"key_check\":%s,\"app_keys\":%u,\"app_key_slots\":%u,"
            "\"bonds\":%u,\"bond_slots\":%u,\"mcu_hellos\":%" PRIu32 ",\"mcu\":\"%s\",\"mcu_checks\":%u,"
-           "\"self_test\":%u,\"self_test_peak_ma\":%u}",
+           "\"self_test\":%u,\"self_test_peak_ma\":%u,\"mcu_install\":%s}",
            version, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ids.serial, block3_empty ? "true" : "false",
            serial_locked ? "true" : "false", unsigned(this->efuse_key_), int(purpose), key_empty ? "true" : "false",
            key_protected ? "true" : "false", esp_secure_boot_enabled() ? "true" : "false",
            esp_flash_encryption_enabled() ? "true" : "false", this->pin_from_key_ ? "efuse" : "fixed", check, unsigned(p.app_keys),
            unsigned(p.app_key_slots), unsigned(p.bonds), unsigned(p.bond_slots), s.mcu_hellos,
            h != nullptr ? h->firmware_text() : "", unsigned(s.mcu_checks), unsigned(s.self_test_failed),
-           unsigned(s.self_test_peak_ma));
+           unsigned(s.self_test_peak_ma), install);
 }
 
 // "checkup a5" starts the check up (CHK-1: the a5 is the user's confirmation, as over Bluetooth),
-// "checkup stop" stops it, "checkup" reads it. The answer is one CHECKUP line with the CHECKUP_STATUS
-// record.
+// "checkup stop" stops it, "checkup" reads it. The answer is one CHECKUP line: the CHECKUP_STATUS
+// record in hex, and the refusal of the last start (the board's, or the safety MCU's in the record),
+// kept until the next start, or the refusal of this command.
 void BoardServices::usb_checkup_(const char *arg) {
   Automation *a = this->controller_->automation();
   if (a == nullptr)
     return;
+  Outcome now = Outcome::ok();
   if (strcmp(arg, "a5") == 0) {
     this->controller_->set_start_not_set_up(true);
-    this->usb_refused_ = a->checkup().start(Source::USB);
+    this->usb_refused_ = now = a->checkup().start(Source::USB);
     this->controller_->set_start_not_set_up(false);
   } else if (strcmp(arg, "stop") == 0) {
-    this->usb_refused_ = this->controller_->status().mode == Mode::CHECKUP
-                             ? this->controller_->set_mode(Mode::OFF, Source::USB)
-                             : Outcome::refuse(Result::REFUSED, "no check up runs");
+    if (this->controller_->status().mode != Mode::CHECKUP)
+      now = Outcome::refuse(Result::REFUSED, "no check up runs");
+    else
+      now = this->controller_->set_mode(Mode::OFF, Source::USB);
   } else if (arg[0] != 0) {
-    this->usb_refused_ = Outcome::refuse(Result::NOT_CONFIRMED, "checkup a5 starts it, checkup stop stops it");
+    now = Outcome::refuse(Result::NOT_CONFIRMED, "checkup a5 starts it, checkup stop stops it");
   }
   uint8_t rec[Checkup::STATUS_SIZE];
   a->checkup().encode(rec);
@@ -804,13 +819,12 @@ void BoardServices::usb_checkup_(const char *arg) {
   for (size_t i = 0; i < Checkup::STATUS_SIZE; i++)
     snprintf(hex + 2 * i, 3, "%02x", rec[i]);
   char refused[96] = "null";
-  if (!this->usb_refused_.accepted())
-    snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(this->usb_refused_.result),
-             this->usb_refused_.reason);
-  const uint8_t step = rec[0];
-  ESP_LOGI(TAG, "CHECKUP {\"step\":%u,\"end\":%u,\"why\":%u,\"verdicts\":[%u,%u,%u,%u,%u],\"record\":\"%s\",\"refused\":%s}",
-           unsigned(step), unsigned(step == Checkup::DONE || step == Checkup::ENDED ? step : 0), unsigned(rec[1]),
-           unsigned(rec[3]), unsigned(rec[4]), unsigned(rec[5]), unsigned(rec[6]), unsigned(rec[7]), hex, refused);
+  const Outcome &shown = !now.accepted() ? now : this->usb_refused_;
+  if (!shown.accepted())
+    snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(shown.result), shown.reason);
+  else if (rec[0] == Checkup::ENDED && rec[1] == Checkup::REFUSED)
+    snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"the safety MCU refused the start\"}", unsigned(rec[2]));
+  ESP_LOGI(TAG, "CHECKUP {\"record\":\"%s\",\"refused\":%s}", hex, refused);
 }
 
 void BoardServices::pairings(Pairings &out) const {

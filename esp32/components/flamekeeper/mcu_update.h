@@ -135,6 +135,8 @@ class McuUpdate : public McuUpdater {
   bool running() const override;
   float progress() const override;
   const char *text() const override { return this->text_; }
+  uint8_t install_result() const override { return this->record_.result; }
+  const char *install_text() const override { return this->record_.text; }
   void restart(uint32_t now) override;
 
   bool done() const { return this->phase_ == Phase::DONE; }

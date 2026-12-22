@@ -635,9 +635,10 @@ priming: no fuel burns, the plug never gets hot. About 50 s on the default fan l
 - `CHECKUP_START(A5)`: over Bluetooth only (`28`); `23` without `A5`. The board's USB port starts it
   too, for provisioning: the line `checkup a5` (source 12), with every start check but the set-up
   (`2D`): the safety MCU runs it on its default parameters, and at its end the board clears the plug
-  type that the plug check stored. `checkup stop` stops it, `checkup` reads it; each answers one log
-  line, `CHECKUP {"step","end","why","verdicts","record","refused"}`, with the `CHECKUP_STATUS`
-  bytes in hex. Refused as any start from off
+  type that the plug check stored, at any end. `checkup stop` stops it, `checkup` reads it; each
+  answers one log line, `CHECKUP {"record","refused"}`: the `CHECKUP_STATUS` bytes in hex, and null
+  or `{"code","text"}`: the command's refusal, else the last start's (the board's result code, or the
+  safety MCU's reason from byte 2), kept until the next start. Refused as any start from off
   (`20` not off, still hot, a latched fault, the supply, the fuel stop, an update, the start checks'
   own texts); a refusal of the safety MCU comes as event `0A`, and the check up ends with why 3.
   State's mode is 4 from the start to the end.

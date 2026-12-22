@@ -439,6 +439,12 @@ class Heater {
   virtual void read_status(HeaterStatus &out) const = 0;
   // A short description of the heater's firmware ("Extension 0.1 (protocol 1)", ...).
   virtual const char *firmware_text() const { return ""; }
+  // The safety MCU's first install (WDG-17): false on a heater with no MCU updater.
+  virtual bool mcu_install(uint8_t &result, const char *&text) const {
+    (void) result;
+    (void) text;
+    return false;
+  }
   virtual float min_target() const { return 5.0f; }
   virtual float max_target() const { return 35.0f; }
 

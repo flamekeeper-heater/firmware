@@ -42,7 +42,7 @@ Each command takes --json: one JSON object on stdout ("format": 1), for every ex
 text or a boot log line.
 Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error, 4 master key
 missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
-internal error.
+internal error, 7 no STATUS answer (read --no-restart).
 
 The board key is never shown and never written to a file: espefuse reads it from a pipe. The PIN is
 in the output for the label only. The test master key is public: SHA-256("flamekeeper test master
@@ -55,7 +55,12 @@ development boards).
 The board is read first from the running firmware: the tool sends "status" on the USB port and
 the firmware answers with one STATUS line (board_services.cpp), with no restart ("source":
 "status"). A firmware with no answer is read the slow way: esptool reads in download mode, then the
-board restarts and the tool reads its boot log.
+board restarts and the tool reads its boot log. read --no-restart reads STATUS only (exit 7 with
+no answer); its "mcu_install" gives the safety MCU's first install (none, running, no_answer, done,
+failed, with the job's text), null on a firmware without it.
+
+The firmware also takes "checkup a5", "checkup stop" and "checkup" on the USB port (PROTOCOL.md,
+Check up): one CHECKUP line with the CHECKUP_STATUS record in hex and the refusal.
 """
 
 from __future__ import annotations
@@ -484,7 +489,8 @@ def status_board(port: str, st: dict, seconds: float) -> dict:
                       "serial_locked": st["serial_locked"], "key5_purpose": KEY_PURPOSES.get(st["key_purpose"], str(st["key_purpose"])),
                       "key5_empty": st["key_empty"], "key5_protected": st["key_protected"],
                       "secure_boot": st["secure_boot"], "flash_encryption": st["flash_encryption"]},
-            "firmware": None, "log": log, "never_burn": st["mac"] in never_burn(), "source": "status"}
+            "firmware": None, "log": log, "never_burn": st["mac"] in never_burn(), "source": "status",
+            "mcu_install": st.get("mcu_install")}
 
 
 def usb_status(port: str, seconds: float, first: float = 4) -> dict | None:
@@ -522,14 +528,24 @@ def usb_status(port: str, seconds: float, first: float = 4) -> dict | None:
     return status_board(port, st, round(time.monotonic() - start, 1))
 
 
-def read_running(port: str | None, log_seconds: float) -> dict:
-    """The board from the running firmware's STATUS (no restart), else read_board (restarts it)."""
+def read_running(port: str | None, log_seconds: float, restart: bool = True) -> dict:
+    """The board from the running firmware's STATUS (no restart), else read_board (restarts it).
+    With restart False, never read_board: exit 7 when no STATUS comes."""
     port = port or find_port()
     note(f"asking the board on {port} for its status")
     board = usb_status(port, log_seconds)
+    if board is None and not restart:
+        raise Stop(7, "no-status", f"no STATUS answer on {port}: a firmware without the command, or none running")
     usb_mac = next((p["mac"] for p in usb_ports() if p["port"] == port), None)
     if board and usb_mac and board["mac"] != usb_mac:
         # Firmware 1.0.2 gives a wrong MAC in STATUS; the USB serial number is the chip's own.
+        if not restart:
+            note(f"STATUS gives MAC {board['mac']}, the USB port {usb_mac}: the MAC of the USB port is used")
+            bt = bluetooth_of(usb_mac)
+            b = bytes.fromhex(bt.replace(":", ""))
+            board.update(mac=usb_mac, bluetooth=bt, default_name=f"Flamekeeper {b[4]:02X}{b[5]:02X}",
+                         never_burn=usb_mac in never_burn())
+            return board
         note(f"STATUS gives MAC {board['mac']}, the USB port {usb_mac}: reading the eFuses")
         board = None
     return board or read_board(port, log_seconds)
@@ -642,30 +658,42 @@ def burn_steps(serial: str) -> list[dict]:
 
 
 def run_steps(serial: str, key: bytes, target: list[str], yes: bool) -> None:
-    """Runs the burn steps with espefuse. target is ["--virt", "--path-efuse-file", F] for the
-    simulation; only cmd_burn gives a port. The key goes through a pipe, never into a file."""
+    """Runs the burn steps in one espefuse call: one entry to download mode. espefuse checks every
+    step first and burns them together at the end (batch mode). target is ["--virt",
+    "--path-efuse-file", F] for the simulation; only cmd_burn gives a port. The key goes through a
+    pipe, never into a file."""
     with tempfile.TemporaryDirectory() as work:
         os.chmod(work, 0o700)
         serial_file = Path(work) / "serial.bin"
         serial_file.write_bytes(serial_bytes(serial))
         pipe = Path(work) / "key"
         os.mkfifo(pipe, 0o600)
-        for step in burn_steps(serial):
-            args = [a.format(serial_file=serial_file, key_pipe=pipe) for a in step["args"]]
-            writer = None
-            if step["what"] == "board key":
-                def feed() -> None:
-                    with open(pipe, "wb") as f:
-                        f.write(key)
-                writer = threading.Thread(target=feed, daemon=True)
-                writer.start()
-            cmd = [sys.executable, "-m", "espefuse", "--chip", CHIP, *target, *(["--do-not-confirm"] if yes else []), *args]
-            r = subprocess.run(cmd, capture_output=yes, text=True)
-            if writer:
-                writer.join(timeout=5)
-            if r.returncode != 0:
-                why = (r.stderr or r.stdout or "").strip()[-300:]
-                raise Stop(6, "burn-step", f"step {step['step']} ({step['what']}) failed: {why}")
+        steps = burn_steps(serial)
+        args = [a.format(serial_file=serial_file, key_pipe=pipe) for step in steps for a in step["args"]]
+
+        def feed() -> None:
+            with open(pipe, "wb") as f:
+                f.write(key)
+        writer = threading.Thread(target=feed, daemon=True)
+        writer.start()
+        cmd = [sys.executable, "-m", "espefuse", "--chip", CHIP, *target, *(["--do-not-confirm"] if yes else []), *args]
+        r = subprocess.run(cmd, capture_output=yes, text=True)
+        if writer.is_alive():  # espefuse stopped before it read the key: open the pipe to free the writer
+            fd = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+            writer.join(timeout=5)
+            os.close(fd)
+        if r.returncode != 0:
+            out = r.stdout or ""
+            why = (r.stderr or out).strip()[-300:]
+            # The step whose command ran last; after "Check all blocks for burn" every step burns together.
+            ran = [s for s in steps if f'=== Run "{s["args"][0]}" command ===' in out]
+            if "Check all blocks for burn" in out:
+                where = "the burn of steps 1 to 3"
+            elif ran:
+                where = f"step {ran[-1]['step']} ({ran[-1]['what']})"
+            else:
+                where = "steps 1 to 3"
+            raise Stop(6, "burn-step", f"{where} failed: {why}")
 
 
 def simulate(serial: str) -> dict:
@@ -722,7 +750,7 @@ def cmd_plan(args) -> dict:
 
 
 def cmd_read(args) -> dict:
-    return {"result": "ok", "board": read_running(args.port, args.log_seconds)}
+    return {"result": "ok", "board": read_running(args.port, args.log_seconds, restart=not args.no_restart)}
 
 
 def cmd_label(args) -> dict:
@@ -938,7 +966,9 @@ def main() -> int:
     p.add_argument("--serial", required=True)
     p.add_argument("--key", choices=["test", "keychain"], default="test")
     board_opts(p)
-    board_opts(sub.add_parser("read"))
+    p = sub.add_parser("read")
+    board_opts(p)
+    p.add_argument("--no-restart", action="store_true", help="STATUS only: never restart the board (exit 7 with no answer)")
     p = sub.add_parser("label")
     p.add_argument("--serial")
     p.add_argument("--no-key", action="store_true", help="a board with no board key")
