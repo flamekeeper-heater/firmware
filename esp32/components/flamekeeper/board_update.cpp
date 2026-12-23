@@ -30,8 +30,10 @@ void BoardUpdate::loop(uint32_t now) {
     this->booted_ = true;
     this->boot_ms_ = now;
   }
-  // A new build that runs for this time confirms itself (the ESPHome safe_mode marks it valid).
-  if (this->saved_.pending && uint32_t(now - this->boot_ms_) >= CONFIRM_MS)
+  // A new build that runs for this time confirms itself (the ESPHome safe_mode marks it valid). In
+  // INSTALLING, the build that runs is the previous one, before the restart.
+  if (this->saved_.pending && this->state_ != UpdateState::INSTALLING &&
+      uint32_t(now - this->boot_ms_) >= CONFIRM_MS)
     this->set_last_(UpdateLast::INSTALLED, false);
   if ((this->state_ == UpdateState::RECEIVING || this->state_ == UpdateState::RECEIVED) &&
       uint32_t(now - this->last_data_ms_) >= IDLE_DROP_MS)

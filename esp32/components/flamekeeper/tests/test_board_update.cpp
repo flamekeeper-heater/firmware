@@ -284,6 +284,23 @@ static void test_restart_outcome() {
     after.update_status(st);
     CHECK(st.last == UpdateLast::INSTALLED && got.pending == 0);
   }
+  // The board ran for minutes before the update. In the second before the restart, the running build
+  // does not confirm the new one: if that does not start, the result is "went back".
+  {
+    Rig r;
+    r.step(180000);
+    CHECK(r.u.stream_begin(uint32_t(r.image.size())).accepted());
+    CHECK(r.u.stream_data(r.image.data(), r.image.size()).accepted());
+    r.step(3000);
+    r.step(1100);
+    CHECK(r.flash.restarted && r.saved.pending == 1 && r.saved.last == uint8_t(UpdateLast::NOTHING));
+    FakeFlash f2;
+    fk::BoardUpdate after{r.c, f2};
+    after.load(&r.saved, SLOT_A);
+    fk::UpdateStatus st;
+    after.update_status(st);
+    CHECK(st.last == UpdateLast::ROLLED_BACK);
+  }
   // The board runs from slot A again: the installed build did not start.
   {
     Rig r;

@@ -1919,6 +1919,9 @@ that crashes or restarts before then is replaced by the previous build at its ne
 app rollback), which can take a few restarts: the app keeps trying to reconnect for 2 minutes, then
 reads Info and `UPDATE_STATUS` (last result 2 = went back).
 
+An update that starts from firmware 1.0.0 to 1.0.3 can report last result 1 (installed) at once, also
+when the board then goes back. The version and build in Info tell which build runs.
+
 ### Updates over the HTTP API
 
 `POST /api/http/v1/update` installs an image from a computer or a script, with one request:
@@ -1938,12 +1941,14 @@ is no resume and no SHA-256: the signature covers the image.
   about 1 s later.
 - `400` `bad_parameter`: no `Content-Type: application/octet-stream`, or no body.
 - `401`, `403`, `421`, `429` and `503` as for the rest of the API; `503` `busy` also while the board
-  handles another upload.
+  handles another upload. After a refusal, the board reads the rest of that upload for up to 5 s: an
+  immediate second try can get `busy`.
 - `409` `refused`, with `result`: `13` this build takes no updates, `20` heater not off, `22` another
   update runs or a new build is in its first minute, `2A` too big for the update slot, `2C` not signed
   by a trusted key or not a valid image, `2F` stopped by a phone, or not written to flash. In JSON,
   `result` is a decimal number (`20` is 32).
-- `408` `upload_stalled`: no data for 15 s, or more than 5 minutes in all.
+- `408` `upload_stalled`: no data for 15 s, or more than 5 minutes in all. A request that stops before
+  its first body byte ends after about 5 s, with a `408` that has no JSON body.
 
 After every answer but `200`, and after a cut connection, the board has dropped the upload, runs its
 firmware as before and accepts starts again.
