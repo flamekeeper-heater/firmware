@@ -79,7 +79,10 @@ the firmware answers with one STATUS line (board_services.cpp), with no restart 
 board restarts and the tool reads its boot log. read --no-restart reads STATUS only (exit 7 with
 no answer); its "mcu_install" gives the safety MCU's first install (none, running, no_answer, done,
 failed, with the job's text), null on a firmware without it. "supply_v" in "log" is the supply that
-the safety MCU measures, null when unknown.
+the safety MCU measures, null when unknown. From firmware 1.0.4, "log" also has "co" (the CO sensor:
+not_fitted, warming_up, learning, ok, alarm, sensor_fault, too_cold), "fault" and "fault_reason" (0:
+none), "alerts" (a bit for each alert, PROTOCOL.md), "pin_changed" (the board uses a PIN set by a
+person, not the label's) and "safety_reset" (why the safety MCU last started); null when unknown.
 
 The firmware also takes "checkup a5", "checkup stop" and "checkup" on the USB port (PROTOCOL.md,
 Check up): one CHECKUP line with the CHECKUP_STATUS record in hex and the refusal. The checkup
@@ -538,6 +541,8 @@ def status_board(port: str, st: dict, seconds: float) -> dict:
                safety_mcu=mcu, safety_version=m.group(1) if m else None, safety_checks=checks,
                safety_options=None if checks is None else "wrong" if checks & 1 else "ok",
                pairings={k: st[k] for k in ("app_keys", "app_key_slots", "bonds", "bond_slots")})
+    log.update({k: st.get(k) for k in ("co", "fault", "fault_reason", "alerts", "pin_changed")},
+               safety_reset=st.get("mcu_reset"))
     if mcu:
         log.update(self_test=st["self_test"], self_test_peak_ma=st["self_test_peak_ma"], supply_v=st.get("supply_v"),
                    self_test_failed=[n for i, n in enumerate(SELF_TEST_NAMES) if st["self_test"] >> i & 1])
@@ -1254,7 +1259,8 @@ def cmd_selftest(args) -> dict:
                     '"mcu_checks":10,"self_test":16,"self_test_peak_ma":11}')
     b = status_board("PORT", st, 0.4)
     if (burned_problems(b, "FKA2-2650-0001", lab) or not log_complete(b["log"])
-            or b["log"]["self_test_failed"] != ["pump_no_current"] or b["bluetooth"] != "aa:bb:cc:dd:1a:2b"):
+            or b["log"]["self_test_failed"] != ["pump_no_current"] or b["bluetooth"] != "aa:bb:cc:dd:1a:2b"
+            or b["log"]["pin_changed"] is not None):  # a firmware that does not say it
         problems.append({"code": "status", "text": f"the STATUS answer is not read: {b}"})
     if (lg["pin_source"], lg["key_check"], lg["self_test"], lg["self_test_failed"], lg["self_test_peak_ma"]) != (
             "efuse", "e8252f62", 0x10, ["pump_no_current"], 11):
@@ -1299,6 +1305,12 @@ def text_report(out: dict) -> str:
                              f"peak pump current {lg['self_test_peak_ma']} mA")
             if b.get("latch_hold") == "skipped":
                 lines.append("  Latch step of the self-test: SKIPPED, not passed (the latch was armed): run latchtest")
+            if lg.get("co") is not None:
+                fault = f"{lg['fault']}, reason {lg['fault_reason']}" if lg["fault"] else "none"
+                lines.append(f"  CO: {lg['co'].replace('_', ' ')}; fault {fault}; alerts 0x{lg['alerts']:04x}; "
+                             f"the safety MCU started by {(lg['safety_reset'] or 'unknown').replace('_', ' ')}")
+            if lg.get("pin_changed"):
+                lines.append("  The PIN was CHANGED: the label's PIN does not pair. Reset the board to factory settings")
             if lg.get("first_install"):
                 lines.append(f"  First install record: {lg['first_install']}")
         if b.get("never_burn"):
