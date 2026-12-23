@@ -42,7 +42,7 @@ records) for a client's decoders to be tested against.
    link (LE Legacy passkey pairing with the board's PIN, MITM protection), or an app signed in
    over Wi-Fi with a key it got from the board. A new phone needs the board's PIN, and pairing
    attempts are rate-limited. The HTTP API (and the board's page, which uses it) needs a token an
-   app made, and is off until an app switches it on.
+   app made, unless an app sets that none is required, and is off until an app switches it on.
 3. **No transport weakens a safety behaviour.** Stop-on-restart, starts only from off and the
    priming limits all stay in the controller and the safety MCU and apply whatever the source. The
    board is always in control of its heater: there is no other controller on the line. A dropped
@@ -424,10 +424,11 @@ after the previous result:
 | `A4` | SUPPORT_STATUS | | (none), [Remote support access](#remote-support-access) |
 | `A5` | SUPPORT_SET | u8 hours: 0 off, 24 or 168 on | (none) |
 | `A6` | RELAY_KEY | | (none), [Live card](#live-card) |
-| `B0` | HTTP_API_STATUS | | (none); answers u8 flags: bit 0 on, bit 1 a token exists; bits 2-7 0 |
-| `B1` | HTTP_API_SET | u8 0 off, 1 on (off deletes the token) | (none) |
+| `B0` | HTTP_API_STATUS | | (none); answers u8 flags: bit 0 on, bit 1 a token exists, bit 2 no token is required, bit 3 the board has `B4`; bits 4-7 0 |
+| `B1` | HTTP_API_SET | u8 0 off, 1 on (off deletes the token; on starts with the token required) | (none) |
 | `B2` | HTTP_API_TOKEN_NEW | | (none); answers the token, 22 ASCII characters; refused with `2F` while off |
 | `B3` | HTTP_API_TOKEN_REVOKE | | (none) |
+| `B4` | HTTP_API_TOKEN_REQUIRED | u8 1 the token is required (the default), 0 not | (none); boards with bit 3 of `HTTP_API_STATUS`. Refused with `2F` while off |
 
 **Heat during fan only.** `SET_MODE` heat while the heater runs fan only (from any app, Home
 Assistant's climate, the HTTP API or a wired input) is a new start: the board runs every start
@@ -829,8 +830,8 @@ the endpoints; this section gives the rules around them.
 alerts, fuel and the limits the board enforces), `POST /mode` (off, heat or fan, with optional
 `minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target` and `POST /alerts/clear`. Bodies and answers are JSON; temperatures are °C. Never through it:
 priming, fault reset, a carbon buildup reset, a new glow plug, firmware updates, heater parameters, and every
-access or security setting (Wi-Fi, Home Assistant, the relay, push, the PIN, the API's own switch
-and token).
+access or security setting (Wi-Fi, Home Assistant, the relay, push, the PIN, the API's own switch,
+its token and whether it is required).
 
 **The token.** One token, 16 bytes from the board's RNG, shown as 22 characters (base64url, no
 padding), sent as `Authorization: Bearer <token>`, never in the URL. `HTTP_API_TOKEN_NEW` makes one
@@ -839,6 +840,21 @@ factory reset. The board keeps the token in NVS. The board's page asks for it on
 app) and keeps it in the browser. Anyone who
 sees the traffic on the local network can copy it: plain HTTP is accepted for this API, and the
 app says so next to the switch.
+
+**No token required.** An app can set that the API and the page need no token
+(`HTTP_API_TOKEN_REQUIRED` 0): then everyone on the local network can read the heater and control
+it. The token is required by default, also after an update from a firmware without the setting. It
+is required again after the API goes off and on, and after a factory reset. While no token is
+required:
+
+- the board ignores an `Authorization` header, right or wrong, so a client that sends one continues
+  to work;
+- the token stays saved. It works again when the token is required again. `HTTP_API_TOKEN_NEW` and
+  `HTTP_API_TOKEN_REVOKE` work as before and do not change the setting;
+- every `POST` must have `Content-Type: application/json`, else `400` `bad_parameter`. A form on
+  another website cannot send that type;
+- the `Host` and `Origin` checks below apply unchanged;
+- the page opens with no token prompt.
 
 **Every write is an app's command.** Each endpoint becomes the opcode an app sends (`SET_MODE`,
 `RUN_UNTIL`, `SET_HEAT_MODE`, `SET_POWER`, `SET_TARGET`, `ALERTS_CLEAR`) through the same command
@@ -856,10 +872,13 @@ lockout that would let anyone block the right one).
 **Other websites.** As for the WebSocket, the `Host` header must be the board's name or address
 (`421` otherwise, against DNS rebinding). A request with an `Origin` other than the board's own page
 is refused (`403`); a browser never sends the token header by itself, and the board answers no
-CORS preflight.
+CORS preflight. The answers have `Cross-Origin-Resource-Policy: same-origin`. So another website
+that is open in a browser on the same network cannot read the status or send a command, also with no
+token required.
 
 **The page.** While the switch is on, `GET /` serves the board's page (`esp32/web/`, embedded at
-compile time by `flamekeeper_net/web_page.py`, about 7 KB gzipped). Its content security policy
+compile time by `flamekeeper_net/web_page.py`, about 12 KB gzipped). It is one page with no outside
+file, light or dark as the system, and it uses only this API. Its content security policy
 allows only the board's own origin and the page's inline script by its sha256, computed when it is
 embedded; inline event handlers are refused at build time. While the switch is off, `GET /`
 answers `404` with one line: "This board's web page is off. Switch it on in the Flamekeeper app:

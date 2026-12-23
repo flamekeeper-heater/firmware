@@ -140,10 +140,18 @@ static const Field STATUS_FIELDS[] = {
     {"running_power_percent", Type::INTEGER, "%", true, FK_DOC("The power the heater is running at")},
     {"target_power_percent", Type::INTEGER, "%", false,
      FK_DOC("The power the heater heads for: the set power, or in temperature mode the thermostat's, before its ramp; 0 when off or priming")},
+    {"power_reason", Type::STRING, "", false,
+     FK_DOC("Why running_power_percent is, or is not, target_power_percent: at_target, not_heating, starting, ignition, "
+            "purge, warm_up, ramping, fan_behind, overheat_trim, board_hot, current_limit, stopping, fault, "
+            "thermostat_pause, unknown")},
     {"target_c", Type::NUMBER, "degC", false, FK_DOC("The target temperature")},
     {"room_c", Type::NUMBER, "degC", true, FK_DOC("The room temperature in use")},
     {"room_source", Type::STRING, "", false, FK_DOC("wired, bluetooth, home_assistant or intake: where room_c comes from")},
     {"heat_exchanger_c", Type::NUMBER, "degC", true, FK_DOC("Heat exchanger temperature")},
+    {"heat_exchanger_marks_c", Type::OBJECT, "degC", false,
+     FK_DOC("The heat exchanger temperatures that matter, as set now: cooldown_end (after a stop the fan runs until "
+            "it is below this), carbon_builds_below, carbon_burns_off_above (both null with Track carbon buildup off), "
+            "derate (above it the fuel is cut back), stop (above it the heater stops); null where not known")},
     {"intake_c", Type::NUMBER, "degC", true, FK_DOC("Intake air temperature")},
     {"board_c", Type::NUMBER, "degC", true, FK_DOC("Board temperature (the safety MCU's thermistor)")},
     {"supply_v", Type::NUMBER, "V", true, FK_DOC("Supply voltage")},
@@ -206,6 +214,9 @@ static const Field STATUS_FIELDS[] = {
     {"fuel_left_percent", Type::INTEGER, "%", true, FK_DOC("Fuel left; null with no tank size set in the app")},
     {"fuel_left_l", Type::NUMBER, "L", true, FK_DOC("Fuel left; null with no tank size set in the app")},
     {"tank_l", Type::NUMBER, "L", true, FK_DOC("The tank size set in the app; null with none")},
+    {"fuel_low_percent", Type::INTEGER, "%", false, FK_DOC("The low fuel alert's level set in the app; 0 is off")},
+    {"fuel_stop_percent", Type::INTEGER, "%", false,
+     FK_DOC("The fuel level at which the heater stops, set in the app; 0 is off")},
     {"fuel_rate_l_h", Type::NUMBER, "L/h", true,
      FK_DOC("The fuel the pump delivers now (its rate times the pump size set): 0 while it is idle; null when the "
             "heater does not answer")},
@@ -231,8 +242,9 @@ struct Error {
   const char *doc;
 };
 static const Error ERRORS[] = {
-    {400, "bad_parameter", FK_DOC("A parameter is missing, of the wrong type or out of range; text names it")},
-    {401, "bad_token", FK_DOC("No token, or a wrong one (Authorization: Bearer <token>)")},
+    {400, "bad_parameter", FK_DOC("A parameter is missing, of the wrong type or out of range; text names it. Also a POST without "
+                               "Content-Type: application/json while no token is required")},
+    {401, "bad_token", FK_DOC("No token, or a wrong one (Authorization: Bearer <token>). Never while the app has set that no token is required")},
     {403, "other_origin", FK_DOC("Sent by a page from another website; only the board's own page may call the API")},
     {404, "no_such_endpoint", FK_DOC("No such path or method under /api/http/v1/")},
     {409, "refused", FK_DOC("The board refused the command (for example a start while the heater is not off); "

@@ -245,6 +245,7 @@ second-level stop) is in `esp32/components/flamekeeper/automation.cpp`. The link
 | BAR-1 | ESP | NOTE | The barometer is a Tokmas "BMP388(TOKMAS)", NOT a Bosch part. It has DPS310-type registers (ID 0x0D reads 0x11), I2C address 0x76. The ESPHome bmp581 and bmp3xx components do not apply. |
 | BAR-2 | ESP | NOTE | Altitude trim needs (ASSUMED): 10 m resolution, 50 m absolute accuracy, down to 500 hPa. |
 | BAR-3 | ESP | REQ | Altitude trim minimum elevation (setting 0x127, 0 to 9000 m in steps of 10 m, default 1000 m): the altitude the heater's mixture is set for. The altitude trim counts from it: (smoothed altitude after the Altitude offset - minimum) / 1000 m x the reduction per 1000 m, and 0 below the minimum. |
+| API-1 | ESP | REQ | The web page and HTTP API are off by default and need a token by default. Only a paired app can set that no token is required. The token is required again after the API goes off and on, and after a factory reset. With no token required, another website open in a browser on the same network can neither read the status nor send a command. |
 | RF-1 | ESP | FACT | The board has no 433 MHz receiver and no RF_DATA line. The firmware has no 433 MHz code. |
 
 ## 12. Pin maps and signals between the processors

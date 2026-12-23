@@ -126,7 +126,7 @@ static void test_base64() {
 
 static void test_switch_and_token() {
   Rig r;
-  CHECK_EQ(r.a.status_flags(), 0x03);
+  CHECK_EQ(r.a.status_flags(), 0x0B);
   CHECK(r.a.dirty());
   // Off: every API path answers 503 off, before any token check or path lookup.
   r.a.set_on(false);
@@ -149,7 +149,7 @@ static void test_switch_and_token() {
   CHECK_EQ(r.get("/status", r.bearer()).status, 200);
   r.a.revoke_token();
   CHECK_EQ(r.get("/status", r.bearer()).status, 401);
-  CHECK_EQ(r.a.status_flags(), 0x01);
+  CHECK_EQ(r.a.status_flags(), 0x09);
   // The switch and the token stay over restarts.
   r.a.new_token(r.token);
   uint8_t saved[HttpApi::SERIALIZED_SIZE];
@@ -160,6 +160,63 @@ static void test_switch_and_token() {
   CHECK(!other.a.deserialize(saved, sizeof(saved) - 1));
   other.a.clear();
   CHECK(!other.a.on() && !other.a.has_token());
+}
+
+// No token required: a request needs none, but a page from another website still gets nothing. The
+// token is required again after off and on, and after a factory reset.
+static void test_no_token_required() {
+  Rig r;
+  uint8_t saved[HttpApi::SERIALIZED_SIZE];
+  r.a.serialize(saved);
+  CHECK_EQ(saved[0], 0x03);  // the record that 1.0.x wrote: a token is required
+  r.a.set_token_required(false);
+  CHECK_EQ(r.a.status_flags(), 0x0F);
+  CHECK_EQ(r.get("/status", "").status, 200);
+  for (int i = 0; i < 8; i++)
+    CHECK_EQ(r.get("/status", "Bearer wrong").status, 200);  // ignored, and not paced
+  // A write needs the JSON content type: a form on another website cannot send it.
+  auto post = [&](const char *type, const char *path, const char *body) {
+    HttpApi::Request q;
+    q.method = api::Method::POST;
+    q.path = std::string(api::PREFIX) + path;
+    q.body = body;
+    q.content_type = type;
+    return r.a.handle(q).status;
+  };
+  for (const char *type : {"", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data",
+                           "application/jsonx", "text/plain; application/json"}) {
+    CHECK_EQ(post(type, "/mode", "{\"mode\": \"heat\"}"), 400);
+    CHECK_EQ(post(type, "/alerts/clear", ""), 400);
+  }
+  CHECK(r.sent.empty());
+  CHECK_EQ(post("application/json; charset=utf-8", "/mode", "{\"mode\": \"heat\"}"), 200);
+  CHECK_EQ(r.sent.size(), 1);
+  // The setting stays over a restart, with the token. The token works when it is required again.
+  r.a.serialize(saved);
+  Rig other;
+  CHECK(other.a.deserialize(saved, sizeof(saved)) && !other.a.token_required());
+  other.a.set_token_required(true);
+  CHECK_EQ(other.get("/status", "").status, 401);
+  CHECK_EQ(other.get("/status", r.bearer()).status, 200);
+  r.a.set_on(false);
+  r.a.set_on(true);
+  CHECK(r.a.token_required());
+  CHECK_EQ(r.get("/status", "").status, 401);
+  r.a.set_token_required(false);
+  r.a.clear();
+  CHECK(r.a.token_required());
+}
+
+static void test_other_websites() {
+  const char *name = "heater.local", *ip = "10.0.0.5";
+  CHECK(fk::host_is_board("Heater.local:80", name, ip) && fk::host_is_board("10.0.0.5", name, ip));
+  for (const char *host : {"", ":80", "evil.example", "heater.local.evil.example", "10.0.0.50"})
+    CHECK(!fk::host_is_board(host, name, ip));
+  CHECK(!fk::host_is_board("", "", ""));  // a board with no address yet
+  CHECK(fk::origin_is_board("http://heater.local", name, ip) && fk::origin_is_board("http://10.0.0.5:80", name, ip));
+  for (const char *origin : {"null", "http://evil.example", "https://heater.local", "http://evil.example/heater.local",
+                             "http://heater.local@evil.example", "file://"})
+    CHECK(!fk::origin_is_board(origin, name, ip));
 }
 
 static void test_wrong_token_pace() {
@@ -252,6 +309,9 @@ static void test_status() {
   CHECK(has(s, "\"fuel_left_l\":null"));
   CHECK(has(s, "\"run_started_by\":null"));
   CHECK(has(s, "\"target_min_c\":5.0") && has(s, "\"target_max_c\":35.0") && has(s, "\"minutes_max\":1440"));
+  // The carbon marks are the settings; this heater has no exchanger parameters.
+  CHECK(has(s, "\"heat_exchanger_marks_c\":{\"cooldown_end\":null,\"carbon_builds_below\":135,"));
+  CHECK(has(s, "\"power_reason\":\"at_target\""));
   // The fuel rate in L/h: the pump's 2.5 Hz times the set pump size. It is null when the
   // heater is silent.
   char rate[48];
@@ -302,6 +362,8 @@ static void test_status_readback() {
 int main() {
   test_base64();
   test_switch_and_token();
+  test_no_token_required();
+  test_other_websites();
   test_wrong_token_pace();
   test_routing_and_checks();
   test_commands();

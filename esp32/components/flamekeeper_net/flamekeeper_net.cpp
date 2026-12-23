@@ -48,14 +48,10 @@ static const size_t API_BODY_MAX = 512;
 // ---------------------------------------------------------------- server task side
 
 // A host as a Host header or an Origin gives it ("name.local", "10.0.0.5", with or without ":80").
-bool FlamekeeperNet::host_match_(char *host) {
-  char *colon = strrchr(host, ':');  // ":80"
-  if (colon != nullptr && strchr(host, ']') == nullptr)
-    *colon = 0;
+bool FlamekeeperNet::host_match_(const char *host) {
   bool ok = false;
   if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
-    ok = (g_net->host_name_[0] != 0 && strcasecmp(host, g_net->host_name_) == 0) ||
-         (g_net->host_ip_[0] != 0 && strcmp(host, g_net->host_ip_) == 0);
+    ok = fk::host_is_board(host, g_net->host_name_, g_net->host_ip_);
     xSemaphoreGive(g_net->lock_);
   }
   return ok;
@@ -147,13 +143,12 @@ bool FlamekeeperNet::api_origin_ok_(httpd_req_t *req) {
   char origin[104] = {};
   if (len >= sizeof(origin) || httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK)
     return false;
-  static const char HTTP[] = "http://";
-  if (strncasecmp(origin, HTTP, sizeof(HTTP) - 1) != 0)
-    return false;
-  char *host = origin + sizeof(HTTP) - 1;
-  if (strchr(host, '/') != nullptr)
-    return false;
-  return host_match_(host);
+  bool ok = false;
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    ok = fk::origin_is_board(origin, g_net->host_name_, g_net->host_ip_);
+    xSemaphoreGive(g_net->lock_);
+  }
+  return ok;
 }
 
 esp_err_t FlamekeeperNet::api_send_(httpd_req_t *req, int status, const std::string &body) {
@@ -167,6 +162,7 @@ esp_err_t FlamekeeperNet::api_send_(httpd_req_t *req, int status, const std::str
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+  httpd_resp_set_hdr(req, "Cross-Origin-Resource-Policy", "same-origin");
   return httpd_resp_send(req, body.data(), body.size());
 }
 
@@ -184,6 +180,9 @@ esp_err_t FlamekeeperNet::api_handler_(httpd_req_t *req) {
     if (httpd_req_get_hdr_value_str(req, "Authorization", auth, sizeof(auth)) == ESP_OK)
       r.authorization = auth;
   }
+  char type[48] = {};
+  if (httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) == ESP_OK)
+    r.content_type = type;
   if (req->content_len > API_BODY_MAX)
     return api_send_(req, 400, "{\"error\":\"bad_parameter\",\"text\":\"The body is too long.\"}");
   r.body.resize(req->content_len);

@@ -94,7 +94,7 @@ class FlamekeeperNet : public Component {
   static esp_err_t ws_pre_handshake_(httpd_req_t *req);
   static esp_err_t ws_post_handshake_(httpd_req_t *req);
   static void close_fn_(httpd_handle_t hd, int fd);
-  static bool host_match_(char *host);
+  static bool host_match_(const char *host);
   static bool host_ok_(httpd_req_t *req);
   static bool origin_ok_(httpd_req_t *req);
 

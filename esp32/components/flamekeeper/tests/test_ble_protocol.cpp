@@ -1142,10 +1142,10 @@ static void test_events() {
   CHECK(std::string((const char *) out + 3, n - 3) == "no answer");
 }
 
-// HTTP_API_* (B0-B3): a build without the API says so; with it, the switch and the token reach the
+// HTTP_API_* (B0-B4): a build without the API says so; with it, the switch and the token reach the
 // board, from any app's link but never from the API itself (source 9).
 struct ApiBoard : FakeBoard {
-  bool on = false, token = false;
+  bool on = false, token = false, required = true;
   bool http_api_supported() const override { return true; }
   uint8_t http_api_flags() const override { return (on ? 1 : 0) | (token ? 2 : 0); }
   fk::Outcome http_api_set(bool v) override {
@@ -1163,6 +1163,10 @@ struct ApiBoard : FakeBoard {
   }
   fk::Outcome http_api_token_revoke() override {
     token = false;
+    return fk::Outcome::ok();
+  }
+  fk::Outcome http_api_token_required(bool v) override {
+    required = v;
     return fk::Outcome::ok();
   }
 };
@@ -1194,8 +1198,12 @@ static void test_http_api_commands() {
   CHECK_EQ(out[3], 3);
   run({9, ble::op::HTTP_API_TOKEN_REVOKE});
   CHECK(Result(out[2]) == Result::OK && !b.token);
-  run({10, 0xB4});  // 0xB4 is not used
-  CHECK(Result(out[2]) == Result::UNKNOWN_OPCODE);
+  run({10, ble::op::HTTP_API_TOKEN_REQUIRED, 0});
+  CHECK(Result(out[2]) == Result::OK && !b.required);
+  run({10, ble::op::HTTP_API_TOKEN_REQUIRED, 1});
+  CHECK(Result(out[2]) == Result::OK && b.required);
+  run({10, ble::op::HTTP_API_TOKEN_REQUIRED, 2});
+  CHECK(Result(out[2]) == Result::OUT_OF_RANGE);
   run({11, ble::op::HTTP_API_STATUS, 0});  // no arguments
   CHECK(Result(out[2]) == Result::BAD_LENGTH);
   // Over Wi-Fi and the relay too; never from the API itself.
@@ -1205,6 +1213,8 @@ static void test_http_api_commands() {
   link.t = fk::Transport::HTTP_API;
   run({13, ble::op::HTTP_API_SET, 1});
   CHECK(Result(out[2]) == Result::REFUSED && !b.on);
+  run({13, ble::op::HTTP_API_TOKEN_REQUIRED, 0});
+  CHECK(Result(out[2]) == Result::REFUSED && b.required);
   // A run started through the API is source 9, "Web page or API".
   run({14, ble::op::SET_MODE, 2});
   CHECK(Result(out[2]) == Result::OK);

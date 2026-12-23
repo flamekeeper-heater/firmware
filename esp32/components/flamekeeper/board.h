@@ -225,7 +225,7 @@ class BoardSettings {
   // The board's web page and HTTP API (http_api.h): the switch and the token, as text of
   // HTTP_API_TEXT characters. A build without them refuses with NOT_SUPPORTED.
   virtual bool http_api_supported() const { return false; }
-  virtual uint8_t http_api_flags() const { return 0; }  // bit 0 on, bit 1 a token
+  virtual uint8_t http_api_flags() const { return 0; }  // the HTTP_API_STATUS byte
   virtual Outcome http_api_set(bool on) {
     (void) on;
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
@@ -235,6 +235,10 @@ class BoardSettings {
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
   }
   virtual Outcome http_api_token_revoke() {
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  }
+  virtual Outcome http_api_token_required(bool required) {
+    (void) required;
     return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
   }
   // The history of readings (HISTORY_READ); nullptr when this board keeps none.

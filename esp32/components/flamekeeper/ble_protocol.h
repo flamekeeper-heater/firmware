@@ -143,10 +143,11 @@ static const uint8_t RELAY_SET = 0xA1;
 static const uint8_t RELAY_KEY = 0xA6;  // -> the relay public key, 65 bytes (REL-34)
 static const uint8_t PUSH_PREFS = 0xA2;
 static const uint8_t PUSH_PREFS_GET = 0xA3;
-static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1 a token
-static const uint8_t HTTP_API_SET = 0xB1;           // u8 0 off, 1 on (off deletes the token)
+static const uint8_t HTTP_API_STATUS = 0xB0;        // u8 flags: bit 0 on, bit 1 a token, bit 2 no token required, bit 3 HTTP_API_TOKEN_REQUIRED known
+static const uint8_t HTTP_API_SET = 0xB1;           // u8 0 off, 1 on (off deletes the token and requires a token again)
 static const uint8_t HTTP_API_TOKEN_NEW = 0xB2;     // answers the token, 22 characters
 static const uint8_t HTTP_API_TOKEN_REVOKE = 0xB3;
+static const uint8_t HTTP_API_TOKEN_REQUIRED = 0xB4;  // u8 1 a request needs the token, 0 it needs no token
 // -> u8 flags (bit 0 on, bit 1 a support session, bit 2 the end UTC known), u8 hours, u32 seconds
 // left, u32 end UTC, u8 n, the code (phones only)
 static const uint8_t SUPPORT_STATUS = 0xA4;

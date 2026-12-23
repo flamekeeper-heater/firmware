@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <ctime>
 #include <vector>
 
@@ -77,8 +78,10 @@ void HttpApi::set_on(bool on) {
   if (on == this->on_)
     return;
   this->on_ = on;
-  if (!on)
+  if (!on) {
     this->revoke_token();  // off deletes the token; after on, the API needs a new token
+    this->open_ = false;
+  }
   this->dirty_ = true;
 }
 
@@ -95,24 +98,35 @@ void HttpApi::revoke_token() {
   this->dirty_ = true;
 }
 
-uint8_t HttpApi::status_flags() const { return (this->on_ ? 0x01 : 0) | (this->has_token_ ? 0x02 : 0); }
+void HttpApi::set_token_required(bool required) {
+  if (required != this->open_)
+    return;
+  this->open_ = !required;
+  this->dirty_ = true;
+}
+
+uint8_t HttpApi::status_flags() const {
+  return (this->on_ ? 0x01 : 0) | (this->has_token_ ? 0x02 : 0) | (this->open_ ? 0x04 : 0) | 0x08;
+}
 
 void HttpApi::serialize(uint8_t out[SERIALIZED_SIZE]) const {
-  out[0] = (this->on_ ? 0x01 : 0) | (this->has_token_ ? 0x02 : 0);
+  out[0] = (this->on_ ? 0x01 : 0) | (this->has_token_ ? 0x02 : 0) | (this->open_ ? 0x04 : 0);
   memcpy(out + 1, this->token_, SECRET_SIZE);
 }
 
 bool HttpApi::deserialize(const uint8_t *in, size_t len) {
-  if (len != SERIALIZED_SIZE || (in[0] & ~0x03) != 0)
+  if (len != SERIALIZED_SIZE || (in[0] & ~0x07) != 0)
     return false;
   this->on_ = (in[0] & 0x01) != 0;
   this->has_token_ = (in[0] & 0x02) != 0;
+  this->open_ = (in[0] & 0x04) != 0;
   memcpy(this->token_, in + 1, SECRET_SIZE);
   return true;
 }
 
 void HttpApi::clear() {
   this->on_ = false;
+  this->open_ = false;
   this->revoke_token();
 }
 
@@ -240,6 +254,14 @@ const char *co_word(uint8_t co) {
   return co < 7 ? NAMES[co] : "not_fitted";
 }
 
+// The power reason codes of Telemetry byte 46 (PROTOCOL.md).
+const char *power_reason_word(uint8_t reason) {
+  static const char *const NAMES[] = {"at_target",     "not_heating", "starting",      "ignition",  "purge",
+                                      "warm_up",       "ramping",     "fan_behind",    "overheat_trim", "board_hot",
+                                      "current_limit", "stopping",    "fault",         "thermostat_pause"};
+  return reason < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[reason] : "unknown";
+}
+
 const char *source_word(Source s) {
   switch (s) {
     case Source::HOME_ASSISTANT: return "home_assistant";
@@ -276,10 +298,21 @@ std::string HttpApi::status_json() const {
   j.integer("power_percent", s.power);
   j.maybe_int("running_power_percent", s.power_pct);
   j.integer("target_power_percent", s.target_pct);
+  j.str("power_reason", power_reason_word(s.power_reason));
   j.number("target_c", s.target_c, 1);
   j.number("room_c", s.room_c, 1);
   j.str("room_source", room_word(s.room_source));
   j.number("heat_exchanger_c", s.heat_exchanger_c, 1);
+  const Controller::ExchangerParams &m = this->controller_.exchanger_params();
+  const Tuning &t = this->controller_.tuning();
+  const bool soot = t.extra(M_SOOT_TRACK) != 0;
+  Json marks;
+  marks.number("cooldown_end", this->controller_.param_number(m.cooldown_end), 0);
+  marks.number("carbon_builds_below", soot ? float(t.extra(M_SOOT_FLOOR)) : NAN, 0);
+  marks.number("carbon_burns_off_above", soot ? float(t.extra(M_BURNOFF_C)) : NAN, 0);
+  marks.number("derate", this->controller_.param_number(m.derate), 0);
+  marks.number("stop", this->controller_.param_number(m.stop), 0);
+  j.raw("heat_exchanger_marks_c", marks.done());
   j.number("intake_c", s.intake_c, 1);
   j.number("board_c", s.board_temp_c, 1);
   j.number("supply_v", s.supply_v, 2);
@@ -385,6 +418,8 @@ std::string HttpApi::status_json() const {
     j.null("fuel_left_l");
     j.null("tank_l");
   }
+  j.integer("fuel_low_percent", t.extra(F_LOW_ALERT));
+  j.integer("fuel_stop_percent", t.extra(F_STOP_AT));
   j.number("fuel_rate_l_h", fuel_rate_l_h(s, this->controller_.tuning()), 2);
   const Automation *a = this->controller_.automation();
   if (a != nullptr) {
@@ -538,6 +573,20 @@ bool to_number(const std::string &text, double &out) {
 
 // ---------------------------------------------------------------- requests
 
+bool host_is_board(std::string host, const char *name, const char *ip) {
+  const size_t colon = host.rfind(':');  // ":80"
+  if (colon != std::string::npos && host.find(']') == std::string::npos)
+    host.resize(colon);
+  return !host.empty() && (strcasecmp(host.c_str(), name) == 0 || host == ip);
+}
+
+bool origin_is_board(const std::string &origin, const char *name, const char *ip) {
+  static const char HTTP[] = "http://";
+  const size_t n = sizeof(HTTP) - 1;
+  return strncasecmp(origin.c_str(), HTTP, n) == 0 && origin.find('/', n) == std::string::npos &&
+         host_is_board(origin.substr(n), name, ip);
+}
+
 bool HttpApi::is_api_path(const std::string &path) {
   const size_t n = strlen(webapi::PREFIX);
   return path.compare(0, n, webapi::PREFIX) == 0 && (path.size() == n || path[n] == '/' || path[n] == '?');
@@ -561,6 +610,14 @@ bool HttpApi::token_ok_(const std::string &authorization) const {
   if (!base64url_decode16(text.c_str(), text.size(), given))
     return false;
   return equal_ct(given, SECRET_SIZE, this->token_, SECRET_SIZE);
+}
+
+// "application/json", with or without parameters ("; charset=utf-8").
+static bool is_json(const std::string &content_type) {
+  static const char JSON[] = "application/json";
+  const size_t n = sizeof(JSON) - 1;
+  return strncasecmp(content_type.c_str(), JSON, n) == 0 &&
+         (content_type.size() == n || content_type[n] == ';' || content_type[n] == ' ');
 }
 
 bool HttpApi::pace_wrong_(uint32_t now_ms) {
@@ -588,6 +645,12 @@ HttpApi::Reply HttpApi::handle(const Request &r) {
       e = &x;
   if (e == nullptr)
     return this->error_(404, "no_such_endpoint", "No such endpoint: " + path);
+  if (this->open_) {
+    // A form on another website cannot send this content type, and the board answers no preflight.
+    if (r.method == webapi::Method::POST && !is_json(r.content_type))
+      return this->error_(400, "bad_parameter", "Send Content-Type: application/json.");
+    return this->run_(*e, r.body);
+  }
   if (e->needs_token && !this->token_ok_(r.authorization)) {
     if (!this->pace_wrong_(r.now_ms))
       return this->error_(429, "too_many_wrong_tokens", "Too many wrong tokens; wait a second.");

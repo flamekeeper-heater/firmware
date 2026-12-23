@@ -38,13 +38,18 @@ class HttpApi {
 
   // --- the switch and the token (from the apps: HTTP_API_* opcodes) ---
   bool on() const { return this->on_; }
-  // Off deletes the token.
+  // Off deletes the token and requires a token again.
   void set_on(bool on);
   bool has_token() const { return this->has_token_; }
   // A new token that replaces the current token, as text: TEXT_SIZE characters and a terminating 0.
   void new_token(char out[TEXT_SIZE + 1]);
   void revoke_token();
-  // The flags in the HTTP_API_STATUS answer: bit 0 on, bit 1 a token exists.
+  // With no token required, each client on the network can read and control the heater. Only the
+  // Host and Origin checks and the JSON content type stop a page from another website.
+  bool token_required() const { return !this->open_; }
+  void set_token_required(bool required);
+  // The flags in the HTTP_API_STATUS answer: bit 0 on, bit 1 a token exists, bit 2 no token is
+  // required, bit 3 the board has HTTP_API_TOKEN_REQUIRED.
   uint8_t status_flags() const;
 
   // --- storage: the switch and the token ---
@@ -52,7 +57,7 @@ class HttpApi {
   bool deserialize(const uint8_t *in, size_t len);
   bool dirty() const { return this->dirty_; }
   void clean() { this->dirty_ = false; }
-  void clear();  // factory reset: off, no token
+  void clear();  // factory reset: off, no token, a token required
 
   // --- a request (its path relative to the server root, a query string permitted) ---
   struct Request {
@@ -60,6 +65,7 @@ class HttpApi {
     std::string path;
     std::string body;
     std::string authorization;  // the Authorization header, "" if none
+    std::string content_type;   // the Content-Type header, "" if none
     uint32_t now_ms{0};
   };
   struct Reply {
@@ -89,11 +95,19 @@ class HttpApi {
   std::string name_;
   bool on_{false};
   bool has_token_{false};
+  bool open_{false};  // no token is required
   uint8_t token_[SECRET_SIZE]{};
   uint32_t wrong_second_{0};
   uint8_t wrong_count_{0};
   bool dirty_{false};
 };
+
+// The checks before a request reaches the API. They stop a page from another website, also when no
+// token is required. name and ip are the board's own ("" when it has none); the port has no effect.
+// The Host header is the board's name or address (against DNS rebinding).
+bool host_is_board(std::string host, const char *name, const char *ip);
+// The Origin header is the board's own page: http://<its name or address>.
+bool origin_is_board(const std::string &origin, const char *name, const char *ip);
 
 // base64url without padding: 16 bytes <-> 22 characters.
 void base64url_encode16(const uint8_t in[16], char out[23]);

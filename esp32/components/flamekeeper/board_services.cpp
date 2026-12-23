@@ -1049,6 +1049,16 @@ Outcome BoardServices::http_api_token_revoke() {
   return Outcome::ok();
 }
 
+Outcome BoardServices::http_api_token_required(bool required) {
+  if (!this->http_api_)
+    return Outcome::refuse(Result::NOT_SUPPORTED, "no web page and API on this board");
+  if (!this->http_api_->on())
+    return Outcome::refuse(Result::REFUSED, "switch the web page and API on first");
+  this->http_api_->set_token_required(required);
+  ESP_LOGI(TAG, "Web page and API: %s", required ? "the token is required" : "no token is required");
+  return Outcome::ok();
+}
+
 // ---------------------------------------------------------------- BoardSettings
 
 Outcome BoardServices::set_pin(uint32_t pin) {

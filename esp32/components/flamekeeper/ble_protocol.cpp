@@ -1067,8 +1067,9 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
     case op::HTTP_API_STATUS:
     case op::HTTP_API_SET:
     case op::HTTP_API_TOKEN_NEW:
-    case op::HTTP_API_TOKEN_REVOKE: {
-      if (!need(opcode == op::HTTP_API_SET ? 1 : 0))
+    case op::HTTP_API_TOKEN_REVOKE:
+    case op::HTTP_API_TOKEN_REQUIRED: {
+      if (!need(opcode == op::HTTP_API_SET || opcode == op::HTTP_API_TOKEN_REQUIRED ? 1 : 0))
         break;
       if (link.transport() == Transport::HTTP_API)  // never through the API itself
         return result(req, opcode, Result::REFUSED, "set from the app", out, cap);
@@ -1083,6 +1084,11 @@ size_t handle_command(const uint8_t *in, size_t len, Controller &c, Link &link, 
         if (arg[0] > 1)
           return result(req, opcode, Result::OUT_OF_RANGE, "0 off, 1 on", out, cap);
         return outcome(req, opcode, board.http_api_set(arg[0] == 1), out, cap);
+      }
+      if (opcode == op::HTTP_API_TOKEN_REQUIRED) {
+        if (arg[0] > 1)
+          return result(req, opcode, Result::OUT_OF_RANGE, "0 no token, 1 token required", out, cap);
+        return outcome(req, opcode, board.http_api_token_required(arg[0] == 1), out, cap);
       }
       if (opcode == op::HTTP_API_TOKEN_REVOKE)
         return outcome(req, opcode, board.http_api_token_revoke(), out, cap);

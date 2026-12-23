@@ -107,6 +107,7 @@ class BoardServices : public BoardSettings, public SupportControl {
   Outcome http_api_set(bool on) override;
   Outcome http_api_token_new(char out[HTTP_API_TEXT + 1]) override;
   Outcome http_api_token_revoke() override;
+  Outcome http_api_token_required(bool required) override;
   Outcome name_set(const uint8_t *name, size_t len) override;
   // The hub sets the Home Assistant room sensor (the same path as its text entity).
   void on_ha_room_entity(std::function<bool(const char *, size_t)> &&set) { this->ha_room_entity_ = std::move(set); }
