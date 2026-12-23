@@ -69,6 +69,16 @@ class FlamekeeperNet : public Component {
     uint32_t state_ms{0}, telemetry_ms{0}, info_ms{0}, ping_ms{0};
     bool closing{false};
   };
+  // POST /update: a task of its own reads the body, so the server continues with the other
+  // connections. It gives each part to the main loop, which writes it to flash.
+  struct Upload {
+    enum Step : uint8_t { BEGIN, DATA, STALLED } step;
+    fk::HttpApi::Request request;
+    fk::HttpApi::Reply reply;
+    httpd_req_t *http{nullptr};
+    size_t len{0};
+    uint8_t buf[4096];  // one flash sector
+  };
 
   bool start_server_();
   void handle_(Inbox &in, uint32_t now);
@@ -90,6 +100,11 @@ class FlamekeeperNet : public Component {
   static bool api_origin_ok_(httpd_req_t *req);
   static esp_err_t api_send_(httpd_req_t *req, int status, const std::string &body);
   void api_loop_();
+  static esp_err_t upload_start_(httpd_req_t *req, fk::HttpApi::Request &&r);
+  static void upload_task_(void *arg);
+  static void upload_run_(Upload &u);
+  static void upload_step_(Upload &u, Upload::Step step);  // to the main loop, and waits for its answer
+  void upload_loop_();
   static esp_err_t ws_handler_(httpd_req_t *req);
   static esp_err_t ws_pre_handshake_(httpd_req_t *req);
   static esp_err_t ws_post_handshake_(httpd_req_t *req);
@@ -128,6 +143,9 @@ class FlamekeeperNet : public Component {
   fk::HttpApi::Request api_req_;
   fk::HttpApi::Reply api_reply_;
   SemaphoreHandle_t api_done_{nullptr};
+  bool upload_busy_{false};           // one upload at a time (under lock_)
+  Upload *upload_pending_{nullptr};   // the part that waits for the main loop (under lock_)
+  SemaphoreHandle_t upload_done_{nullptr};
 };
 
 }  // namespace flamekeeper_net

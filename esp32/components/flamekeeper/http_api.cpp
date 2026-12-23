@@ -452,6 +452,23 @@ std::string HttpApi::status_json() const {
   l.integer("power_step_percent", 1);
   l.integer("minutes_max", webapi::MINUTES_MAX);
   j.raw("limits", l.done());
+  j.str("firmware", this->firmware_.c_str());
+  j.integer("firmware_build", long(this->build_utc_));
+  if (this->updates_ == nullptr) {
+    j.null("update");
+  } else {
+    UpdateStatus us;
+    this->updates_->update_status(us);
+    static const char *const LAST[] = {"none", "installed", "went_back", "dropped"};
+    Json u;
+    u.str("state", us.state == UpdateState::INSTALLING   ? "installing"
+                   : us.state != UpdateState::NONE       ? "receiving"
+                   : this->updates_->confirming()        ? "confirming"
+                                                         : "none");
+    u.integer("percent", us.size != 0 ? long(uint64_t(us.received) * 100 / us.size) : 0);
+    u.str("last", LAST[uint8_t(us.last)]);
+    j.raw("update", u.done());
+  }
   return j.done();
 }
 
@@ -612,11 +629,10 @@ bool HttpApi::token_ok_(const std::string &authorization) const {
   return equal_ct(given, SECRET_SIZE, this->token_, SECRET_SIZE);
 }
 
-// "application/json", with or without parameters ("; charset=utf-8").
-static bool is_json(const std::string &content_type) {
-  static const char JSON[] = "application/json";
-  const size_t n = sizeof(JSON) - 1;
-  return strncasecmp(content_type.c_str(), JSON, n) == 0 &&
+// The content type, with or without parameters ("; charset=utf-8").
+static bool is_type(const std::string &content_type, const char *want) {
+  const size_t n = strlen(want);
+  return strncasecmp(content_type.c_str(), want, n) == 0 &&
          (content_type.size() == n || content_type[n] == ';' || content_type[n] == ' ');
 }
 
@@ -632,31 +648,101 @@ bool HttpApi::pace_wrong_(uint32_t now_ms) {
   return true;
 }
 
-HttpApi::Reply HttpApi::handle(const Request &r) {
-  if (!this->on_)
-    return this->error_(503, "off", "The web page and API are switched off in the Flamekeeper app.");
-  std::string path = r.path.substr(strlen(webapi::PREFIX));
-  size_t q = path.find('?');
-  if (q != std::string::npos)
-    path.resize(q);
-  const webapi::Endpoint *e = nullptr;
+// The path after PREFIX, without the query string.
+static std::string endpoint_path(const std::string &path) {
+  const std::string p = path.substr(strlen(webapi::PREFIX));
+  return p.substr(0, p.find('?'));
+}
+
+static const webapi::Endpoint *find_endpoint(webapi::Method method, const std::string &path) {
   for (const webapi::Endpoint &x : webapi::ENDPOINTS)
-    if (x.method == r.method && path == x.path)
-      e = &x;
-  if (e == nullptr)
-    return this->error_(404, "no_such_endpoint", "No such endpoint: " + path);
-  if (this->open_) {
-    // A form on another website cannot send this content type, and the board answers no preflight.
-    if (r.method == webapi::Method::POST && !is_json(r.content_type))
-      return this->error_(400, "bad_parameter", "Send Content-Type: application/json.");
-    return this->run_(*e, r.body);
+    if (x.method == method && path == x.path)
+      return &x;
+  return nullptr;
+}
+
+const webapi::Endpoint *HttpApi::admit_(const Request &r, Reply &refusal) {
+  if (!this->on_) {
+    refusal = this->error_(503, "off", "The web page and API are switched off in the Flamekeeper app.");
+    return nullptr;
   }
-  if (e->needs_token && !this->token_ok_(r.authorization)) {
-    if (!this->pace_wrong_(r.now_ms))
-      return this->error_(429, "too_many_wrong_tokens", "Too many wrong tokens; wait a second.");
-    return this->error_(401, "bad_token", "No token, or a wrong one: send Authorization: Bearer <token>.");
+  const std::string path = endpoint_path(r.path);
+  const webapi::Endpoint *e = find_endpoint(r.method, path);
+  if (e == nullptr) {
+    refusal = this->error_(404, "no_such_endpoint", "No such endpoint: " + path);
+    return nullptr;
   }
-  return this->run_(*e, r.body);
+  if (!this->open_ && e->needs_token && !this->token_ok_(r.authorization)) {
+    refusal = this->pace_wrong_(r.now_ms)
+                  ? this->error_(401, "bad_token", "No token, or a wrong one: send Authorization: Bearer <token>.")
+                  : this->error_(429, "too_many_wrong_tokens", "Too many wrong tokens; wait a second.");
+    return nullptr;
+  }
+  // A form on another website cannot send these content types, and the board answers no preflight.
+  const char *want = e->action == webapi::Action::UPDATE                       ? webapi::IMAGE_TYPE
+                     : this->open_ && r.method == webapi::Method::POST ? "application/json"
+                                                                       : nullptr;
+  if (want != nullptr && !is_type(r.content_type, want)) {
+    refusal = this->error_(400, "bad_parameter", std::string("Send Content-Type: ") + want + ".");
+    return nullptr;
+  }
+  return e;
+}
+
+HttpApi::Reply HttpApi::handle(const Request &r) {
+  Reply refusal;
+  const webapi::Endpoint *e = this->admit_(r, refusal);
+  return e != nullptr ? this->run_(*e, r.body) : refusal;
+}
+
+// ---------------------------------------------------------------- POST /update
+
+void HttpApi::set_firmware(const uint8_t version[3], uint32_t build_utc) {
+  char b[16];
+  snprintf(b, sizeof(b), "%u.%u.%u", version[0], version[1], version[2]);
+  this->firmware_ = b;
+  this->build_utc_ = build_utc;
+}
+
+bool HttpApi::is_update(const Request &r) {
+  const webapi::Endpoint *e = find_endpoint(r.method, endpoint_path(r.path));
+  return e != nullptr && e->action == webapi::Action::UPDATE;
+}
+
+HttpApi::Reply HttpApi::update_begin(const Request &r, uint32_t size) {
+  Reply refusal;
+  if (this->admit_(r, refusal) == nullptr)
+    return refusal;
+  if (this->updates_ == nullptr)
+    return this->outcome_reply_(Result::NOT_SUPPORTED, "this build takes no firmware updates");
+  if (size == 0)
+    return this->error_(400, "bad_parameter", "Send the image as the body, with its Content-Length.");
+  const Outcome o = this->updates_->stream_begin(size);
+  return this->outcome_reply_(o.result, o.reason);
+}
+
+HttpApi::Reply HttpApi::update_data(const uint8_t *data, size_t len) {
+  if (!this->on_) {
+    this->updates_->stream_drop();
+    return this->error_(503, "off", "The web page and API were switched off in the Flamekeeper app.");
+  }
+  const Outcome o = this->updates_->stream_data(data, len);
+  return this->outcome_reply_(o.result, o.reason);
+}
+
+HttpApi::Reply HttpApi::update_stalled() {
+  this->updates_->stream_drop();
+  return this->error_(408, "upload_stalled", "The image stopped arriving. Nothing changed on the board.");
+}
+
+// ---------------------------------------------------------------- the other endpoints
+
+HttpApi::Reply HttpApi::outcome_reply_(Result res, const std::string &text) const {
+  if (res == Result::OK)
+    return Reply{200, "{\"ok\":true}"};
+  if (res == Result::OUT_OF_RANGE || res == Result::BAD_LENGTH)
+    return this->error_(400, "bad_parameter", text.empty() ? "a parameter is out of range" : text);
+  return this->error_(409, "refused", text.empty() ? "refused" : text, int(res));
 }
 
 HttpApi::Reply HttpApi::command_reply_(const uint8_t *cmd, size_t len, int *result_out) {
@@ -667,12 +753,7 @@ HttpApi::Reply HttpApi::command_reply_(const uint8_t *cmd, size_t len, int *resu
   const Result res = Result(out[2]);
   if (result_out != nullptr)
     *result_out = int(res);
-  std::string text(reinterpret_cast<const char *>(out + 3), n - 3);
-  if (res == Result::OK)
-    return Reply{200, "{\"ok\":true}"};
-  if (res == Result::OUT_OF_RANGE || res == Result::BAD_LENGTH)
-    return this->error_(400, "bad_parameter", text.empty() ? "a parameter is out of range" : text);
-  return this->error_(409, "refused", text.empty() ? "refused" : text, int(res));
+  return this->outcome_reply_(res, std::string(reinterpret_cast<const char *>(out + 3), n - 3));
 }
 
 HttpApi::Reply HttpApi::run_(const webapi::Endpoint &e, const std::string &body) {
@@ -778,6 +859,8 @@ HttpApi::Reply HttpApi::run_(const webapi::Endpoint &e, const std::string &body)
       cmd[2] = 0xFF;
       cmd[3] = 0xFF;
       return this->command_reply_(cmd, 4);
+    case webapi::Action::UPDATE:
+      break;  // update_begin() takes it
   }
   return this->error_(404, "no_such_endpoint", "No such endpoint");
 }

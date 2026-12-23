@@ -103,15 +103,21 @@ that key. To go back to official releases, flash an official image over USB.
 4. **Set it up from the app.** Open the Flamekeeper app near the heater and pair with the PIN on the
    board's label. Wi-Fi and Home Assistant stay off until you switch them on there.
 
-5. **Later updates.** A release build updates through the app's board update, which checks that
-   the heater is off. A development build (`flamekeeper-rev-a2-dev.yaml`: the same board with
+5. **Later updates.** A release build updates from the app, or from a computer through the board's
+   HTTP API (signed images only; switch the API on in the app). Both need the heater off:
+
+   ```bash
+   FLAMEKEEPER_API_TOKEN=... tools/http_update.py <board address> signed.bin   # or: published
+   ```
+
+   A development build (`flamekeeper-rev-a2-dev.yaml`: the same board with
    ESPHome's native OTA) also takes updates from a computer on the network, with the heater off:
 
    ```bash
    tools/flash_signed.sh flamekeeper-rev-a2-dev.yaml <board address>
    ```
 
-   A board that runs a release build gets the development build over USB (step 3) or from the app.
+   A board that runs a release build gets the development build over USB (step 3) or through the HTTP API.
 
 6. **The safety MCU's firmware** comes inside the ESP32's, and the board installs it by itself
    when the safety MCU runs another version, with the heater off and cold (up to 3 tries, then the

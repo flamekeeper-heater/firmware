@@ -3,6 +3,7 @@
 #include "fake_heater.h"
 
 #include "../board_update.h"
+#include "../http_api.h"
 
 using fk::Mode;
 using fk::Result;
@@ -105,9 +106,9 @@ static void test_full_update() {
   CHECK_EQ(r.flash.ends, 1);
   CHECK(r.saved.pending == 1 && r.saved.new_slot == SLOT_B);
   CHECK(r.c.set_mode(Mode::HEAT, fk::Source::PHONE).result == Result::BUSY);  // until the restart
-  r.step(500);
+  r.step(4000);  // the first pass after the check of the image, which takes seconds
   CHECK(!r.flash.restarted);
-  r.step(600);
+  r.step(1100);
   CHECK(r.flash.restarted);
 }
 
@@ -316,6 +317,119 @@ static void test_restart_outcome() {
   }
 }
 
+// POST /update: the same update through the HTTP API.
+struct WebRig : Rig {
+  fk::HttpApi api{c, [](uint8_t *out, size_t n) { std::memset(out, 7, n); }, nullptr, nullptr};
+  fk::HttpApi::Request req;
+
+  WebRig() {
+    api.set_on(true);
+    api.set_updates(&u);
+    char token[fk::HttpApi::TEXT_SIZE + 1];
+    api.new_token(token);
+    req.method = fk::webapi::Method::POST;
+    req.path = "/api/http/v1/update";
+    req.content_type = "application/octet-stream";
+    req.authorization = std::string("Bearer ") + token;
+  }
+  fk::HttpApi::Reply start() { return api.update_begin(req, uint32_t(image.size())); }
+  // The bytes [at, end) in parts, as the board reads them; the first answer that is not 200, else the last.
+  fk::HttpApi::Reply upload(size_t at, size_t end) {
+    fk::HttpApi::Reply x;
+    for (; at < end && x.status == 200; at += 4096)
+      x = api.update_data(image.data() + at, std::min<size_t>(4096, end - at));
+    return x;
+  }
+  bool idle() { return !u.running() && !c.status().board_updating; }
+};
+
+static bool says(const fk::HttpApi::Reply &x, int status, const char *part) {
+  return x.status == status && x.body.find(part) != std::string::npos;
+}
+
+static void test_http_update() {
+  {
+    WebRig r;
+    CHECK(fk::HttpApi::is_update(r.req));
+    CHECK_EQ(r.start().status, 200);
+    CHECK(r.c.set_mode(Mode::HEAT, fk::Source::HOME_ASSISTANT).result == Result::BUSY);
+    CHECK_EQ(r.upload(0, 4096).status, 200);
+    CHECK(r.api.status_json().find("\"update\":{\"state\":\"receiving\",\"percent\":40,") != std::string::npos);
+    // One update at a time: a phone cannot start one, and its data does not enter this image.
+    uint32_t off;
+    CHECK(r.begin(&off).result == Result::BUSY);
+    r.send(4096, 240);
+    CHECK(r.status().received == 4096);
+    CHECK(says(r.start(), 409, "\"result\":34"));
+    CHECK_EQ(r.upload(4096, r.image.size()).status, 200);
+    CHECK(r.flash.written == r.image && r.flash.ends == 1 && r.saved.pending == 1);
+  }
+  {
+    // Not signed by a trusted key: refused, nothing selected, starts permitted again.
+    WebRig r;
+    r.flash.end_result = fk::UpdateFlash::End::BAD_IMAGE;
+    CHECK_EQ(r.start().status, 200);
+    CHECK(says(r.upload(0, r.image.size()), 409, "\"result\":44"));
+    r.step(5000);
+    CHECK(r.idle() && !r.flash.restarted && r.saved.pending == 0);
+  }
+  {
+    // The heater runs: refused at the start. It runs at the end (it did not answer at the start):
+    // refused, and the board drops the image.
+    WebRig r;
+    r.h.st.state = fk::HeaterState::COOLING;
+    CHECK(says(r.start(), 409, "\"result\":32") && !r.flash.began);
+    r.h.st.answering = false;
+    CHECK_EQ(r.start().status, 200);
+    r.h.st.answering = true;
+    CHECK(says(r.upload(0, r.image.size()), 409, "\"result\":32"));
+    CHECK(r.idle() && r.flash.ends == 0);
+  }
+  {
+    // A cut upload: the running build stays, and the next upload starts from 0.
+    WebRig r;
+    CHECK_EQ(r.start().status, 200);
+    CHECK_EQ(r.upload(0, 8192).status, 200);
+    CHECK(says(r.api.update_stalled(), 408, "upload_stalled"));
+    CHECK(r.idle() && r.flash.aborted && r.flash.ends == 0 && r.saved.pending == 0);
+    CHECK_EQ(r.start().status, 200);
+    CHECK_EQ(r.upload(0, r.image.size()).status, 200);
+    CHECK(r.flash.written == r.image);
+  }
+  {
+    // A phone stops the upload and starts its own: the rest of the upload does not touch it.
+    WebRig r;
+    uint32_t off;
+    CHECK_EQ(r.start().status, 200);
+    r.u.update_abort();
+    CHECK(r.begin(&off).accepted());
+    CHECK_EQ(r.upload(0, 4096).status, 409);
+    r.api.update_stalled();
+    CHECK(r.u.running() && r.status().received == 0);
+  }
+}
+
+// Who can send an update: the token as for the rest of the API, and never a page from another
+// website (a browser sends these content types, or none, without asking the board).
+static void test_http_update_access() {
+  WebRig r;
+  const std::string token = r.req.authorization;
+  r.req.authorization = "";
+  CHECK_EQ(r.start().status, 401);
+  r.api.set_token_required(false);
+  for (const char *type : {"", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"}) {
+    r.req.content_type = type;
+    CHECK_EQ(r.start().status, 400);
+  }
+  CHECK(!r.flash.began);
+  r.req.content_type = "application/octet-stream";
+  CHECK_EQ(r.start().status, 200);
+  r.api.update_stalled();
+  r.api.set_on(false);
+  r.req.authorization = token;
+  CHECK_EQ(r.start().status, 503);
+}
+
 int main() {
   test_full_update();
   test_offsets_and_resume();
@@ -323,5 +437,7 @@ int main() {
   test_sizes_and_kept_image();
   test_finish_checks();
   test_restart_outcome();
+  test_http_update();
+  test_http_update_access();
   return report("board_update");
 }

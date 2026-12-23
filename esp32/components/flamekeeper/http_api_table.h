@@ -35,7 +35,7 @@ enum class Method : uint8_t { GET, POST };
 enum class Type : uint8_t { INTEGER, NUMBER, STRING, BOOLEAN, OBJECT, ARRAY };
 
 // What an endpoint does after the check of its parameters.
-enum class Action : uint8_t { STATUS, MODE, HEAT_MODE, POWER, TARGET, ALERTS_CLEAR };
+enum class Action : uint8_t { STATUS, MODE, HEAT_MODE, POWER, TARGET, ALERTS_CLEAR, UPDATE };
 
 static const char *const MODES[] = {"off", "heat", "fan"};
 static const char *const HEAT_MODES[] = {"power", "temperature"};
@@ -63,6 +63,9 @@ struct Endpoint {
   const char *example_body;    // "" none
   const char *example_answer;
 };
+
+// The body of POST /update is the image itself, not JSON.
+static const char *const IMAGE_TYPE = "application/octet-stream";
 
 static const Param MODE_PARAMS[] = {
     {"mode", Type::STRING, "", 0, 0, MODES, 3, true,
@@ -112,6 +115,15 @@ static const Endpoint ENDPOINTS[] = {
     {Method::POST, "/alerts/clear", Action::ALERTS_CLEAR, true, nullptr, 0, FK_DOC("Clear the alerts"),
      FK_DOC("Clears the alerts that can be cleared; an alert whose cause is still there comes back."), "",
      "{\"ok\": true}"},
+    {Method::POST, "/update", Action::UPDATE, true, nullptr, 0, FK_DOC("Install a board firmware image"),
+     FK_DOC("The body is a signed Flamekeeper firmware image for this board, as published, with its Content-Length "
+            "and Content-Type: application/octet-stream (always). The heater must be off, and no start is accepted "
+            "during the update. The board installs the image only when all of it arrived and its signature is "
+            "good; a signed older version is accepted too. A cut upload, or 15 s with no data, changes nothing. The "
+            "answer comes when the image is installed; about 1 s later the board restarts into it. After that, "
+            "status.update.last is installed (after 1 minute) or went_back (the image did not start, and the board "
+            "runs its previous firmware)."),
+     "", "{\"ok\": true}"},
 };
 static const size_t ENDPOINT_COUNT = sizeof(ENDPOINTS) / sizeof(ENDPOINTS[0]);
 
@@ -232,6 +244,13 @@ static const Field STATUS_FIELDS[] = {
     {"limits", Type::OBJECT, "", false,
      FK_DOC("What the board enforces: target_min_c, target_max_c, target_step_c, power_min_percent, "
             "power_max_percent, power_step_percent, minutes_max")},
+    {"firmware", Type::STRING, "", false, FK_DOC("The version of the board firmware that runs")},
+    {"firmware_build", Type::INTEGER, "s", false,
+     FK_DOC("The build time of that firmware, Unix seconds (the build of its release manifest)")},
+    {"update", Type::OBJECT, "", true,
+     FK_DOC("Board firmware updates, from the app or POST /update: {\"state\" (none, receiving, installing, or "
+            "confirming in the first minute of a new build), \"percent\" (received, 0 with no update), \"last\" (the "
+            "last update: none, installed, went_back, dropped)}; null on a board that takes no updates")},
 };
 static const size_t STATUS_FIELD_COUNT = sizeof(STATUS_FIELDS) / sizeof(STATUS_FIELDS[0]);
 
@@ -243,10 +262,11 @@ struct Error {
 };
 static const Error ERRORS[] = {
     {400, "bad_parameter", FK_DOC("A parameter is missing, of the wrong type or out of range; text names it. Also a POST without "
-                               "Content-Type: application/json while no token is required")},
+                               "Content-Type: application/json while no token is required, and a POST /update without its own content type")},
     {401, "bad_token", FK_DOC("No token, or a wrong one (Authorization: Bearer <token>). Never while the app has set that no token is required")},
     {403, "other_origin", FK_DOC("Sent by a page from another website; only the board's own page may call the API")},
     {404, "no_such_endpoint", FK_DOC("No such path or method under /api/http/v1/")},
+    {408, "upload_stalled", FK_DOC("The image stopped arriving for 15 s, or took more than 5 minutes; nothing changed")},
     {409, "refused", FK_DOC("The board refused the command (for example a start while the heater is not off); "
                             "result is the protocol's result code, text says why")},
     {421, "wrong_host", FK_DOC("The Host header is not the board's name or address (another website's trick)")},

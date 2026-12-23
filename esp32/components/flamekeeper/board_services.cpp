@@ -295,6 +295,10 @@ void BoardServices::setup() {
       memcpy(this->name_, np.data, np.len);
   }
   this->http_api_->set_name(this->name());
+  BoardInfo build;
+  this->info(build);
+  this->http_api_->set_firmware(build.version, build.build_utc);
+  this->http_api_->set_updates(this->board_update());
   this->http_api_pref_ = global_preferences->make_preference<HttpApiPref>(fnv1_hash("flamekeeper_http_api"), true);
   {
     HttpApiPref hp{};

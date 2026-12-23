@@ -828,8 +828,10 @@ the endpoints; this section gives the rules around them.
 
 **Endpoints** (under `/api/http/v1`): `GET /status` (state, live readings, the current run, fault,
 alerts, fuel and the limits the board enforces), `POST /mode` (off, heat or fan, with optional
-`minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target` and `POST /alerts/clear`. Bodies and answers are JSON; temperatures are °C. Never through it:
-priming, fault reset, a carbon buildup reset, a new glow plug, firmware updates, heater parameters, and every
+`minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target`, `POST /alerts/clear`
+and `POST /update` ([a signed firmware image](#updates-over-the-http-api)). Bodies and answers are JSON,
+except that image; temperatures are °C. Never through it:
+priming, fault reset, a carbon buildup reset, a new glow plug, heater parameters, and every
 access or security setting (Wi-Fi, Home Assistant, the relay, push, the PIN, the API's own switch,
 its token and whether it is required).
 
@@ -842,8 +844,8 @@ sees the traffic on the local network can copy it: plain HTTP is accepted for th
 app says so next to the switch.
 
 **No token required.** An app can set that the API and the page need no token
-(`HTTP_API_TOKEN_REQUIRED` 0): then everyone on the local network can read the heater and control
-it. The token is required by default, also after an update from a firmware without the setting. It
+(`HTTP_API_TOKEN_REQUIRED` 0): then everyone on the local network can read the heater, control it
+and install a signed firmware image. The token is required by default, also after an update from a firmware without the setting. It
 is required again after the API goes off and on, and after a factory reset. While no token is
 required:
 
@@ -851,12 +853,12 @@ required:
   to work;
 - the token stays saved. It works again when the token is required again. `HTTP_API_TOKEN_NEW` and
   `HTTP_API_TOKEN_REVOKE` work as before and do not change the setting;
-- every `POST` must have `Content-Type: application/json`, else `400` `bad_parameter`. A form on
-  another website cannot send that type;
+- every `POST` must have `Content-Type: application/json`, else `400` `bad_parameter` (`/update` has
+  its own type, always). A form on another website cannot send that type;
 - the `Host` and `Origin` checks below apply unchanged;
 - the page opens with no token prompt.
 
-**Every write is an app's command.** Each endpoint becomes the opcode an app sends (`SET_MODE`,
+**Every write is an app's command.** Each endpoint but `/update` becomes the opcode an app sends (`SET_MODE`,
 `RUN_UNTIL`, `SET_HEAT_MODE`, `SET_POWER`, `SET_TARGET`, `ALERTS_CLEAR`) through the same command
 handler, with source 9 ("Web page or API"). So it meets the same checks and refusals; a refusal is
 `409` with the result code and its text. A run started here has no Home Assistant failsafe, like an
@@ -864,7 +866,7 @@ app's.
 
 **Errors** are JSON, `{"error": <name>, "text": ...}`, with a name a client can test:
 `bad_parameter` 400, `bad_token` 401, `other_origin` 403, `no_such_endpoint` 404,
-`refused` 409, `wrong_host` 421, `too_many_wrong_tokens` 429, `off` and `busy` 503. While switched off
+`upload_stalled` 408, `refused` 409, `wrong_host` 421, `too_many_wrong_tokens` 429, `off` and `busy` 503. While switched off
 every API path answers `503 off`, before any token check. Wrong tokens and codes are paced for the
 whole board: at most 5 a second, then `429` (a 128-bit token cannot be guessed, so there is no
 lockout that would let anyone block the right one).
@@ -873,8 +875,8 @@ lockout that would let anyone block the right one).
 (`421` otherwise, against DNS rebinding). A request with an `Origin` other than the board's own page
 is refused (`403`); a browser never sends the token header by itself, and the board answers no
 CORS preflight. The answers have `Cross-Origin-Resource-Policy: same-origin`. So another website
-that is open in a browser on the same network cannot read the status or send a command, also with no
-token required.
+that is open in a browser on the same network cannot read the status, send a command or send an image, also
+with no token required.
 
 **The page.** While the switch is on, `GET /` serves the board's page (`esp32/web/`, embedded at
 compile time by `flamekeeper_net/web_page.py`, about 12 KB gzipped). It is one page with no outside
@@ -886,7 +888,8 @@ Settings › API." Every other path answers a bare `404`.
 
 **Requests and the main loop.** The HTTP server's task hands one request at a time to the main loop
 and waits up to 2 s for the answer (`503 busy` otherwise). Requests use the server's sockets
-(`http_sockets`), not the WebSocket session limit; a body over 512 bytes is refused.
+(`http_sockets`), not the WebSocket session limit; a body over 512 bytes is refused. Only
+`POST /update` is different: a task of its own reads the image, so the other connections continue.
 
 ## Home Assistant on demand
 
@@ -1099,7 +1102,7 @@ in the phone's Bluetooth settings before pairing again with the label's PIN. Wha
 ### What an app that is in can do
 
 Everything Home Assistant can do through the entities listed above, plus the Wi-Fi settings, the
-PIN, the Home Assistant switch and key, and board firmware updates over Bluetooth. All phone apps
+PIN, the Home Assistant switch and key, and board firmware updates (from the app over Bluetooth only). All phone apps
 are equal; there are no roles.
 
 ### Home Assistant failsafe
@@ -1812,7 +1815,7 @@ switch" (function 20 only, otherwise refused).
 
 The phone app installs a new build of the board's own firmware (not the heater's), downloaded from
 the release manifest for its board, **over Bluetooth only**: near the heater, on one bonded,
-encrypted connection. The board accepts only images signed by the project's release key, checks
+encrypted connection. The [HTTP API](#updates-over-the-http-api) also takes an image. The board accepts only images signed by the project's release key, checks
 them before switching to them, and falls back to the previous build if the new one does not come
 up. (Flashing from a computer with ESPHome, and the safety MCU's own update through the ESP32, are
 separate.)
@@ -1844,7 +1847,7 @@ it speaks `min_protocol`'s major. The image is the signed app image as published
 
 - Over Bluetooth only: `UPDATE_BEGIN` over Wi-Fi or the relay is refused with `28` ("firmware
   updates go over Bluetooth"). `UPDATE_STATUS`, `UPDATE_FINISH` and `UPDATE_ABORT` are allowed over
-  every transport (FINISH only installs bytes that came over Bluetooth).
+  every transport (FINISH only installs bytes that the board has: from Bluetooth or the HTTP API).
 - Only with the heater off: `UPDATE_BEGIN` is refused with `20` unless the heater state is off, or
   the heater does not answer at all (a board that cannot reach its heater can still be fixed).
 - While an update runs (State flag bit 4), every heater start is refused with `22`, from every
@@ -1854,6 +1857,9 @@ it speaks `min_protocol`'s major. The image is the signed app image as published
   is dropped: after 5 minutes without data (State bit 4 clears; starts are allowed again), by
   `UPDATE_ABORT` from any phone, or by a restart of the board (the next `UPDATE_BEGIN` starts from
   0).
+- An upload over the HTTP API is one such update, with a SHA-256 of zeros in `UPDATE_STATUS`: while it
+  runs, `UPDATE_BEGIN` is refused with `22`, and `UPDATE_ABORT` stops it.
+- The board accepts a signed older version. Only the app and the manifest compare versions.
 - Any bonded phone may update. Starting one changes nothing on the heater.
 
 **Commands.**
@@ -1913,7 +1919,43 @@ that crashes or restarts before then is replaced by the previous build at its ne
 app rollback), which can take a few restarts: the app keeps trying to reconnect for 2 minutes, then
 reads Info and `UPDATE_STATUS` (last result 2 = went back).
 
-**Signing.** ESPHome's signed OTA (`esp32: signed_ota_verification`), with the image signed outside
+### Updates over the HTTP API
+
+`POST /api/http/v1/update` installs an image from a computer or a script, with one request:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+  --data-binary @1.0.4.bin http://flamekeeper.local/api/http/v1/update
+```
+
+`esp32/tools/http_update.py` does the same and waits for the result. The body is the signed image as
+published, with its `Content-Length`. The API must be on, and the token applies as for the rest of the
+API: with no token required, an update needs none. The rules above apply (heater off, starts refused,
+one update at a time, the signature, the way back), and the image goes to the same update slot. There
+is no resume and no SHA-256: the signature covers the image.
+
+- The answer comes at the end: `200` `{"ok": true}` when the image is installed. The board restarts
+  about 1 s later.
+- `400` `bad_parameter`: no `Content-Type: application/octet-stream`, or no body.
+- `401`, `403`, `421`, `429` and `503` as for the rest of the API; `503` `busy` also while the board
+  handles another upload.
+- `409` `refused`, with `result`: `13` this build takes no updates, `20` heater not off, `22` another
+  update runs or a new build is in its first minute, `2A` too big for the update slot, `2C` not signed
+  by a trusted key or not a valid image, `2F` stopped by a phone, or not written to flash. In JSON,
+  `result` is a decimal number (`20` is 32).
+- `408` `upload_stalled`: no data for 15 s, or more than 5 minutes in all.
+
+After every answer but `200`, and after a cut connection, the board has dropped the upload, runs its
+firmware as before and accepts starts again.
+
+**The result after the restart** is in `GET /status`: `firmware` and `firmware_build` (the version and
+build of the manifest), and `update`: `state` (`none`, `receiving`, `installing`, or `confirming` in the
+first minute of a new build), `percent`, and `last` (`none`, `installed`, `went_back` when the image did
+not start and the board runs its previous build, `dropped`).
+
+### Signing
+
+ESPHome's signed OTA (`esp32: signed_ota_verification`), with the image signed outside
 the build (`esp32/tools/signing_key.sh`, used by `esp32/tools/release.sh` and
 `esp32/tools/flash_signed.sh`); the private key never enters the build and reaches the signing
 tool only through a pipe. ECDSA P-256 in the Secure Boot V2 signature format: the board trusts the

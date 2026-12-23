@@ -1,9 +1,9 @@
-// A board firmware update from the app (PROTOCOL.md). The image arrives in chunks over Bluetooth.
-// The transfer is stop and wait: the app asks UPDATE_STATUS after each block. The board writes
-// each chunk to the other app slot when it arrives. Before the board switches to the image, it
-// checks it. This class checks the SHA-256, then the slot writer checks the signature and the
-// image. An update is possible only with the heater off. The board refuses every start while it
-// runs.
+// A board firmware update (PROTOCOL.md). From the app, the image arrives in chunks over Bluetooth.
+// The transfer is stop and wait: the app asks UPDATE_STATUS after each block. From the HTTP API, it
+// arrives as one upload (UpdateStream). The board writes each chunk to the other app slot when it
+// arrives. Before the board switches to the image, it checks it. This class checks the SHA-256 (an
+// upload has none), then the slot writer checks the signature and the image. An update is possible
+// only with the heater off, one at a time. The board refuses every start while it runs.
 //
 // Plain C++ on the Controller and a slot writer (UpdateFlash). Host tests are in
 // tests/test_board_update.cpp. On the board, the slot writer is the ESPHome OTA backend. It checks
@@ -38,13 +38,13 @@ class UpdateFlash {
   virtual void restart() = 0;
 };
 
-class BoardUpdate : public BoardUpdater {
+class BoardUpdate : public BoardUpdater, public UpdateStream {
  public:
   static const uint32_t IDLE_DROP_MS = 5 * 60 * 1000;  // no data for this time: the board drops it
   static const uint32_t RESTART_DELAY_MS = 1000;       // UPDATE_FINISH's result goes out first
   static const uint32_t CONFIRM_MS = 60 * 1000;        // as ESPHome's safe_mode boot_is_good_after
   // A new build that is not confirmed yet: a restart at this time rolls it back.
-  bool confirming() const { return this->saved_.pending != 0; }
+  bool confirming() const override { return this->saved_.pending != 0; }
 
   // Kept over restarts: the result of the last update, and whether an update waits to confirm.
   struct Saved {
@@ -79,7 +79,15 @@ class BoardUpdate : public BoardUpdater {
   Outcome update_finish() override;
   void update_abort() override;
 
+  // UpdateStream
+  Outcome stream_begin(uint32_t size) override;
+  Outcome stream_data(const uint8_t *data, size_t len) override;
+  void stream_drop() override;
+
  protected:
+  // Starts an update of this size; sha256 is nullptr for an upload.
+  Outcome open_(uint32_t size, const uint8_t *sha256);
+  bool take_(const uint8_t *data, size_t n);  // the next bytes; false: the slot write failed
   Outcome heater_check_() const;
   void drop_(UpdateLast last);
   void set_last_(UpdateLast last, bool pending);
@@ -91,10 +99,12 @@ class BoardUpdate : public BoardUpdater {
   UpdateState state_{UpdateState::NONE};
   uint32_t size_{0};
   uint32_t received_{0};
+  bool stream_{false};  // the update is an upload: no SHA-256, no data from the app
   uint8_t want_[UPDATE_HASH_SIZE]{};
   uint32_t now_{0};
   uint32_t last_data_ms_{0};
   bool restart_due_{false};
+  bool restart_timed_{false};
   uint32_t restart_at_ms_{0};
   bool booted_{false};
   uint32_t boot_ms_{0};

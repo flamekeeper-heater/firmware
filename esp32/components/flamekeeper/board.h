@@ -99,6 +99,21 @@ class BoardUpdater {
   virtual void update_abort() = 0;
 };
 
+// The same update as one upload from start to end, with no resume and no SHA-256 (the HTTP API). The
+// signature in the image covers its bytes.
+class UpdateStream {
+ public:
+  virtual ~UpdateStream() = default;
+  virtual Outcome stream_begin(uint32_t size) = 0;
+  // The next bytes. The last byte installs the image: OK then means that the board restarts into it.
+  // After a refusal, the board has dropped the update.
+  virtual Outcome stream_data(const uint8_t *data, size_t len) = 0;
+  virtual void stream_drop() = 0;
+  virtual void update_status(UpdateStatus &out) const = 0;
+  // The build that runs came with an update and has not confirmed itself.
+  virtual bool confirming() const = 0;
+};
+
 // The connection of a command: a bonded phone, or an app signed in over Wi-Fi.
 class Link {
  public:

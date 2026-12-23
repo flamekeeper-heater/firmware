@@ -101,7 +101,7 @@ $cxx -I"$MBEDTLS_DIR/include" "$here/test_wifi_session.cpp" "$src/wifi_session.c
   "$src/access.cpp" "$lib" -o "$out/test_wifi_session"
 "$out/test_wifi_session"
 $cxx -I"$MBEDTLS_DIR/include" "$here/test_board_update.cpp" "$src/board_update.cpp" "$src/crypto.cpp" \
-  "$src/controller.cpp" "$src/tuning.cpp" "$src/thermostat.cpp" "$lib" -o "$out/test_board_update"
+  $api_core "$lib" -o "$out/test_board_update"
 "$out/test_board_update"
 $cxx -I"$MBEDTLS_DIR/include" "$here/test_relay.cpp" "$src/relay.cpp" "$src/relay_client.cpp" "$src/access.cpp" "$src/crypto.cpp" "$lib" -o "$out/test_relay"
 "$out/test_relay"

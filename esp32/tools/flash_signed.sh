@@ -6,7 +6,7 @@
 #   flash_signed.sh PROFILE.yaml [DEVICE]
 #
 # PROFILE.yaml is esp32/flamekeeper-rev-a2-dev.yaml: only the development build has ESPHome's native
-# OTA, on the board and in the image it installs (release builds update through the app). DEVICE is
+# OTA, on the board and in the image it installs (http_update.py installs a release build). DEVICE is
 # an address or name (default: the device that ESPHome finds). The board must run a build signed
 # with the same key. Flash only with the heater off.
 

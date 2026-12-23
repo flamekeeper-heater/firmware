@@ -66,7 +66,7 @@ logger:
 api:
   encryption: {}   # the key comes from Home Assistant at adoption
 
-# Updates go through the app (the board update checks the heater state first). The flamekeeper
+# Updates come from the app or the HTTP API (the board checks the heater state first). The flamekeeper
 # platform opens no network port; ESPHome's native OTA is only in flamekeeper-rev-a2-dev.yaml.
 ota:
   - platform: flamekeeper

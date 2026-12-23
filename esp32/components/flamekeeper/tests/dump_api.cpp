@@ -48,6 +48,14 @@ static std::string num(float v) {
 
 static void silent_rng(uint8_t *out, size_t n) { memset(out, 0x5A, n); }
 
+struct IdleUpdates : fk::UpdateStream {
+  fk::Outcome stream_begin(uint32_t) override { return fk::Outcome::ok(); }
+  fk::Outcome stream_data(const uint8_t *, size_t) override { return fk::Outcome::ok(); }
+  void stream_drop() override {}
+  void update_status(fk::UpdateStatus &) const override {}
+  bool confirming() const override { return false; }
+};
+
 // The board's own status answer from a stand-in heater during a heat run.
 static std::string status_example() {
   FakeHeater h;
@@ -69,6 +77,10 @@ static std::string status_example() {
   c.refresh();
   fk::HttpApi a(c, silent_rng, nullptr, nullptr);
   a.set_name("Garage heater");
+  static const uint8_t VERSION[3] = {1, 0, 4};
+  a.set_firmware(VERSION, 1798000000);
+  IdleUpdates updates;
+  a.set_updates(&updates);
   return a.status_json();
 }
 
@@ -85,8 +97,8 @@ int main(int argc, char **argv) {
          "Node-RED and your own clients. Switched on, with its token, in the Flamekeeper app (Settings, API); "
          "off by default. Plain HTTP on the local network: anyone who sees the traffic can copy "
          "the token, so make a new one in the app if you think it was seen. The app can also set that no token is "
-         "required: then everyone on the network can use the API, and each POST must have Content-Type: "
-         "application/json. Every write meets the same checks "
+         "required: then everyone on the network can use the API, and each POST with JSON must have "
+         "Content-Type: application/json. Every write meets the same checks "
          "as the app (a start only from off, the battery, lockouts). Temperatures are in degrees Celsius.") +
        "\n  },\n";
   o += "  \"servers\": [{\"url\": \"http://{board}" + std::string(api::PREFIX) +
@@ -148,6 +160,9 @@ int main(int argc, char **argv) {
         }
         o += "}, \"required\": [" + required + "]}, \"example\": " + std::string(m.example_body) + "}}},\n";
       }
+      if (m.action == api::Action::UPDATE)
+        o += "        \"requestBody\": {\"required\": true, \"content\": {" + q(api::IMAGE_TYPE) +
+             ": {\"schema\": {\"type\": \"string\", \"format\": \"binary\"}}}},\n";
       o += "        \"responses\": {\n";
       if (m.action == api::Action::STATUS)
         o += "          \"200\": {\"description\": \"The status\", \"content\": {\"application/json\": {\"schema\": "
@@ -161,7 +176,9 @@ int main(int argc, char **argv) {
         if (strcmp(err.name, "bad_token") == 0)
           return m.needs_token;
         if (strcmp(err.name, "bad_parameter") == 0)
-          return m.param_count > 0;
+          return m.param_count > 0 || m.action == api::Action::UPDATE;
+        if (strcmp(err.name, "upload_stalled") == 0)
+          return m.action == api::Action::UPDATE;
         if (strcmp(err.name, "refused") == 0)
           return m.action != api::Action::STATUS;
         return true;

@@ -36,6 +36,11 @@ void BoardUpdate::loop(uint32_t now) {
   if ((this->state_ == UpdateState::RECEIVING || this->state_ == UpdateState::RECEIVED) &&
       uint32_t(now - this->last_data_ms_) >= IDLE_DROP_MS)
     this->drop_(UpdateLast::DROPPED);
+  // The delay starts here, not in update_finish(): the check of the image takes seconds.
+  if (this->restart_due_ && !this->restart_timed_) {
+    this->restart_timed_ = true;
+    this->restart_at_ms_ = now + RESTART_DELAY_MS;
+  }
   if (this->restart_due_ && int32_t(now - this->restart_at_ms_) >= 0) {
     this->restart_due_ = false;
     this->flash_.restart();
@@ -68,13 +73,17 @@ Outcome BoardUpdate::update_begin(uint32_t size, const uint8_t sha256[UPDATE_HAS
   *offset = 0;
   if (this->state_ == UpdateState::INSTALLING)
     return Outcome::refuse(Result::BUSY, "an update is being installed");
-  const bool same = this->state_ != UpdateState::NONE && size == this->size_ &&
+  const bool same = this->state_ != UpdateState::NONE && !this->stream_ && size == this->size_ &&
                     std::memcmp(sha256, this->want_, UPDATE_HASH_SIZE) == 0;
   if (same) {  // resume, from any app
     *offset = this->received_;
     this->last_data_ms_ = this->now_;
     return Outcome::ok();
   }
+  return this->open_(size, sha256);
+}
+
+Outcome BoardUpdate::open_(uint32_t size, const uint8_t *sha256) {
   Outcome h = this->heater_check_();
   if (!h.accepted())
     return h;
@@ -90,7 +99,11 @@ Outcome BoardUpdate::update_begin(uint32_t size, const uint8_t sha256[UPDATE_HAS
   this->state_ = UpdateState::RECEIVING;
   this->size_ = size;
   this->received_ = 0;
-  std::memcpy(this->want_, sha256, UPDATE_HASH_SIZE);
+  this->stream_ = sha256 == nullptr;
+  if (this->stream_)
+    std::memset(this->want_, 0, UPDATE_HASH_SIZE);
+  else
+    std::memcpy(this->want_, sha256, UPDATE_HASH_SIZE);
   this->sha_.start();
   this->last_data_ms_ = this->now_;
   this->c_.set_board_updating(true);
@@ -99,21 +112,26 @@ Outcome BoardUpdate::update_begin(uint32_t size, const uint8_t sha256[UPDATE_HAS
 }
 
 void BoardUpdate::data(const uint8_t *in, size_t len) {
-  if (this->state_ != UpdateState::RECEIVING || len < UPDATE_HEADER_SIZE)
+  if (this->state_ != UpdateState::RECEIVING || this->stream_ || len < UPDATE_HEADER_SIZE)
     return;
   const uint32_t offset = get_u32(in);
   const size_t n = len - UPDATE_HEADER_SIZE;
   if (offset != this->received_ || n == 0 || n > this->size_ - this->received_)
     return;  // not the next bytes: ignored (the app sends again from the UPDATE_STATUS count)
-  if (!this->flash_.write(in + UPDATE_HEADER_SIZE, n)) {
+  this->take_(in + UPDATE_HEADER_SIZE, n);
+}
+
+bool BoardUpdate::take_(const uint8_t *data, size_t n) {
+  if (!this->flash_.write(data, n)) {
     this->drop_(UpdateLast::DROPPED);
-    return;
+    return false;
   }
-  this->sha_.add(in + UPDATE_HEADER_SIZE, n);
+  this->sha_.add(data, n);
   this->received_ += uint32_t(n);
   this->last_data_ms_ = this->now_;
   if (this->received_ == this->size_)
     this->state_ = UpdateState::RECEIVED;
+  return true;
 }
 
 void BoardUpdate::update_status(UpdateStatus &out) const {
@@ -138,7 +156,7 @@ Outcome BoardUpdate::update_finish() {
     return h;
   uint8_t got[UPDATE_HASH_SIZE];
   this->sha_.finish(got);
-  if (std::memcmp(got, this->want_, UPDATE_HASH_SIZE) != 0) {
+  if (!this->stream_ && std::memcmp(got, this->want_, UPDATE_HASH_SIZE) != 0) {
     this->drop_(UpdateLast::DROPPED);
     return Outcome::refuse(Result::HASH_MISMATCH, "the image received does not match its SHA-256");
   }
@@ -157,13 +175,41 @@ Outcome BoardUpdate::update_finish() {
   this->saved_.new_slot = slot;
   this->set_last_(UpdateLast::NOTHING, true);
   this->restart_due_ = true;
-  this->restart_at_ms_ = this->now_ + RESTART_DELAY_MS;
   return Outcome::ok();  // INSTALLING (starts refused) until the restart
 }
 
 void BoardUpdate::update_abort() {
   if (this->state_ == UpdateState::RECEIVING || this->state_ == UpdateState::RECEIVED)
     this->drop_(UpdateLast::DROPPED);
+}
+
+Outcome BoardUpdate::stream_begin(uint32_t size) {
+  if (this->state_ == UpdateState::INSTALLING)
+    return Outcome::refuse(Result::BUSY, "an update is being installed");
+  // An update in this minute would remove the previous build, the one to go back to.
+  if (this->confirming())
+    return Outcome::refuse(Result::BUSY, "the new board firmware is still being checked: try again in a minute");
+  return this->open_(size, nullptr);
+}
+
+Outcome BoardUpdate::stream_data(const uint8_t *data, size_t len) {
+  if (this->state_ != UpdateState::RECEIVING || !this->stream_)
+    return Outcome::refuse(Result::REFUSED, "the update was stopped");  // UPDATE_ABORT, a factory reset
+  if (len > this->size_ - this->received_ || !this->take_(data, len)) {
+    this->stream_drop();
+    return Outcome::refuse(Result::REFUSED, "the image could not be written (not a firmware file, or a flash error)");
+  }
+  if (this->state_ != UpdateState::RECEIVED)
+    return Outcome::ok();
+  Outcome o = this->update_finish();
+  if (!o.accepted())
+    this->stream_drop();
+  return o;
+}
+
+void BoardUpdate::stream_drop() {
+  if (this->stream_)
+    this->update_abort();
 }
 
 }  // namespace flamekeeper

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <new>
 
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -44,6 +45,9 @@ static const char POINTER[] =
     "This board's web page is off. Switch it on in the Flamekeeper app: Settings \xe2\x80\xba API.\n";
 static const uint32_t API_WAIT_MS = 2000;  // the main loop answers an API request in this time, or 503 busy
 static const size_t API_BODY_MAX = 512;
+static const uint32_t UPLOAD_STALL_MS = 15000;     // POST /update: no data for this time ends it
+static const uint32_t UPLOAD_MAX_MS = 5 * 60000;   // its longest time: starts are refused while it runs
+static const uint32_t UPLOAD_DRAIN_MS = 5000;
 
 // ---------------------------------------------------------------- server task side
 
@@ -154,7 +158,8 @@ bool FlamekeeperNet::api_origin_ok_(httpd_req_t *req) {
 esp_err_t FlamekeeperNet::api_send_(httpd_req_t *req, int status, const std::string &body) {
   char line[40];
   const char *text = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 401 ? "Unauthorized"
-                   : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 409 ? "Conflict"
+                   : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 408 ? "Request Timeout"
+                   : status == 409 ? "Conflict"
                    : status == 421 ? "Misdirected Request" : status == 429 ? "Too Many Requests"
                    : "Service Unavailable";
   snprintf(line, sizeof(line), "%d %s", status, text);
@@ -183,6 +188,8 @@ esp_err_t FlamekeeperNet::api_handler_(httpd_req_t *req) {
   char type[48] = {};
   if (httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) == ESP_OK)
     r.content_type = type;
+  if (fk::HttpApi::is_api_path(r.path) && fk::HttpApi::is_update(r))
+    return upload_start_(req, std::move(r));
   if (req->content_len > API_BODY_MAX)
     return api_send_(req, 400, "{\"error\":\"bad_parameter\",\"text\":\"The body is too long.\"}");
   r.body.resize(req->content_len);
@@ -226,6 +233,90 @@ esp_err_t FlamekeeperNet::api_handler_(httpd_req_t *req) {
     xSemaphoreGive(g_net->lock_);
   }
   return api_send_(req, reply.status, reply.body);
+}
+
+// ---------------------------------------------------------------- POST /update (its own task)
+
+esp_err_t FlamekeeperNet::upload_start_(httpd_req_t *req, fk::HttpApi::Request &&r) {
+  static const char BUSY[] = "{\"error\":\"busy\",\"text\":\"The board takes no upload now; try again.\"}";
+  bool mine = false;
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    mine = !g_net->upload_busy_;
+    g_net->upload_busy_ = true;
+    xSemaphoreGive(g_net->lock_);
+  }
+  if (!mine)
+    return api_send_(req, 503, BUSY);
+  Upload *u = new (std::nothrow) Upload();
+  if (u != nullptr && httpd_req_async_handler_begin(req, &u->http) == ESP_OK) {
+    u->request = std::move(r);
+    if (xTaskCreate(upload_task_, "fk_upload", 4096, u, tskIDLE_PRIORITY + 5, nullptr) == pdPASS)
+      return ESP_OK;
+    httpd_req_async_handler_complete(u->http);
+  }
+  delete u;
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    g_net->upload_busy_ = false;
+    xSemaphoreGive(g_net->lock_);
+  }
+  api_send_(req, 503, BUSY);
+  return ESP_FAIL;  // closes the connection: the body is not read
+}
+
+void FlamekeeperNet::upload_step_(Upload &u, Upload::Step step) {
+  u.step = step;
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    g_net->upload_pending_ = &u;
+    xSemaphoreGive(g_net->lock_);
+  }
+  App.wake_loop_threadsafe();
+  xSemaphoreTake(g_net->upload_done_, portMAX_DELAY);  // the check of the image takes seconds
+}
+
+void FlamekeeperNet::upload_run_(Upload &u) {
+  const uint32_t start = millis();
+  upload_step_(u, Upload::BEGIN);
+  size_t left = u.http->content_len;
+  while (u.reply.status == 200 && left > 0) {
+    const size_t want = std::min(left, sizeof(u.buf));
+    uint32_t last = millis();
+    u.len = 0;
+    while (u.len < want) {
+      const int n = httpd_req_recv(u.http, reinterpret_cast<char *>(u.buf) + u.len, want - u.len);
+      const uint32_t now = millis();
+      if (n > 0) {
+        u.len += size_t(n);
+        last = now;
+      }
+      if ((n <= 0 && n != HTTPD_SOCK_ERR_TIMEOUT) || now - last >= UPLOAD_STALL_MS || now - start >= UPLOAD_MAX_MS) {
+        upload_step_(u, Upload::STALLED);
+        return;
+      }
+    }
+    upload_step_(u, Upload::DATA);
+    left -= want;
+  }
+}
+
+void FlamekeeperNet::upload_task_(void *arg) {
+  Upload *u = static_cast<Upload *>(arg);
+  upload_run_(*u);
+  httpd_resp_set_hdr(u->http, "Connection", "close");
+  api_send_(u->http, u->reply.status, u->reply.body);
+  // A client that still sends reads the answer only if the board takes its data for a moment: a
+  // close with unread data resets the connection.
+  const uint32_t start = millis();
+  while (u->reply.status != 200 && millis() - start < UPLOAD_DRAIN_MS &&
+         httpd_req_recv(u->http, reinterpret_cast<char *>(u->buf), sizeof(u->buf)) > 0) {
+  }
+  shutdown(httpd_req_to_sockfd(u->http), SHUT_RDWR);  // the server then closes the connection
+  httpd_req_async_handler_complete(u->http);
+  delete u;
+  if (xSemaphoreTake(g_net->lock_, portMAX_DELAY) == pdTRUE) {
+    g_net->upload_busy_ = false;
+    xSemaphoreGive(g_net->lock_);
+  }
+  vTaskDelete(nullptr);
 }
 
 // ESP-IDF 5.x answers the handshake itself and does not call the handler for it (httpd_uri.c:
@@ -308,6 +399,7 @@ void FlamekeeperNet::setup() {
   g_net = this;
   this->lock_ = xSemaphoreCreateMutex();
   this->api_done_ = xSemaphoreCreateBinary();
+  this->upload_done_ = xSemaphoreCreateBinary();
   fk::Controller &c = this->hub_->controller();
   c.on_event([this](fk::Event e, fk::Result r, uint16_t id, const char *text) {
     uint8_t out[fk::ble::RESULT_MAX];
@@ -487,10 +579,41 @@ void FlamekeeperNet::api_loop_() {
   xSemaphoreGive(this->api_done_);
 }
 
+// POST /update (main loop side): one part of the image in each pass.
+void FlamekeeperNet::upload_loop_() {
+  Upload *u = nullptr;
+  if (xSemaphoreTake(this->lock_, 0) != pdTRUE)
+    return;
+  std::swap(u, this->upload_pending_);
+  xSemaphoreGive(this->lock_);
+  if (u == nullptr)
+    return;
+  fk::HttpApi &api = *this->hub_->board().web_api();
+  switch (u->step) {
+    case Upload::BEGIN:
+      u->request.now_ms = millis();
+      u->reply = api.update_begin(u->request, u->http->content_len);
+      ESP_LOGI(TAG, "Firmware upload over the HTTP API, %u bytes: %s", unsigned(u->http->content_len),
+               u->reply.body.c_str());
+      break;
+    case Upload::DATA:
+      u->reply = api.update_data(u->buf, u->len);
+      if (u->reply.status != 200)
+        ESP_LOGW(TAG, "Firmware upload ended: %s", u->reply.body.c_str());
+      break;
+    case Upload::STALLED:
+      u->reply = api.update_stalled();
+      ESP_LOGW(TAG, "Firmware upload stopped before its end: dropped");
+      break;
+  }
+  xSemaphoreGive(this->upload_done_);
+}
+
 void FlamekeeperNet::loop() {
   uint32_t now = millis();
   this->loop_ms_ = now;
   this->api_loop_();
+  this->upload_loop_();
 #ifdef USE_WIFI
   bool online = wifi::global_wifi_component != nullptr && wifi::global_wifi_component->is_connected();
 #else

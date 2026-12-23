@@ -13,6 +13,7 @@
 #include <functional>
 #include <string>
 
+#include "board.h"
 #include "controller.h"
 #include "http_api_table.h"
 
@@ -76,14 +77,30 @@ class HttpApi {
   static bool is_api_path(const std::string &path);
   Reply handle(const Request &request);
 
+  // --- POST /update: the board glue gives the body in parts, not in a Request ---
+  static bool is_update(const Request &request);
+  // The checks of the request, then of the update. 200: send the body with update_data().
+  Reply update_begin(const Request &request, uint32_t size);
+  // 200 for each part. The last part installs the image. After any other answer the update is gone.
+  Reply update_data(const uint8_t *data, size_t len);
+  Reply update_stalled();  // the body stopped: drops the update
+
   // The status answer alone (the tests and the example in the description also use it).
   std::string status_json() const;
   // The heater's name in use (the board keeps it; status shows it).
   void set_name(const char *name) { this->name_ = name; }
+  // The build that runs, for status.
+  void set_firmware(const uint8_t version[3], uint32_t build_utc);
+  // Board firmware updates; nullptr: this build takes none.
+  void set_updates(UpdateStream *updates) { this->updates_ = updates; }
 
  protected:
   Reply error_(int status, const char *name, const std::string &text, int result = -1) const;
   bool token_ok_(const std::string &authorization) const;
+  // The checks before every endpoint: the switch, the path, the token, the content type. nullptr:
+  // refused, with the answer in refusal.
+  const webapi::Endpoint *admit_(const Request &request, Reply &refusal);
+  Reply outcome_reply_(Result result, const std::string &text) const;
   bool pace_wrong_(uint32_t now_ms);  // a wrong token or code: false when over the rate limit
   Reply run_(const webapi::Endpoint &e, const std::string &body);
   Reply command_reply_(const uint8_t *cmd, size_t len, int *result_out = nullptr);
@@ -93,6 +110,9 @@ class HttpApi {
   Command command_;
   Clock clock_;
   std::string name_;
+  std::string firmware_;
+  uint32_t build_utc_{0};
+  UpdateStream *updates_{nullptr};
   bool on_{false};
   bool has_token_{false};
   bool open_{false};  // no token is required
