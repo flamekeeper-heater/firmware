@@ -312,12 +312,12 @@ uint16_t hal_hall_rpm(void) {
  *     reports the cut to the core.
  *   - Self-test pump pulses also read PUMP_ISENSE from adc_buf.
  *
- * UNVERIFIED on the chip: the conversion time (32 ADC clocks at PCLK / 4), and thus the scan time
- * and every pick window; that continuous mode adds no gap between scans; the DMA request (DMAMUX
- * 5); the interrupt latencies that the windows allow (a few us; ADC first, then TIM3, then
- * USART2); the watchdog latency from a conversion to PUMP_CMD low; and that a 1.2 us sampling
- * time is sufficient for every source (for the high-impedance ones, CO_ADC and VIN_SENSE, only if
- * a capacitor at the pin holds them). */
+ * A conversion takes 32 ADC clocks at PCLK / 4, and continuous mode adds no gap between scans.
+ *
+ * UNVERIFIED on the chip: the DMA request (DMAMUX 5); the interrupt latencies that the windows
+ * allow (a few us; ADC first, then TIM3, then USART2); and that a 1.2 us sampling time is
+ * sufficient for every source (for the high-impedance ones, CO_ADC and VIN_SENSE, only if a
+ * capacitor at the pin holds them). */
 
 static volatile uint16_t adc_buf[HAL_ADC_COUNT];
 

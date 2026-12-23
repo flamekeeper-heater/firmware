@@ -284,8 +284,8 @@ cuts keep their speed.
 
 `stm32/hal/` is that interface on the STM32G030's registers (no vendor HAL, no C library), with the
 start-up code, the linker script and `main`. It runs on the first rev A2 boards. Some details still
-need a check on the chip, each marked UNVERIFIED in the code: among them the ADC scan time and pick
-instants, and the option-byte write (WDG-13).
+need a check on the chip, each marked UNVERIFIED in the code: among them the interrupt latencies
+of the ADC, and the option-byte write (WDG-13).
 
 `stm32/bringup/` is the bring-up image (`build.sh bringup`): the production start-up, board layer
 and core, plus a text console on the link UART that sits between the board layer and the chip's
