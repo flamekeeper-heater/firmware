@@ -266,6 +266,7 @@ struct HeaterStatus {
   bool mcu_known{false};
   uint8_t mcu_version[3]{};       // the safety MCU's firmware: major, minor, patch; 0.0.0 until it answers
   uint8_t mcu_checks{0};          // LINK_CHECK_*
+  uint8_t mcu_reset{0};           // LINK_RESET_*: why it started
   uint32_t mcu_hellos{0};         // the safety MCU's HELLO replies heard: a new one brings new checks
   uint16_t self_test_failed{0};   // the power-up test's failed checks (check_names.h)
   uint16_t self_test_peak_ma{0};  // the peak pump current of its last test pulse
@@ -299,6 +300,7 @@ struct HeaterStatus {
   float co_ppm{NAN};
   float altitude_m{NAN};
   float pressure_hpa{NAN};  // barometric pressure (a board sensor)
+  bool co_known{false};     // co_state is read since the safety MCU's last restart by the board
   uint8_t co_state{0};      // CoState: the CO sensor as the safety MCU judges it
   // CO-4: the last heater check try that ended (0: none since the safety MCU's power-up; 1, 2), passed
   // or not, the CO ADC reading before it and at its end, and the board temperature at its start.

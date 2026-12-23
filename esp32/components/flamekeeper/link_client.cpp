@@ -87,6 +87,7 @@ void LinkClient::relink_() {
   this->heard_ms_ = this->now_;
   this->latch_phase_ = LatchPhase::IDLE;
   this->latch_ = LatchTestReading{};
+  link_detail_unknown(&this->detail_);  // the restarted MCU judges its CO sensor again
 }
 
 void LinkClient::send_(uint8_t op, const uint8_t *payload, size_t len, uint16_t id, uint32_t now) {
@@ -540,6 +541,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
     memcpy(out.mcu_version, this->info_.version, 3);
   out.power_reason = uint8_t(PowerReason::NOT_HEATING);
   out.mcu_checks = this->info_.checks;
+  out.mcu_reset = this->info_.reset_reason;
   out.mcu_hellos = this->hello_count_;
   out.self_test_failed = this->info_.self_test_failed;
   out.self_test_peak_ma = this->info_.self_test_peak_ma;
@@ -614,6 +616,7 @@ void LinkClient::read_status(HeaterStatus &out) const {
   out.pump_low_v = fixed(d.pump_low_v, LINK_UNKNOWN_U16, 100.0f);
   out.board_temp_c = fixed(d.board, LINK_UNKNOWN_I16, 10.0f);
   out.co_state = d.co_state;
+  out.co_known = d.vdda_mv != LINK_UNKNOWN_U16;
   out.co_check_try = d.co_check_try;
   out.co_check_passed = d.co_check_passed != 0;
   out.co_check_before = d.co_check_before;

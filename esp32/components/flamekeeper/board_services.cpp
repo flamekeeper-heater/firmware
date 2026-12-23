@@ -802,6 +802,19 @@ void BoardServices::usb_status_() {
   LatchTestReading lt;
   if (h != nullptr)
     h->latch_test(lt);
+  // The safety MCU's own state: null while it does not answer.
+  static const char *const CO[] = {"\"not_fitted\"", "\"warming_up\"",   "\"learning\"", "\"ok\"",
+                                   "\"alarm\"",      "\"sensor_fault\"", "\"too_cold\""};
+  static const char *const RESET[] = {"\"unknown\"",   "\"power_on\"",   "\"watchdog\"", "\"pin\"",
+                                      "\"brown_out\"", "\"bootloader\"", "\"software\""};
+  const char *co = s.answering && s.co_known && s.co_state < 7 ? CO[s.co_state] : "null";
+  const char *reset = s.answering && s.mcu_reset < 7 ? RESET[s.mcu_reset] : "null";
+  char fault[6] = "null", fault_reason[6] = "null";
+  if (s.answering) {
+    snprintf(fault, sizeof(fault), "%u", unsigned(s.fault));
+    snprintf(fault_reason, sizeof(fault_reason), "%u", unsigned(s.fault_reason));
+  }
+  const Automation *a = this->controller_->automation();
   // Names as in tools/provision.py. "mcu_hellos" 0: the safety MCU has not answered yet.
   ESP_LOGI(TAG,
            "STATUS {\"version\":\"%s\",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"serial\":\"%s\","
@@ -809,14 +822,17 @@ void BoardServices::usb_status_() {
            "\"key_protected\":%s,\"secure_boot\":%s,\"flash_encryption\":%s,\"pin\":\"%s\",\"key_check\":%s,\"app_keys\":%u,\"app_key_slots\":%u,"
            "\"bonds\":%u,\"bond_slots\":%u,\"mcu_hellos\":%" PRIu32 ",\"mcu\":\"%s\",\"mcu_checks\":%u,"
            "\"self_test\":%u,\"self_test_peak_ma\":%u,\"mcu_install\":%s,\"supply_v\":%s,"
-           "\"latch_hold\":\"%s\",\"latch_test\":\"%s\"}",
+           "\"latch_hold\":\"%s\",\"latch_test\":\"%s\",\"co\":%s,\"fault\":%s,\"fault_reason\":%s,\"alerts\":%u,"
+           "\"pin_changed\":%s,\"mcu_reset\":%s}",
            version, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ids.serial, block3_empty ? "true" : "false",
            serial_locked ? "true" : "false", unsigned(this->efuse_key_), int(purpose), key_empty ? "true" : "false",
            key_protected ? "true" : "false", esp_secure_boot_enabled() ? "true" : "false",
            esp_flash_encryption_enabled() ? "true" : "false", this->pin_from_key_ ? "efuse" : "fixed", check, unsigned(p.app_keys),
            unsigned(p.app_key_slots), unsigned(p.bonds), unsigned(p.bond_slots), s.mcu_hellos,
            h != nullptr ? h->firmware_text() : "", unsigned(s.mcu_checks), unsigned(s.self_test_failed),
-           unsigned(s.self_test_peak_ma), install, supply, latch_hold_name(lt.hold), latch_step_name(lt.step));
+           unsigned(s.self_test_peak_ma), install, supply, latch_hold_name(lt.hold), latch_step_name(lt.step),
+           co, fault, fault_reason, unsigned(a != nullptr ? a->alerts() : 0), this->user_pin_valid_ ? "true" : "false",
+           reset);
 }
 
 // "selftest" runs the safety MCU's failed start-up self-test again (PMP-13), with the heater off: the
