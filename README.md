@@ -136,7 +136,7 @@ details not yet checked on the chip are marked UNVERIFIED in the code. The ESP32
 image embeds `stm32/build/safety.bin` and updates the STM32 through its ROM bootloader over the link
 UART; `esp32/tools/release.sh` and `flash_signed.sh` rebuild it from the same checkout before they
 compile. A blank chip gets its option bytes and first image from the ESP32 at the first power-up
-after the USB install (WDG-17; not yet tried on a board). The alternative is SWD with
+after the USB install (WDG-17). The alternative is SWD with
 `stm32/tools/program.py`.
 
 ```bash
@@ -184,12 +184,18 @@ python3 -I -B -m unittest discover -s stm32/tools/tests                      # t
   transcript).
 
 The ESP32-C6 gets its serial number and board key (PROTOCOL.md, The PIN) from
-`esp32/tools/provision.py`, a uv script that brings its own esptool. Not tried on a board yet:
+`esp32/tools/provision.py`, a uv script that brings its own esptool:
 
 ```bash
 esp32/tools/provision.py selftest                  # the PIN and the burn commands on virtual eFuses
 esp32/tools/provision.py plan --serial auto        # the dry run on the connected board
 esp32/tools/provision.py read                      # read a board back
+esp32/tools/provision.py next-serial               # the next free serial
+esp32/tools/provision.py burn --serial S --confirm-mac MAC     # permanent: the serial and the board key
+esp32/tools/provision.py verify --serial S --confirm-mac MAC   # check a burned board again
+esp32/tools/provision.py retest                    # the start-up self-test again, on 12 V
+esp32/tools/provision.py checkup --yes             # the check up: fan, glow plug and pump run
+esp32/tools/provision.py latchtest                 # the overheat cut, with a person's hand
 esp32/tools/provision.py label --serial FKA2-2650-0001   # a lost label (needs the master key)
 ```
 
@@ -198,17 +204,23 @@ esp32/tools/provision.py label --serial FKA2-2650-0001   # a lost label (needs t
   virtual ESP32-C6 and gives the label: PIN, QR text and name. It writes nothing. It uses a public
   test master key unless told `--key keychain`; the test key's PINs are not real ones.
 - **The burn** writes the serial into the user-data block, burns the board key into key block 5
-  (purpose `HMAC_UP`, read- and write-protected) and write-protects the serial. It is locked in the
-  tool (`BURN_ENABLED`). Unlocked, it takes the master key from the keychain only, the board's MAC
+  (purpose `HMAC_UP`, read- and write-protected) and write-protects the serial. It takes the
+  master key from the keychain only, the board's MAC
   in `--confirm-mac`, every check of `plan`, and a board that is not on the local never-burn list.
   It reads the board back and compares its logged key check with the master key's.
+- **A burn that was cut** (the cable came out) leaves a board that the burn refuses. When the answer
+  has `can_finish`, `burn --finish` with the same serial completes it.
+- **The register** (`register.jsonl`, outside the repository) gives each serial to one board only.
+  `register copy-to FOLDER` keeps a second copy in a folder of your choice; `register status`
+  compares the two. To put a lost register back, copy the second one to
+  `~/Library/Application Support/Flamekeeper/provision/register.jsonl`.
 - **`latchtest`** proves the overheat cut of a board on its bench plugs (USB, 12 V, the pump or
   10 Ohm, the sensor's stand-in; REQUIREMENTS.md, OVH-18). It says when to close the exchanger
   sensor's two pins and when to open them, and does the rest. A test that does not pass leaves the
   board refusing starts.
 - **`--json`** gives one object on stdout for other programs; the exit codes are in the file's
   header. The master key stays in the macOS keychain (`master-key create`, then `master-key backup`
-  to an offline copy).
+  to an offline copy; `master-key check` compares the copy, `master-key restore` puts it back).
 
 ## Tests
 

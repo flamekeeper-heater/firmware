@@ -16,7 +16,8 @@
       signed release image). SIGNED must hold that build's app and verify with the release key.
   usb_flash.py write --from DIR [--port P]
       Reads the chip and its eFuses (read only), refuses a board with secure boot or flash
-      encryption on or on the never-burn list (provision.py), or a port that another program holds, writes the four pieces in one esptool call, reads each one back, then restarts
+      encryption on or on the never-burn list (provision.py), and a port that another program holds.
+      Writes the four pieces in one esptool call, reads each one back, then restarts
       the board into the app (a reset through the USB port with DTR low).
 
 No command writes an eFuse. The unsigned app is never written: a board that stops in the middle of

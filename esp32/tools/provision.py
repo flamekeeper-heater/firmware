@@ -24,15 +24,25 @@ of this repository.
   provision.py next-serial
       The next free serial from the register.
   provision.py ports
-      The connected ESP32-C6 USB ports and their MAC addresses (no port is opened).
-  provision.py master-key status|create|backup FILE
-  provision.py burn --serial S --confirm-mac MAC [--port P] [--yes] [--log-seconds N]
+      The connected ESP32-C6 USB ports, their MAC addresses and whether each is on the never-burn list
+      (no port is opened).
+  provision.py master-key status|create|backup FILE|restore FILE|check FILE
+      create refuses while the register has boards: a new key gives wrong PINs for them. restore puts a
+      backup into an empty keychain, check compares a backup with the keychain by the key id.
+  provision.py register status|copy-to FOLDER
+      The number of lines, the second copy and whether it is the same. copy-to sets the folder of the
+      second copy (not in a git repository: it holds MAC addresses) and brings it up to date; each
+      verified burn then adds its lines there. A lost register: put the copy back as register.jsonl.
+  provision.py burn --serial S --confirm-mac MAC [--finish] [--port P] [--yes] [--log-seconds N]
       Adds a line to the register ("verified": false), burns the serial and the board key with the
       keychain master key, reads the board back and adds a verified line. Thus next-serial never
       gives the serial again, also when the port is lost. A board that does not read back as
       expected exits 6, with no label; "no-read-back": it does not answer, and verify checks it
       later. After a burn that wrote nothing, burn takes the same serial for the same board. Exits 5
-      before it opens a port when BURN_ENABLED is False.
+      before it opens a port when BURN_ENABLED is False. Each answer has "write_started": false when no
+      eFuse was written. A burn that was cut leaves a board that burn refuses: "can_finish" true says
+      that --finish completes it. --finish needs the register's line of this serial and board, and
+      eFuse blocks that are empty or hold what the burn writes. "cannot-take-key": no burn can.
   provision.py verify --serial S --confirm-mac MAC [--port P] [--log-seconds N]
       Reads a burned board and checks the serial, key block 5 and the key check in its boot log.
       When all are right, adds a verified line to the register (once for each serial). Writes no
@@ -47,16 +57,19 @@ of this repository.
       first, so it needs no retest before it. The person closes the sensor's two pins when told, with
       100 Ohm, and opens them when told; the board does the rest (OVH-18). It ends with "verdict":
       passed (exit 0), failed (exit 1, with the part) or not_tested (exit 1, 3, 6 or 7, with the
-      reason: no 12 V, no pump, a sensor that never read hot, a test cut short). A test that fails or is cut leaves the board refusing starts until it
-      passes or restarts. With --json, each step is one JSON line on stderr: {"step", "text"}.
+      reason: no 12 V, no pump, a sensor that never read hot, a test cut short). A test that fails or
+      is cut leaves the board refusing starts until it passes or restarts. With --json, each step is
+      one JSON line on stderr: {"step", "text"}.
       Needs firmware 1.0.4 or later.
   provision.py selftest
-      Checks the PIN computation and the burn commands on virtual eFuses. No board.
+      Checks the PIN computation, the register's rules and the burn commands, a cut burn included, on
+      virtual eFuses (tests/provision_selftest.py). No board.
 
 Each command takes --json: one JSON object on stdout ("format": 1), for every exit code, with
 "result" and "problems" [{"code", "text"}]. Progress goes to stderr; it never holds the PIN, the QR
-text or a boot log line.
-Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error, 4 master key
+text or a boot log line. "warnings" has the form of "problems" and does not change the result.
+Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board, a port error or a port that
+another program holds ("port-in-use"), 4 master key
 missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
 internal error, 7 no STATUS, CHECKUP, SELFTEST or LATCHTEST answer (read --no-restart, checkup, retest,
 latchtest).
