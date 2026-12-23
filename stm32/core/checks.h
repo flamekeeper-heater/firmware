@@ -21,7 +21,8 @@
  *   1. Latch armed, heartbeat running: the pump's + wire reads the supply and a pulse draws current.
  *   2. Heartbeat stopped 50 ms: the + wire is off.
  *   3. The person closes the heat-exchanger sensor's two pins: the latch trips.
- *   4. Heartbeat running, pins closed: the + wire stays off and a pulse draws no current.
+ *   4. Heartbeat running, pins closed: the + wire stays off and a pulse draws no current. The sensor's
+ *      reading is hot, so it was the pins that tripped the latch.
  *   5. The person opens the pins: the latch stays tripped.
  *   6. The full power-up test, which starts with a latch that is tripped for certain.
  *

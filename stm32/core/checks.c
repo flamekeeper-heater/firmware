@@ -25,6 +25,7 @@ enum {
   LT_STOPPED,
   LT_CLOSE,
   LT_TRIPPED,
+  LT_HOT,
   LT_OPEN,
 };
 
@@ -95,7 +96,8 @@ uint8_t checks_latch_step(const checks *c) {
     case LT_ARMED:
     case LT_STOPPED: return CHECKS_LT_ARMED;
     case LT_CLOSE: return CHECKS_LT_CLOSE;
-    case LT_TRIPPED: return CHECKS_LT_TRIPPED;
+    case LT_TRIPPED:
+    case LT_HOT: return CHECKS_LT_TRIPPED;
     case LT_OPEN: return CHECKS_LT_OPEN;
     default: return CHECKS_LT_POWER_UP;
   }
@@ -156,7 +158,8 @@ checks_out checks_step(checks *c, uint32_t now, const checks_obs *o) {
     return OFF;
   /* After a reset, a hot heat exchanger can need minutes to cool before the latch re-arm. That wait
    * is not a timeout. The waits for the person have their own limit. */
-  if (c->stage == PU_WAIT_REARM || c->stage == LT_CLOSE || c->stage == LT_OPEN)
+  if (c->stage == PU_WAIT_REARM || c->stage == LT_CLOSE || c->stage == LT_HOT ||
+      c->stage == LT_OPEN)
     c->begin_ms = now;
   else if (since(now, c->begin_ms) > p->timeout_ms)
     return fail(c, CHECK_FAIL_TIMEOUT);
@@ -327,10 +330,21 @@ checks_out checks_step(checks *c, uint32_t now, const checks_obs *o) {
           return fail(c, CHECK_FAIL_PUMP_HS_LATCH);
         if (peak >= p->no_current_ma)
           return fail(c, CHECK_FAIL_LATCH_HOLD);
-        c->reading = 0;
-        stage(c, LT_OPEN, now);
+        stage(c, LT_HOT, now);
         out.heartbeat = CHECKS_HB_STOPPED;
       }
+      return out;
+
+    case LT_HOT: /* the mean follows the closed pins in about 1 s; a trip without them proves nothing */
+      if (o->latch_armed)
+        return fail(c, CHECK_FAIL_LATCH_RELEASE);
+      if (temp_known(o->hx_c10) && o->hx_c10 >= p->rearm_max_c10) {
+        c->reading = 0;
+        stage(c, LT_OPEN, now);
+        return out;
+      }
+      if (in_stage >= p->person_ms)
+        return fail(c, CHECK_FAIL_TIMEOUT);
       return out;
 
     case LT_OPEN: /* the pins opened: the latch must not arm by itself */

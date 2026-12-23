@@ -28,6 +28,9 @@ typedef struct {
   int glow_hs_dead;
   int glow_ls_stuck;    /* the plug's low side conducts with no pulses */
   int latch_no_trip;    /* a hot sensor does not trip the latch (its trip input, or its output, tied high) */
+  int ovh_n_to_3v3;     /* bridge U_PUMP_AND 5-6: OVERHEAT_N high for both pump switches */
+  int ovh_n_to_hb_ok;   /* bridge U_HS_AND 1-2: OVERHEAT_N follows HB_OK */
+  int trips_alone;      /* the latch trips with the pins open */
   int latch_follows;    /* the latch arms by itself when the sensor is cool again */
   int hs_no_latch;      /* the tripped latch does not reach the pump's high side; the low side still cuts */
   /* What the test did. */
@@ -48,12 +51,17 @@ static int hb_ok(const board *b) {
   return b->hb_running_ms >= 1; /* drops out within 3.5 ms of the last edge */
 }
 
+/* OVERHEAT_N, as the MCU and both pump switches see it. */
+static int overheat_n(const board *b) {
+  return b->ovh_n_to_3v3 || (b->ovh_n_to_hb_ok ? hb_ok(b) : b->latch_armed);
+}
+
 static int pump_on(const board *b) {
   if (b->pump_hs_short)
     return 1;
   if (b->pump_hs_dead || b->pump_hs_flt)
     return 0;
-  return hb_ok(b) && (b->latch_armed || b->latch_no_hold);
+  return hb_ok(b) && (overheat_n(b) || b->latch_no_hold);
 }
 
 /* The pump's + wire: the high side alone. */
@@ -75,7 +83,7 @@ static checks_obs observe(const board *b, uint16_t pulse_us, int glow_en) {
   o.glow_v_cv = (uint16_t) ((g ? b->vin : 0) * 100);
   o.glow_ca = (uint16_t) ((g && b->glow_ls_stuck) ? b->vin / 0.25 * 100 : 0);
   o.pump_peak_ma = (uint16_t) (pulse_us == 0 ? 0 : (pump_on(b) && !b->pump_coil_open) ? 400 : 4);
-  o.latch_armed = (uint8_t) b->latch_armed;
+  o.latch_armed = (uint8_t) overheat_n(b);
   o.pump_hs_ok = (uint8_t) !b->pump_hs_flt;
   o.hx_c10 = b->hx_c10;
   return o;
@@ -305,7 +313,7 @@ static void latch_test(checks *c, board *b, uint32_t *now, int closes, int opens
     if (at == CHECKS_LT_OPEN && opens && *now - asked >= 1000)
       closed = 0;
     b->hx_c10 = (int16_t) (closed ? (b->hx_c10 < 3500 ? b->hx_c10 + 4 : 3500) : (b->hx_c10 > 250 ? b->hx_c10 - 4 : 250));
-    if (closed && !b->latch_no_trip)
+    if ((closed && !b->latch_no_trip) || (b->trips_alone && at == CHECKS_LT_CLOSE))
       b->latch_armed = 0;
     else if (!closed && b->latch_follows)
       b->latch_armed = 1;
@@ -345,11 +353,26 @@ static void test_latch(void) {
   CHECK(c.failed == 0 && b.latch_armed && c.hold == CHECKS_HOLD_RAN);
   CHECK(c.armed_ma == 400 && c.tripped_ma < 100 && c.armed_cv > 1200 && c.stopped_cv < 100 && c.tripped_cv < 100);
 
+  /* The three solder bridges. The first two pass the power-up test. */
   LATCH_TEST_WITH(latch_no_trip, CHECK_FAIL_LATCH_TRIP, CHECKS_LT_CLOSE);
+  LATCH_TEST_WITH(ovh_n_to_3v3, CHECK_FAIL_LATCH_TRIP, CHECKS_LT_CLOSE);
+  LATCH_TEST_WITH(ovh_n_to_hb_ok, CHECK_FAIL_LATCH_RELEASE, CHECKS_LT_TRIPPED);
+  POWER_UP_WITH(ovh_n_to_hb_ok, CHECK_FAIL_LATCH_HOLD);
+  setup(&c, &b, &now);
+  b.ovh_n_to_3v3 = 1;
+  run(&c, &b, &now, 1);
+  CHECK(c.failed == 0 && c.hold == CHECKS_HOLD_SKIPPED);
+
   LATCH_TEST_WITH(latch_follows, CHECK_FAIL_LATCH_RELEASE, CHECKS_LT_OPEN);
   LATCH_TEST_WITH(hs_no_latch, CHECK_FAIL_PUMP_HS_LATCH, CHECKS_LT_TRIPPED);
   LATCH_TEST_WITH(latch_broken, CHECK_FAIL_LATCH_REARM, CHECKS_LT_POWER_UP);
   LATCH_TEST_WITH(pump_coil_open, CHECK_FAIL_PUMP_NO_CURRENT, CHECKS_LT_ARMED);
+
+  /* The latch trips and the pins never close: not a pass. */
+  latch_ready(&c, &b, &now);
+  b.trips_alone = 1;
+  latch_test(&c, &b, &now, 0, 1);
+  CHECK(c.failed == CHECK_FAIL_TIMEOUT && checks_latch_step(&c) == CHECKS_LT_TRIPPED);
 
   /* The person does nothing: a timeout at that step, never a pass. */
   latch_ready(&c, &b, &now);

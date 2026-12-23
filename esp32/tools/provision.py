@@ -44,9 +44,10 @@ of this repository.
   provision.py latchtest [--port P]
       The safety-chain test of a board on its bench plugs, with USB and 12 V, the pump (or 10 Ohm)
       and the heat-exchanger sensor's stand-in on. It restarts the safety MCU and runs its self-test
-      first, so it needs no retest before it. The person closes the sensor's two pins when told, and
-      opens them when told; the board does the rest (OVH-18). Exit 0 only for a pass; exit 1 gives
-      the step that failed. A test that fails or is cut leaves the board refusing starts until it
+      first, so it needs no retest before it. The person closes the sensor's two pins when told, with
+      100 Ohm, and opens them when told; the board does the rest (OVH-18). It ends with "verdict":
+      passed (exit 0), failed (exit 1, with the part) or not_tested (exit 1, 3, 6 or 7, with the
+      reason: no 12 V, no pump, a sensor that never read hot, a test cut short). A test that fails or is cut leaves the board refusing starts until it
       passes or restarts. With --json, each step is one JSON line on stderr: {"step", "text"}.
       Needs firmware 1.0.4 or later.
   provision.py selftest
@@ -920,76 +921,99 @@ def cmd_retest(args) -> dict:
     raise Stop(6, "retest-no-result", f"no self-test result in {RETEST_LIMIT_S} s")
 
 
-LATCHTEST_LIMIT_S = 90  # the self-test 8 s, the person 2 x 30 s, the rest under 10 s
+LATCHTEST_LIMIT_S = 120  # the self-test 8 s, the person 3 x 30 s, the rest under 10 s
 LATCHTEST_STEPS = {
-    "self_test": "the safety chip restarts and tests itself",
-    "pump_armed": "the pump with the latch armed",
-    "close_pins": "CLOSE the sensor's two pins now, and hold them closed",
-    "pump_tripped": "keep them closed",
-    "open_pins": "OPEN the pins now",
-    "power_up_test": "opened; the last self-test runs",
+    "self_test": "The safety chip restarts and tests itself. Leave the pins open.",
+    "pump_armed": "The board tests the pump.",
+    "close_pins": "CLOSE the sensor's two pins now, with 100 Ohm across them, and keep them closed.",
+    "pump_tripped": "The overheat latch tripped. Keep the pins closed.",
+    "open_pins": "OPEN the pins now.",
+    "power_up_test": "The pins are open. The board runs its last test.",
 }
 # What a pass does not prove (OVH-18): no pin reads the pump's low switch by itself.
-LATCHTEST_NOT_TESTED = ("the low pump switch's own cut (U_PUMP_AND pins 3 and 6): the high switch holds the pump off "
-                        "in this test, so an open joint there does not show")
+LATCHTEST_GAP = ("the low pump switch's own cut (U_PUMP_AND pins 3 and 6): the high switch holds the pump off in this "
+                 "test, so an open joint there does not show")
+LATCHTEST_FAILS = {
+    "latch_trip": "the pins were closed and the overheat latch did not trip",
+    "latch_release": "the overheat latch did not stay tripped",
+    "latch_hold": "the pump got current with the overheat latch tripped",
+    "pump_hs_latch": "the pump's + wire was on with the overheat latch tripped",
+    "latch_rearm": "the latch did not arm again",
+    "static_heartbeat": "the pump got current with no running heartbeat",
+    "pump_hs_short": "the pump's + wire was on with the heartbeat stopped",
+    "pump_hs_no_output": "the pump's + wire was off with the latch armed",
+    "pump_hs_fault": "the pump's high switch reports a fault",
+    "pump_no_current": "the pump lost its current during the test",
+    "timeout": "the test did not end in time",
+}
+LATCHTEST_TIMEOUTS = {
+    "self_test": "the self-test did not end: open the sensor's pins, then run it again",
+    "close_pins": "the pins were not closed in time",
+    "pump_tripped": "the sensor never read hot: keep the pins closed until the tool tells you to open them",
+    "open_pins": "the pins were not opened in time",
+}
 
 
-def latchtest_problem(lt: dict) -> dict:
-    """The step that failed, in words."""
+def latchtest_verdict(lt: dict) -> tuple[str, str, str]:
+    """passed, failed or not_tested; a code; which part, or why."""
+    at = lt["at"]
     failed = [n for i, n in enumerate(SELF_TEST_NAMES) if lt["failed"] >> i & 1]
-    texts = {
-        "latch_trip": "the pins were closed and the overheat latch did not trip",
-        "latch_release": "the overheat latch did not stay tripped",
-        "latch_hold": "the pump got current with the overheat latch tripped",
-        "pump_hs_latch": "the pump's + wire was on with the overheat latch tripped",
-        "latch_rearm": "the latch did not arm again after the test",
-        "static_heartbeat": "the pump got current with no running heartbeat",
-        "pump_hs_short": "the pump's + wire was on with the heartbeat stopped",
-        "pump_hs_no_output": "the pump's + wire was off with the latch armed",
-        "pump_hs_fault": "the pump's high switch reports a fault",
-        "pump_no_current": "the pump drew no current: is it, or its 10 Ohm, plugged in?",
-        "hx_open": "the heat exchanger sensor reads open: is its 47 kOhm stand-in on?",
-    }
-    if "timeout" in failed:
-        text = {"close_pins": "the pins were not closed in time: run the test again",
-                "open_pins": "the pins were not opened in time: run the test again",
-                "self_test": "the self-test did not end: are the sensor's pins closed already?"}.get(lt["at"], "the test did not end in time")
-    elif failed:
-        text = "; ".join(texts.get(n, n) for n in failed)
-    elif lt["refused"]:
-        text = lt["refused"]["text"]
-    else:
-        text = "the safety chip restarted during the test"
-    return {"code": "latchtest-" + (failed[0].replace("_", "-") if failed else "stopped"), "text": f"{text} (step {lt['at']})"}
+    if lt["step"] == "passed":
+        if lt["latch_hold"] == "ran":
+            return "passed", "passed", ""
+        return "not_tested", "latch-hold-skipped", "the board skipped the test of the tripped latch"
+    if lt["refused"]:
+        return "not_tested", "refused", lt["refused"]["text"]
+    if not failed:
+        return "not_tested", "stopped", "the safety chip restarted during the test"
+    if failed == ["timeout"] and at in LATCHTEST_TIMEOUTS:
+        return "not_tested", "timeout", LATCHTEST_TIMEOUTS[at]
+    if failed == ["pump_no_current"] and at in ("self_test", "pump_armed"):
+        return "not_tested", "no-pump", "the pump draws no current: connect it, or 10 Ohm (with one connected, the board is faulty)"
+    if failed == ["hx_open"]:
+        return "not_tested", "sensor-open", "the exchanger sensor reads open: fit its 47 kOhm stand-in"
+    return "failed", failed[0].replace("_", "-"), "; ".join(LATCHTEST_FAILS.get(n, n) for n in failed)
 
 
 def cmd_latchtest(args) -> dict:
     """Runs the latch test (OVH-18) through the firmware's USB commands, with no restart of the ESP32."""
+    try:
+        return run_latchtest(args)
+    except Stop as e:  # no answer: nothing is proven
+        e.extra["verdict"] = "not_tested"
+        raise
+
+
+def run_latchtest(args) -> dict:
     port = args.port or find_port()
     conn = open_quiet(port, time.monotonic() + 4)
     if conn is None:
         raise Stop(3, "port", f"cannot open {port}")
     buf = bytearray()
-    with conn:
-        lt = usb_answer(conn, buf, b"latchtest a5", "LATCHTEST", 4)
-        if lt is None:
-            raise Stop(7, "no-latchtest", f"no LATCHTEST answer on {port}: a firmware without the command")
-        if lt["refused"] is not None:
-            return {"result": "refused", "problems": [{"code": "latchtest-refused", "text": lt["refused"]["text"]}],
-                    "latchtest": lt}
-        end, shown = time.monotonic() + LATCHTEST_LIMIT_S, None
-        while lt["step"] not in ("passed", "failed"):
-            if lt["step"] != shown and lt["step"] in LATCHTEST_STEPS:
-                shown = lt["step"]
-                text = LATCHTEST_STEPS[shown]
-                note(json.dumps({"step": shown, "text": text}) if args.json else text)
-            if time.monotonic() > end:
-                raise Stop(6, "latchtest-no-result", f"no latch test result in {LATCHTEST_LIMIT_S} s")
-            time.sleep(0.2)
-            lt = usb_answer(conn, buf, b"latchtest", "LATCHTEST", 2) or lt
-    if lt["step"] == "passed" and lt["latch_hold"] == "ran":
-        return {"result": "ok", "problems": [], "latchtest": lt, "not_tested": LATCHTEST_NOT_TESTED}
-    return {"result": "refused", "problems": [latchtest_problem(lt)], "latchtest": lt}
+    try:
+        with conn:
+            lt = usb_answer(conn, buf, b"latchtest a5", "LATCHTEST", 4)
+            if lt is None:
+                raise Stop(7, "no-latchtest", f"no LATCHTEST answer on {port}: a firmware without the command")
+            end, shown = time.monotonic() + LATCHTEST_LIMIT_S, None
+            while lt["step"] not in ("passed", "failed") and lt["refused"] is None:
+                if lt["step"] != shown and lt["step"] in LATCHTEST_STEPS:
+                    shown = lt["step"]
+                    text = LATCHTEST_STEPS[shown]
+                    note(json.dumps({"step": shown, "text": text}) if args.json else text)
+                if time.monotonic() > end:
+                    raise Stop(6, "latchtest-no-result", f"no latch test result in {LATCHTEST_LIMIT_S} s")
+                time.sleep(0.2)
+                lt = usb_answer(conn, buf, b"latchtest", "LATCHTEST", 2) or lt
+    except OSError as e:  # the cable, or the board's power
+        raise Stop(3, "port", f"the USB port went away: {e}") from None
+    verdict, code, text = latchtest_verdict(lt)
+    out = {"result": "ok" if verdict == "passed" else "refused", "verdict": verdict, "latchtest": lt, "problems": []}
+    if verdict == "passed":
+        out["gap"] = LATCHTEST_GAP
+    else:
+        out["problems"] = [{"code": f"latchtest-{code}", "text": text}]
+    return out
 
 
 def self_test_problems(lg: dict) -> list[dict]:
@@ -1293,14 +1317,15 @@ def text_report(out: dict) -> str:
         lines.append(f"Serial: {out['serial']}")
     for port in out.get("ports", []):
         lines.append(f"  {port['port']}  MAC {port['mac'] or 'unknown'}")
-    if lt := out.get("latchtest"):
-        lines.append(f"Safety chain: {'PASSED' if out['result'] == 'ok' else 'NOT PASSED'}. Latch armed: {lt['armed_ma']} mA, "
-                     f"{lt['armed_v']} V; heartbeat stopped: {lt['stopped_v']} V; latch tripped: {lt['tripped_ma']} mA, {lt['tripped_v']} V")
-    if "not_tested" in out:
-        lines.append(f"Not tested: {out['not_tested']}")
+    if "gap" in out:
+        lines.append(f"This test cannot see {out['gap']}.")
     for k in ("present", "id", "file", "text"):
         if k in out:
             lines.append(f"{k}: {out[k]}")
+    if v := out.get("verdict"):
+        why = "; ".join(p["text"] for p in out["problems"])
+        lines = [x for x in lines if not x.startswith("  problem [")]
+        lines.append(v.replace("_", " ") + (f": {why}" if why else ""))
     return "\n".join(lines)
 
 
