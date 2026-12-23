@@ -157,6 +157,8 @@ template <class Bench> struct HeaterBench : CoreRig<Bench> {
   bool glow_ls = false;       // the glow low side conducts: current between pulses
   bool pump_open = false, pump_ls = false, pump_hs = false;  // open coil, low side on, high-side fault
   bool pump_oc = false;       // a shorted coil: the overcurrent watchdog cuts every armed stroke
+  int pins_closed_ms = -1;    // the exchanger sensor's pins: >= 0 closed for that long (OVH-18)
+  bool latch_no_trip = false; // closed pins do not trip the latch
   bool overheat_trip = false; // the overheat latch trips (it stays tripped while the HX is hot)
   uint32_t co_ratio = 1000;   // the air at the CO sensor, Rs / R0 in 1/1000 (1000: clean)
   int co_adc = -1;            // >= 0: CO_ADC stays at this count (open: 10; no sensor: 0)
@@ -174,10 +176,13 @@ template <class Bench> struct HeaterBench : CoreRig<Bench> {
     hb_running_ms = 0;
   }
 
+  // The sensor's reading: closed pins read hot once the board's 1 s mean has filled.
+  int16_t hx_reading() const { return pins_closed_ms >= 1000 ? int16_t(3500) : heater_model_hx(&m); }
+
   burn_inputs inputs() const {
     burn_inputs in;
     std::memset(&in, 0, sizeof(in));
-    in.hx_c10 = heater_model_hx(&m);
+    in.hx_c10 = hx_reading();
     in.fan_rpm = uint16_t(m.fan_rpm + 0.5);
     in.supply_cv = m.supply_cv;
     in.overheat_latch = uint8_t(!latch_armed && overheat_trip);
@@ -203,7 +208,12 @@ template <class Bench> struct HeaterBench : CoreRig<Bench> {
     o->pump_peak_ma = test_pulse ? (pump_plus() && !pump_open ? 400 : 3) : 0;
     o->latch_armed = uint8_t(latch_armed);
     o->pump_hs_ok = !pump_hs;
-    o->hx_c10 = heater_model_hx(&m);
+    if (pins_closed_ms >= 0) {
+      pins_closed_ms++;
+      if (!latch_no_trip)
+        latch_armed = 0, o->latch_armed = 0;
+    }
+    o->hx_c10 = hx_reading();
     pm->vin_cv = m.supply_cv;
     pm->i_ma = uint16_t(pump_i * 1000);
     pm->overcurrent = pump_cut;  // PMP-7: the board reports it until the core latches it (board.c)
@@ -222,7 +232,7 @@ template <class Bench> struct HeaterBench : CoreRig<Bench> {
       v = vin();  // the low side conducts: the coil is on whenever its + side is
     pump_i += (v / 6.0 - pump_i) * 0.393;
     hb_running_ms = io.heartbeat == CHECKS_HB_RUNNING ? hb_running_ms + 1 : 0;
-    if (io.latch_reset && !(overheat_trip && heater_model_hx(&m) > 2700))
+    if (io.latch_reset && pins_closed_ms < 0 && !(overheat_trip && heater_model_hx(&m) > 2700))
       latch_armed = 1, overheat_trip = false;
     test_pulse = io.pump_pulse_us;
     glow_en = io.glow_en;

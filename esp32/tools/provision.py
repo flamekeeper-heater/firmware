@@ -41,6 +41,14 @@ of this repository.
       Runs the safety MCU's failed start-up self-test again (heater off), with no restart of the
       ESP32, and gives the new result and the supply voltage. For a board that got its 12 V after
       USB. Exit 1 when the test fails again ("no-supply" below 9 V) or the firmware refuses it.
+  provision.py latchtest [--port P]
+      The safety-chain test of a board on its bench plugs, with USB and 12 V, the pump (or 10 Ohm)
+      and the heat-exchanger sensor's stand-in on. It restarts the safety MCU and runs its self-test
+      first, so it needs no retest before it. The person closes the sensor's two pins when told, and
+      opens them when told; the board does the rest (OVH-18). Exit 0 only for a pass; exit 1 gives
+      the step that failed. A test that fails or is cut leaves the board refusing starts until it
+      passes or restarts. With --json, each step is one JSON line on stderr: {"step", "text"}.
+      Needs firmware 1.0.4 or later.
   provision.py selftest
       Checks the PIN computation and the burn commands on virtual eFuses. No board.
 
@@ -49,10 +57,11 @@ Each command takes --json: one JSON object on stdout ("format": 1), for every ex
 text or a boot log line.
 Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board or port error, 4 master key
 missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
-internal error, 7 no STATUS, CHECKUP or SELFTEST answer (read --no-restart, checkup, retest).
+internal error, 7 no STATUS, CHECKUP, SELFTEST or LATCHTEST answer (read --no-restart, checkup, retest,
+latchtest).
 
-One run at a time: plan, read, burn, verify, checkup, retest and usb_flash.py write hold a lock from
-before the first access to a port until they end. A second run opens no port and stops with exit 3,
+One run at a time: plan, read, burn, verify, checkup, retest, latchtest and usb_flash.py write hold a
+lock from before the first access to a port until they end. A second run opens no port and stops with exit 3,
 "board-busy".
 
 The board key is never shown and never written to a file: espefuse reads it from a pipe. The PIN is
@@ -514,7 +523,7 @@ def open_quiet(port: str, end: float, restart: bool = False):
 
 SELF_TEST_NAMES = ["latch_hold", "latch_rearm", "static_heartbeat", "pump_hs_fault", "pump_no_current", "pump_hs_short",
                    "pump_hs_no_output", "glow_hs_short", "glow_hb_hold", "glow_hs_no_output", "glow_ls_short", "timeout",
-                   "hx_open"]  # check_names.h, bit 0 first
+                   "hx_open", "latch_trip", "latch_release", "pump_hs_latch"]  # check_names.h, bit 0 first
 KEY_PURPOSES = {0: "USER", 8: "HMAC_UP"}  # esp_efuse_purpose_t; others by number
 
 
@@ -540,7 +549,7 @@ def status_board(port: str, st: dict, seconds: float) -> dict:
                       "key5_empty": st["key_empty"], "key5_protected": st["key_protected"],
                       "secure_boot": st["secure_boot"], "flash_encryption": st["flash_encryption"]},
             "firmware": None, "log": log, "never_burn": st["mac"] in never_burn(), "source": "status",
-            "mcu_install": st.get("mcu_install")}
+            "mcu_install": st.get("mcu_install"), "latch_hold": st.get("latch_hold"), "latch_test": st.get("latch_test")}
 
 
 def usb_status(port: str, seconds: float, first: float = 4) -> dict | None:
@@ -911,6 +920,78 @@ def cmd_retest(args) -> dict:
     raise Stop(6, "retest-no-result", f"no self-test result in {RETEST_LIMIT_S} s")
 
 
+LATCHTEST_LIMIT_S = 90  # the self-test 8 s, the person 2 x 30 s, the rest under 10 s
+LATCHTEST_STEPS = {
+    "self_test": "the safety chip restarts and tests itself",
+    "pump_armed": "the pump with the latch armed",
+    "close_pins": "CLOSE the sensor's two pins now, and hold them closed",
+    "pump_tripped": "keep them closed",
+    "open_pins": "OPEN the pins now",
+    "power_up_test": "opened; the last self-test runs",
+}
+# What a pass does not prove (OVH-18): no pin reads the pump's low switch by itself.
+LATCHTEST_NOT_TESTED = ("the low pump switch's own cut (U_PUMP_AND pins 3 and 6): the high switch holds the pump off "
+                        "in this test, so an open joint there does not show")
+
+
+def latchtest_problem(lt: dict) -> dict:
+    """The step that failed, in words."""
+    failed = [n for i, n in enumerate(SELF_TEST_NAMES) if lt["failed"] >> i & 1]
+    texts = {
+        "latch_trip": "the pins were closed and the overheat latch did not trip",
+        "latch_release": "the overheat latch did not stay tripped",
+        "latch_hold": "the pump got current with the overheat latch tripped",
+        "pump_hs_latch": "the pump's + wire was on with the overheat latch tripped",
+        "latch_rearm": "the latch did not arm again after the test",
+        "static_heartbeat": "the pump got current with no running heartbeat",
+        "pump_hs_short": "the pump's + wire was on with the heartbeat stopped",
+        "pump_hs_no_output": "the pump's + wire was off with the latch armed",
+        "pump_hs_fault": "the pump's high switch reports a fault",
+        "pump_no_current": "the pump drew no current: is it, or its 10 Ohm, plugged in?",
+        "hx_open": "the heat exchanger sensor reads open: is its 47 kOhm stand-in on?",
+    }
+    if "timeout" in failed:
+        text = {"close_pins": "the pins were not closed in time: run the test again",
+                "open_pins": "the pins were not opened in time: run the test again",
+                "self_test": "the self-test did not end: are the sensor's pins closed already?"}.get(lt["at"], "the test did not end in time")
+    elif failed:
+        text = "; ".join(texts.get(n, n) for n in failed)
+    elif lt["refused"]:
+        text = lt["refused"]["text"]
+    else:
+        text = "the safety chip restarted during the test"
+    return {"code": "latchtest-" + (failed[0].replace("_", "-") if failed else "stopped"), "text": f"{text} (step {lt['at']})"}
+
+
+def cmd_latchtest(args) -> dict:
+    """Runs the latch test (OVH-18) through the firmware's USB commands, with no restart of the ESP32."""
+    port = args.port or find_port()
+    conn = open_quiet(port, time.monotonic() + 4)
+    if conn is None:
+        raise Stop(3, "port", f"cannot open {port}")
+    buf = bytearray()
+    with conn:
+        lt = usb_answer(conn, buf, b"latchtest a5", "LATCHTEST", 4)
+        if lt is None:
+            raise Stop(7, "no-latchtest", f"no LATCHTEST answer on {port}: a firmware without the command")
+        if lt["refused"] is not None:
+            return {"result": "refused", "problems": [{"code": "latchtest-refused", "text": lt["refused"]["text"]}],
+                    "latchtest": lt}
+        end, shown = time.monotonic() + LATCHTEST_LIMIT_S, None
+        while lt["step"] not in ("passed", "failed"):
+            if lt["step"] != shown and lt["step"] in LATCHTEST_STEPS:
+                shown = lt["step"]
+                text = LATCHTEST_STEPS[shown]
+                note(json.dumps({"step": shown, "text": text}) if args.json else text)
+            if time.monotonic() > end:
+                raise Stop(6, "latchtest-no-result", f"no latch test result in {LATCHTEST_LIMIT_S} s")
+            time.sleep(0.2)
+            lt = usb_answer(conn, buf, b"latchtest", "LATCHTEST", 2) or lt
+    if lt["step"] == "passed" and lt["latch_hold"] == "ran":
+        return {"result": "ok", "problems": [], "latchtest": lt, "not_tested": LATCHTEST_NOT_TESTED}
+    return {"result": "refused", "problems": [latchtest_problem(lt)], "latchtest": lt}
+
+
 def self_test_problems(lg: dict) -> list[dict]:
     if not lg["self_test"]:
         return []
@@ -1192,6 +1273,8 @@ def text_report(out: dict) -> str:
             if lg.get("self_test") is not None:
                 lines.append(f"  Self-test: {', '.join(lg['self_test_failed']) or 'passed'}, "
                              f"peak pump current {lg['self_test_peak_ma']} mA")
+            if b.get("latch_hold") == "skipped":
+                lines.append("  Latch step of the self-test: SKIPPED, not passed (the latch was armed): run latchtest")
             if lg.get("first_install"):
                 lines.append(f"  First install record: {lg['first_install']}")
         if b.get("never_burn"):
@@ -1210,6 +1293,11 @@ def text_report(out: dict) -> str:
         lines.append(f"Serial: {out['serial']}")
     for port in out.get("ports", []):
         lines.append(f"  {port['port']}  MAC {port['mac'] or 'unknown'}")
+    if lt := out.get("latchtest"):
+        lines.append(f"Safety chain: {'PASSED' if out['result'] == 'ok' else 'NOT PASSED'}. Latch armed: {lt['armed_ma']} mA, "
+                     f"{lt['armed_v']} V; heartbeat stopped: {lt['stopped_v']} V; latch tripped: {lt['tripped_ma']} mA, {lt['tripped_v']} V")
+    if "not_tested" in out:
+        lines.append(f"Not tested: {out['not_tested']}")
     for k in ("present", "id", "file", "text"):
         if k in out:
             lines.append(f"{k}: {out[k]}")
@@ -1258,19 +1346,22 @@ def main() -> int:
     p.add_argument("--yes", action="store_true", help="the user confirmed the check up")
     p = sub.add_parser("retest")
     p.add_argument("--port")
+    p = sub.add_parser("latchtest")
+    p.add_argument("--port")
     if "--json" in sys.argv[1:]:  # accepted before or after the command
         sys.argv.remove("--json")
         sys.argv.insert(1, "--json")
     as_json = "--json" in sys.argv[1:2]
     handlers = {"plan": cmd_plan, "read": cmd_read, "label": cmd_label, "next-serial": cmd_next_serial,
                 "ports": cmd_ports, "master-key": cmd_master_key, "burn": cmd_burn, "verify": cmd_verify,
-                "selftest": cmd_selftest, "checkup": cmd_checkup, "retest": cmd_retest}
+                "selftest": cmd_selftest, "checkup": cmd_checkup, "retest": cmd_retest,
+                "latchtest": cmd_latchtest}
     command = next((a for a in sys.argv[1:] if a in handlers), None)
     code = 0
     try:
         args = ap.parse_args()
         command = args.command
-        if command in ("plan", "read", "burn", "verify", "checkup", "retest"):
+        if command in ("plan", "read", "burn", "verify", "checkup", "retest", "latchtest"):
             lock_board(f"provision.py {command}")
         out = handlers[command](args)
         if out.get("result") == "refused":

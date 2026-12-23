@@ -731,6 +731,8 @@ void BoardServices::usb_poll_() {
           this->usb_checkup_(this->usb_line_[7] == ' ' ? this->usb_line_ + 8 : "");
         else if (strcmp(this->usb_line_, "selftest") == 0)
           this->usb_self_test_();
+        else if (strcmp(this->usb_line_, "latchtest") == 0 || strcmp(this->usb_line_, "latchtest a5") == 0)
+          this->usb_latch_test_(this->usb_line_[9] != 0);
         this->usb_len_ = 0;
       } else if (this->usb_len_ < sizeof(this->usb_line_) - 1) {
         this->usb_line_[this->usb_len_++] = c;
@@ -738,6 +740,17 @@ void BoardServices::usb_poll_() {
     }
   }
 #endif
+}
+
+// The latch test's steps (LatchTestReading) and the power-up test's latch step, as tools/provision.py
+// reads them.
+static const char *latch_step_name(uint8_t step) {
+  static const char *const NAMES[] = {"none",       "pump_armed",    "close_pins", "pump_tripped", "open_pins",
+                                      "power_up_test", "passed",     "failed",     "self_test"};
+  return step < 9 ? NAMES[step] : "other";
+}
+static const char *latch_hold_name(uint8_t hold) {
+  return hold == LINK_HOLD_RAN ? "ran" : hold == LINK_HOLD_SKIPPED ? "skipped" : "not_run";
 }
 
 void BoardServices::usb_status_() {
@@ -786,20 +799,24 @@ void BoardServices::usb_status_() {
 #else
   const char *version = "";
 #endif
+  LatchTestReading lt;
+  if (h != nullptr)
+    h->latch_test(lt);
   // Names as in tools/provision.py. "mcu_hellos" 0: the safety MCU has not answered yet.
   ESP_LOGI(TAG,
            "STATUS {\"version\":\"%s\",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"serial\":\"%s\","
            "\"block3_empty\":%s,\"serial_locked\":%s,\"key_block\":%u,\"key_purpose\":%d,\"key_empty\":%s,"
            "\"key_protected\":%s,\"secure_boot\":%s,\"flash_encryption\":%s,\"pin\":\"%s\",\"key_check\":%s,\"app_keys\":%u,\"app_key_slots\":%u,"
            "\"bonds\":%u,\"bond_slots\":%u,\"mcu_hellos\":%" PRIu32 ",\"mcu\":\"%s\",\"mcu_checks\":%u,"
-           "\"self_test\":%u,\"self_test_peak_ma\":%u,\"mcu_install\":%s,\"supply_v\":%s}",
+           "\"self_test\":%u,\"self_test_peak_ma\":%u,\"mcu_install\":%s,\"supply_v\":%s,"
+           "\"latch_hold\":\"%s\",\"latch_test\":\"%s\"}",
            version, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ids.serial, block3_empty ? "true" : "false",
            serial_locked ? "true" : "false", unsigned(this->efuse_key_), int(purpose), key_empty ? "true" : "false",
            key_protected ? "true" : "false", esp_secure_boot_enabled() ? "true" : "false",
            esp_flash_encryption_enabled() ? "true" : "false", this->pin_from_key_ ? "efuse" : "fixed", check, unsigned(p.app_keys),
            unsigned(p.app_key_slots), unsigned(p.bonds), unsigned(p.bond_slots), s.mcu_hellos,
            h != nullptr ? h->firmware_text() : "", unsigned(s.mcu_checks), unsigned(s.self_test_failed),
-           unsigned(s.self_test_peak_ma), install, supply);
+           unsigned(s.self_test_peak_ma), install, supply, latch_hold_name(lt.hold), latch_step_name(lt.step));
 }
 
 // "selftest" runs the safety MCU's failed start-up self-test again (PMP-13), with the heater off: the
@@ -812,6 +829,27 @@ void BoardServices::usb_self_test_() {
   if (!o.accepted())
     snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(o.result), o.reason);
   ESP_LOGI(TAG, "SELFTEST {\"mcu_hellos\":%" PRIu32 ",\"refused\":%s}", hellos, refused);
+}
+
+// "latchtest a5" starts the latch test (OVH-18), "latchtest" reads it. The answer is one LATCHTEST
+// line: the step, the step it runs or ended in, the failed checks (CHECK_FAIL_*), the readings, and
+// the refusal or null.
+void BoardServices::usb_latch_test_(bool start) {
+  const Outcome o = start ? this->controller_->start_latch_test() : Outcome::ok();
+  LatchTestReading r;
+  if (this->controller_->heater() != nullptr)
+    this->controller_->heater()->latch_test(r);
+  char refused[128] = "null";
+  if (!o.accepted())
+    snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(o.result), o.reason);
+  else if (r.refused != 0)
+    snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"the safety MCU refused the test\"}", unsigned(r.refused));
+  ESP_LOGI(TAG,
+           "LATCHTEST {\"step\":\"%s\",\"at\":\"%s\",\"failed\":%u,\"latch_hold\":\"%s\",\"armed_ma\":%u,"
+           "\"armed_v\":%.2f,\"stopped_v\":%.2f,\"tripped_ma\":%u,\"tripped_v\":%.2f,\"refused\":%s}",
+           latch_step_name(r.step), latch_step_name(r.at), unsigned(r.failed), latch_hold_name(r.hold),
+           unsigned(r.armed_ma), r.armed_cv / 100.0, r.stopped_cv / 100.0, unsigned(r.tripped_ma), r.tripped_cv / 100.0,
+           refused);
 }
 
 // "checkup a5" starts the check up (CHK-1: the a5 is the user's confirmation, as over Bluetooth),

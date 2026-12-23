@@ -27,6 +27,9 @@ typedef struct {
   int glow_hb_via_open; /* HB_OK does not reach the glow high side's enable (GLW-22) */
   int glow_hs_dead;
   int glow_ls_stuck;    /* the plug's low side conducts with no pulses */
+  int latch_no_trip;    /* a hot sensor does not trip the latch (its trip input, or its output, tied high) */
+  int latch_follows;    /* the latch arms by itself when the sensor is cool again */
+  int hs_no_latch;      /* the tripped latch does not reach the pump's high side; the low side still cuts */
   /* What the test did. */
   uint32_t max_pulse_us, pulses;
   int glow_en_with_ls_current_ms;
@@ -53,6 +56,9 @@ static int pump_on(const board *b) {
   return hb_ok(b) && (b->latch_armed || b->latch_no_hold);
 }
 
+/* The pump's + wire: the high side alone. */
+static int pump_plus(const board *b) { return pump_on(b) || (b->hs_no_latch && hb_ok(b)); }
+
 static int glow_on(const board *b, int glow_en) {
   if (b->glow_hs_short)
     return 1;
@@ -64,7 +70,7 @@ static int glow_on(const board *b, int glow_en) {
 static checks_obs observe(const board *b, uint16_t pulse_us, int glow_en) {
   checks_obs o;
   o.vin_cv = (uint16_t) (b->vin * 100);
-  o.pump_v_cv = (uint16_t) ((pump_on(b) ? b->vin : b->vin * 0.03) * 100);
+  o.pump_v_cv = (uint16_t) ((pump_plus(b) ? b->vin : b->vin * 0.03) * 100);
   int g = glow_on(b, glow_en);
   o.glow_v_cv = (uint16_t) ((g ? b->vin : 0) * 100);
   o.glow_ca = (uint16_t) ((g && b->glow_ls_stuck) ? b->vin / 0.25 * 100 : 0);
@@ -207,6 +213,7 @@ static void test_latch_already_armed(void) {
   run(&c, &b, &now, 1);
   CHECK(c.failed == 0);
   CHECK(b.pulses == 3); /* step 1 (the latch hold) cannot run */
+  CHECK(c.hold == CHECKS_HOLD_SKIPPED);
 }
 
 static void test_sensor_and_heat(void) {
@@ -276,6 +283,83 @@ static void test_timeout(void) {
   CHECK(!out.glow_en && !out.pump_pulse_us && out.heartbeat != CHECKS_HB_RUNNING);
 }
 
+/* OVH-18, on a board with one fault (set by the caller after latch_ready). The person closes the
+ * sensor's pins 1 s after the test asks, and opens them 1 s after it asks. The reading follows as the
+ * board's 1 s mean does; the latch trips at once. */
+static void latch_ready(checks *c, board *b, uint32_t *now) {
+  setup(c, b, now);
+  run(c, b, now, 1);
+  CHECK(c->failed == 0 && c->hold == CHECKS_HOLD_RAN);
+}
+static void latch_test(checks *c, board *b, uint32_t *now, int closes, int opens) {
+  uint32_t asked = *now;
+  int closed = 0;
+  uint8_t at = 0;
+  uint16_t last_pulse = 0;
+  checks_begin_latch(c, *now);
+  for (int ms = 0; ms < 100000 && checks_busy(c); ms++, (*now)++) {
+    if (checks_latch_step(c) != at)
+      at = checks_latch_step(c), asked = *now;
+    if (at == CHECKS_LT_CLOSE && closes && *now - asked >= 1000)
+      closed = 1;
+    if (at == CHECKS_LT_OPEN && opens && *now - asked >= 1000)
+      closed = 0;
+    b->hx_c10 = (int16_t) (closed ? (b->hx_c10 < 3500 ? b->hx_c10 + 4 : 3500) : (b->hx_c10 > 250 ? b->hx_c10 - 4 : 250));
+    if (closed && !b->latch_no_trip)
+      b->latch_armed = 0;
+    else if (!closed && b->latch_follows)
+      b->latch_armed = 1;
+    checks_obs o = observe(b, last_pulse, 0);
+    checks_out out = checks_step(c, *now, &o);
+    if (out.heartbeat == CHECKS_HB_RUNNING)
+      b->hb_running_ms++;
+    else
+      b->hb_running_ms = 0;
+    if (out.latch_reset && !b->latch_broken && !closed)
+      b->latch_armed = 1;
+    CHECK(!out.latch_reset || at == CHECKS_LT_POWER_UP); /* never re-armed before the pins are open */
+    last_pulse = out.pump_pulse_us;
+  }
+  CHECK(!checks_busy(c));
+}
+
+#define LATCH_TEST_WITH(field, want, where)                                       \
+  do {                                                                            \
+    checks c;                                                                     \
+    board b;                                                                      \
+    uint32_t now;                                                                 \
+    latch_ready(&c, &b, &now);                                                    \
+    b.field = 1;                                                                  \
+    latch_test(&c, &b, &now, 1, 1);                                               \
+    CHECK(c.failed == (want) && checks_latch_step(&c) == (where));                \
+    if (c.failed != (want))                                                       \
+      printf("  %s: failed 0x%x at %u\n", #field, c.failed, checks_latch_step(&c)); \
+  } while (0)
+
+static void test_latch(void) {
+  checks c;
+  board b;
+  uint32_t now;
+  latch_ready(&c, &b, &now);
+  latch_test(&c, &b, &now, 1, 1);
+  CHECK(c.failed == 0 && b.latch_armed && c.hold == CHECKS_HOLD_RAN);
+  CHECK(c.armed_ma == 400 && c.tripped_ma < 100 && c.armed_cv > 1200 && c.stopped_cv < 100 && c.tripped_cv < 100);
+
+  LATCH_TEST_WITH(latch_no_trip, CHECK_FAIL_LATCH_TRIP, CHECKS_LT_CLOSE);
+  LATCH_TEST_WITH(latch_follows, CHECK_FAIL_LATCH_RELEASE, CHECKS_LT_OPEN);
+  LATCH_TEST_WITH(hs_no_latch, CHECK_FAIL_PUMP_HS_LATCH, CHECKS_LT_TRIPPED);
+  LATCH_TEST_WITH(latch_broken, CHECK_FAIL_LATCH_REARM, CHECKS_LT_POWER_UP);
+  LATCH_TEST_WITH(pump_coil_open, CHECK_FAIL_PUMP_NO_CURRENT, CHECKS_LT_ARMED);
+
+  /* The person does nothing: a timeout at that step, never a pass. */
+  latch_ready(&c, &b, &now);
+  latch_test(&c, &b, &now, 0, 0);
+  CHECK(c.failed == CHECK_FAIL_TIMEOUT && checks_latch_step(&c) == CHECKS_LT_CLOSE);
+  latch_ready(&c, &b, &now);
+  latch_test(&c, &b, &now, 1, 0);
+  CHECK(c.failed == CHECK_FAIL_TIMEOUT && checks_latch_step(&c) == CHECKS_LT_OPEN && !b.latch_armed);
+}
+
 int main(void) {
   test_healthy();
   test_power_up_faults();
@@ -284,5 +368,6 @@ int main(void) {
   test_latch_already_armed();
   test_sensor_and_heat();
   test_timeout();
+  test_latch();
   return check_report("checks");
 }

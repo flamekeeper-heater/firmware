@@ -354,7 +354,8 @@ void board_ms(board *b, uint32_t now) {
   const uint8_t test_kind = b->s.chk.kind, test_stage = b->s.chk.stage;
   const uint16_t hb_ms = b->s.hb_running_ms;
   safety_io io = safety_ms(&b->s, now, &o, &pm);
-  if (test_kind != CHECKS_IDLE && !checks_busy(&b->s.chk) && b->s.chk.failed)
+  /* The latch test's own record tells its result (OVH-18). */
+  if (test_kind != CHECKS_IDLE && test_kind != CHECKS_LATCH && !checks_busy(&b->s.chk) && b->s.chk.failed)
     snapshot(b, LINK_SNAPSHOT_TEST, test_kind == CHECKS_POWER_UP ? LINK_SNAP_POWER_UP : LINK_SNAP_PRE_START,
              test_stage, b->s.chk.failed, b->s.chk.peak_ma, hb_ms);
 

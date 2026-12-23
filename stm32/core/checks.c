@@ -20,6 +20,12 @@ enum {
   PS_GLOW_NO_HB,
   PS_HB,
   PS_GLOW_ON,
+  /* Latch test; it then goes on at PU_LATCH_HOLD. */
+  LT_ARMED,
+  LT_STOPPED,
+  LT_CLOSE,
+  LT_TRIPPED,
+  LT_OPEN,
 };
 
 void checks_params_default(checks_params *p) {
@@ -40,6 +46,10 @@ void checks_params_default(checks_params *p) {
   p->ntc_fresh_ms = 500 + 1024; /* rearm_after_ms, then the 1024 scans of the mean (OVH-14) */
   p->latch_pulse_ms = 2;
   p->timeout_ms = CHECKS_TIMEOUT_MS;
+  p->closed_c10 = 2800; /* 10 C above the nominal trip (OVH-8); 100 Ohm reads 288 C */
+  p->trip_ms = 500;
+  p->opened_ms = 1100;
+  p->person_ms = 30000;
 }
 
 void checks_init(checks *c, const checks_params *p, uint32_t boot_ms) {
@@ -58,7 +68,9 @@ void checks_begin_power_up(checks *c, uint32_t now_ms, const checks_obs *o) {
   c->kind = CHECKS_POWER_UP;
   c->failed = 0;
   c->begin_ms = now_ms;
-  /* Already armed (OVH-3: a brown-out, the bootloader's pull-up): step 1 cannot run. */
+  /* Already armed (OVH-3: a brown-out, the bootloader's pull-up, a reset with the supply on): step 1
+   * cannot run. */
+  c->hold = o->latch_armed ? CHECKS_HOLD_SKIPPED : CHECKS_HOLD_NOT_RUN;
   stage(c, o->latch_armed ? PU_WAIT_REARM : PU_LATCH_HOLD, now_ms);
 }
 
@@ -67,6 +79,37 @@ void checks_begin_pre_start(checks *c, uint32_t now_ms) {
   c->failed = 0;
   c->begin_ms = now_ms;
   stage(c, PS_STOPPED, now_ms);
+}
+
+void checks_begin_latch(checks *c, uint32_t now_ms) {
+  c->kind = CHECKS_LATCH;
+  c->failed = 0;
+  c->begin_ms = now_ms;
+  c->reading = 0;
+  c->armed_ma = c->armed_cv = c->stopped_cv = c->tripped_ma = c->tripped_cv = 0;
+  stage(c, LT_ARMED, now_ms);
+}
+
+uint8_t checks_latch_step(const checks *c) {
+  switch (c->stage) {
+    case LT_ARMED:
+    case LT_STOPPED: return CHECKS_LT_ARMED;
+    case LT_CLOSE: return CHECKS_LT_CLOSE;
+    case LT_TRIPPED: return CHECKS_LT_TRIPPED;
+    case LT_OPEN: return CHECKS_LT_OPEN;
+    default: return CHECKS_LT_POWER_UP;
+  }
+}
+
+/* 1 when is has been true in each step for ms. */
+static int reading_for(checks *c, int is, uint32_t now, uint16_t ms) {
+  if (!is) {
+    c->reading = 0;
+    return 0;
+  }
+  if (!c->reading)
+    c->reading = 1, c->reading_ms = now;
+  return since(now, c->reading_ms) >= ms;
 }
 
 static const checks_out OFF = {CHECKS_HB_STOPPED, 0, 0, 0};
@@ -112,8 +155,8 @@ checks_out checks_step(checks *c, uint32_t now, const checks_obs *o) {
   if (c->kind == CHECKS_IDLE)
     return OFF;
   /* After a reset, a hot heat exchanger can need minutes to cool before the latch re-arm. That wait
-   * is not a timeout. */
-  if (c->stage == PU_WAIT_REARM)
+   * is not a timeout. The waits for the person have their own limit. */
+  if (c->stage == PU_WAIT_REARM || c->stage == LT_CLOSE || c->stage == LT_OPEN)
     c->begin_ms = now;
   else if (since(now, c->begin_ms) > p->timeout_ms)
     return fail(c, CHECK_FAIL_TIMEOUT);
@@ -125,6 +168,7 @@ checks_out checks_step(checks *c, uint32_t now, const checks_obs *o) {
       if (pulse(c, now, p->hs_arm_ms, o, &out, &peak)) {
         if (peak >= p->no_current_ma)
           return fail(c, CHECK_FAIL_LATCH_HOLD);
+        c->hold = CHECKS_HOLD_RAN;
         stage(c, PU_WAIT_REARM, now);
         out.heartbeat = CHECKS_HB_STOPPED;
       }
@@ -230,6 +274,76 @@ checks_out checks_step(checks *c, uint32_t now, const checks_obs *o) {
         return done(c);
       }
       out.glow_en = 1;
+      return out;
+
+    /* ------------------------------------------------ latch test (OVH-18) */
+    case LT_ARMED: /* the pump and its supply are there, and both switches close */
+      out.heartbeat = CHECKS_HB_RUNNING;
+      if (!c->pulse_pending)
+        c->armed_cv = o->pump_v_cv;
+      if (pulse(c, now, p->hs_arm_ms, o, &out, &peak)) {
+        c->armed_ma = peak;
+        if (!o->pump_hs_ok)
+          return fail(c, CHECK_FAIL_PUMP_HS_FAULT);
+        if (below(c->armed_cv, o->vin_cv, (uint8_t) (100u - p->pump_on_percent)))
+          return fail(c, CHECK_FAIL_PUMP_HS_NO_OUTPUT);
+        if (peak < p->rise_ma)
+          return fail(c, CHECK_FAIL_PUMP_NO_CURRENT);
+        stage(c, LT_STOPPED, now);
+        out.heartbeat = CHECKS_HB_STOPPED;
+      }
+      return out;
+
+    case LT_STOPPED: /* PMP-14: the high side needs the heartbeat */
+      if (in_stage < p->stopped_ms)
+        return out;
+      c->stopped_cv = o->pump_v_cv;
+      if (!below(o->pump_v_cv, o->vin_cv, p->pump_off_percent))
+        return fail(c, CHECK_FAIL_PUMP_HS_SHORT);
+      stage(c, LT_CLOSE, now);
+      return out;
+
+    case LT_CLOSE: /* the sensor's pins closed: the hardware trips the latch */
+      if (!o->latch_armed) {
+        stage(c, LT_TRIPPED, now);
+        out.heartbeat = CHECKS_HB_RUNNING;
+        return out;
+      }
+      if (reading_for(c, temp_known(o->hx_c10) && o->hx_c10 >= p->closed_c10, now, p->trip_ms))
+        return fail(c, CHECK_FAIL_LATCH_TRIP);
+      if (in_stage >= p->person_ms)
+        return fail(c, CHECK_FAIL_TIMEOUT);
+      return out;
+
+    case LT_TRIPPED: /* the tripped latch alone, with the heartbeat running, holds the pump off */
+      out.heartbeat = CHECKS_HB_RUNNING;
+      if (o->latch_armed)
+        return fail(c, CHECK_FAIL_LATCH_RELEASE);
+      if (!c->pulse_pending)
+        c->tripped_cv = o->pump_v_cv;
+      if (pulse(c, now, p->hs_arm_ms, o, &out, &peak)) {
+        c->tripped_ma = peak;
+        if (!below(c->tripped_cv, o->vin_cv, p->pump_off_percent))
+          return fail(c, CHECK_FAIL_PUMP_HS_LATCH);
+        if (peak >= p->no_current_ma)
+          return fail(c, CHECK_FAIL_LATCH_HOLD);
+        c->reading = 0;
+        stage(c, LT_OPEN, now);
+        out.heartbeat = CHECKS_HB_STOPPED;
+      }
+      return out;
+
+    case LT_OPEN: /* the pins opened: the latch must not arm by itself */
+      if (o->latch_armed)
+        return fail(c, CHECK_FAIL_LATCH_RELEASE);
+      if (reading_for(c, o->hx_c10 < p->rearm_max_c10, now, p->opened_ms)) {
+        c->begin_ms = now;
+        c->hold = CHECKS_HOLD_NOT_RUN;
+        stage(c, PU_LATCH_HOLD, now);
+        return out;
+      }
+      if (in_stage >= p->person_ms)
+        return fail(c, CHECK_FAIL_TIMEOUT);
       return out;
   }
   return fail(c, CHECK_FAIL_TIMEOUT);

@@ -1,5 +1,6 @@
 /* The safety MCU's self-tests of its own interlocks (DESIGN.md): a power-up test once after every
- * reset, and a pre-start test before every start that can stroke the pump or heat the plug. Each
+ * reset, a pre-start test before every start that can stroke the pump or heat the plug, and the latch
+ * test, which a person helps with on the bench (OVH-18). Each
  * test is a short sequence. The hardware layer steps it once a millisecond, does what checks_out
  * requests (heartbeat mode, glow enable, one short pump pulse, the latch reset line), and gives its
  * measurements in checks_obs. Plain C99, no hardware access. Host-tested in ../tests/test_checks.c
@@ -16,6 +17,13 @@
  *   2. Glow enable high with the heartbeat stopped: the plug's + side stays off.
  *   3. Heartbeat running: the pump's high side is up and reports no fault.
  *   4. Glow enable high, no pulses: the plug's + side reads the supply and no current flows.
+ * Latch test (OVH-18):
+ *   1. Latch armed, heartbeat running: the pump's + wire reads the supply and a pulse draws current.
+ *   2. Heartbeat stopped 50 ms: the + wire is off.
+ *   3. The person closes the heat-exchanger sensor's two pins: the latch trips.
+ *   4. Heartbeat running, pins closed: the + wire stays off and a pulse draws no current.
+ *   5. The person opens the pins: the latch stays tripped.
+ *   6. The full power-up test, which starts with a latch that is tripped for certain.
  *
  * Thresholds are PROVISIONAL until measured on the first boards. */
 #ifndef FLAMEKEEPER_CHECKS_H
@@ -45,6 +53,9 @@ enum { CHECKS_HB_STOPPED = 0, CHECKS_HB_STATIC_HIGH = 1, CHECKS_HB_STATIC_LOW = 
 #define CHECK_FAIL_GLOW_LS_SHORT (1u << 10)   /* GLW-8: plug current with no pulses */
 #define CHECK_FAIL_TIMEOUT (1u << 11)
 #define CHECK_FAIL_HX_OPEN (1u << 12)         /* OVH-2: re-arm refused, the heat-exchanger sensor reads open */
+#define CHECK_FAIL_LATCH_TRIP (1u << 13)      /* OVH-18: the sensor's pins closed, the latch did not trip */
+#define CHECK_FAIL_LATCH_RELEASE (1u << 14)   /* OVH-18: the tripped latch armed with no re-arm */
+#define CHECK_FAIL_PUMP_HS_LATCH (1u << 15)   /* OVH-18: pump + side on with the latch tripped */
 #define CHECK_FAILS_PUMP                                                                            \
   (CHECK_FAIL_LATCH_HOLD | CHECK_FAIL_STATIC_HEARTBEAT | CHECK_FAIL_PUMP_HS_FAULT |                \
    CHECK_FAIL_PUMP_NO_CURRENT | CHECK_FAIL_PUMP_HS_SHORT | CHECK_FAIL_PUMP_HS_NO_OUTPUT)
@@ -71,6 +82,11 @@ typedef struct {
   uint16_t latch_pulse_ms;
   int16_t rearm_max_c10;       /* re-arm only below this heat-exchanger reading: the Overheat derate setting */
   uint16_t timeout_ms;
+  /* The latch test (OVH-18). */
+  int16_t closed_c10;          /* the pins are closed for certain: above the latch's nominal trip */
+  uint16_t trip_ms;            /* ... and the latch must trip within this time of that reading */
+  uint16_t opened_ms;          /* below rearm_max_c10 this long: opened (the whole mean is new) */
+  uint16_t person_ms;          /* the longest wait for the person, at each of the two steps */
 } checks_params;
 
 void checks_params_default(checks_params *p);
@@ -93,7 +109,12 @@ typedef struct {
   uint8_t latch_reset;    /* LATCH_RESET level */
 } checks_out;
 
-enum { CHECKS_IDLE = 0, CHECKS_POWER_UP = 1, CHECKS_PRE_START = 2 };
+enum { CHECKS_IDLE = 0, CHECKS_POWER_UP = 1, CHECKS_PRE_START = 2, CHECKS_LATCH = 3 };
+
+/* Step 1 of the power-up test (PMP-12) since the reset. A latch that already reads armed skips it. */
+enum { CHECKS_HOLD_NOT_RUN = 0, CHECKS_HOLD_RAN = 1, CHECKS_HOLD_SKIPPED = 2 };
+/* Where the latch test is. */
+enum { CHECKS_LT_ARMED = 1, CHECKS_LT_CLOSE = 2, CHECKS_LT_TRIPPED = 3, CHECKS_LT_OPEN = 4, CHECKS_LT_POWER_UP = 5 };
 
 typedef struct {
   checks_params p;
@@ -105,11 +126,22 @@ typedef struct {
   uint8_t pulse_pending; /* a pulse went out last step: its peak comes in now */
   uint16_t peak_ma;      /* the peak current of the last test pulse */
   uint8_t power_up_done;
+  uint8_t hold;          /* CHECKS_HOLD_* */
+  /* The latch test's readings. */
+  uint32_t reading_ms;   /* when the sensor reading that ends this wait began */
+  uint8_t reading;       /* ... it holds now */
+  uint16_t armed_ma, armed_cv;     /* latch armed: the pulse's peak, the pump's + wire */
+  uint16_t stopped_cv;             /* heartbeat stopped: the + wire */
+  uint16_t tripped_ma, tripped_cv; /* latch tripped, heartbeat running */
 } checks;
 
 void checks_init(checks *c, const checks_params *p, uint32_t boot_ms);
 void checks_begin_power_up(checks *c, uint32_t now_ms, const checks_obs *o);
 void checks_begin_pre_start(checks *c, uint32_t now_ms);
+/* The latch test, with the latch armed. */
+void checks_begin_latch(checks *c, uint32_t now_ms);
+/* CHECKS_LT_*: where the latch test is, or where it ended. */
+uint8_t checks_latch_step(const checks *c);
 /* Every millisecond while a test runs (idle: all off). */
 checks_out checks_step(checks *c, uint32_t now_ms, const checks_obs *o);
 static inline int checks_busy(const checks *c) { return c->kind != CHECKS_IDLE; }

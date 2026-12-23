@@ -72,6 +72,9 @@ void LinkClient::loop(uint32_t now) {
     this->send_next_(now);
   if (this->mcu_ != nullptr)
     this->mcu_->on_link(this->up_, this->info_.version);
+  // OVH-18: no result from the restarted MCU (its power-up test waits while the sensor reads hot).
+  if (this->latch_phase_ == LatchPhase::SELF_TEST && now - this->latch_ms_ >= LATCH_SELF_TEST_MS)
+    this->latch_fail_(1u << 11, 0);  // CHECK_FAIL_TIMEOUT
   this->auto_step_(now);
 }
 
@@ -82,6 +85,8 @@ void LinkClient::relink_() {
   this->outstanding_ = false;
   this->polled_once_ = false;
   this->heard_ms_ = this->now_;
+  this->latch_phase_ = LatchPhase::IDLE;
+  this->latch_ = LatchTestReading{};
 }
 
 void LinkClient::send_(uint8_t op, const uint8_t *payload, size_t len, uint16_t id, uint32_t now) {
@@ -130,6 +135,8 @@ void LinkClient::send_next_(uint32_t now) {
     this->send_(r.op, r.payload, r.len, r.id, now);
     return;
   }
+  if (this->latch_send_(now))
+    return;
   // Read the full fault log, one page at a time, when it is not known or Status gives a newer number.
   if (this->has_log_() && this->have_status_ &&
       (this->log_busy_ || !this->log_known_ || this->status_.log_seq != this->log_newest_())) {
@@ -249,6 +256,7 @@ void LinkClient::on_reply_(const uint8_t *f) {
       }
       bool table_changed = info.param_count != this->param_count_ || info.kind != this->info_.kind;
       this->info_ = info;
+      this->latch_read_ = (info.capabilities & LINK_CAP_LATCH_TEST) != 0;
       this->param_count_ = (info.capabilities & LINK_CAP_PARAMETERS) ? info.param_count : 0;
       if (table_changed)
         this->params_.clear();
@@ -333,6 +341,9 @@ void LinkClient::on_reply_(const uint8_t *f) {
     case LINK_OP_CHECKUP:
       if (result == LINK_OK && link_decode_checkup(p, n, &this->checkup_))
         this->have_checkup_ = true;
+      break;
+    case LINK_OP_LATCH_TEST:
+      this->latch_reply_(result, p, n);
       break;
     case LINK_OP_PARAM_DESCRIBE: {
       link_param_desc d;
@@ -630,6 +641,8 @@ Outcome LinkClient::set_mode(Mode mode) {
   if (!this->up_ || !this->have_status_)
     return Outcome::refuse(Result::NO_REPLY, this->incompatible_ ? "the safety chip speaks an unknown link version"
                                                                   : "the heater does not answer");
+  if (this->latch_phase_ != LatchPhase::IDLE)
+    return Outcome::refuse(Result::BUSY, "a latch test runs: wait for its end");
   if (this->info_.checks & LINK_CHECK_SELF_TEST) {  // no starts until the MCU resets
     if (this->info_.self_test_failed == SELF_TEST_HX_OPEN)
       return Outcome::refuse(Result::REFUSED, HX_OPEN_TEXT);
@@ -640,6 +653,9 @@ Outcome LinkClient::set_mode(Mode mode) {
                   unsigned(this->info_.self_test_peak_ma));
     return Outcome::refuse(Result::REFUSED, this->refusal_text_);
   }
+  if ((this->status_.flags & LINK_STATUS_NO_STARTS) && this->latch_.step == LINK_LATCH_FAILED)
+    return Outcome::refuse(Result::REFUSED,
+                           "the latch test did not pass: run it again, or remove all power from the board");
   if (this->status_.flags & LINK_STATUS_NO_STARTS)
     return Outcome::refuse(Result::BUSY, "the heater refuses starts (update or start-up check)");
   const uint8_t want = uint8_t(mode);
@@ -756,6 +772,96 @@ Outcome LinkClient::reset_fault() {
   return this->queue_(LINK_OP_FAULT_RESET, nullptr, 0);
 }
 
+// OVH-18. The MCU restarts first: its power-up test proves the pump and its supply, arms the latch,
+// and ends an earlier latch test that did not pass.
+Outcome LinkClient::start_latch_test() {
+  if (!this->up_ || !this->have_status_)
+    return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
+  if (this->mcu_ == nullptr || !(this->info_.capabilities & LINK_CAP_LATCH_TEST))
+    return Outcome::refuse(Result::NOT_SUPPORTED, "the safety chip's firmware has no latch test");
+  if (this->mcu_running_() || this->board_updating_ || this->latch_phase_ != LatchPhase::IDLE)
+    return Outcome::refuse(Result::BUSY, "an update or a latch test runs");
+  if (this->mode_ != LINK_MODE_OFF || this->status_.state != uint8_t(HeaterState::OFF))
+    return Outcome::refuse(Result::NOT_OFF, "turn the heater off first");
+  if (this->status_.supply == LINK_UNKNOWN_U16 || this->status_.supply < 900)  // PMP-13
+    return Outcome::refuse(Result::REFUSED, "the test needs 12 V on the board");
+  const int16_t hx = int16_t(this->status_.heat_exchanger);
+  if (hx != LINK_UNKNOWN_I16 && hx >= 1000)
+    return Outcome::refuse(Result::REFUSED, "the heat exchanger reads hot: open the sensor's pins first");
+  if ((this->status_.flags & LINK_STATUS_FAULT_LATCHED) && this->latch_.step != LINK_LATCH_FAILED)
+    return Outcome::refuse(Result::REFUSED, "reset the heater fault first");
+  this->mcu_->restart(this->now_);
+  this->relink_();
+  this->latch_phase_ = LatchPhase::SELF_TEST;
+  this->latch_ms_ = this->now_;
+  this->latch_.step = this->latch_.at = LatchTestReading::SELF_TEST;
+  return Outcome::ok();
+}
+
+void LinkClient::latch_fail_(uint16_t failed, uint8_t refused) {
+  this->latch_phase_ = LatchPhase::IDLE;
+  this->latch_.step = LINK_LATCH_FAILED;
+  this->latch_.failed = failed;
+  this->latch_.refused = refused;
+}
+
+// The latch test's next request. True when one went out.
+bool LinkClient::latch_send_(uint32_t now) {
+  if (this->latch_phase_ == LatchPhase::SELF_TEST && this->have_status_) {
+    if (this->info_.checks & LINK_CHECK_SELF_TEST) {
+      this->latch_fail_(this->info_.self_test_failed, 0);
+    } else if (!(this->status_.flags & LINK_STATUS_NO_STARTS)) {
+      this->latch_phase_ = LatchPhase::START;
+    } else if (now - this->last_hello_ms_ >= HELLO_MS) {  // the test's result comes in HELLO
+      this->last_hello_ms_ = now;
+      const uint8_t major = LINK_MAJOR;
+      this->send_(LINK_OP_HELLO, &major, 1, 0, now);
+      return true;
+    }
+  }
+  if (this->latch_phase_ == LatchPhase::START) {
+    static const uint8_t LT[] = {'L', 'T'};
+    this->send_(LINK_OP_LATCH_TEST, LT, sizeof(LT), 0, now);
+    return true;
+  }
+  if (this->latch_phase_ == LatchPhase::RUN ? now - this->latch_ms_ >= LATCH_READ_MS : this->latch_read_) {
+    this->latch_read_ = false;
+    this->latch_ms_ = this->latch_phase_ == LatchPhase::RUN ? now : this->latch_ms_;
+    this->send_(LINK_OP_LATCH_TEST, nullptr, 0, 0, now);
+    return true;
+  }
+  return false;
+}
+
+void LinkClient::latch_reply_(uint8_t result, const uint8_t *p, size_t n) {
+  if (this->latch_phase_ == LatchPhase::START) {
+    // The record tells whether it runs: a start whose reply was lost runs, and the next one is refused.
+    this->latch_phase_ = LatchPhase::RUN;
+    this->latch_.refused = result;
+  }
+  link_latch_test r;
+  if (result != LINK_OK || !link_decode_latch_test(p, n, &r))
+    return;
+  this->latch_.hold = r.hold;
+  const bool runs = r.step >= LINK_LATCH_ARMED && r.step <= LINK_LATCH_POWER_UP;
+  if (r.step == LINK_LATCH_NONE) {
+    if (this->latch_phase_ == LatchPhase::RUN)  // refused, or the MCU restarted: nothing is proven
+      this->latch_fail_(0, this->latch_.refused);
+    return;
+  }
+  if (this->latch_phase_ == LatchPhase::SELF_TEST)
+    return;
+  this->latch_.step = r.step, this->latch_.at = r.at, this->latch_.failed = r.failed;
+  this->latch_.refused = 0;
+  this->latch_.armed_ma = r.armed_ma, this->latch_.armed_cv = r.armed_cv;
+  this->latch_.stopped_cv = r.stopped_cv;
+  this->latch_.tripped_ma = r.tripped_ma, this->latch_.tripped_cv = r.tripped_cv;
+  if (runs)
+    this->latch_phase_ = LatchPhase::RUN;  // also a test that this ESP32 did not start (it restarted)
+  else
+    this->latch_phase_ = LatchPhase::IDLE;
+}
+
 Outcome LinkClient::glow_plug_fitted() {
   if (!this->up_)
     return Outcome::refuse(Result::NO_REPLY, "the heater does not answer");
@@ -766,6 +872,8 @@ Outcome LinkClient::glow_plug_fitted() {
 // ---------------------------------------------------------------- the safety MCU updater
 
 Outcome LinkClient::start_mcu_job(McuJob job) {
+  if (this->latch_phase_ != LatchPhase::IDLE)
+    return Outcome::refuse(Result::BUSY, "a latch test runs: wait for its end");
   if (this->mcu_ == nullptr || (job == McuJob::UPDATE && !this->mcu_->available()))
     return Outcome::refuse(Result::NOT_SUPPORTED, "this board cannot update the heater's firmware");
   if (this->install_unfinished_)

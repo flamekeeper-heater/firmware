@@ -85,6 +85,7 @@ high byte first. `seq` (1-255) is echoed in the reply, and result codes are the 
 | `33` FAULT_LOG_CLEAR | `C` `L` | empties the fault log |
 | `34` SNAPSHOT | 0 the newest latched fault, 1 the newest failed self-test | the inputs of that moment, 54 bytes (PROTOCOL.md, Snapshots, part 2); `12` while there is none. RAM only (LNK-13) |
 | `35` CHECKUP | | the last check up since the MCU reset (CHK-5): its step, the step it ended in, the fault that ended it, the plug check, the stroke count, the self-test's failed checks, the fan holds (speed asked, mean measured), the fan current at Fan max, the plug resistance, voltage and current, the stroke's peak and the PMP-15 line, the lowest supply, the heat exchanger and the board at its start; 36 bytes. POLL mode 4 starts it |
+| `36` LATCH_TEST | none to read it, `L` `T` to start it | the last latch test since the MCU reset (OVH-18): the step, the step it runs or ended in, the power-up test's latch step (not run, ran, skipped; OVH-19), the failed checks, the pump current and + wire with the latch armed, the + wire with the heartbeat stopped, and both with the latch tripped; 16 bytes. A refused start has no record |
 | `40` UPDATE_PREPARE | | agrees to an update; refuses starts until reset |
 
 **Timing.** The ESP32 polls every 100 ms; the MCU replies within 20 ms. Three missed replies and the

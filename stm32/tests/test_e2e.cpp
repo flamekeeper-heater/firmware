@@ -659,7 +659,103 @@ static void test_co_r0_kept() {
   CHECK(c.s.co.r0 >= r0);
 }
 
+// OVH-18: the latch test from the ESP32 to the safety core, with the person's two steps. A pass
+// raises no fault and allows starts. A latch that does not trip, or a person who stops halfway,
+// leaves the heater refusing starts until the next test passes.
+struct ResetPulse : esphome::flamekeeper::McuUpdater {
+  using Outcome = esphome::flamekeeper::Outcome;
+  Bench *b;
+  explicit ResetPulse(Bench *bench) : b(bench) {}
+  const uint8_t version[3] = {0, 0, 0};
+  bool available() const override { return false; }
+  const uint8_t *image_version() const override { return version; }
+  bool may_take(uint32_t) const override { return false; }
+  Outcome begin(esphome::flamekeeper::McuJob, bool, uint32_t) override { return Outcome::ok(); }
+  void prepared(uint8_t, const uint8_t *, size_t) override {}
+  void on_link(bool, const uint8_t *) override {}
+  void loop(uint32_t) override {}
+  bool owns_uart() const override { return false; }
+  bool running() const override { return false; }
+  bool pending() const override { return false; }
+  float progress() const override { return 0; }
+  const char *text() const override { return ""; }
+  void restart(uint32_t) override {  // a pulse on STM_NRST: the latch keeps its state
+    const int latch = b->latch_armed;
+    b->mcu_reset(LINK_RESET_PIN);
+    b->latch_armed = latch;
+  }
+};
+
+static esphome::flamekeeper::LatchTestReading latch_test(Bench &b, bool closes, bool opens) {
+  esphome::flamekeeper::LatchTestReading r;
+  CHECK(b.client.start_latch_test().accepted());
+  for (uint32_t t = 0; t < 90 * SEC; t += TICK) {
+    b.pass();
+    b.client.latch_test(r);
+    if (r.step == LINK_LATCH_CLOSE && closes && b.pins_closed_ms < 0)
+      b.pins_closed_ms = 0;
+    if (r.step == LINK_LATCH_OPEN && opens)
+      b.pins_closed_ms = -1;
+    if (r.step == LINK_LATCH_PASSED || r.step == LINK_LATCH_FAILED)
+      return r;
+    CHECK(b.client.set_mode(Mode::HEAT).result != esphome::flamekeeper::Result::OK);  // no start while it runs
+  }
+  CHECK(false);
+  return r;
+}
+
+static void test_latch_test() {
+  Bench b;
+  ResetPulse nrst(&b);
+  b.client.set_mcu_updater(&nrst);
+  b.run(5 * SEC);
+  uint32_t asked = b.now;
+  esphome::flamekeeper::LatchTestReading r = latch_test(b, true, true);
+  CHECK(r.step == LINK_LATCH_PASSED && r.failed == 0 && r.hold == LINK_HOLD_RAN);
+  CHECK(r.armed_ma >= 200 && r.tripped_ma < 100 && r.armed_cv > 1000 && r.tripped_cv < 100);
+  CHECK(b.now - asked < 10 * SEC);
+  b.run(1 * SEC);
+  CHECK(b.latch_armed && b.client.raw_status().fault == 0);
+  CHECK(!(b.client.raw_status().flags & LINK_STATUS_NO_STARTS));
+
+  // The latch does not trip: no fault shows it, only this test. No starts, by the MCU itself.
+  b.latch_no_trip = true;
+  r = latch_test(b, true, true);
+  CHECK(r.step == LINK_LATCH_FAILED && r.at == LINK_LATCH_CLOSE && r.failed == CHECK_FAIL_LATCH_TRIP);
+  b.pins_closed_ms = -1;
+  b.run(2 * SEC);
+  CHECK(b.client.raw_status().flags & LINK_STATUS_NO_STARTS);
+  CHECK(std::strstr(b.client.set_mode(Mode::HEAT).reason, "latch test did not pass") != nullptr);
+
+  // The pins stay closed: the heater refuses starts, and the tripped latch shows as a fault. Opened,
+  // the next test passes and allows starts again.
+  b.latch_no_trip = false;
+  r = latch_test(b, true, false);
+  CHECK(r.step == LINK_LATCH_FAILED && r.at == LINK_LATCH_OPEN && r.failed == CHECK_FAIL_TIMEOUT);
+  b.run(1 * SEC);
+  CHECK(b.client.raw_status().fault == BURN_FAULT_OVERHEAT);
+  CHECK(!b.client.start_latch_test().accepted());  // hot: the pins are closed
+  b.pins_closed_ms = -1;
+  b.run(2 * SEC);
+  r = latch_test(b, true, true);
+  CHECK(r.step == LINK_LATCH_PASSED);
+  b.run(1 * SEC);
+  CHECK(!(b.client.raw_status().flags & LINK_STATUS_NO_STARTS) && b.client.raw_status().fault == 0);
+
+  // The ESP32 goes away in the middle: the MCU ends the test alone and refuses starts.
+  CHECK(b.client.start_latch_test().accepted());
+  b.run(4 * SEC);
+  CHECK(b.s.latch_test == LINK_LATCH_ARMED);
+  b.esp_alive = false;
+  b.run(35 * SEC);
+  CHECK(b.s.latch_test == LINK_LATCH_FAILED);
+  b.esp_alive = true;
+  b.run(3 * SEC);
+  CHECK(!b.client.set_mode(Mode::HEAT).accepted());
+}
+
 int main() {
+  test_latch_test();
   test_checkup();
   test_glow_derated_by_budget();
   test_plug_cold_check();

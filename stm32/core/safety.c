@@ -51,7 +51,7 @@ static void on_info(void *ctx, link_info *out) {
 }
 
 static int starts_refused(const safety *s) {
-  return s->no_starts || s->esp_updating || s->checks != 0 || !s->chk.power_up_done;
+  return s->no_starts || (s->latch_test != LINK_LATCH_NONE && s->latch_test != LINK_LATCH_PASSED) || s->esp_updating || s->checks != 0 || !s->chk.power_up_done;
 }
 
 static void fill_status(safety *s, link_status *o) {
@@ -524,6 +524,37 @@ static int on_fault_log_clear(void *ctx) {
 
 void safety_log_reset(safety *s) { faultlog_reset(&s->log, s->reset_reason, s->burn.step, &s->in); }
 
+/* OVH-18: from its start, only a pass or an MCU reset allows starts again. */
+static int on_latch_test(void *ctx, int start, link_latch_test *out) {
+  safety *s = (safety *) ctx;
+  checks *c = &s->chk;
+  int result = LINK_OK;
+  if (start) {
+    if (!burn_is_off(&s->burn))
+      result = LINK_NOT_OFF;
+    else if (starts_refused(s) || checks_busy(c))
+      result = LINK_BUSY;
+    else if (s->burn.fault_latched || !s->latch_armed || s->in.supply_cv < SUPPLY_PRESENT_CV)
+      result = LINK_REFUSED;
+    if (result == LINK_OK) {
+      s->latch_test = s->latch_at = LINK_LATCH_ARMED;
+      s->latch_failed = 0;
+      checks_begin_latch(c, s->now);
+    }
+  }
+  memset(out, 0, sizeof(*out));
+  out->hold = c->hold;
+  if (s->latch_test != LINK_LATCH_NONE) {
+    out->at = s->latch_at;
+    out->step = s->latch_test == LINK_LATCH_ARMED ? s->latch_at : s->latch_test;
+    out->failed = s->latch_failed;
+    out->armed_ma = c->armed_ma, out->armed_cv = c->armed_cv;
+    out->stopped_cv = c->stopped_cv;
+    out->tripped_ma = c->tripped_ma, out->tripped_cv = c->tripped_cv;
+  }
+  return result;
+}
+
 static int on_update_prepare(void *ctx, uint8_t *method) {
   safety *s = (safety *) ctx;
   const burn *b = &s->burn;
@@ -599,6 +630,7 @@ void safety_init(safety *s, uint32_t now, const burn_inputs *in, uint8_t reset_r
   s->mcu.fault_log_clear = on_fault_log_clear;
   s->mcu.snapshot = on_snapshot;
   s->mcu.checkup = on_checkup;
+  s->mcu.latch_test = on_latch_test;
   faultlog_init(&s->log, now);
   s->mcu.client_major = &s->client_major;
 }
@@ -624,8 +656,9 @@ void safety_step(safety *s, uint32_t now, const burn_inputs *in) {
   s->in.plug_refused = s->plug_refused;
   s->in.co_alarm = (uint8_t) (in->co_alarm || s->co.alarm);
   /* OVH-1: after every power-up, the latch reads tripped until the self-test re-arms it. Only a
-   * fall after that is a hardware overheat trip. */
-  s->in.overheat_latch = (uint8_t) (in->overheat_latch || (s->latch_was_armed && !s->latch_armed));
+   * fall after that is a hardware overheat trip. The latch test trips it on purpose (OVH-18). */
+  s->in.overheat_latch = (uint8_t) (in->overheat_latch || (s->latch_was_armed && !s->latch_armed &&
+                                                           s->latch_test != LINK_LATCH_ARMED));
   s->in.mcu_fault = in->mcu_fault ? in->mcu_fault : mcu_why(&s->mon);
   if (burn_burning(&s->burn)) {
     s->run_ms += dt;
@@ -671,12 +704,19 @@ safety_io safety_ms(safety *s, uint32_t now, const checks_obs *o, pump_meas *pm)
     s->precheck_started = 0, s->precheck_result = BURN_PRECHECK_RUNNING;
 
   int was_power_up = c->kind == CHECKS_POWER_UP, was_pre_start = c->kind == CHECKS_PRE_START;
+  int was_latch = c->kind == CHECKS_LATCH;
+  if (was_latch)
+    s->latch_at = checks_latch_step(c);
   checks_out out = checks_step(c, now, o);
   if (was_power_up && !checks_busy(c)) {
     s->power_up_failed = c->failed;
     s->power_up_peak_ma = c->peak_ma;
     if (c->failed)
       s->checks |= LINK_CHECK_SELF_TEST; /* no starts until the MCU resets */
+  }
+  if (was_latch && !checks_busy(c)) {
+    s->latch_failed = c->failed;
+    s->latch_test = c->failed ? LINK_LATCH_FAILED : LINK_LATCH_PASSED;
   }
   if (c->power_up_done && s->power_up_failed == 0 && o->latch_armed)
     s->latch_was_armed = 1;
@@ -686,7 +726,7 @@ safety_io safety_ms(safety *s, uint32_t now, const checks_obs *o, pump_meas *pm)
                          : (c->failed & CHECK_FAILS_GLOW) != 0 ? BURN_PRECHECK_FAILED_GLOW
                                                                : BURN_PRECHECK_FAILED;
   safety_io io = {out.heartbeat, out.glow_en, out.latch_reset, out.pump_pulse_us, 0, 0};
-  if (!checks_busy(c) && !was_power_up && !was_pre_start) {
+  if (!checks_busy(c) && !was_power_up && !was_pre_start && !was_latch) {
     /* The pump strokes, and the heartbeat the burn needs unless the pump holds it off. */
     pm->hb_running_ms = s->hb_running_ms;
     uint16_t rate = s->burn.out.pump_cHz;

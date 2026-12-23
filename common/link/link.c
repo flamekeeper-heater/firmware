@@ -447,6 +447,29 @@ int link_decode_checkup(const uint8_t *in, size_t len, link_checkup *out) {
   return 1;
 }
 
+size_t link_encode_latch_test(const link_latch_test *in, uint8_t *out) {
+  out[0] = in->step;
+  out[1] = in->at;
+  out[2] = in->hold;
+  out[3] = 0;
+  const uint16_t w[] = {in->failed, in->armed_ma, in->armed_cv, in->stopped_cv, in->tripped_ma, in->tripped_cv};
+  for (int i = 0; i < 6; i++)
+    link_put16(out + 4 + 2 * i, w[i]);
+  return LINK_LATCH_TEST_SIZE;
+}
+
+int link_decode_latch_test(const uint8_t *in, size_t len, link_latch_test *out) {
+  if (len < LINK_LATCH_TEST_SIZE)
+    return 0;
+  out->step = in[0];
+  out->at = in[1];
+  out->hold = in[2];
+  uint16_t *w[] = {&out->failed, &out->armed_ma, &out->armed_cv, &out->stopped_cv, &out->tripped_ma, &out->tripped_cv};
+  for (int i = 0; i < 6; i++)
+    *w[i] = link_get16(in + 4 + 2 * i);
+  return 1;
+}
+
 void link_status_unknown(link_status *s) {
   memset(s, 0, sizeof(*s));
   s->detail = LINK_UNKNOWN_U8;
@@ -641,6 +664,26 @@ size_t link_server_handle(const link_mcu *m, const uint8_t *req, uint8_t *reply)
         m->checkup(m->ctx, &ck);
         len = link_encode_checkup(&ck, out);
       }
+      break;
+    }
+    case LINK_OP_LATCH_TEST: {
+      const int start = n == 2;
+      if (n != 0 && !start) {
+        result = LINK_BAD_LENGTH;
+        break;
+      }
+      if (start && (in[0] != 'L' || in[1] != 'T')) {
+        result = LINK_REFUSED;
+        break;
+      }
+      if (!HAVE(latch_test)) {
+        result = LINK_NOT_SUPPORTED;
+        break;
+      }
+      link_latch_test lt;
+      result = m->latch_test(m->ctx, start, &lt);
+      if (result == LINK_OK)
+        len = link_encode_latch_test(&lt, out);
       break;
     }
     case LINK_OP_UPDATE_PREPARE: {

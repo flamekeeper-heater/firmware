@@ -133,6 +133,17 @@ enum class Reason : uint8_t {
 
 static const size_t MCU_SNAPSHOT_SIZE = 54;  // LINK_SNAPSHOT_SIZE
 
+// The last latch test (OVH-18; link_latch_test). step and at: LINK_LATCH_*, or SELF_TEST while the
+// restarted safety MCU runs its power-up test.
+struct LatchTestReading {
+  static const uint8_t SELF_TEST = 8;
+  uint8_t step{0}, at{0};
+  uint8_t hold{0};      // LINK_HOLD_*: the power-up test's latch step since the MCU reset
+  uint8_t refused{0};   // the safety MCU's result code when it refused the start
+  uint16_t failed{0};   // CHECK_FAIL_* (check_names.h)
+  uint16_t armed_ma{0}, armed_cv{0}, stopped_cv{0}, tripped_ma{0}, tripped_cv{0};
+};
+
 // The safety MCU's record of its last check up (CHK-5; link_checkup).
 struct CheckupReading {
   uint8_t step{0};          // 0 none, 1 self-test .. 6 purge, 7 done, 8 ended
@@ -493,6 +504,13 @@ class Heater {
     (void) out;
     return false;
   }
+
+  // OVH-18: the test of the overheat latch on the bench, with a person who closes and opens the
+  // exchanger sensor's pins. It restarts the safety MCU first. Only the USB port starts it.
+  virtual Outcome start_latch_test() {
+    return Outcome::refuse(Result::NOT_SUPPORTED, "this heater has no latch test");
+  }
+  virtual void latch_test(LatchTestReading &out) const { out = LatchTestReading{}; }
 
   // Parameters: an empty table by default.
   virtual size_t param_count() const { return 0; }

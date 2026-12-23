@@ -146,6 +146,8 @@ class Controller : public HeaterListener {
   Outcome reset_fault(Source source);
   // Runs a failed start-up self-test again, with the heater off. It clears no fault.
   Outcome rerun_self_test(Source source);
+  // OVH-18: the latch test. The USB port is its only caller.
+  Outcome start_latch_test();
 
   // --- the heater's own fault log (cap::FAULT_LOG): read, and cleared as a request ---
   size_t fault_log(size_t from, HeaterLogEntry *out, size_t max) const;

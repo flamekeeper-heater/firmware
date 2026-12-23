@@ -73,6 +73,8 @@ class LinkClient : public Heater {
   static const uint32_t REPLY_TIMEOUT_MS = 50;
   static const uint32_t HELLO_MS = 500;
   static const uint32_t INFO_REFRESH_MS = 30000;  // HELLO again while up
+  static const uint32_t LATCH_READ_MS = 200;      // OVH-18: the latch test's record while it runs
+  static const uint32_t LATCH_SELF_TEST_MS = 8000;  // ... the MCU's restart and power-up test before it
   static const uint32_t PARAM_REFRESH_MS = 250;  // one PARAM_GET this often
   static const uint8_t MISSES_DOWN = 3;
   static_assert((POLL_MS + REPLY_TIMEOUT_MS) * MISSES_DOWN < LINK_DEADMAN_MS / 2,
@@ -108,6 +110,8 @@ class LinkClient : public Heater {
   Outcome clear_fault_log() override;
   bool take_mcu_snapshot(uint8_t which, uint8_t *out) override;
   bool checkup(CheckupReading &out) const override;
+  Outcome start_latch_test() override;
+  void latch_test(LatchTestReading &out) const override { out = this->latch_; }
   // The safety MCU updater, if this board has one (the board's reset and boot lines, and an image).
   void set_mcu_updater(McuUpdater *updater) { this->mcu_ = updater; }
   // Starts a job of the updater, with the heater off, after UPDATE_PREPARE (see mcu_update.h).
@@ -275,6 +279,16 @@ class LinkClient : public Heater {
   uint32_t last_checkup_ms_{0};
   bool have_checkup_{false};
   link_checkup checkup_{};
+  // OVH-18: the latch test. SELF_TEST: the restarted MCU runs its power-up test. START: the start goes
+  // out. RUN: the MCU runs the test.
+  enum class LatchPhase : uint8_t { IDLE, SELF_TEST, START, RUN };
+  LatchPhase latch_phase_{LatchPhase::IDLE};
+  bool latch_read_{false};  // read the record once (a new HELLO)
+  uint32_t latch_ms_{0};    // SELF_TEST: its begin. RUN: the last read
+  LatchTestReading latch_{};
+  bool latch_send_(uint32_t now);
+  void latch_reply_(uint8_t result, const uint8_t *p, size_t n);
+  void latch_fail_(uint16_t failed, uint8_t refused);
   uint8_t power_{1};  // 1..100 %
   int8_t fuel_trim_{0};
   int16_t fan_trim_{0};

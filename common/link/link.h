@@ -43,6 +43,7 @@ enum {
   LINK_OP_FAULT_LOG_CLEAR = 0x33, /* empties the log ('C' 'L' as confirmation) */
   LINK_OP_SNAPSHOT = 0x34,        /* the inputs at the newest latched fault or failed self-test (LNK-13) */
   LINK_OP_CHECKUP = 0x35,         /* the check up's step and readings (CHK-5) */
+  LINK_OP_LATCH_TEST = 0x36,      /* starts or reads the overheat latch's test (OVH-18) */
   LINK_OP_UPDATE_PREPARE = 0x40,
 };
 
@@ -120,7 +121,8 @@ static inline uint32_t link_get32(const uint8_t *p) {
 #define LINK_CAP_PRIME (1u << 1)
 #define LINK_CAP_PRIME_STOP (1u << 2)
 #define LINK_CAP_PARAMETERS (1u << 3)
-/* Bits 4-14: unused. */
+#define LINK_CAP_LATCH_TEST (1u << 4)  /* LATCH_TEST */
+/* Bits 5-14: unused. */
 #define LINK_CAP_FAULT_LOG (1u << 15)  /* FAULT_LOG and FAULT_LOG_CLEAR; Status log_seq */
 
 enum { LINK_KIND_STM32 = 2 };
@@ -330,6 +332,32 @@ typedef struct {
 } link_checkup;
 #define LINK_CHECKUP_SIZE 36
 
+/* LATCH_TEST (OVH-18): the test of the overheat latch, with a person who closes and opens the
+ * heat-exchanger sensor's two pins. Request: no bytes to read it, or 'L' 'T' to start it. The reply
+ * is the record of the last one since the MCU reset; a refused start has none. */
+enum {
+  LINK_LATCH_NONE = 0,
+  LINK_LATCH_ARMED = 1,    /* the pump with the latch armed */
+  LINK_LATCH_CLOSE = 2,    /* waits until the pins are closed */
+  LINK_LATCH_TRIPPED = 3,  /* the pump with the latch tripped */
+  LINK_LATCH_OPEN = 4,     /* waits until the pins are open */
+  LINK_LATCH_POWER_UP = 5, /* the full power-up test */
+  LINK_LATCH_PASSED = 6,
+  LINK_LATCH_FAILED = 7,   /* starts stay refused until a pass or an MCU reset */
+};
+/* PMP-12 since the MCU reset: the tripped latch holds the pump off. */
+enum { LINK_HOLD_NOT_RUN = 0, LINK_HOLD_RAN = 1, LINK_HOLD_SKIPPED = 2 /* the latch read armed */ };
+typedef struct {
+  uint8_t step;            /* LINK_LATCH_* */
+  uint8_t at;              /* the step it runs, or the step it ended in (ARMED..POWER_UP) */
+  uint8_t hold;            /* LINK_HOLD_* */
+  uint16_t failed;         /* CHECK_FAIL_* */
+  uint16_t armed_ma, armed_cv;     /* latch armed, heartbeat on: the pulse's peak, the pump's + wire */
+  uint16_t stopped_cv;             /* heartbeat stopped: the + wire */
+  uint16_t tripped_ma, tripped_cv; /* latch tripped, heartbeat on */
+} link_latch_test;
+#define LINK_LATCH_TEST_SIZE 16
+
 /* encode: returns the length written into out (at least the record size). decode: returns 1 when
  * len is long enough. Decode ignores extra bytes at the end: a later minor version can add fields. */
 size_t link_encode_info(const link_info *in, uint8_t *out);
@@ -350,6 +378,8 @@ size_t link_encode_snapshot(const link_snapshot *in, uint8_t *out);
 int link_decode_snapshot(const uint8_t *in, size_t len, link_snapshot *out);
 size_t link_encode_checkup(const link_checkup *in, uint8_t *out);
 int link_decode_checkup(const uint8_t *in, size_t len, link_checkup *out);
+size_t link_encode_latch_test(const link_latch_test *in, uint8_t *out);
+int link_decode_latch_test(const uint8_t *in, size_t len, link_latch_test *out);
 
 /* Sets every field to unknown or zero, as an MCU fills them before it knows a value. */
 void link_status_unknown(link_status *s);
@@ -383,6 +413,8 @@ typedef struct {
   /* SNAPSHOT: LINK_OK with *out filled, or LINK_OUT_OF_RANGE when that slot is empty. */
   int (*snapshot)(void *ctx, uint8_t which, link_snapshot *out);
   void (*checkup)(void *ctx, link_checkup *out);
+  /* LATCH_TEST: starts it when start is set, and fills *out in all cases. */
+  int (*latch_test)(void *ctx, int start, link_latch_test *out);
   /* The server keeps here the link major of the ESP32 from its last HELLO (0 = no HELLO yet). When
    * this is set, the server refuses POLL with LINK_NOT_SUPPORTED until a HELLO of this major
    * (DESIGN.md). NULL = no check. */

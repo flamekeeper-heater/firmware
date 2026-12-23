@@ -318,6 +318,10 @@ Outcome Controller::rerun_self_test(Source source) {
   return this->finish_("run the self-test again", source, o);
 }
 
+Outcome Controller::start_latch_test() {
+  return this->finish_("start the latch test", Source::USB, this->heater_->start_latch_test());
+}
+
 // ---------------------------------------------------------------- the heater's fault log
 
 size_t Controller::fault_log(size_t from, HeaterLogEntry *out, size_t max) const {

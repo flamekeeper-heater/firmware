@@ -61,7 +61,7 @@ packages:
 logger:
   hardware_uart: USB_SERIAL_JTAG
   level: INFO   # the ESPHome default is DEBUG
-  tx_buffer_size: 768  # the provisioning STATUS line (board_services.cpp) is up to about 530 bytes
+  tx_buffer_size: 768  # the provisioning STATUS line (board_services.cpp) is up to about 590 bytes
 
 api:
   encryption: {}   # the key comes from Home Assistant at adoption

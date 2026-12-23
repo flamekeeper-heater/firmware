@@ -202,6 +202,10 @@ esp32/tools/provision.py label --serial FKA2-2650-0001   # a lost label (needs t
   tool (`BURN_ENABLED`). Unlocked, it takes the master key from the keychain only, the board's MAC
   in `--confirm-mac`, every check of `plan`, and a board that is not on the local never-burn list.
   It reads the board back and compares its logged key check with the master key's.
+- **`latchtest`** proves the overheat cut of a board on its bench plugs (USB, 12 V, the pump or
+  10 Ohm, the sensor's stand-in; REQUIREMENTS.md, OVH-18). It says when to close the exchanger
+  sensor's two pins and when to open them, and does the rest. A test that does not pass leaves the
+  board refusing starts.
 - **`--json`** gives one object on stdout for other programs; the exit codes are in the file's
   header. The master key stays in the macOS keychain (`master-key create`, then `master-key backup`
   to an offline copy).

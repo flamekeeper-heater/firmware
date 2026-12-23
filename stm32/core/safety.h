@@ -31,7 +31,7 @@ extern "C" {
 /* Plain decimal numbers: SAFETY_VERSION_TEXT spells them out. */
 #define SAFETY_VERSION_MAJOR 0
 #define SAFETY_VERSION_MINOR 1
-#define SAFETY_VERSION_PATCH 38
+#define SAFETY_VERSION_PATCH 39
 #define SAFETY_STR_(x) #x
 #define SAFETY_STR(x) SAFETY_STR_(x)
 #define SAFETY_VERSION_TEXT \
@@ -39,7 +39,8 @@ extern "C" {
 
 /* What this firmware can do (link Info capabilities). */
 #define SAFETY_CAPABILITIES \
-  (LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_PARAMETERS | LINK_CAP_FAULT_LOG)
+  (LINK_CAP_FAN_ONLY | LINK_CAP_PRIME | LINK_CAP_PRIME_STOP | LINK_CAP_PARAMETERS | LINK_CAP_FAULT_LOG | \
+   LINK_CAP_LATCH_TEST)
 
 typedef struct {
   burn burn;
@@ -82,6 +83,9 @@ typedef struct {
   uint8_t params_default; /* LINK_CHECK_PARAMS_DEFAULT: the saved parameters did not all load */
   uint8_t start_result;
   uint8_t no_starts;     /* UPDATE_PREPARE agreed: no starts until the MCU resets */
+  uint8_t latch_test;    /* LINK_LATCH_*: ARMED while it runs, then PASSED or FAILED (OVH-18) */
+  uint8_t latch_at;      /* ... the step it runs or ended in */
+  uint16_t latch_failed; /* ... CHECK_FAIL_* */
   uint8_t esp_updating;  /* a board firmware update runs (LINK_WANT_UPDATING): no starts */
   burn_inputs in;        /* the latest measurements */
   link_detail detail;    /* the latest slow measurements (the hardware layer fills it) */
