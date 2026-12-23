@@ -16,7 +16,7 @@
       signed release image). SIGNED must hold that build's app and verify with the release key.
   usb_flash.py write --from DIR [--port P]
       Reads the chip and its eFuses (read only), refuses a board with secure boot or flash
-      encryption on, writes the four pieces in one esptool call, reads each one back, then restarts
+      encryption on or on the never-burn list (provision.py), or a port that another program holds, writes the four pieces in one esptool call, reads each one back, then restarts
       the board into the app (a reset through the USB port with DTR low).
 
 No command writes an eFuse. The unsigned app is never written: a board that stops in the middle of
@@ -179,6 +179,8 @@ def load_build(folder: Path) -> dict:
     return b
 
 
+NEVER_BURN = {"code": "never-burn", "text": "this board is on the never-burn list (a development board): nothing was "
+                                            "written"}
 CHIP_TRIES = 4
 PORT_WAIT_S = 8  # a blank ESP32's port is there for about 5 s, then gone for about 0.5 s
 
@@ -201,6 +203,10 @@ def cmd_write(args) -> dict:
     folder = Path(args.from_dir).resolve()
     build = load_build(folder)
     port = args.port or provision.find_port()
+    provision.check_port_free(port)
+    warnings = provision.list_warnings()
+    if next((p["mac"] for p in provision.usb_ports() if p["port"] == port), None) in provision.never_burn():
+        return {"result": "refused", "problems": [NEVER_BURN], "warnings": warnings, "port": port}
     for left in reversed(range(CHIP_TRIES)):  # nothing is written yet: a new try is safe
         note(f"reading the chip on {port} (it restarts in its download mode)")
         r = provision.run_tool("esptool", ["--port", port, "--after", "no-reset", "chip-id"], check=False)
@@ -216,7 +222,7 @@ def cmd_write(args) -> dict:
                    f"through a power cycle (supply and USB off, then on), release it once the port shows, and run "
                    f"again ({text.strip()[-200:]})")
     out = {"port": port, "chip": m.group(1), "chip_revision": None, "mac": None, "efuse": None,
-           "build": {k: build[k] for k in ("commit", "firmware_version", "safety_version")}, "images": []}
+           "build": {k: build[k] for k in ("commit", "firmware_version", "safety_version")}, "images": [], "warnings": warnings}
     if rev := re.search(r"revision (v[0-9.]+)", text):
         out["chip_revision"] = rev.group(1)
     if out["chip"] != "ESP32-C6":
@@ -230,7 +236,7 @@ def cmd_write(args) -> dict:
     out["mac"] = provision.mac_text(fields)
     state = provision.efuse_state(fields)
     out["efuse"] = {k: state[k] for k in ("secure_boot", "flash_encryption", "key5_empty", "block3_empty")}
-    problems = []
+    problems = [NEVER_BURN] if out["mac"] in provision.never_burn() else []
     if state["secure_boot"]:
         problems.append({"code": "secure-boot", "text": "secure boot is on: this tool does not write such a board"})
     if state["flash_encryption"]:
@@ -284,6 +290,7 @@ def restart_into_app(port: str) -> None:
 def text_report(out: dict) -> str:
     lines = [f"Result: {out.get('result')}"]
     lines += [f"  problem [{p['code']}]: {p['text']}" for p in out.get("problems", [])]
+    lines += [f"  warning [{w['code']}]: {w['text']}" for w in out.get("warnings", [])]
     if out.get("command") == "build" and out.get("images"):
         lines.append(f"Build {out['commit'][:12]}{' (dirty)' if out['dirty'] else ''}: firmware "
                      f"{out['firmware_version']}, safety MCU {out['safety_version']}, ESPHome {out['esphome']}")
@@ -311,28 +318,7 @@ def main() -> int:
     p = sub.add_parser("write")
     p.add_argument("--from", dest="from_dir", required=True)
     p.add_argument("--port")
-    if "--json" in sys.argv[1:]:  # accepted before or after the command
-        sys.argv.remove("--json")
-        sys.argv.insert(1, "--json")
-    as_json = "--json" in sys.argv[1:2]
-    command = next((a for a in sys.argv[1:] if a in ("build", "write")), None)
-    code = 0
-    try:
-        args = ap.parse_args()
-        command = args.command
-        if command == "write":
-            provision.lock_board("usb_flash.py write")
-        out = {"build": cmd_build, "write": cmd_write}[command](args)
-        if out.get("result") == "refused":
-            code = 1
-    except Stop as e:
-        out = {"result": "error" if e.code in (3, 6, 8) else "refused", "problems": [e.problem], **e.extra}
-        code = e.code
-    except Exception as e:  # noqa: BLE001 - reported as exit 6
-        out, code = {"result": "error", "problems": [{"code": "internal", "text": f"{type(e).__name__}: {e}"}]}, 6
-    out = {"format": FORMAT, "command": command, **out}
-    print(json.dumps(out, indent=1) if as_json else text_report(out))
-    return code
+    return provision.run(ap, "usb_flash.py", {"build": cmd_build, "write": cmd_write}, ("write",), text_report)
 
 
 if __name__ == "__main__":

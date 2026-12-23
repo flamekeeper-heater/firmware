@@ -94,6 +94,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import datetime as dt
 import fcntl
 import hashlib
@@ -102,6 +103,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import struct
 import subprocess
@@ -149,7 +151,15 @@ class Parser(argparse.ArgumentParser):
 
 
 def note(text: str) -> None:
-    print(text, file=sys.stderr, flush=True)
+    say(text, sys.stderr)
+
+
+def say(text: str, stream) -> None:
+    """Prints a line. When the program that read this tool's output is gone, the work goes on with no output."""
+    try:
+        print(text, file=stream, flush=True)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
 
 
 # --- Keys, PIN, label ---------------------------------------------------------------------------
@@ -233,33 +243,74 @@ def master_key(source: str) -> tuple[bytes, dict]:
     return key, {"source": "keychain", "id": master_id(key)}
 
 
+def store_key(key: bytes) -> None:
+    """Puts the master key in the keychain. The command goes through stdin, so the key is never in the
+    arguments of a process."""
+    line = (f'add-generic-password -s "{KEYCHAIN_SERVICE}" -a "{KEYCHAIN_ACCOUNT}" '
+            f"-w {base64.b64encode(key).decode()}\n")
+    subprocess.run(["security", "-i"], input=line, capture_output=True, text=True)
+    if keychain_key() != key:
+        raise Stop(4, "keychain", "the keychain refused the key")
+
+
+def backup_key(path: Path) -> bytes:
+    """The key in a file of master-key backup. Its id line proves the copy."""
+    m = None
+    try:
+        m = re.fullmatch(r"Flamekeeper PIN master key, id ([0-9a-f]{8})\n([A-Za-z0-9+/=]+)\n?", path.read_text())
+        key = base64.b64decode(m.group(2), validate=True) if m else b""
+    except (OSError, ValueError) as e:
+        raise Stop(1, "bad-backup", f"{path} cannot be read as a backup: {type(e).__name__}") from None
+    if len(key) != 32 or master_id(key) != m.group(1):
+        raise Stop(1, "bad-backup", f"{path} does not hold a whole master key")
+    return key
+
+
 def cmd_master_key(args) -> dict:
+    if args.action in ("backup", "restore", "check") and not args.file:
+        raise Stop(2, "usage", f"master-key {args.action} FILE")
+    key = keychain_key()
     if args.action == "status":
-        key = keychain_key()
         return {"present": key is not None, "id": master_id(key) if key else None}
+    if args.action in ("create", "restore") and key is not None:
+        raise Stop(1, "exists", "a master key is already in the keychain: never replace it")
     if args.action == "create":
-        if keychain_key() is not None:
-            raise Stop(1, "exists", "a master key is already in the keychain: never replace it")
+        if register():
+            raise Stop(1, "register-has-keys", "the register holds boards that were burned with a master key: a new one "
+                       "gives wrong PINs for them. Put the backup back: master-key restore FILE")
         key = secrets.token_bytes(32)
-        # -w as an argument: the security tool has no other way to take it. It is visible to this
-        # user's processes for the time of the call only.
-        r = subprocess.run(["security", "add-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT,
-                            "-w", base64.b64encode(key).decode()], capture_output=True, text=True)
-        if r.returncode != 0:
-            raise Stop(4, "keychain", "the keychain refused the new key")
+        store_key(key)
         return {"present": True, "id": master_id(key), "text": "made a new master key: back it up offline"}
-    if args.action == "backup":
-        key = keychain_key()
-        if key is None:
-            raise Stop(4, "no-master-key", "no master key in the keychain")
-        path = Path(args.file)
-        if path.exists():
-            raise Stop(2, "exists", f"{path} exists")
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(f"Flamekeeper PIN master key, id {master_id(key)}\n{base64.b64encode(key).decode()}\n")
-        return {"present": True, "id": master_id(key), "file": str(path)}
-    raise Stop(2, "usage", "master-key status|create|backup FILE")
+    path = Path(args.file)
+    if args.action == "restore":
+        key = backup_key(path)
+        used = {x["key_id"] for x in register() if x.get("key_id")}
+        if used and master_id(key) not in used:
+            raise Stop(1, "other-master-key", f"the backup holds the key {master_id(key)}, and the register's boards "
+                                              f"were burned with {', '.join(sorted(used))}")
+        store_key(key)
+        return {"result": "ok", "present": True, "id": master_id(key), "text": "the master key is in the keychain again"}
+    if key is None:
+        raise Stop(4, "no-master-key", "no master key in the keychain")
+    if args.action == "check":
+        other = master_id(backup_key(path))
+        if other != master_id(key):
+            raise Stop(1, "other-master-key", f"the backup holds the key {other}, the keychain {master_id(key)}")
+        return {"result": "ok", "present": True, "id": other, "text": "the backup holds the keychain's master key"}
+    if path.exists():
+        raise Stop(2, "exists", f"{path} exists")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(f"Flamekeeper PIN master key, id {master_id(key)}\n{base64.b64encode(key).decode()}\n")
+    return {"present": True, "id": master_id(key), "file": str(path)}
+
+
+def check_key_id(serial: str, key_info: dict) -> None:
+    """The register's boards keep the master key that they were burned with: another one gives a wrong PIN."""
+    used = {x["key_id"] for x in register() if x["serial"] == serial and x.get("key_id")}
+    if used - {key_info["id"]}:
+        raise Stop(1, "other-master-key", f"{serial} was burned with the master key {', '.join(sorted(used))}, and the "
+                                          f"keychain holds {key_info['id']}: put that key's backup back")
 
 
 # --- Local files --------------------------------------------------------------------------------
@@ -292,25 +343,116 @@ def lock_board(command: str) -> None:
     LOCK_FDS.append(fd)
 
 
-def register() -> list[dict]:
-    path = local_dir() / "register.jsonl"
+def register_file() -> Path:
+    return local_dir() / "register.jsonl"
+
+
+def read_register(path: Path) -> list[dict]:
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    out = []
+    for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+            if not isinstance(entry["serial"], str) or not isinstance(entry["mac"], str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise Stop(1, "bad-register", f"line {n} of {path} cannot be read: {line[:60]!r}. The serial in it can be in "
+                       "use. Correct the line from the second copy or from the boards' records, then run again") from None
+        out.append(entry)
+    return out
+
+
+def register() -> list[dict]:
+    return read_register(register_file())
+
+
+def append_lines(path: Path, lines: list[str]) -> None:
+    """Adds whole lines and waits until the disk has them: a serial that is lost is given again."""
+    with open(path, "a+b") as f:
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write("".join(x + "\n" for x in lines).encode())
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def register_copy() -> Path | None:
+    """The register's second copy, in the folder that "register copy-to" set."""
+    path = local_dir() / "register-copy"
+    return Path(path.read_text().strip()) / "register.jsonl" if path.exists() else None
+
+
+def missing_in_copy(copy: Path) -> list[str]:
+    have = {json.dumps(x) for x in read_register(copy)}
+    return [line for x in register() if (line := json.dumps(x)) not in have]
+
+
+def copy_register() -> list[dict]:
+    """Adds the lines that the second copy does not have. It never stops a burn: gives a warning."""
+    copy = register_copy()
+    if copy is None:
+        return [{"code": "no-register-copy", "text": "the register has no second copy: register copy-to FOLDER"}]
+    try:
+        if not copy.parent.is_dir():
+            raise OSError(f"no folder {copy.parent}")
+        append_lines(copy, missing_in_copy(copy))
+    except (OSError, Stop) as e:
+        return [{"code": "register-copy", "text": f"the register's second copy was not written: {e}"}]
+    return []
+
+
+def cmd_register(args) -> dict:
+    if args.action == "copy-to":
+        if not args.folder:
+            raise Stop(2, "usage", "register copy-to FOLDER")
+        folder = Path(args.folder).expanduser().resolve()
+        if not folder.is_dir():
+            raise Stop(2, "usage", f"no folder {folder}")
+        if any((d / ".git").exists() for d in (folder, *folder.parents)):
+            raise Stop(1, "in-repository", f"{folder} is in a git repository, and the register holds MAC addresses: "
+                                           "choose another folder")
+        append_lines(folder / "register.jsonl", missing_in_copy(folder / "register.jsonl"))
+        local_dir().mkdir(parents=True, exist_ok=True)
+        (local_dir() / "register-copy").write_text(f"{folder}\n")
+    copy = register_copy()
+    ok = None
+    if copy is not None:
+        try:
+            ok = copy.exists() and {json.dumps(x) for x in read_register(copy)} == {json.dumps(x) for x in register()}
+        except (OSError, Stop):
+            ok = False
+    return {"result": "ok", "lines": len(register()), "copy": str(copy) if copy else None, "copy_ok": ok}
+
+
+def never_burn_file() -> Path:
+    return local_dir() / "never-burn"
 
 
 def never_burn() -> set[str]:
-    path = local_dir() / "never-burn"
+    path = never_burn_file()
     if not path.exists():
         return set()
     return {line.split("#")[0].strip().lower() for line in path.read_text().splitlines() if line.split("#")[0].strip()}
+
+
+def list_warnings() -> list[dict]:
+    """A missing never-burn list protects no board: say it."""
+    if never_burn_file().exists():
+        return []
+    return [{"code": "no-never-burn-list", "text": f"there is no never-burn list ({never_burn_file()}): no development "
+                                                   "board is protected"}]
 
 
 def next_serial(today: dt.date | None = None) -> str:
     y, w, _ = (today or dt.date.today()).isocalendar()
     head = f"{SERIAL_PREFIX}-{y % 100:02d}{w:02d}-"
     used = [int(e["serial"][len(head):]) for e in register()
-            if e.get("serial", "").startswith(head) and e["serial"][len(head):].isdigit()]
+            if e["serial"].startswith(head) and e["serial"][len(head):].isdigit()]
     return f"{head}{max(used, default=0) + 1:04d}"
 
 
@@ -357,6 +499,18 @@ def usb_ports() -> list[dict]:
     return sorted(out, key=lambda x: x["port"])
 
 
+def check_port_free(port: str) -> None:
+    """Stops when another program holds the port: it would break the transfer. lsof opens no port."""
+    lsof = shutil.which("lsof", path=os.environ.get("PATH", "") + ":/usr/sbin")
+    if lsof is None:
+        return
+    names = [port, port.replace("/dev/cu.", "/dev/tty.")]
+    r = subprocess.run([lsof, "-F", "pc", *dict.fromkeys(names)], capture_output=True, text=True)
+    pids = re.findall(r"^p(\d+)\nc(.*)$", r.stdout, re.M)
+    if holders := [f"{name} (pid {pid})" for pid, name in pids if int(pid) != os.getpid()]:
+        raise Stop(3, "port-in-use", f"{', '.join(holders)} uses {port}: close it there, then run again")
+
+
 def efuse_state(fields: dict) -> dict:
     block3 = bytes(int(x, 16) for x in fields[SERIAL_BLOCK]["value"].split())
     n = 0
@@ -365,13 +519,17 @@ def efuse_state(fields: dict) -> dict:
     serial = block3[:n].decode() if n and not any(block3[n:]) else None
     key5 = fields[KEY_BLOCK]
     key5_value = key5["value"]
+    empty = None if "?" in str(key5_value) else not any(int(x, 16) for x in key5_value.split())
+    purpose = str(fields[KEY_PURPOSE]["value"])
     return {
         "serial": serial,
         "block3_empty": not any(block3),
         "serial_locked": not fields[SERIAL_BLOCK]["writeable"],
-        "key5_purpose": str(fields[KEY_PURPOSE]["value"]),
-        "key5_empty": None if "?" in str(key5_value) else not any(int(x, 16) for x in key5_value.split()),
-        "key5_protected": not key5["readable"] or not key5["writeable"] or not fields[KEY_PURPOSE]["writeable"],
+        "key5_purpose": purpose,
+        "key5_empty": empty,
+        "key5_used": (purpose != "USER" or not empty or not key5["readable"] or not key5["writeable"]
+                      or not fields[KEY_PURPOSE]["writeable"]),
+        "key5_protected": not key5["readable"] and not key5["writeable"],
         "secure_boot": bool(fields["SECURE_BOOT_EN"]["value"]),
         "flash_encryption": bin(int(fields["SPI_BOOT_CRYPT_CNT"]["raw_value"], 16)).count("1") % 2 == 1,
     }
@@ -548,11 +706,13 @@ def status_board(port: str, st: dict, seconds: float) -> dict:
                    self_test_failed=[n for i, n in enumerate(SELF_TEST_NAMES) if st["self_test"] >> i & 1])
     bluetooth = bluetooth_of(st["mac"])
     b = bytes.fromhex(bluetooth.replace(":", ""))
+    purpose = KEY_PURPOSES.get(st["key_purpose"], str(st["key_purpose"]))
     return {"port": port, "chip": "ESP32-C6", "chip_revision": None, "mac": st["mac"], "bluetooth": bluetooth,
             "default_name": f"Flamekeeper {b[4]:02X}{b[5]:02X}",
             "efuse": {"serial": st["serial"] or None, "block3_empty": st["block3_empty"],
-                      "serial_locked": st["serial_locked"], "key5_purpose": KEY_PURPOSES.get(st["key_purpose"], str(st["key_purpose"])),
-                      "key5_empty": st["key_empty"], "key5_protected": st["key_protected"],
+                      "serial_locked": st["serial_locked"], "key5_purpose": purpose, "key5_empty": st["key_empty"],
+                      "key5_used": purpose != "USER" or not st["key_empty"] or st["key_protected"],
+                      "key5_protected": st["key_protected"],
                       "secure_boot": st["secure_boot"], "flash_encryption": st["flash_encryption"]},
             "firmware": None, "log": log, "never_burn": st["mac"] in never_burn(), "source": "status",
             "mcu_install": st.get("mcu_install"), "latch_hold": st.get("latch_hold"), "latch_test": st.get("latch_test")}
@@ -705,14 +865,14 @@ def board_problems(board: dict, serial: str) -> list[dict]:
         add("block3-not-empty", f"the user-data block already holds {('the serial ' + e['serial']) if e['serial'] else 'data'}")
     if e["serial_locked"]:
         add("block3-locked", "the user-data block is write-protected")
-    if e["key5_purpose"] != "USER" or e["key5_empty"] is False or e["key5_protected"]:
+    if e["key5_used"]:
         add("key5-used", f"key block 5 is in use (purpose {e['key5_purpose']})")
     if board["never_burn"]:
         add("never-burn", "this board is on the never-burn list (a development board)")
     # A burn that wrote nothing leaves its line: the same serial for the same board is allowed again.
-    if any(x.get("serial") == serial and x.get("mac") != board["mac"] for x in register()):
+    if any(x["serial"] == serial and x["mac"] != board["mac"] for x in register()):
         add("serial-used", f"the register gives the serial {serial} to another board")
-    if other := next((x["serial"] for x in register() if x.get("mac") == board["mac"] and x["serial"] != serial), None):
+    if other := next((x["serial"] for x in register() if x["mac"] == board["mac"] and x["serial"] != serial), None):
         add("board-in-register", f"this board is already in the register, with the serial {other}")
     return p
 
@@ -732,8 +892,38 @@ def burn_steps(serial: str) -> list[dict]:
     ]
 
 
-def run_steps(serial: str, key: bytes, target: list[str], yes: bool) -> None:
-    """Runs the burn steps in one espefuse call: one entry to download mode. espefuse checks every
+def efuse_target(port: str) -> list[str]:
+    return ["--port", port]
+
+
+def read_efuses(port: str) -> dict:
+    """The eFuse fields as espefuse reads them. The board then waits in its download mode."""
+    r = run_tool("espefuse", ["--chip", CHIP, *efuse_target(port), "summary", "--format", "json"], check=False)
+    if r.returncode != 0:  # no output of the call in the text: an unprotected key can be in it
+        raise Stop(3, "efuse-read", f"the eFuses on {port} were not read")
+    return efuse_json(r.stdout)
+
+
+def steps_left(fields: dict, serial: str, key: bytes) -> list[int] | None:
+    """The burn steps that a half-done burn of this serial and key still needs: [] when it is
+    complete, None when the board holds other data or a state that these steps cannot complete.
+    espefuse burns the blocks from high to low: the key, the serial, then the purpose and the locks."""
+    block3, key5 = fields[SERIAL_BLOCK], fields[KEY_BLOCK]
+    data = bytes(int(x, 16) for x in block3["value"].split())
+    if data != serial_bytes(serial) and (any(data) or not block3["writeable"]):
+        return None
+    serial_steps = ([] if any(data) else [1]) + ([3] if block3["writeable"] else [])
+    purpose = str(fields[KEY_PURPOSE]["value"])
+    if not key5["readable"]:  # the read-back proves this key with its key check
+        return serial_steps if purpose == "HMAC_UP" and not key5["writeable"] else None
+    value = bytes(int(x, 16) for x in key5["value"].split())
+    if any(value) and value != key or not key5["writeable"] or purpose not in ("USER", "HMAC_UP"):
+        return None
+    return [1, 2, 3] if block3["writeable"] else None
+
+
+def run_steps(serial: str, key: bytes, target: list[str], yes: bool, only: list[int] | None = None) -> None:
+    """Runs the burn steps (or those in `only`) in one espefuse call: one entry to download mode. espefuse checks every
     step first and burns them together at the end (batch mode). target is ["--virt",
     "--path-efuse-file", F] for the simulation; only cmd_burn gives a port. The key goes through a
     pipe, never into a file."""
@@ -743,14 +933,15 @@ def run_steps(serial: str, key: bytes, target: list[str], yes: bool) -> None:
         serial_file.write_bytes(serial_bytes(serial))
         pipe = Path(work) / "key"
         os.mkfifo(pipe, 0o600)
-        steps = burn_steps(serial)
+        steps = [s for s in burn_steps(serial) if only is None or s["step"] in only]
         args = [a.format(serial_file=serial_file, key_pipe=pipe) for step in steps for a in step["args"]]
 
         def feed() -> None:
             with open(pipe, "wb") as f:
                 f.write(key)
         writer = threading.Thread(target=feed, daemon=True)
-        writer.start()
+        if any(s["efuse"] == KEY_BLOCK for s in steps):
+            writer.start()
         cmd = [sys.executable, "-m", "espefuse", "--chip", CHIP, *target, *(["--do-not-confirm"] if yes else []), *args]
         r = subprocess.run(cmd, capture_output=yes, text=True, pass_fds=LOCK_FDS)
         if writer.is_alive():  # espefuse stopped before it read the key: open the pipe to free the writer
@@ -763,11 +954,11 @@ def run_steps(serial: str, key: bytes, target: list[str], yes: bool) -> None:
             # The step whose command ran last; after "Check all blocks for burn" every step burns together.
             ran = [s for s in steps if f'=== Run "{s["args"][0]}" command ===' in out]
             if "Check all blocks for burn" in out:
-                where = "the burn of steps 1 to 3"
+                where = "the burn"
             elif ran:
                 where = f"step {ran[-1]['step']} ({ran[-1]['what']})"
             else:
-                where = "steps 1 to 3"
+                where = "the burn steps"
             raise Stop(6, "burn-step", f"{where} failed: {why}")
 
 
@@ -806,7 +997,7 @@ def shown_steps(serial: str) -> list[dict]:
 
 def resolve_serial(arg: str, mac: str) -> tuple[str, bool]:
     if arg == "auto":
-        return next((x["serial"] for x in register() if x.get("mac") == mac), None) or next_serial(), True
+        return next((x["serial"] for x in register() if x["mac"] == mac), None) or next_serial(), True
     check_serial(arg)
     return arg, False
 
@@ -821,7 +1012,7 @@ def cmd_plan(args) -> dict:
     sim = simulate(serial)
     if sim["result"] != "ok":
         problems.append({"code": "simulation", "text": sim["text"]})
-    return {"mode": "dry-run", "result": "refused" if problems else "ok", "problems": problems,
+    return {"mode": "dry-run", "result": "refused" if problems else "ok", "problems": problems, "warnings": list_warnings(),
             "serial": serial, "serial_assigned": assigned, "key": key_info, "board": board,
             "writes": shown_steps(serial), "simulation": sim, "label": label(master, serial, board["bluetooth"])}
 
@@ -858,27 +1049,21 @@ def cmd_checkup(args) -> dict:
     conn = open_quiet(port, time.monotonic() + 4)
     if conn is None:
         raise Stop(3, "port", f"cannot open {port}")
-    buf = bytearray()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # it stops the check up as SIGINT does
+    try:
+        with conn:
+            return drive_checkup(conn, port)
+    except OSError as e:
+        raise Stop(3, "port", f"the USB port went away: {e}. The check up can still run, for about a minute: switch the "
+                              "12 V supply off") from None
 
-    def on_term(signum, frame):  # SIGTERM stops the check up as SIGINT does
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, on_term)
-    with conn:
-        ck = usb_answer(conn, buf, b"checkup a5", "CHECKUP", 4)
-        if ck is None:
-            raise Stop(7, "no-checkup", f"no CHECKUP answer on {port}: a firmware without the command")
-        if ck["refused"] is not None:
-            return {"result": "refused", "problems": [{"code": "checkup-refused", "text": ck["refused"]["text"]}],
-                    "checkup": ck}
-        start, shown, stop_at = time.monotonic(), None, None
+
+def drive_checkup(conn, port: str) -> dict:
+    buf, ended = bytearray(), False
+    ck, start, shown, stop_at = None, time.monotonic(), None, None
+    try:
         while True:
             try:
-                step = int(ck["record"][:2], 16)
-                if step != shown and step in CHECKUP_STEPS:
-                    note(f"check up: {CHECKUP_STEPS[step]}")
-                    shown = step
-                if step in (7, 8):
-                    break
                 now = time.monotonic()
                 if stop_at is None and now - start > CHECKUP_LIMIT_S:
                     note("check up: no end in time, stopping it")
@@ -886,15 +1071,36 @@ def cmd_checkup(args) -> dict:
                 if stop_at is not None and now - stop_at >= 5:  # again each 5 s until it ends
                     stop_at = now
                     ck = usb_answer(conn, buf, b"checkup stop", "CHECKUP", 2) or ck
-                    continue
-                time.sleep(1)
-                ck = usb_answer(conn, buf, b"checkup", "CHECKUP", 2) or ck
+                elif ck is None:
+                    ck = usb_answer(conn, buf, b"checkup a5", "CHECKUP", 4)
+                    if ck is not None and ck["refused"] is not None:
+                        ended = True
+                        return {"result": "refused", "checkup": ck,
+                                "problems": [{"code": "checkup-refused", "text": ck["refused"]["text"]}]}
+                else:
+                    time.sleep(1)
+                    ck = usb_answer(conn, buf, b"checkup", "CHECKUP", 2) or ck
+                if ck is None and stop_at is not None:
+                    raise Stop(6, "checkup-no-answer", "the board did not answer the stop. The check up can still run, "
+                                                       "for about a minute: switch the 12 V supply off")
+                if ck is None:
+                    raise Stop(7, "no-checkup", f"no CHECKUP answer on {port}: a firmware without the command")
+                step = int(ck["record"][:2], 16)
+                if step != shown and step in CHECKUP_STEPS:
+                    note(f"check up: {CHECKUP_STEPS[step]}")
+                    shown = step
+                if step in (7, 8) or step == 0 and stop_at is not None:  # 0: the stop came before the start
+                    ended = True
+                    return {"result": "ok", "problems": [], "checkup": ck}
             except KeyboardInterrupt:
                 signal.signal(signal.SIGINT, signal.SIG_IGN)  # the stop must reach the board
                 signal.signal(signal.SIGTERM, signal.SIG_IGN)
                 note("check up: stopping it")
                 stop_at = time.monotonic() - 5
-    return {"result": "ok", "problems": [], "checkup": ck}
+    finally:
+        if not ended:  # an error here must not leave the fan, the plug and the pump on
+            with contextlib.suppress(OSError):
+                conn.write(b"checkup stop\n")
 
 
 RETEST_LIMIT_S = 40  # the test takes about 2 s; the firmware reads the MCU's result again each 30 s
@@ -906,23 +1112,30 @@ def cmd_retest(args) -> dict:
     conn = open_quiet(port, time.monotonic() + 4)
     if conn is None:
         raise Stop(3, "port", f"cannot open {port}")
+    try:
+        with conn:
+            return drive_retest(conn, port)
+    except OSError as e:
+        raise Stop(3, "port", f"the USB port went away: {e}") from None
+
+
+def drive_retest(conn, port: str) -> dict:
     buf = bytearray()
-    with conn:
-        asked = usb_answer(conn, buf, b"selftest", "SELFTEST", 4)
-        if asked is None:
-            raise Stop(7, "no-selftest", f"no SELFTEST answer on {port}: a firmware without the command")
-        if asked["refused"] is not None:
-            return {"result": "refused", "problems": [{"code": "retest-refused", "text": asked["refused"]["text"]}]}
-        note("the safety MCU runs its self-test again")
-        end = time.monotonic() + RETEST_LIMIT_S
-        while time.monotonic() < end:
-            time.sleep(1)
-            st = usb_answer(conn, buf, b"status", "STATUS", 2)
-            if st and st["mcu_hellos"] > asked["mcu_hellos"] and st["supply_v"] is not None:
-                board = status_board(port, st, 0)
-                if log_complete(board["log"]):
-                    problems = self_test_problems(board["log"])
-                    return {"result": "refused" if problems else "ok", "problems": problems, "board": board}
+    asked = usb_answer(conn, buf, b"selftest", "SELFTEST", 4)
+    if asked is None:
+        raise Stop(7, "no-selftest", f"no SELFTEST answer on {port}: a firmware without the command")
+    if asked["refused"] is not None:
+        return {"result": "refused", "problems": [{"code": "retest-refused", "text": asked["refused"]["text"]}]}
+    note("the safety MCU runs its self-test again")
+    end = time.monotonic() + RETEST_LIMIT_S
+    while time.monotonic() < end:
+        time.sleep(1)
+        st = usb_answer(conn, buf, b"status", "STATUS", 2)
+        if st and st["mcu_hellos"] > asked["mcu_hellos"] and st["supply_v"] is not None:
+            board = status_board(port, st, 0)
+            if log_complete(board["log"]):
+                problems = self_test_problems(board["log"])
+                return {"result": "refused" if problems else "ok", "problems": problems, "board": board}
     raise Stop(6, "retest-no-result", f"no self-test result in {RETEST_LIMIT_S} s")
 
 
@@ -1043,54 +1256,139 @@ def cmd_label(args) -> dict:
         raise Stop(2, "usage", "label takes --serial S, or --no-key --board N")
     check_serial(args.serial)
     master, key_info = master_key(args.key)
+    if args.key == "keychain":
+        check_key_id(args.serial, key_info)
     return {"result": "ok", "key": key_info, "label": label(master, args.serial, args.bluetooth)}
 
 
 def cmd_ports(args) -> dict:
-    return {"result": "ok", "ports": wait_ports()}
+    listed = never_burn()
+    return {"result": "ok", "ports": [{**p, "never_burn": p["mac"] in listed} for p in wait_ports()],
+            "warnings": list_warnings()}
 
 
 def cmd_next_serial(args) -> dict:
     return {"result": "ok", "serial": next_serial()}
 
 
+write_started = False  # the burn's answer gives it: False when no eFuse was written
+
+
+@contextlib.contextmanager
+def no_interrupt():
+    """No SIGINT, SIGTERM or SIGHUP for this tool and the espefuse that it starts: a write that is cut
+    leaves a half-burned board."""
+    kept = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for s, handler in kept.items():
+            signal.signal(s, handler)
+
+
+def check_same_board(board: dict) -> None:
+    """The board can change during the checks: its MAC is the USB serial number of the port."""
+    end = time.monotonic() + 5  # the port goes away for a moment when the board restarts
+    while (mac := next((p["mac"] for p in usb_ports() if p["port"] == board["port"]), None)) is None:
+        if time.monotonic() > end:
+            break
+        time.sleep(0.1)
+    if mac != board["mac"]:
+        raise Stop(1, "wrong-board", f"the board on {board['port']} is now {mac or 'gone'}, not {board['mac']}: nothing "
+                                     "was written")
+
+
+def half_burned(board: dict, serial: str, key: bytes) -> list[int] | None:
+    """steps_left of the board, when the register gives it this serial. It restarts the board."""
+    if not any(x["serial"] == serial and x["mac"] == board["mac"] for x in register()):
+        return None
+    fields = read_efuses(board["port"])
+    if conn := open_quiet(board["port"], time.monotonic() + 5, restart=True):
+        conn.close()
+    if mac_text(fields) != board["mac"]:
+        raise Stop(1, "wrong-board", f"the board on {board['port']} is now {mac_text(fields)}, not {board['mac']}")
+    return steps_left(fields, serial, key)
+
+
+def finish_advice(board: dict, serial: str, key: bytes) -> tuple[bool, list[dict]]:
+    """Whether burn --finish completes this board (can_finish), and the problem to add when no burn can."""
+    e = board["efuse"]
+    if board["never_burn"] or efuse_blank(e) or not any(
+            x["serial"] == serial and x["mac"] == board["mac"] for x in register()):
+        return False, []
+    try:
+        steps = half_burned(board, serial, key)
+    except Stop as stop:
+        note(f"{stop}: it is not known if the burn can be finished")
+        return False, []
+    return bool(steps), [CANNOT_TAKE_KEY] if steps is None else []
+
+
+CANNOT_TAKE_KEY = {"code": "cannot-take-key", "text": "This board cannot take a key. Do not ship it with one."}
+
+
 def cmd_burn(args) -> dict:
+    global write_started
     if not BURN_ENABLED:
         raise Stop(5, "burn-locked", "the burn is locked in this build (BURN_ENABLED): use plan")
     check_serial(args.serial)
     master, key_info = master_key("keychain")
-    board = read_running(args.port, 0)
-    if board["mac"] != args.confirm_mac.lower():
-        raise Stop(1, "wrong-board", f"--confirm-mac {args.confirm_mac} is not this board ({board['mac']})")
-    problems = board_problems(board, args.serial)
-    if problems:
-        return {"mode": "burn", "result": "refused", "problems": problems, "board": board}
+    check_key_id(args.serial, key_info)
+    key = board_key(master, args.serial)
     sim = simulate(args.serial)
     if sim["result"] != "ok":
         raise Stop(6, "simulation", sim["text"])
+    port = args.port or find_port()
+    check_port_free(port)
+    board = read_running(port, 0)
+    if board["mac"] != args.confirm_mac.lower():
+        raise Stop(1, "wrong-board", f"--confirm-mac {args.confirm_mac} is not this board ({board['mac']})")
+    warnings = list_warnings()
+    problems = board_problems(board, args.serial)
+    only = None
+    if args.finish:
+        problems = [p for p in problems if p["code"] not in ("block3-not-empty", "block3-locked", "key5-used")]
+        if not problems:
+            if not any(x["serial"] == args.serial and x["mac"] == board["mac"] for x in register()):
+                problems = [{"code": "not-in-register", "text": f"the register does not give {args.serial} to this board"}]
+            elif (only := half_burned(board, args.serial, key)) is None:
+                problems = [CANNOT_TAKE_KEY]
+            elif not only:
+                problems = [{"code": "already-burned", "text": "the burn is complete: run verify"}]
+    if problems:
+        can_finish, more = (False, []) if args.finish else finish_advice(board, args.serial, key)
+        return {"mode": "burn", "result": "refused", "problems": problems + more, "can_finish": can_finish,
+                "warnings": warnings, "board": board}
+    check_port_free(port)
+    check_same_board(board)
     add_to_register(args.serial, board, key_info, False)  # before the first write: the serial is taken
     stopped = None
+    write_started = True
     try:
-        run_steps(args.serial, board_key(master, args.serial), ["--port", board["port"]], yes=args.yes)
+        with no_interrupt():
+            run_steps(args.serial, key, efuse_target(port), yes=args.yes, only=only)
     except Stop as e:  # the port can go away after the write: the board tells what it holds
         stopped = e.problem["text"]
         note(f"{stopped}: reading the board")
-    extra = {"mode": "burn", "serial": args.serial, "key": key_info}
+    extra = {"mode": "burn", "serial": args.serial, "key": key_info, "warnings": warnings}
     after = read_after_burn(board, args.log_seconds)
     if after is None:
         raise Stop(6, "no-read-back", f"{stopped or 'the burn ended'}, and the board does not answer: it can hold the "
                                       f"serial {args.serial}. Connect it again and run verify", **extra)
     if stopped and efuse_blank(after["efuse"]):
+        write_started = False
         raise Stop(6, "burn-step", f"{stopped}. The board reads back blank: nothing was written", board=after, **extra)
     lab = label(master, args.serial, after["bluetooth"])
     problems = burned_problems(after, args.serial, lab)
-    if not problems:
-        add_to_register(args.serial, after, key_info, True)
     if problems:
+        can_finish, more = finish_advice(after, args.serial, key)
+        problems += more
         raise Stop(6, problems[0]["code"], "the board was burned but does not read back as expected: " +
-                   "; ".join(p["text"] for p in problems), problems=problems, board=after, **extra)
-    return {"mode": "burn", "result": "ok", "problems": [], "serial": args.serial, "key": key_info, "board": after,
-            "label": lab}
+                   "; ".join(p["text"] for p in problems), problems=problems, can_finish=can_finish, board=after, **extra)
+    add_to_register(args.serial, after, key_info, True)
+    warnings += copy_register()
+    return {"mode": "burn", "result": "ok", "problems": [], "warnings": warnings, "serial": args.serial, "key": key_info,
+            "board": after, "label": lab}
 
 
 def read_after_burn(board: dict, seconds: float) -> dict | None:
@@ -1111,8 +1409,7 @@ def read_after_burn(board: dict, seconds: float) -> dict | None:
 
 
 def efuse_blank(e: dict) -> bool:
-    return (e["block3_empty"] and not e["serial_locked"] and e["key5_purpose"] == "USER" and e["key5_empty"] is not False
-            and not e["key5_protected"])
+    return e["block3_empty"] and not e["serial_locked"] and not e["key5_used"]
 
 
 def burned_problems(board: dict, serial: str, lab: dict) -> list[dict]:
@@ -1133,149 +1430,38 @@ def add_to_register(serial: str, board: dict, key_info: dict, verified: bool) ->
     entry = {"serial": serial, "mac": board["mac"], "date": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
              "firmware": board["log"]["project_version"], "key_id": key_info["id"], "verified": verified}
     local_dir().mkdir(parents=True, exist_ok=True)
-    with open(local_dir() / "register.jsonl", "a") as f:
-        f.write(json.dumps(entry) + "\n")
+    append_lines(register_file(), [json.dumps(entry)])
 
 
 def cmd_verify(args) -> dict:
     """Checks a burned board again and adds a verified line to the register. Writes no eFuse."""
     check_serial(args.serial)
     master, key_info = master_key("keychain")
+    check_key_id(args.serial, key_info)
     board = read_running(args.port, args.log_seconds)
     if board["mac"] != args.confirm_mac.lower():
         raise Stop(1, "wrong-board", f"--confirm-mac {args.confirm_mac} is not this board ({board['mac']})")
-    if any(x.get("serial") == args.serial and x.get("mac") != board["mac"] for x in register()):
+    if any(x["serial"] == args.serial and x["mac"] != board["mac"] for x in register()):
         return {"mode": "verify", "result": "refused", "board": board, "problems": [
             {"code": "serial-used", "text": f"the register gives the serial {args.serial} to another board"}]}
     lab = label(master, args.serial, board["bluetooth"])
     problems = burned_problems(board, args.serial, lab)
     if problems:
-        return {"mode": "verify", "result": "refused", "problems": problems, "serial": args.serial, "key": key_info,
-                "board": board}
-    if not any(x.get("serial") == args.serial and x.get("verified") for x in register()):
+        can_finish, more = finish_advice(board, args.serial, board_key(master, args.serial))
+        return {"mode": "verify", "result": "refused", "problems": problems + more, "can_finish": can_finish,
+                "serial": args.serial, "key": key_info, "board": board}
+    if not any(x["serial"] == args.serial and x.get("verified") for x in register()):
         add_to_register(args.serial, board, key_info, True)
-    return {"mode": "verify", "result": "ok", "problems": [], "serial": args.serial, "key": key_info, "board": board,
+    return {"mode": "verify", "result": "ok", "problems": [], "warnings": copy_register(), "serial": args.serial, "key": key_info, "board": board,
             "label": lab}
 
 
-def lost_port_burn() -> str | None:
-    """A burn that writes the eFuses and then loses the port, with no board and an empty register:
-    the serial must stay taken. Gives what is wrong, or None."""
-    serial, mac = "FKA2-2650-0001", "aa:bb:cc:dd:1a:29"
-    blank = {"serial": None, "block3_empty": True, "serial_locked": False, "key5_purpose": "USER", "key5_empty": True,
-             "key5_protected": False}
-    board = {"port": "PORT", "chip": "ESP32-C6", "mac": mac, "bluetooth": bluetooth_of(mac), "efuse": blank,
-             "log": {"project_version": "1.0.3", "key_check": None}, "never_burn": False}
-
-    def lost(*args, **kwargs):
-        raise Stop(6, "burn-step", "the port was lost")
-    fakes = {"master_key": lambda source: (TEST_MASTER_KEY, {"source": "test", "id": master_id(TEST_MASTER_KEY)}),
-             "read_running": lambda *args: board, "simulate": lambda serial: {"result": "ok"}, "run_steps": lost,
-             "read_after_burn": lambda *args: None}
-    kept, kept_dir = {k: globals()[k] for k in fakes}, os.environ.get("FLAMEKEEPER_PROVISION_DIR")
-    with tempfile.TemporaryDirectory() as work:
-        os.environ["FLAMEKEEPER_PROVISION_DIR"] = work
-        globals().update(fakes)
-        try:
-            cmd_burn(argparse.Namespace(serial=serial, port="PORT", confirm_mac=mac, yes=True, log_seconds=0))
-            return "a burn with no read-back passed"
-        except Stop as e:
-            if e.problem["code"] != "no-read-back":
-                return f"the burn ended with {e.problem}"
-            if next_serial(dt.date(2026, 12, 7)) == serial:
-                return "next-serial gives the serial again"
-            if board_problems(board, serial):
-                return "the same board cannot take its serial again"
-            if [p["code"] for p in board_problems({**board, "mac": "aa:bb:cc:dd:00:00"}, serial)] != ["serial-used"]:
-                return "another board can take the serial"
-        finally:
-            globals().update(kept)
-            if kept_dir is None:
-                del os.environ["FLAMEKEEPER_PROVISION_DIR"]
-            else:
-                os.environ["FLAMEKEEPER_PROVISION_DIR"] = kept_dir
-    return None
-
-
-def second_run() -> str | None:
-    """A read during another run must stop with no port opened. Gives what is wrong, or None."""
-    with tempfile.TemporaryDirectory() as work:
-        env = {**os.environ, "FLAMEKEEPER_PROVISION_DIR": work}
-        lock = os.open(Path(work) / "board.lock", os.O_RDWR | os.O_CREAT, 0o600)
-        codes = []
-        for held in (True, False):
-            fcntl.flock(lock, fcntl.LOCK_EX if held else fcntl.LOCK_UN)
-            r = subprocess.run([sys.executable, __file__, "--json", "read", "--no-restart", "--port", "/dev/no-board"],
-                               capture_output=True, text=True, env=env)
-            codes.append(json.loads(r.stdout)["problems"][0]["code"])
-        os.close(lock)
-    return None if codes[0] == "board-busy" and codes[1] != "board-busy" else f"a second run ended with {codes}"
-
-
 def cmd_selftest(args) -> dict:
-    # The same values as tests/test_provision.cpp.
-    lab = label(TEST_MASTER_KEY, "FKA2-2650-0001", "aa:bb:cc:dd:1a:2b")
-    problems = []
-    if (lab["pin"], lab["key_check"], lab["name"]) != ("743717", "e8252f62", "Flamekeeper 1A2B"):
-        problems.append({"code": "pin", "text": f"the PIN computation differs from the firmware's: {lab}"})
-    keyless = keyless_label(7, None)
-    if (keyless["pin"], keyless["qr"]) != ("123456", "flamekeeper://pair?s=BOARD-7&k=123456"):
-        problems.append({"code": "keyless", "text": f"the keyless label is wrong: {keyless}"})
-    if next_serial(dt.date(2026, 12, 7))[:10] != "FKA2-2650-":
-        problems.append({"code": "auto-serial", "text": "the auto serial has the wrong week"})
-    for bad in ("fk-1", "FK_0001", "F" * 25):
-        try:
-            check_serial(bad)
-            problems.append({"code": "serial-check", "text": f"{bad!r} was accepted"})
-        except Stop:
-            pass
-    lg = parse_log(["[W][board:405]: eFuse key 4 holds no board key (not provisioned): using the fixed PIN",
-                    "[C][safety_link:080]: Safety MCU link:", "[C][safety_link:080]:   MCU: not answering",
-                    "[I][safety_link:075]: HELLO: Flamekeeper safety 0.1.24, checks 0x01 (option bytes), "
-                    "self-test 0x0000 (none), peak 0 mA",
-                    "[I][flamekeeper_ble:445]: Pairings: 1 of 8 app keys, 1 of 8 bonds",
-                    "[I][flamekeeper_ble:445]: Pairings: 0 of 8 app keys, 0 of 8 bonds"])
-    if (lg["safety_mcu"], lg["safety_version"], lg["safety_checks"], lg["safety_options"]) != (
-            "Flamekeeper safety 0.1.24", "0.1.24", 1, "wrong") or lg["pin_source"] != "fixed" or lg["pairings"] != {
-            "app_keys": 0, "app_key_slots": 8, "bonds": 0, "bond_slots": 8}:
-        problems.append({"code": "log", "text": f"the boot log lines are not read: {lg}"})
-    # A provisioned board's boot log as the release build (logger level INFO) prints it: no CONFIG lines.
-    provisioned = ["[I][board:407]: PIN: from the eFuse board key. Board key check: e8252f62",
-                   "[I][safety_link:126]: HELLO: Flamekeeper safety 0.1.37, checks 0x0A (self_test params_default), "
-                   "self-test 0x0010 (pump_no_current), peak 11 mA",
-                   "[C][board:420]: Board services:", "[C][board:421]:   PIN: from the eFuse board key",
-                   "[C][board:431]:   Board key check: 00000000"]
-    lg = parse_log([x for x in provisioned if x[1] in "EWI"])
-    # The read ends with the PIN, the pairings and a finished self-test; not on a HELLO from a running test.
-    pairings = "[I][flamekeeper_ble:443]: Pairings: 0 of 8 app keys, 0 of 8 bonds"
-    running = "[I][safety_link:126]: HELLO: Flamekeeper safety 0.1.37, checks 0x00 (none), self-test 0x0000 (none), peak 0 mA"
-    if (log_complete(lg) or not log_complete(parse_log(provisioned[:2] + [pairings]))
-            or log_complete(parse_log([provisioned[0], running, pairings]))):
-        problems.append({"code": "log-complete", "text": "the end of the boot log reading is wrong"})
-    st = json.loads('{"version":"1.0.2","mac":"aa:bb:cc:dd:1a:29","serial":"FKA2-2650-0001","block3_empty":false,'
-                    '"serial_locked":true,"key_block":5,"key_purpose":8,"key_empty":false,"key_protected":true,'
-                    '"secure_boot":false,"flash_encryption":false,"pin":"efuse","key_check":"e8252f62","app_keys":0,'
-                    '"app_key_slots":8,"bonds":0,"bond_slots":8,"mcu_hellos":2,"mcu":"Flamekeeper safety 0.1.37",'
-                    '"mcu_checks":10,"self_test":16,"self_test_peak_ma":11}')
-    b = status_board("PORT", st, 0.4)
-    if (burned_problems(b, "FKA2-2650-0001", lab) or not log_complete(b["log"])
-            or b["log"]["self_test_failed"] != ["pump_no_current"] or b["bluetooth"] != "aa:bb:cc:dd:1a:2b"
-            or b["log"]["pin_changed"] is not None):  # a firmware that does not say it
-        problems.append({"code": "status", "text": f"the STATUS answer is not read: {b}"})
-    if (lg["pin_source"], lg["key_check"], lg["self_test"], lg["self_test_failed"], lg["self_test_peak_ma"]) != (
-            "efuse", "e8252f62", 0x10, ["pump_no_current"], 11):
-        problems.append({"code": "log-info", "text": f"the INFO boot log gives no key check: {lg}"})
-    if wrong := second_run():
-        problems.append({"code": "second-run", "text": wrong})
-    if wrong := lost_port_burn():
-        problems.append({"code": "lost-port-burn", "text": wrong})
-    sim = simulate("FKA2-2650-0001")
-    if sim["result"] != "ok":
-        problems.append({"code": "simulation", "text": sim["text"]})
-    return {"result": "refused" if problems else "ok", "problems": problems, "simulation": sim}
+    """The tool's own test (tests/provision_selftest.py): no board, no keychain, no real register."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "tests"))
+    import provision_selftest
 
-
-# --- Output -------------------------------------------------------------------------------------
+    return provision_selftest.run(sys.modules[__name__])
 
 
 def text_report(out: dict) -> str:
@@ -1286,6 +1472,9 @@ def text_report(out: dict) -> str:
         lines.append(f"Result: {out['result']}")
     for p in out.get("problems", []):
         lines.append(f"  problem [{p['code']}]: {p['text']}")
+    lines += [f"  warning [{w['code']}]: {w['text']}" for w in out.get("warnings", [])]
+    if out.get("can_finish"):
+        lines.append("  The burn was cut: run burn --finish with the same serial to complete it")
     if b := out.get("board"):
         lines.append(f"Board on {b['port']}: {b['chip']} {b['chip_revision'] or ''}, MAC {b['mac']}, "
                      f"Bluetooth {b['bluetooth']}, {b['default_name']}")
@@ -1328,10 +1517,11 @@ def text_report(out: dict) -> str:
     if "serial" in out and "label" not in out:
         lines.append(f"Serial: {out['serial']}")
     for port in out.get("ports", []):
-        lines.append(f"  {port['port']}  MAC {port['mac'] or 'unknown'}")
+        lines.append(f"  {port['port']}  MAC {port['mac'] or 'unknown'}"
+                     f"{'  on the never-burn list' if port['never_burn'] else ''}")
     if "gap" in out:
         lines.append(f"This test cannot see {out['gap']}.")
-    for k in ("present", "id", "file", "text"):
+    for k in ("present", "id", "file", "text", "lines", "copy", "copy_ok"):
         if k in out:
             lines.append(f"{k}: {out[k]}")
     if v := out.get("verdict"):
@@ -1366,9 +1556,13 @@ def main() -> int:
     sub.add_parser("next-serial")
     sub.add_parser("ports")
     p = sub.add_parser("master-key")
-    p.add_argument("action", choices=["status", "create", "backup"])
+    p.add_argument("action", choices=["status", "create", "backup", "restore", "check"])
     p.add_argument("file", nargs="?")
+    p = sub.add_parser("register")
+    p.add_argument("action", choices=["status", "copy-to"])
+    p.add_argument("folder", nargs="?")
     p = sub.add_parser("burn")
+    p.add_argument("--finish", action="store_true", help="complete a burn of this serial that was cut")
     p.add_argument("--serial", required=True)
     p.add_argument("--confirm-mac", required=True)
     p.add_argument("--yes", action="store_true", help="no espefuse prompt (the caller asked first)")
@@ -1385,31 +1579,39 @@ def main() -> int:
     p.add_argument("--port")
     p = sub.add_parser("latchtest")
     p.add_argument("--port")
+    handlers = {"plan": cmd_plan, "read": cmd_read, "label": cmd_label, "next-serial": cmd_next_serial,
+                "ports": cmd_ports, "master-key": cmd_master_key, "register": cmd_register, "burn": cmd_burn,
+                "verify": cmd_verify, "selftest": cmd_selftest, "checkup": cmd_checkup, "retest": cmd_retest,
+                "latchtest": cmd_latchtest}
+    return run(ap, "provision.py", handlers, ("plan", "read", "burn", "verify", "checkup", "retest", "latchtest"),
+               text_report)
+
+
+def run(ap: Parser, tool: str, handlers: dict, locks: tuple, report) -> int:
+    """Runs the command and prints its answer. `locks`: the commands that use the board. Gives the exit code."""
     if "--json" in sys.argv[1:]:  # accepted before or after the command
         sys.argv.remove("--json")
         sys.argv.insert(1, "--json")
     as_json = "--json" in sys.argv[1:2]
-    handlers = {"plan": cmd_plan, "read": cmd_read, "label": cmd_label, "next-serial": cmd_next_serial,
-                "ports": cmd_ports, "master-key": cmd_master_key, "burn": cmd_burn, "verify": cmd_verify,
-                "selftest": cmd_selftest, "checkup": cmd_checkup, "retest": cmd_retest,
-                "latchtest": cmd_latchtest}
     command = next((a for a in sys.argv[1:] if a in handlers), None)
     code = 0
     try:
         args = ap.parse_args()
         command = args.command
-        if command in ("plan", "read", "burn", "verify", "checkup", "retest", "latchtest"):
-            lock_board(f"provision.py {command}")
+        if command in locks:
+            lock_board(f"{tool} {command}")
         out = handlers[command](args)
         if out.get("result") == "refused":
             code = 1
     except Stop as e:
-        out = {"result": "error" if e.code in (3, 4, 6) else "refused", "problems": [e.problem], **e.extra}
+        out = {"result": "error" if e.code in (3, 4, 6, 8) else "refused", "problems": [e.problem], **e.extra}
         code = e.code
     except Exception as e:  # noqa: BLE001 - reported as exit 6
         out, code = {"result": "error", "problems": [{"code": "internal", "text": f"{type(e).__name__}: {e}"}]}, 6
+    if command == "burn":
+        out["write_started"] = write_started
     out = {"format": FORMAT, "command": command, **out}
-    print(json.dumps(out, indent=1) if as_json else text_report(out))
+    say(json.dumps(out, indent=1) if as_json else report(out), sys.stdout)
     return code
 
 
