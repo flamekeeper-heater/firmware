@@ -667,6 +667,25 @@ static void test_tuning_params() {
   // The save stores everything except the live trims.
   c.tuning().save(st);
   CHECK_EQ(st.count, fk::Tuning::count() - 2);
+  // The record of a board before a setting was added: each kept value stays, the new one is at its default.
+  FakeHeater h7;
+  fk::Controller c7(&h7);
+  fk::Tuning::Store before{};
+  before.check = fk::Tuning::STORE_CHECK;
+  for (size_t i = 0; i < st.count; i++) {
+    if (st.items[i].id == fk::O_WEB_API)
+      continue;
+    fk::ParamInfo p;
+    for (size_t k = 0; k < fk::Tuning::count(); k++)
+      if (fk::Tuning::info(k, p) && p.id == st.items[i].id)
+        break;
+    before.items[before.count++] = {p.id, p.def == p.max ? p.min : p.max};  // none at its default
+  }
+  CHECK_EQ(before.count, 39);
+  c7.load_tuning(before);
+  for (size_t i = 0; i < before.count; i++)
+    CHECK(c7.param_get(before.items[i].id, v) && v.value == before.items[i].value);
+  CHECK(c7.param_get(fk::O_WEB_API, v) && v.value == 0);
   // A heater without parameters still has the board's.
   FakeHeater h4;
   h4.caps = 0;

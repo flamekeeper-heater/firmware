@@ -78,6 +78,7 @@ class Tuning {
     uint16_t count;
     StoredValue items[STORE_MAX];
   };
+  static_assert(sizeof(Store) == 520, "a stored record of another size is not read: an update would lose the settings");
   // The settings kept in extra_ (all but the thermostat, altitude and trims).
   static const size_t EXTRA = 21;
 
