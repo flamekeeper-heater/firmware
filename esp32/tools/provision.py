@@ -635,7 +635,7 @@ def parse_log(lines: list[str]) -> dict:
            "pairings": None}
     in_link = False
     for line in lines:
-        if m := re.search(r"Project \S+ version (\S+)", line):
+        if m := re.search(r"Project flamekeeper\..+ version (\S+)", line):
             out["project_version"] = m.group(1)
         # "efuse": the PIN from the board key; "fixed": no board key, the fixed PIN 123456.
         if "holds no board key" in line or "PIN: fixed (not provisioned)" in line:

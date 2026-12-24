@@ -131,7 +131,7 @@ Base UUID `81ceXXXX-024c-414c-9ca7-e0972fed52ee` (random, owned by this project)
 
 Also present: GAP (0x1800; Device Name = the heater's name), GATT (0x1801, with Service
 Changed), Device Information (0x180A, unencrypted: Manufacturer "Flamekeeper", Model Number
-"Flamekeeper rev A2", Firmware Revision = the ESPHome project version and build date).
+"Flamekeeper Pro" (its hardware revision, rev A2, is Info byte 1), Firmware Revision = the ESPHome project version and build date).
 
 Access without the required security fails with the standard ATT error (Insufficient
 Authentication `0x05` or Insufficient Encryption `0x0F`); a phone's OS then starts pairing by
@@ -158,8 +158,8 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | protocol major (1) |
-| 1 | u8 | board: 2 Flamekeeper rev A2 |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 4. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
+| 1 | u8 | board: 2 Flamekeeper Pro, rev A2 |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 5. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |

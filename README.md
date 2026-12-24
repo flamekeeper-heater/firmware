@@ -1,7 +1,7 @@
 # Flamekeeper firmware
 
-Open-source firmware for the **Flamekeeper ECU**, a replacement controller board for diesel
-air heaters. The board has two processors:
+Open-source firmware for the **Flamekeeper Pro**, a replacement controller board (ECU) for diesel
+air heaters. The current hardware revision is rev A2. The board has two processors:
 
 - an **ESP32-C6** that runs everything the user sees: the phone app over Bluetooth LE and Wi-Fi,
   a small web page and HTTP API, Home Assistant, the thermostat, timers and frost protection;

@@ -2,8 +2,8 @@
 # EVERY Home Assistant entity. A board profile adds only hardware (UART, the heater backend with id
 # `heater_bus`, board sensors), the board-specific keys of the hub (pin_efuse_key, aux) and these
 # substitutions:
-#   board_model   Device Information "Model Number" over BLE, for example "Flamekeeper rev A2"
-#   board_id      the project name's board part, for example flamekeeper_rev_a2
+#   board_model   the product's name, for example "Flamekeeper Pro": Device Information "Model Number"
+#                 over BLE, and the model on Home Assistant's device page (the project name)
 # The release script (tools/release.sh) also sets firmware_version: the "major.minor.patch" that
 # Info reports and the update manifests compare (the default below for builds made by hand). Optional:
 #   room_temperature_entity  a Home Assistant temperature sensor for the room reading, until one is
@@ -18,7 +18,7 @@ substitutions:
 
 esphome:
   project:
-    name: flamekeeper.${board_id}
+    name: flamekeeper.${board_model}
     version: ${firmware_version}
 
 preferences:

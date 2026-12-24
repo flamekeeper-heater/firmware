@@ -1,4 +1,4 @@
-# Flamekeeper board, rev A2: ESP32-C6-MINI-1-H8 (8 MB) next to the STM32G030 safety MCU.
+# Flamekeeper Pro, board rev A2: ESP32-C6-MINI-1-H8 (8 MB) next to the STM32G030 safety MCU.
 #
 # The first rev A2 boards run a heater with this file. Some on-chip details are still unverified:
 # the code marks each one UNVERIFIED. The heater backend (safety_link) uses the link protocol
@@ -16,8 +16,7 @@
 # phone app sets up Wi-Fi over Bluetooth (PROTOCOL.md).
 
 substitutions:
-  board_model: Flamekeeper rev A2
-  board_id: flamekeeper_rev_a2
+  board_model: Flamekeeper Pro
 
 esphome:
   name: flamekeeper
