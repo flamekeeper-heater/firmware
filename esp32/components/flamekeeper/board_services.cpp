@@ -835,13 +835,17 @@ void BoardServices::usb_status_() {
            reset);
 }
 
+// A refusal in a USB answer: 22 characters of JSON, the code included, and the text. The longest text
+// is the one that names the failed self-test checks (LinkClient::refusal_text_, 111 characters).
+static const size_t USB_REFUSED_SIZE = 144;
+
 // "selftest" runs the safety MCU's failed start-up self-test again (PMP-13), with the heater off: the
 // safety MCU restarts. The answer is one SELFTEST line: the refusal or null, and the number of HELLO
 // replies before the restart. The result is in STATUS after a later HELLO.
 void BoardServices::usb_self_test_() {
   const uint32_t hellos = this->controller_->status().mcu_hellos;
   const Outcome o = this->controller_->rerun_self_test(Source::USB);
-  char refused[96] = "null";
+  char refused[USB_REFUSED_SIZE] = "null";
   if (!o.accepted())
     snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(o.result), o.reason);
   ESP_LOGI(TAG, "SELFTEST {\"mcu_hellos\":%" PRIu32 ",\"refused\":%s}", hellos, refused);
@@ -855,7 +859,7 @@ void BoardServices::usb_latch_test_(bool start) {
   LatchTestReading r;
   if (this->controller_->heater() != nullptr)
     this->controller_->heater()->latch_test(r);
-  char refused[128] = "null";
+  char refused[USB_REFUSED_SIZE] = "null";
   if (!o.accepted())
     snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(o.result), o.reason);
   else if (r.refused != 0)
@@ -894,7 +898,7 @@ void BoardServices::usb_checkup_(const char *arg) {
   char hex[2 * Checkup::STATUS_SIZE + 1];
   for (size_t i = 0; i < Checkup::STATUS_SIZE; i++)
     snprintf(hex + 2 * i, 3, "%02x", rec[i]);
-  char refused[96] = "null";
+  char refused[USB_REFUSED_SIZE] = "null";
   const Outcome &shown = !now.accepted() ? now : this->usb_refused_;
   if (!shown.accepted())
     snprintf(refused, sizeof(refused), "{\"code\":%u,\"text\":\"%s\"}", unsigned(shown.result), shown.reason);

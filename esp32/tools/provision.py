@@ -69,10 +69,10 @@ Each command takes --json: one JSON object on stdout ("format": 1), for every ex
 "result" and "problems" [{"code", "text"}]. Progress goes to stderr; it never holds the PIN, the QR
 text or a boot log line. "warnings" has the form of "problems" and does not change the result.
 Exit codes: 0 ok, 1 refused (see "problems"), 2 usage, 3 no board, a port error or a port that
-another program holds ("port-in-use"), 4 master key
-missing or keychain refused, 5 burn locked, 6 burn step failed, wrong read-back, simulation or
-internal error, 7 no STATUS, CHECKUP, SELFTEST or LATCHTEST answer (read --no-restart, checkup, retest,
-latchtest).
+another program holds ("port-in-use"), 4 master key missing or keychain refused, 5 burn locked, 6
+burn step failed, wrong read-back, simulation, internal error or an answer that is not valid JSON
+("broken-answer"), 7 no STATUS, CHECKUP, SELFTEST or LATCHTEST answer (read --no-restart, checkup,
+retest, latchtest).
 
 One run at a time: plan, read, burn, verify, checkup, retest, latchtest and usb_flash.py write hold a
 lock from before the first access to a port until they end. A second run opens no port and stops with exit 3,
@@ -1035,9 +1035,11 @@ CHECKUP_STEPS = {1: "self-test", 2: "fan", 3: "glow plug", 4: "fan sweep", 5: "p
 CHECKUP_LIMIT_S = 150  # the check up is about 50 s: past this the tool stops it
 
 
-def usb_answer(conn, buf: bytearray, ask: bytes, tag: str, wait: float) -> dict | None:
-    """Sends one line and gives the firmware's `tag` answer, or None within `wait` seconds."""
+def usb_answer(conn, buf: bytearray, ask: bytes, tag: str, wait: float, port: str | None = None) -> dict | None:
+    """Sends one line and gives the firmware's `tag` answer, or None within `wait` seconds. With `port`,
+    no answer is a Stop: exit 6 for an answer that is not valid JSON, exit 7 for none."""
     conn.write(ask + b"\n")
+    broken = None
     end = time.monotonic() + wait
     while time.monotonic() < end:
         buf += conn.read(4096)
@@ -1049,7 +1051,11 @@ def usb_answer(conn, buf: bytearray, ask: bytes, tag: str, wait: float) -> dict 
                 try:
                     return json.loads(text[i + len(tag) + 1:])
                 except ValueError:
-                    pass
+                    broken = text[i:].strip()
+    if port and broken:
+        raise Stop(6, "broken-answer", f"the board on {port} gave an answer that the tool cannot read: {broken}")
+    if port:
+        raise Stop(7, f"no-{tag.lower()}", f"no {tag} answer on {port}: a firmware without the command")
     return None
 
 
@@ -1085,8 +1091,8 @@ def drive_checkup(conn, port: str) -> dict:
                     stop_at = now
                     ck = usb_answer(conn, buf, b"checkup stop", "CHECKUP", 2) or ck
                 elif ck is None:
-                    ck = usb_answer(conn, buf, b"checkup a5", "CHECKUP", 4)
-                    if ck is not None and ck["refused"] is not None:
+                    ck = usb_answer(conn, buf, b"checkup a5", "CHECKUP", 4, port)
+                    if ck["refused"] is not None:
                         ended = True
                         return {"result": "refused", "checkup": ck,
                                 "problems": [{"code": "checkup-refused", "text": ck["refused"]["text"]}]}
@@ -1096,8 +1102,6 @@ def drive_checkup(conn, port: str) -> dict:
                 if ck is None and stop_at is not None:
                     raise Stop(6, "checkup-no-answer", "the board did not answer the stop. The check up can still run, "
                                                        "for about a minute: switch the 12 V supply off")
-                if ck is None:
-                    raise Stop(7, "no-checkup", f"no CHECKUP answer on {port}: a firmware without the command")
                 step = int(ck["record"][:2], 16)
                 if step != shown and step in CHECKUP_STEPS:
                     note(f"check up: {CHECKUP_STEPS[step]}")
@@ -1134,9 +1138,7 @@ def cmd_retest(args) -> dict:
 
 def drive_retest(conn, port: str) -> dict:
     buf = bytearray()
-    asked = usb_answer(conn, buf, b"selftest", "SELFTEST", 4)
-    if asked is None:
-        raise Stop(7, "no-selftest", f"no SELFTEST answer on {port}: a firmware without the command")
+    asked = usb_answer(conn, buf, b"selftest", "SELFTEST", 4, port)
     if asked["refused"] is not None:
         return {"result": "refused", "problems": [{"code": "retest-refused", "text": asked["refused"]["text"]}]}
     note("the safety MCU runs its self-test again")
@@ -1223,9 +1225,7 @@ def run_latchtest(args) -> dict:
     buf = bytearray()
     try:
         with conn:
-            lt = usb_answer(conn, buf, b"latchtest a5", "LATCHTEST", 4)
-            if lt is None:
-                raise Stop(7, "no-latchtest", f"no LATCHTEST answer on {port}: a firmware without the command")
+            lt = usb_answer(conn, buf, b"latchtest a5", "LATCHTEST", 4, port)
             end, shown = time.monotonic() + LATCHTEST_LIMIT_S, None
             while lt["step"] not in ("passed", "failed") and lt["refused"] is None:
                 if lt["step"] != shown and lt["step"] in LATCHTEST_STEPS:

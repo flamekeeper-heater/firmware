@@ -159,6 +159,23 @@ def second_run(P) -> str | None:
     return None if codes[0] == "board-busy" and codes[1] != "board-busy" else f"a second run ended with {codes}"
 
 
+def cut_answer(P) -> str | None:
+    """A refusal that the board cut short must not read as a firmware without the command."""
+    class Cut:
+        def write(self, data):
+            pass
+
+        def read(self, n):
+            return b'[I][board:899]: CHECKUP {"record":"00","refused":{"code":47,"text":"the latch test did n}\r\n'
+
+    try:
+        P.usb_answer(Cut(), bytearray(), b"checkup a5", "CHECKUP", 0.05, "PORT")
+    except P.Stop as e:
+        code = e.problem["code"]
+        return None if code == "broken-answer" else f"a cut answer gave {code}"
+    return "a cut answer was accepted"
+
+
 def run(P) -> dict:
     with temp_dir():
         return checks(P)
@@ -218,7 +235,7 @@ def checks(P) -> dict:
             "efuse", "e8252f62", 0x10, ["pump_no_current"], 11):
         problems.append({"code": "log-info", "text": f"the INFO boot log gives no key check: {lg}"})
     for code, test in (("second-run", second_run), ("lost-port-burn", lost_port_burn), ("cut-register", cut_register),
-                       ("other-board", other_board), ("half-burned", half_burned)):
+                       ("other-board", other_board), ("half-burned", half_burned), ("cut-answer", cut_answer)):
         with temp_dir():
             if wrong := test(P):
                 problems.append({"code": code, "text": wrong})
