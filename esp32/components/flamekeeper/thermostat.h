@@ -40,6 +40,10 @@ class Thermostat {
   // The user switched heat on in thermostat mode.
   void enable(uint32_t now_ms, float room, float target, float initial_demand);
   void disable();
+  // A person changed the target: no stop for TARGET_HOLD_MS, so a turn of the dial past a low value
+  // does not cost a cooldown and a new start. The demand goes down on its ramp meanwhile.
+  static const uint32_t TARGET_HOLD_MS = 60 * 1000;
+  void target_changed(uint32_t now_ms);
 
   // Call about once a second (any interval works). burning = the heater is in its normal run state
   // (it does not start or stop). At other times the heater ignores the demand, so the demand holds.
@@ -58,6 +62,8 @@ class Thermostat {
   bool enabled_{false};
   bool want_heat_{false};
   bool off_expired_{false};  // min_off_s already satisfied (enable() above the stop threshold)
+  bool target_held_{false};  // target_changed() was less than TARGET_HOLD_MS ago
+  uint32_t target_ms_{0};
   float integral_{0.0f};     // 0..1
   float demand_{0.0f};
   float wanted_{0.0f};

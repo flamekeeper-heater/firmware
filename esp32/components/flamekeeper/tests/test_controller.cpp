@@ -315,6 +315,47 @@ static void test_thermostat_in_controller() {
   // The user's power stays the setting; the thermostat sets the heater's demand.
   CHECK(c.set_power(10, Source::PHONE).accepted());
   CHECK_EQ(c.status().power, 10);
+// A person turns the target below the stop point in a long run: the heater goes on for 60 s from the
+// last change. The board's own change of the target (a timer's settings put back) does not hold it.
+static void test_target_hold() {
+  FakeHeater h;
+  fk::Controller c(&h);
+  uint32_t t = 1000;
+  auto wait = [&](uint32_t s) {
+    for (uint32_t i = 0; i < s; i++)
+      c.tick(t += 1000, true);
+  };
+  c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
+  c.param_set(fk::T_CYCLE, 1, Source::PHONE);
+  c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
+  c.set_target(21.0f, Source::PHONE);
+  c.room().home_assistant(20.0f);
+  wait(1);
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  h.st.state = HeaterState::HEATING;
+  wait(11 * 60);  // past the minimum run time
+  const int power = h.st.power;
+  CHECK(c.set_target(10.0f, Source::HOME_ASSISTANT).accepted());
+  wait(59);
+  CHECK(h.st.mode == Mode::HEAT && h.st.power < power);  // no pause; the power goes down
+  CHECK(c.set_target(12.0f, Source::PHONE).accepted());  // the time starts again
+  wait(59);
+  CHECK(h.st.mode == Mode::HEAT);
+  CHECK(c.set_target(12.0f, Source::PHONE).accepted());  // the same target: it does not
+  wait(2);
+  CHECK(h.st.mode == Mode::OFF && c.status().thermo_paused);
+
+  c.set_target(21.0f, Source::PHONE);
+  h.st.state = HeaterState::OFF;
+  wait(6 * 60);
+  CHECK(h.st.mode == Mode::HEAT);
+  h.st.state = HeaterState::HEATING;
+  wait(11 * 60);
+  c.set_target(10.0f, Source::BOARD);
+  wait(2);
+  CHECK(h.st.mode == Mode::OFF);
+}
+
   h.st.state = HeaterState::HEATING;
   for (int i = 0; i < 5; i++)
     c.tick(t += 1000, true);
@@ -1032,3 +1073,4 @@ int main() {
   test_pump_size();
   return report("controller");
 }
+  test_target_hold();

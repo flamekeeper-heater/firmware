@@ -238,6 +238,9 @@ Outcome Controller::set_room_source(RoomSource room, Source source) {
     return this->finish_("room temperature source", source,
                          Outcome::refuse(Result::NOT_SUPPORTED, "this board has no Bluetooth thermometers"));
   this->room_.set_source(room);
+  const bool person = source != Source::BOARD && source != Source::TIMER && source != Source::FROST;
+  if (person && celsius != this->target_c_)  // the same target sent again holds nothing
+    this->thermostat_.target_changed(this->now_);
   return this->finish_("room temperature source", source, Outcome::ok());
 }
 

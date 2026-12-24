@@ -41,6 +41,7 @@ void Thermostat::enable(uint32_t now_ms, float room, float target, float initial
   want_heat_ = true;
   heat_since_ms_ = now_ms;
   off_expired_ = false;
+  target_held_ = false;
   if (s_.cycle && !std::isnan(room) && room >= target + s_.stop_above) {
     // Already too warm: wait for the room to cool, with no minimum off time on top of that.
     want_heat_ = false;
@@ -54,6 +55,11 @@ void Thermostat::disable() {
   want_heat_ = false;
 }
 
+void Thermostat::target_changed(uint32_t now_ms) {
+  target_held_ = true;
+  target_ms_ = now_ms;
+}
+
 ThermostatOutput Thermostat::update(uint32_t now_ms, float room, float target, bool burning) {
   if (!enabled_)
     return {false, s_.min_power};
@@ -63,12 +69,14 @@ ThermostatOutput Thermostat::update(uint32_t now_ms, float room, float target, b
     dt = MAX_DT_S;
   last_ms_ = now_ms;
 
+  if (target_held_ && uint32_t(now_ms - target_ms_) >= TARGET_HOLD_MS)
+    target_held_ = false;
   bool known = !std::isnan(room);
 
   if (s_.cycle && known) {
     if (want_heat_) {
       uint64_t run_ms = uint32_t(now_ms - heat_since_ms_);
-      if (room >= target + s_.stop_above && run_ms >= uint64_t(s_.min_run_s) * 1000u) {
+      if (!target_held_ && room >= target + s_.stop_above && run_ms >= uint64_t(s_.min_run_s) * 1000u) {
         want_heat_ = false;
         off_since_ms_ = now_ms;
         off_expired_ = false;
