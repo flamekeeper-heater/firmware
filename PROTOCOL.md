@@ -72,10 +72,11 @@ Info byte 0 is the protocol major (1). From firmware 1.0.0 every change is backw
 
 The WebSocket path `/api/v1` and subprotocol `flamekeeper.v1` are fixed names.
 
-**Records revision and the frozen core.** Info flags bits 4-7 are the records revision: one more
-whenever a record gets new fields at its end (State, Telemetry and the others; a build-time check
-ties it to their sizes). An app that does not know the revision reads the start of each record that
-it knows and ignores the bytes after it; it keeps all its functions. The **frozen core** never
+**Records revision and the frozen core.** Info flags bits 4-7 are the records revision. It stays 4 in
+every 1.x firmware, because released apps (iOS 1.2, Android 1.1 and older) compare it exactly: with
+any other number they read Info alone and show no reading and no control. A new field at the end of
+a record does not raise it: an app tests the record's length before it reads the field, ignores the
+bytes that it does not know, and learns of a new function from its capability bit. The **frozen core** never
 changes, so an app that does not know the protocol major can still offer the board firmware update:
 Info's 16-byte head (protocol major, board, flags,
 capabilities with bit 8, Wi-Fi and Home Assistant state, version, build, pairing wait), the
@@ -159,7 +160,7 @@ Readable by anyone in range. 17 to 46 bytes: 16 fixed, then the heater's name.
 |---|---|---|
 | 0 | u8 | protocol major (1) |
 | 1 | u8 | board: 2 Flamekeeper Pro, rev A2 |
-| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), 5. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
+| 2 | u8 | flags: bit 0 new pairings are locked after failed ones (the [rate limit](#mechanism)); bit 1 the PIN was changed by the user; bit 2 the heater is set up ([Setup](#setup)): until it is, every run is refused; bit 3 0; bits 4-7 the records revision ([Versioning](#versioning)), always 4. Bit 0 is Bluetooth's: always 0 in Info over Wi-Fi |
 | 3 | u16 | capabilities, below |
 | 5 | u8 | Wi-Fi: 0 off (never set up, or switched off), 1 connecting, 2 connected, 3 cannot connect |
 | 6 | u8 | Home Assistant: 0 off, 1 on and waiting, 2 connected |
@@ -291,7 +292,7 @@ every 10 s otherwise.
 | 47 | u8 | the overheat fuel trim as applied, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting. It is less than the setting's line asks when Pump min holds the rate up |
 | 48 | i16 | board temperature (the safety MCU's thermistor), 0.1 °C (`0x8000` unknown) |
 | 50 | u16 | glow plug target power, W: what the safety MCU asks of the plug, after the input budget (byte 46's reason 10). Byte 12 is less while the plug starts gently, and when the plug cannot take it (a 24 V plug on 12 V, the current limits) |
-| 52 | i16 | room temperature from the HTTP API, 0.1 °C, its offset added (`0x8000`: none, more than 10 minutes old, or the API is off). From records revision 5 |
+| 52 | i16 | room temperature from the HTTP API, 0.1 °C, its offset added (`0x8000`: none, more than 10 minutes old, or the API is off). Firmware before 1.0.4 sends 52 bytes, without it |
 
 Power reasons (byte 46). When more than one applies, the first in this order is given: 12, 13, 1,
 11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0.

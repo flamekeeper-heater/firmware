@@ -503,9 +503,13 @@ static void records() {
         .add("runSeconds", "8040").add("roomWiredC", "19.4").add("roomHomeAssistantC", "21.1")
         .add("roomBluetoothC", "-4.5").add("altitudeTrimPercent", "-17").add("fuelTrimPercent", "-12")
         .add("altitudeSmoothedM", "1706").add("targetPercent", "55").add("powerReason", "8")
-        .add("overheatTrimPercent", "12").add("boardC", "41.3").add("glowTargetW", "90")
-        .add("roomWebApiC", "20.5");
+        .add("overheatTrimPercent", "12").add("boardC", "41.3").add("glowTargetW", "90");
+    Obj old = e;
+    e.add("roomWebApiC", "20.5");
     record("telemetry, every value", "telemetry", out, n, e);
+    // Firmware 1.0.0 to 1.0.3 sends the first 52 bytes: no reading from the HTTP API.
+    old.add("roomWebApiC", "null");
+    record("telemetry, 52 bytes (firmware before 1.0.4)", "telemetry", out, 52, old);
 
     fk::Status u;  // everything unknown
     n = ble::encode_telemetry(u, out);

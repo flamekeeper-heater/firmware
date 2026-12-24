@@ -33,12 +33,11 @@ static const size_t INFO_FIXED = 16;
 static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX + 3;
 static const size_t STATE_SIZE = 40;
 static const size_t TELEMETRY_SIZE = 54;
-// The records revision (Info flags bits 4-7) goes up by one when a record gets new fields at its end.
-// An app that does not know the revision reads the start of the record that it knows. A size change
-// here without a new revision fails the build.
-static const uint8_t RECORDS_REVISION = 5;
-static_assert(RECORDS_REVISION == 5 && STATE_SIZE == 40 && TELEMETRY_SIZE == 54,
-              "a record's layout changed: raise RECORDS_REVISION and update this check");
+// The records revision (Info flags bits 4-7) stays 4 in every 1.x firmware: released apps refuse a board
+// with any other number and show no reading and no control. New fields go at the end of a record, and
+// a capability bit tells of a new function.
+static const uint8_t RECORDS_REVISION = 4;
+static_assert(RECORDS_REVISION == 4, "released apps refuse a board with another records revision");
 // The largest result or event record: one indication at the minimum ATT MTU of 135.
 static const size_t RESULT_MAX = 132;
 // The longest command, with space to spare. WIFI_SET with a 32-byte SSID and a 63-byte password is
