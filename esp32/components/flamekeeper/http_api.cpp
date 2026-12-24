@@ -78,6 +78,7 @@ void HttpApi::set_on(bool on) {
   if (on == this->on_)
     return;
   this->on_ = on;
+  this->controller_.set_web_api_on(on);
   if (!on) {
     this->revoke_token();  // off deletes the token; after on, the API needs a new token
     this->open_ = false;
@@ -118,6 +119,7 @@ bool HttpApi::deserialize(const uint8_t *in, size_t len) {
   if (len != SERIALIZED_SIZE || (in[0] & ~0x07) != 0)
     return false;
   this->on_ = (in[0] & 0x01) != 0;
+  this->controller_.set_web_api_on(this->on_);
   this->has_token_ = (in[0] & 0x02) != 0;
   this->open_ = (in[0] & 0x04) != 0;
   memcpy(this->token_, in + 1, SECRET_SIZE);
@@ -126,6 +128,7 @@ bool HttpApi::deserialize(const uint8_t *in, size_t len) {
 
 void HttpApi::clear() {
   this->on_ = false;
+  this->controller_.set_web_api_on(false);
   this->open_ = false;
   this->revoke_token();
 }
@@ -245,6 +248,7 @@ const char *room_word(RoomSource r) {
     case RoomSource::HOME_ASSISTANT: return "home_assistant";
     case RoomSource::BLUETOOTH: return "bluetooth";
     case RoomSource::INTAKE: return "intake";
+    case RoomSource::WEB_API: return "web_api";
     default: return "wired";
   }
 }
@@ -469,6 +473,11 @@ std::string HttpApi::status_json() const {
     u.str("last", LAST[uint8_t(us.last)]);
     j.raw("update", u.done());
   }
+  const uint32_t age_s = this->controller_.room().age_s(this->controller_.now());
+  if (age_s == UINT32_MAX)
+    j.null("room_age_s");
+  else
+    j.integer("room_age_s", long(age_s));
   return j.done();
 }
 
@@ -853,6 +862,15 @@ HttpApi::Reply HttpApi::run_(const webapi::Endpoint &e, const std::string &body)
       cmd[2] = uint8_t(c10);
       cmd[3] = uint8_t(uint16_t(c10) >> 8);
       return this->command_reply_(cmd, 4);
+    }
+    case webapi::Action::ROOM_TEMPERATURE: {
+      // A reading, not a command: it goes to the controller with no log entry.
+      Controller &c = this->controller_;
+      c.room().web_api(float(num[0]), c.now());
+      Json j;
+      j.boolean("ok", true);
+      j.boolean("in_use", c.room().source() == RoomSource::WEB_API);
+      return Reply{200, j.done()};
     }
     case webapi::Action::ALERTS_CLEAR:
       cmd[1] = ble::op::ALERTS_CLEAR;

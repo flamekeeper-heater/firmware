@@ -465,6 +465,7 @@ size_t encode_info(uint32_t heater_capabilities, const BoardInfo &info, uint8_t 
                             (info.can_update ? CAP_BOARD_UPDATE : 0) | (info.has_relay ? CAP_RELAY : 0) | (info.has_http_api ? CAP_HTTP_API : 0) |
                             (info.has_support ? CAP_SUPPORT : 0) |
                             ((heater_capabilities & cap::HA_ROOM) ? CAP_HA_ROOM : 0) |
+                            ((heater_capabilities & cap::WEB_ROOM) ? CAP_WEB_ROOM : 0) |
                             ((heater_capabilities & cap::FAULT_LOG) ? CAP_HEATER_LOG : 0)));
   out[5] = uint8_t(info.wifi);
   out[6] = uint8_t(info.ha);
@@ -570,6 +571,7 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   out[47] = s.overheat_trim_pct;
   put_fixed_i16(out + 48, s.board_temp_c, 10.0f);  // the safety MCU's board thermistor
   put_fixed_u16(out + 50, s.glow_target_w, 1.0f);
+  put_fixed_i16(out + 52, s.room_web_c, 10.0f);
   return TELEMETRY_SIZE;
 }
 

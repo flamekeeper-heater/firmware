@@ -20,7 +20,7 @@ static const uint16_t RUN_MINUTES_MAX = 1440;     // a run's length: at most a d
 enum class Mode : uint8_t { OFF = 0, HEAT = 1, FAN = 2, PRIME = 3, CHECKUP = 4 };  // CHECKUP: Checkup::start
 enum class HeatMode : uint8_t { POWER = 0, TEMPERATURE = 1 };  // a fixed power, or the thermostat
 // WIRED: the DS18B20 on the harness. INTAKE: the board's intake air sensor, which the heater's own heat warms.
-enum class RoomSource : uint8_t { HOME_ASSISTANT = 1, BLUETOOTH = 2, WIRED = 3, INTAKE = 4 };
+enum class RoomSource : uint8_t { HOME_ASSISTANT = 1, BLUETOOTH = 2, WIRED = 3, INTAKE = 4, WEB_API = 5 };
 
 // Who asked. A run's source decides whether the Home Assistant failsafe covers it.
 // PHONE: an app over Bluetooth; WIFI_APP: a phone app signed in over Wi-Fi (PROTOCOL.md).
@@ -215,6 +215,7 @@ static const uint32_t BLUETOOTH_ROOM = 1u << 7;   // Bluetooth thermometers as a
 static const uint32_t HA_ROOM = 1u << 8;          // a Home Assistant room sensor is set up in this build
 static const uint32_t FAULT_LOG = 1u << 9;        // the heater keeps a fault log (fault_log, clear_fault_log)
 static const uint32_t WIRED_ROOM = 1u << 10;       // a wired room sensor port (room source 3)
+static const uint32_t WEB_ROOM = 1u << 11;         // room readings through the HTTP API (room source 5)
 }  // namespace cap
 
 // Everything the heater reports. NAN / 0xFF... = not reported by this heater.

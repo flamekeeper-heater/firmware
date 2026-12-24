@@ -22,11 +22,11 @@ namespace esphome {
 namespace flamekeeper {
 
 // Room temperature from the wired sensor (a DS18B20 on the harness), a Bluetooth thermometer, a
-// Home Assistant sensor and the board's intake air sensor (WIR-4). Only the chosen source is used.
+// Home Assistant sensor, the board's intake air sensor and the HTTP API (WIR-4). Only the chosen source is used.
 // The board adds the offset of each source (a board setting) to its readings.
 class RoomTemperature {
  public:
-  static const uint32_t STALE_MS = RoomSensors::STALE_MS;  // Bluetooth and wired readings
+  static const uint32_t STALE_MS = RoomSensors::STALE_MS;  // Bluetooth, wired and HTTP API readings
 
   // A good reading from the wired sensor.
   void wired(float celsius, uint32_t now) {
@@ -45,17 +45,24 @@ class RoomTemperature {
     this->bt_c_ = celsius;
     this->bt_ms_ = now == 0 ? 1 : now;
   }
+  // A reading from the HTTP API; NAN forgets it.
+  void web_api(float celsius, uint32_t now) {
+    this->web_c_ = celsius;
+    this->web_ms_ = now == 0 ? 1 : now;
+  }
   // The one source in use (Bluetooth until one is chosen): no other source stands in for it.
   void set_source(RoomSource source) { this->source_ = source; }
   RoomSource source() const { return this->source_; }
   void set_offset(RoomSource source, float celsius) {
-    if (uint8_t(source) < 5)
+    if (uint8_t(source) < 6)
       this->offset_[uint8_t(source)] = celsius;
   }
 
   // One source's reading now, offset added (NAN if it has none).
   float reading(RoomSource source, uint32_t now) const;
   // The temperature to use now: the chosen source's reading (NAN if it has none).
+  // Seconds since the reading in use came; UINT32_MAX with none, or from a source that gives no time.
+  uint32_t age_s(uint32_t now) const;
   float value(uint32_t now) const { return this->reading(this->source_, now); }
 
  protected:
@@ -66,7 +73,9 @@ class RoomTemperature {
   float wired_c_{NAN};
   uint32_t wired_ms_{0};
   float intake_c_{NAN};
-  float offset_[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};  // by source code
+  float web_c_{NAN};
+  uint32_t web_ms_{0};
+  float offset_[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};  // by source code
 };
 
 // The heater's status plus what the controller adds.
@@ -77,6 +86,7 @@ struct Status : HeaterStatus {
   float room_ha_c{NAN};  // each source's reading, offset added (Telemetry)
   float room_bt_c{NAN};
   float room_wired_c{NAN};
+  float room_web_c{NAN};
   float intake_c{NAN};
   // The session: from a start out of off until off again, in any mode. The automations use it.
   Source run_source{Source::NONE};  // who started the session (NONE while off)
@@ -227,6 +237,10 @@ class Controller : public HeaterListener {
   void set_bluetooth_room(bool on) { this->bluetooth_room_ = on; }
   void set_ha_room(bool on) { this->ha_room_ = on; }  // the build has a Home Assistant room sensor
   void set_wired_room(bool on) { this->wired_room_ = on; }  // the build reads a wired room sensor
+  void set_web_room(bool on) { this->web_room_ = on; }  // the build has the HTTP API
+  // The HTTP API is on. Off forgets its reading; the choice of the source stays.
+  void set_web_api_on(bool on);
+  bool web_api_on() const { return this->web_api_on_; }
   // The Home Assistant entity that the room reading comes from: the "Room temperature sensor" text
   // setting in Home Assistant. "" when none is set. ha_entity_valid(): "", or the form
   // domain.object_id of lower-case letters, digits and '_', at most HA_ENTITY_MAX characters.
@@ -364,6 +378,8 @@ class Controller : public HeaterListener {
   bool bluetooth_room_{false};
   bool ha_room_{false};
   bool wired_room_{false};
+  bool web_room_{false};
+  bool web_api_on_{false};
   bool ha_connected_{false};
   char ha_entity_[HA_ENTITY_MAX + 1]{};
   bool board_updating_{false};

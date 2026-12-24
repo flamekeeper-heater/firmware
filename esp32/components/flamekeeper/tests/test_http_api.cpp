@@ -275,6 +275,16 @@ static void test_commands() {
   CHECK(r.sent.back() == (std::vector<uint8_t>{1, ble::op::SET_TARGET, 215, 0}));
   CHECK_EQ(r.post("/target", "{\"celsius\": 4.9}").status, 400);  // the heater's own range
   CHECK_EQ(r.post("/target", "{\"celsius\": 35.1}").status, 400);
+  // A room reading is no command: the answer says if it is in use, and status gives it with its age.
+  const size_t commands = r.sent.size();
+  r.c.tick(5000, false);
+  CHECK(r.post("/room-temperature", "{\"celsius\": 20.5}").body == "{\"ok\":true,\"in_use\":false}");
+  CHECK(r.c.set_room_source(fk::RoomSource::WEB_API, fk::Source::PHONE).accepted());
+  CHECK(r.post("/room-temperature", "{\"celsius\": 20.5}").body == "{\"ok\":true,\"in_use\":true}");
+  CHECK_EQ(r.post("/room-temperature", "{\"celsius\": 61}").status, 400);
+  r.c.refresh();
+  CHECK(has(r.a.status_json(), "\"room_c\":20.5,\"room_source\":\"web_api\"") && has(r.a.status_json(), "\"room_age_s\":0"));
+  CHECK_EQ(r.sent.size(), commands);
   CHECK_EQ(r.post("/alerts/clear", "").status, 200);
   CHECK(r.sent.back() == (std::vector<uint8_t>{1, ble::op::ALERTS_CLEAR, 0xFF, 0xFF}));
   // A refusal comes back as 409 with the protocol's result code and its text.

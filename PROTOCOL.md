@@ -191,7 +191,8 @@ control and the matching command is refused with `13`):
 | 11 | the heater keeps a fault log: `HEATER_LOG`, State byte 32 |
 | 12 | the board has its web page and HTTP API (`HTTP_API_*`, [HTTP API and the board's page](#http-api-and-the-boards-page)) |
 | 13 | remote support access (`SUPPORT_*`, [Remote support access](#remote-support-access)) |
-| 14-15 | unused (0) |
+| 14 | room temperature readings through the HTTP API: room source 5. The board has it also while the API is off |
+| 15 | unused (0) |
 
 Over Bluetooth Info is a plain read, never notified; over Wi-Fi the board sends it again whenever
 it changes.
@@ -209,7 +210,7 @@ What is asked of the heater and what the controller is doing. 40 bytes. Notified
 | 3 | u8 | power, 1-100 %: the fixed power demand (1 % the low end of the heater's range, 100 % its maximum, a straight line between), and the fan speed in fan-only mode. Every power on the board uses this scale: `SET_POWER`, a timer's power, the thermostat's power settings (their limits in `PARAM_INFO`), Home Assistant's Power number and the HTTP API. 0 is refused (out of range) |
 | 4 | i16 | target temperature, 0.1 °C |
 | 6 | i16 | room temperature in use, 0.1 °C |
-| 8 | u8 | room temperature source in use: 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4), 4 the intake air (Telemetry byte 2; every board). Until one is chosen: 2. No other source stands in for it |
+| 8 | u8 | room temperature source in use: 1 Home Assistant (capability bit 10), 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4), 4 the intake air (Telemetry byte 2; every board), 5 the HTTP API (capability bit 14). Until one is chosen: 2. No other source stands in for it |
 | 9 | u8 | heater state, below |
 | 10 | u8 | controller status, below |
 | 11 | u8 | fault, below (0 none) |
@@ -257,7 +258,7 @@ text is the English name of this code.
 
 ### Telemetry (`1003`)
 
-Measurements. 52 bytes. Notified at most once a second while the heater is not off, and at most
+Measurements. 54 bytes. Notified at most once a second while the heater is not off, and at most
 every 10 s otherwise.
 
 | Offset | Type | Field |
@@ -290,6 +291,7 @@ every 10 s otherwise.
 | 47 | u8 | the overheat fuel trim as applied, % of the pump rate (0: none): the heat exchanger is above the Overheat derate setting. It is less than the setting's line asks when Pump min holds the rate up |
 | 48 | i16 | board temperature (the safety MCU's thermistor), 0.1 °C (`0x8000` unknown) |
 | 50 | u16 | glow plug target power, W: what the safety MCU asks of the plug, after the input budget (byte 46's reason 10). Byte 12 is less while the plug starts gently, and when the plug cannot take it (a 24 V plug on 12 V, the current limits) |
+| 52 | i16 | room temperature from the HTTP API, 0.1 °C, its offset added (`0x8000`: none, more than 10 minutes old, or the API is off). From records revision 5 |
 
 Power reasons (byte 46). When more than one applies, the first in this order is given: 12, 13, 1,
 11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0.
@@ -348,7 +350,7 @@ after the previous result:
 | `02` | SET_HEAT_MODE | u8 0 power level, 1 temperature | Heat mode select |
 | `03` | SET_POWER | u8 1-100 % (0: out of range) | Power number |
 | `04` | SET_TARGET | i16 0.1 °C, 5.0-35.0 °C (outside: `12`) | Heater climate target temperature |
-| `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4), 4 the intake air; a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
+| `06` | SET_ROOM_SOURCE | u8 1 Home Assistant, 2 a Bluetooth thermometer (capability bit 7), 3 the wired sensor (capability bit 4), 4 the intake air, 5 the HTTP API (capability bit 14); 5 while the API is off: `REFUSED`; a missing capability: `NOT_SUPPORTED`; another value: `OUT_OF_RANGE` | Room temperature source select. The choice stays until a factory reset |
 | `07` | PRIME_START | u8 `A5` = "the user confirmed they are at the heater" | Prime fuel pump button |
 | `08` | PRIME_STOP | | Stop priming button (or Off) |
 | `09` | FAULT_RESET | | Reset heater fault button: clears a fault latched until a user reset, if its cause is gone, and clears a fault shown that needs no reset (a refused start) at once. `2F` at once when the heater shows no fault; otherwise `00` when asked, and event `06` brings the heater's own answer. After a failed start-up self-test (Info checks bit 1, starts refused), with the heater off: `00`, the safety chip restarts and runs the whole self-test again (about 2 s, then the link comes back); it passes and starts work, or it fails and refuses as before. An open exchanger sensor must read again first, else `2F` with its text. An app offers this as "Test again". The board's USB port has it for provisioning: the line `selftest` runs only a failed self-test again, never clears a fault, and answers one log line, `SELFTEST {"mcu_hellos","refused"}`; the result comes in the `STATUS` line |
@@ -828,7 +830,7 @@ the endpoints; this section gives the rules around them.
 
 **Endpoints** (under `/api/http/v1`): `GET /status` (state, live readings, the current run, fault,
 alerts, fuel and the limits the board enforces), `POST /mode` (off, heat or fan, with optional
-`minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target`, `POST /alerts/clear`
+`minutes` for the run's end), `POST /heat-mode`, `POST /power`, `POST /target`, `POST /room-temperature`, `POST /alerts/clear`
 and `POST /update` ([a signed firmware image](#updates-over-the-http-api)). Bodies and answers are JSON,
 except that image; temperatures are °C. Never through it:
 priming, fault reset, a carbon buildup reset, a new glow plug, heater parameters, and every
@@ -1137,6 +1139,7 @@ them.
 | `0x152` | Bluetooth thermometer offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x153` | Wired sensor temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 | `0x154` | Intake air temperature offset | °C difference, 1 decimal | -10.0-+10.0, 0 | Room temperature, advanced |
+| `0x155` | Web API temperature offset | °C difference, 1 decimal | -5.0-+5.0, 0 | Room temperature, advanced |
 
 The pump size default is 0.022 mL per stroke (one stroke per Hz), the pump most heaters come with,
 2 kW heaters too. "Max heater power in temperature mode" is **Thermostat max power** (`0x113`, basic): the most
@@ -1330,7 +1333,7 @@ to the phones that want it ([Push notifications](#push-notifications)).
 | 1 | fuel too low to run: stopped, starts refused | `TANK_SET` above "Stop the heater at" |
 | 2 | burn problem: a heater fault, the heater stopped by itself, or the heat exchanger cooling while it burns on steady fuel (the flame may be failing; a fading flame stops the run); not in fan only or priming (bit 13) | `ALERTS_CLEAR` |
 | 3 | automatic starts disarmed after a problem | `AUTO_REARM` |
-| 4 | the Bluetooth thermometer has sent no reading for 10 minutes; or the wired sensor or the intake air, the chosen room source, has none for 10 minutes (its own text) | when it sends one |
+| 4 | the Bluetooth thermometer has sent no reading for 10 minutes; or the wired sensor, the intake air or the HTTP API, the chosen room source, has none for 10 minutes (its own text; at once when the API is switched off after that time) | when it sends one |
 | 5 | timers enabled, but the board does not know the time | when the time is set |
 | 6 | frost protection on, but no room temperature | when there is one |
 | 7 | battery low: the heater was stopped, starts refused | the supply 0.5 V above the cut-off |
@@ -1415,8 +1418,8 @@ needs the scan to run a minute.
 
 No reading for 10 minutes: the reading is dropped (alert bit 4) and the room temperature is unknown.
 
-**Room temperature from one source:** the wired sensor, a Bluetooth thermometer, Home Assistant or
-the intake air, chosen with `SET_ROOM_SOURCE` or Home Assistant's select; the Bluetooth thermometer until one is
+**Room temperature from one source:** the wired sensor, a Bluetooth thermometer, Home Assistant,
+the intake air or the HTTP API, chosen with `SET_ROOM_SOURCE` or Home Assistant's select; the Bluetooth thermometer until one is
 chosen (a new board, or after a factory reset). The app's setup chooses the first of the wired
 sensor, the Bluetooth thermometer and Home Assistant that it finds. Only the chosen source is used:
 while it has no reading the room temperature is unknown, and the thermostat runs the heater at
@@ -1431,6 +1434,13 @@ DATA (1-Wire, 4.7 k pull-up on the board). Three wires: no parasite power. The b
 every 5 s until it finds one (with more than one on the wire, the first of the search), then reads it
 every 5 s; after 3 failed reads in a row it searches again. Like a Bluetooth reading, a reading is
 dropped after 10 minutes; the chosen wired sensor with no reading for 10 minutes raises alert bit 4.
+
+**The HTTP API** (source 5, capability bit 14) takes readings from a thermometer of the user's own:
+`POST /api/http/v1/room-temperature` `{"celsius": 20.5}`, -40 to 60, with the API's token and origin
+rules. A reading is not an app command: it makes no event log entry. The board keeps it also while
+another source is chosen (Telemetry byte 52), and the answer says if it is `in_use`. It is dropped
+after 10 minutes. Source 5 can be chosen only while the API is on; when the API is switched off, the
+choice stays and the reading is unknown at once.
 
 **The Home Assistant sensor** is set in Home Assistant, on the heater's device page: the text
 setting "Room temperature sensor" takes an entity id such as `sensor.bedroom_temperature` (empty:
@@ -1612,7 +1622,7 @@ readings were kept for this entry"). Part 0, the readings, 97 bytes:
 | 0 | u32 | the first log sequence number the snapshot covers |
 | 4 | u8 | reason, above (the first entry's) |
 | 5 | 40 bytes | [State](#state-1002), as it was then |
-| 45 | 52 bytes | [Telemetry](#telemetry-1003), as it was then |
+| 45 | 52 bytes | the first 52 bytes of [Telemetry](#telemetry-1003), as they were then (a kept record: it does not grow) |
 
 For reasons 2 and 18 (and an alert logged with them) the State and Telemetry are the run's last
 ones before it stopped, not the stopped heater's.

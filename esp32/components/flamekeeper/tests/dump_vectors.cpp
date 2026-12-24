@@ -230,6 +230,8 @@ static void records() {
          fk::HaState::OFF, {0, 3, 0}, 1795000000u, "Cabin heater"},
         {"info, capabilities 0x51, the wired sensor port", 0x51, false, false, 0, fk::WifiState::OFF,
          fk::HaState::OFF, {0, 3, 0}, 1795000000u, "Van heater"},
+        {"info, capabilities 0x5041, room readings through the HTTP API", 0x5041, false, false, 0,
+         fk::WifiState::CONNECTED, fk::HaState::OFF, {1, 0, 4}, 1795000000u, "Cabin heater"},
     };
     for (const V &v : vs) {
       fk::BoardInfo p;
@@ -251,14 +253,16 @@ static void records() {
         p.safety_version[0] = 0, p.safety_version[1] = 1, p.safety_version[2] = 16;
       // The heater also reports bit 4 (parameters): Info leaves it out.
       size_t n = ble::encode_info((v.mask & 0xBF) | 0x10 | ((v.mask & 0x800) ? fk::cap::FAULT_LOG : 0) |
-                                      ((v.mask & 0x10) ? fk::cap::WIRED_ROOM : 0), p, out);
+                                      ((v.mask & 0x10) ? fk::cap::WIRED_ROOM : 0) |
+                                      ((v.mask & 0x4000) ? fk::cap::WEB_ROOM : 0), p, out);
       CHECK_EQ(n, 17 + std::strlen(v.heater_name) + 3);
       uint32_t caps = v.mask;
       auto bit = [&](int i) { return std::string((caps >> i) & 1 ? "true" : "false"); };
       Obj cp;
       cp.add("fanOnly", bit(0)).add("temperature", bit(1)).add("prime", bit(2)).add("primeStop", bit(3))
           .add("wiredRoom", bit(4)).add("roomSource", bit(5)).add("haSwitch", bit(6))
-          .add("bluetoothRoom", bit(7)).add("boardUpdate", bit(8)).add("heaterLog", bit(11)).add("httpApi", bit(12));
+          .add("bluetoothRoom", bit(7)).add("boardUpdate", bit(8)).add("heaterLog", bit(11)).add("httpApi", bit(12))
+          .add("webApiRoom", bit(14));
       Obj e;
       e.add("major", num(ble::PROTOCOL_MAJOR))
           .add("board", num(ble::BOARD_FLAMEKEEPER_REV_A2))
@@ -400,7 +404,7 @@ static void records() {
     record("state, a stop waits for the heater", "state", out, n, e);
   }
 
-  // --- State: a heat run the thermostat holds off, the heater off (state 9, flags bit 6) ---
+  // --- State: a heat run the thermostat holds off, the heater off (state 9, flags bit 6), room source 5 ---
   {
     fk::Status s;
     s.answering = true;
@@ -409,6 +413,7 @@ static void records() {
     s.state = fk::HeaterState::PAUSED;
     s.control = fk::ControlStatus::IDLE;
     s.thermo_paused = true;
+    s.room_source = fk::RoomSource::WEB_API;
     s.heat_source = fk::Source::PHONE;
     s.power = 45;
     s.target_c = 21.5f;
@@ -479,6 +484,7 @@ static void records() {
     s.room_wired_c = 19.4f;
     s.room_ha_c = 21.06f;
     s.room_bt_c = -4.5f;
+    s.room_web_c = 20.5f;
     s.altitude_trim_pct = -17;
     s.fuel_trim_pct = -12;
     s.altitude_smoothed_m = 1705.6f;
@@ -488,7 +494,7 @@ static void records() {
     s.board_temp_c = 41.26f;
     uint8_t out[ble::TELEMETRY_SIZE];
     size_t n = ble::encode_telemetry(s, out);
-    CHECK_EQ(n, 52);
+    CHECK_EQ(n, 54);
     Obj e;
     e.add("exchangerC", "187.3").add("supplyV", "12.34").add("fanRpm", "3412").add("pumpHz", "2.8")
         .add("glowW", "76").add("powerPercent", "55").add("faultReason", "8").add("intakeC", "-12")
@@ -497,7 +503,8 @@ static void records() {
         .add("runSeconds", "8040").add("roomWiredC", "19.4").add("roomHomeAssistantC", "21.1")
         .add("roomBluetoothC", "-4.5").add("altitudeTrimPercent", "-17").add("fuelTrimPercent", "-12")
         .add("altitudeSmoothedM", "1706").add("targetPercent", "55").add("powerReason", "8")
-        .add("overheatTrimPercent", "12").add("boardC", "41.3").add("glowTargetW", "90");
+        .add("overheatTrimPercent", "12").add("boardC", "41.3").add("glowTargetW", "90")
+        .add("roomWebApiC", "20.5");
     record("telemetry, every value", "telemetry", out, n, e);
 
     fk::Status u;  // everything unknown
@@ -510,7 +517,8 @@ static void records() {
         .add("runSeconds", "0").add("roomWiredC", "null").add("roomHomeAssistantC", "null")
         .add("roomBluetoothC", "null").add("altitudeTrimPercent", "null").add("fuelTrimPercent", "0")
         .add("altitudeSmoothedM", "null").add("targetPercent", "0").add("powerReason", "0")
-        .add("overheatTrimPercent", "0").add("boardC", "null").add("glowTargetW", "null");
+        .add("overheatTrimPercent", "0").add("boardC", "null").add("glowTargetW", "null")
+        .add("roomWebApiC", "null");
     record("telemetry, everything unknown", "telemetry", out, n, z);
   }
 
@@ -1255,10 +1263,10 @@ static void records() {
       ce.add("requestId", "52").add("opcode", num(ble::op::LOG_DETAIL)).add("args", q(hex(c0.data() + 2, 5)));
       record("command LOG_DETAIL, part 0", "command", c0.data(), c0.size(), ce);
       Bytes p0 = sr.run(c0);
-      CHECK(p0[2] == 0 && p0.size() == 3 + 5 + ble::STATE_SIZE + ble::TELEMETRY_SIZE);
+      CHECK(p0[2] == 0 && p0.size() == 3 + 5 + ble::STATE_SIZE + sizeof(fk::Automation::Snapshot::telemetry));
       Obj d0;
       d0.add("seq", num(seq)).add("reason", num(p0[7])).add("state", q(hex(p0.data() + 8, ble::STATE_SIZE)))
-          .add("telemetry", q(hex(p0.data() + 8 + ble::STATE_SIZE, ble::TELEMETRY_SIZE)));
+          .add("telemetry", q(hex(p0.data() + 8 + ble::STATE_SIZE, sizeof(fk::Automation::Snapshot::telemetry))));
       Obj e0 = result_expect(p0);
       e0.add("snapshot", d0.str());
       record("result, LOG_DETAIL part 0 (the readings)", "result", p0.data(), p0.size(), e0);

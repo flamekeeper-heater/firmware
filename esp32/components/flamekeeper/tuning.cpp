@@ -98,6 +98,9 @@ constexpr Entry TABLE[] = {
     {{O_INTAKE, BOARD, Unit::CELSIUS_DIFFERENCE, 1, -100, 100, 1, "Intake air temperature offset", G::ROOM,
       L::ADVANCED},
      "Added to the intake air temperature."},
+    {{O_WEB_API, BOARD, Unit::CELSIUS_DIFFERENCE, 1, -50, 50, 1, "Web API temperature offset", G::ROOM,
+      L::ADVANCED},
+     "Added to the room temperature from the web API."},
     {{B_CUTOFF, BOARD, Unit::VOLTS, 1, 0, 280, 1, "Low battery cut-off", G::BATTERY, L::BASIC},
      "Below this the heater stops and will not start, to keep the battery able to restart it. The lowest setting is off."},
     {{M_SOOT_TRACK, BOARD, Unit::ON_OFF, 0, 0, 1, 1, "Track carbon buildup", G::MAINTENANCE, L::BASIC},
@@ -130,7 +133,7 @@ const uint16_t EXTRA_IDS[Tuning::EXTRA] = {
     F_PUMP_SIZE, F_TANK,           F_LOW_ALERT, F_STOP_AT, FR_ENABLED, FR_TEMP,
     FR_STOP_ABOVE, O_HOME_ASSISTANT, O_BLUETOOTH, O_WIRED,
     B_CUTOFF,    M_REMINDER,       M_LENGTH,    M_GLOW_DRIFT, M_SOOT_FLOOR,
-    M_BURNOFF_C, M_SOOT_TRACK,     M_GLOW_TRACK, FR_POWER, O_INTAKE};
+    M_BURNOFF_C, M_SOOT_TRACK,     M_GLOW_TRACK, FR_POWER, O_INTAKE, O_WEB_API};
 int extra_index(uint16_t id) {
   for (size_t i = 0; i < Tuning::EXTRA; i++)
     if (EXTRA_IDS[i] == id)
@@ -296,6 +299,7 @@ float Tuning::offset(RoomSource source) const {
     case RoomSource::BLUETOOTH: return this->extra(O_BLUETOOTH) / 10.0f;
     case RoomSource::WIRED: return this->extra(O_WIRED) / 10.0f;
     case RoomSource::INTAKE: return this->extra(O_INTAKE) / 10.0f;
+    case RoomSource::WEB_API: return this->extra(O_WEB_API) / 10.0f;
     default: return 0.0f;
   }
 }

@@ -273,11 +273,11 @@ static void test_info() {
   p.name[0] = 0;
   CHECK_EQ(out[0], 1);
   CHECK_EQ(out[1], 2);
-  CHECK_EQ(out[2], 0x42);  // the PIN changed; not set up (bit 2); records revision 4 (bits 4-7)
+  CHECK_EQ(out[2], 0x52);  // the PIN changed; not set up (bit 2); records revision 5 (bits 4-7)
   // The heater's bits 0-3 and 5, bit 4 (the wired sensor port), bit 7 (Bluetooth thermometers),
-  // bit 10 (a Home Assistant room sensor), bit 11 (the heater's fault log); bit 6 (the board's) is
-  // always set.
-  CHECK_EQ(u16(out + 3), 0x0CFF);
+  // bit 10 (a Home Assistant room sensor), bit 11 (the heater's fault log), bit 14 (room readings
+  // through the HTTP API); bit 6 (the board's) is always set.
+  CHECK_EQ(u16(out + 3), 0x4CFF);
   CHECK_EQ(out[5], 2);
   CHECK_EQ(out[6], 1);
   CHECK(out[7] == 1 && out[8] == 2 && out[9] == 3);
@@ -289,10 +289,10 @@ static void test_info() {
   p.pin_changed = true;
   ble::encode_info(fk::cap::FAN_ONLY, p, out);
   CHECK_EQ(u16(out + 3), 0x0041);
-  CHECK_EQ(out[2], 0x42);
+  CHECK_EQ(out[2], 0x52);
   p.configured = true;  // set up: bit 2
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x46);
+  CHECK_EQ(out[2], 0x56);
   p.configured = false;
   CHECK_EQ(u16(out + 14), 0);
   // Pairing locked by failed PINs, with the seconds left.
@@ -300,11 +300,11 @@ static void test_info() {
   p.pairing_locked = true;
   p.pairing_wait_s = 300;
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x41);
+  CHECK_EQ(out[2], 0x51);
   CHECK_EQ(u16(out + 14), 300);
   p.pairing_locked = false;  // the seconds count only while locked
   ble::encode_info(0, p, out);
-  CHECK_EQ(out[2], 0x40);  // bit 3 is not used and stays 0
+  CHECK_EQ(out[2], 0x50);  // bit 3 is not used and stays 0
   CHECK_EQ(u16(out + 14), 0);
 }
 
@@ -335,7 +335,7 @@ static void test_state_and_telemetry() {
   ble::encode_state(s, out);
   CHECK_EQ(out[12], uint8_t(Source::TIMER));
   s.ending_source = Source::NONE;
-  CHECK_EQ(ble::encode_telemetry(s, out), 52);
+  CHECK_EQ(ble::encode_telemetry(s, out), 54);
   CHECK(out[45] == 0 && out[46] == 0 && out[47] == 0);  // nothing asked, no trim
   CHECK_EQ(u16(out + 48), 0x8000);                      // no board temperature
   CHECK_EQ(u16(out + 0), 0x8000);
@@ -347,7 +347,7 @@ static void test_state_and_telemetry() {
   CHECK_EQ(uint32_t(i32(out + 26)), 0xFFFFFFFFu);
   CHECK_EQ(out[30], 0);  // CO sensor not fitted
   CHECK_EQ(i32(out + 31), 0);  // no run
-  for (int at : {35, 37, 39})
+  for (int at : {35, 37, 39, 52})
     CHECK_EQ(u16(out + at), 0x8000);  // no room reading from any source
   s.room_wired_c = 18.25f;
   s.room_ha_c = -2.0f;

@@ -33,7 +33,7 @@ static void test_checks() {
   CHECK(c.param_set(1, 2, Source::PHONE).result == Result::NOT_SUPPORTED);
   CHECK(c.stop_prime(Source::PHONE).result == Result::NOT_SUPPORTED);
   CHECK(c.set_mode(Mode(7), Source::PHONE).result == Result::OUT_OF_RANGE);
-  CHECK(c.set_room_source(fk::RoomSource(5), Source::PHONE).result == Result::OUT_OF_RANGE);
+  CHECK(c.set_room_source(fk::RoomSource(6), Source::PHONE).result == Result::OUT_OF_RANGE);
   // No request that the controller refuses reaches the backend.
   CHECK(h.calls.empty());
   // The backend's own refusal comes back unchanged.
@@ -264,14 +264,34 @@ static void test_room() {
   // The wired reading goes stale after 10 minutes: no room temperature, Home Assistant's stays unused.
   c.tick(t += 10 * MIN, true);
   CHECK(std::isnan(c.status().room_c));
-  // The intake air: on every board, with its own offset; 5 is not a source.
+  // The intake air: on every board, with its own offset; 6 is not a source.
   CHECK(c.param_set(fk::O_INTAKE, -35, Source::PHONE).result == Result::OK);
   c.set_intake_temperature(24.0f);
   CHECK(c.set_room_source(fk::RoomSource::INTAKE, Source::PHONE).result == Result::OK);
-  CHECK(c.set_room_source(fk::RoomSource(5), Source::PHONE).result == Result::OUT_OF_RANGE);
+  CHECK(c.set_room_source(fk::RoomSource(6), Source::PHONE).result == Result::OUT_OF_RANGE);
   c.tick(t += 1000, true);
   CHECK(c.status().room_source == fk::RoomSource::INTAKE && c.status().room_c == 20.5f &&
         c.status().intake_c == 24.0f);
+
+  // The HTTP API: chosen only while it is on; a reading is valid for 10 minutes; off forgets it, and
+  // the choice stays. The board puts the kept choice back at its start, before the API is on.
+  CHECK(c.set_room_source(fk::RoomSource::WEB_API, Source::PHONE).result == Result::NOT_SUPPORTED);
+  c.set_web_room(true);
+  CHECK(c.set_room_source(fk::RoomSource::WEB_API, Source::PHONE).result == Result::REFUSED);
+  c.set_web_api_on(true);
+  CHECK(c.set_room_source(fk::RoomSource::WEB_API, Source::PHONE).result == Result::OK);
+  CHECK(std::isnan(c.status().room_c));
+  c.room().web_api(18.5f, t);
+  c.tick(t += 9 * MIN, true);
+  CHECK(c.status().room_c == 18.5f && c.room().age_s(t) == 540);
+  c.tick(t += 1 * MIN, true);
+  CHECK(std::isnan(c.status().room_c));
+  c.room().web_api(18.5f, t);
+  c.set_web_api_on(false);
+  c.tick(t += 1000, true);
+  CHECK(c.status().room_source == fk::RoomSource::WEB_API && std::isnan(c.status().room_c));
+  c.set_room_source(fk::RoomSource::INTAKE, Source::PHONE);
+  CHECK(c.set_room_source(fk::RoomSource::WEB_API, Source::BOARD).accepted());
 }
 
 static void test_altitude_and_events() {
@@ -295,26 +315,6 @@ static void test_altitude_and_events() {
   CHECK(h.param_get(1, v) && v.value == 70 && !v.staged);
 }
 
-static void test_thermostat_in_controller() {
-  FakeHeater h;
-  fk::Controller c(&h);
-  c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
-  uint32_t t = 1000;
-  c.tick(t, true);
-  c.set_power(30, Source::PHONE);
-  CHECK_EQ(h.st.power, 30);
-  // Cycle mode on: stop 1.5 above and start 1.0 below the target (the defaults).
-  CHECK(c.param_set(fk::T_CYCLE, 1, Source::PHONE).accepted());
-  CHECK(c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
-  CHECK(c.set_target(21.0f, Source::PHONE).accepted());
-  c.room().home_assistant(18.0f);
-  c.tick(t += 1000, true);
-  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
-  CHECK(h.st.mode == Mode::HEAT);
-  CHECK_EQ(int(c.status().run_source), int(Source::PHONE));
-  // The user's power stays the setting; the thermostat sets the heater's demand.
-  CHECK(c.set_power(10, Source::PHONE).accepted());
-  CHECK_EQ(c.status().power, 10);
 // A person turns the target below the stop point in a long run: the heater goes on for 60 s from the
 // last change. The board's own change of the target (a timer's settings put back) does not hold it.
 static void test_target_hold() {
@@ -356,6 +356,26 @@ static void test_target_hold() {
   CHECK(h.st.mode == Mode::OFF);
 }
 
+static void test_thermostat_in_controller() {
+  FakeHeater h;
+  fk::Controller c(&h);
+  c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
+  uint32_t t = 1000;
+  c.tick(t, true);
+  c.set_power(30, Source::PHONE);
+  CHECK_EQ(h.st.power, 30);
+  // Cycle mode on: stop 1.5 above and start 1.0 below the target (the defaults).
+  CHECK(c.param_set(fk::T_CYCLE, 1, Source::PHONE).accepted());
+  CHECK(c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE).accepted());
+  CHECK(c.set_target(21.0f, Source::PHONE).accepted());
+  c.room().home_assistant(18.0f);
+  c.tick(t += 1000, true);
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  CHECK(h.st.mode == Mode::HEAT);
+  CHECK_EQ(int(c.status().run_source), int(Source::PHONE));
+  // The user's power stays the setting; the thermostat sets the heater's demand.
+  CHECK(c.set_power(10, Source::PHONE).accepted());
+  CHECK_EQ(c.status().power, 10);
   h.st.state = HeaterState::HEATING;
   for (int i = 0; i < 5; i++)
     c.tick(t += 1000, true);
@@ -1061,6 +1081,7 @@ int main() {
   test_run_identity();
   test_failsafe_wraps_and_disabled();
   test_room();
+  test_target_hold();
   test_altitude_and_events();
   test_thermostat_in_controller();
   test_thermostat_safety();
@@ -1073,4 +1094,3 @@ int main() {
   test_pump_size();
   return report("controller");
 }
-  test_target_hold();

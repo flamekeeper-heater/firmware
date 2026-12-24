@@ -188,7 +188,9 @@ class Automation {
     uint8_t burn;      // 1: window holds the burn check's samples (reasons 3-5)
     uint8_t mcu;       // 1: mcu holds the safety MCU's record (LNK-14)
     uint8_t state[40];      // State, as encoded then
-    uint8_t telemetry[52];  // Telemetry, as encoded then
+    // Telemetry's first 52 bytes, as encoded then. A stored record: its size must not change, or an
+    // update loses the kept ones.
+    uint8_t telemetry[52];
     uint8_t window[40];     // LOG_DETAIL part 1
     uint8_t mcu_rec[MCU_SNAPSHOT_SIZE];  // LOG_DETAIL part 2
   };

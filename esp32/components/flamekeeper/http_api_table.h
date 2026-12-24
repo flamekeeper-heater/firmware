@@ -35,7 +35,7 @@ enum class Method : uint8_t { GET, POST };
 enum class Type : uint8_t { INTEGER, NUMBER, STRING, BOOLEAN, OBJECT, ARRAY };
 
 // What an endpoint does after the check of its parameters.
-enum class Action : uint8_t { STATUS, MODE, HEAT_MODE, POWER, TARGET, ALERTS_CLEAR, UPDATE };
+enum class Action : uint8_t { STATUS, MODE, HEAT_MODE, POWER, TARGET, ALERTS_CLEAR, UPDATE, ROOM_TEMPERATURE };
 
 static const char *const MODES[] = {"off", "heat", "fan"};
 static const char *const HEAT_MODES[] = {"power", "temperature"};
@@ -90,6 +90,10 @@ static const Param TARGET_PARAMS[] = {
             "target_max_c (the heater's own range), in steps of 0.1.")},
 };
 
+static const Param ROOM_TEMPERATURE_PARAMS[] = {
+    {"celsius", Type::NUMBER, "degC", -40, 60, nullptr, 0, true, FK_DOC("The room temperature now.")},
+};
+
 #define FK_PARAMS(p) p, uint8_t(sizeof(p) / sizeof(p[0]))
 
 static const Endpoint ENDPOINTS[] = {
@@ -112,6 +116,13 @@ static const Endpoint ENDPOINTS[] = {
     {Method::POST, "/target", Action::TARGET, true, FK_PARAMS(TARGET_PARAMS),
      FK_DOC("Set the target temperature"), FK_DOC("The room temperature temperature mode holds."),
      "{\"celsius\": 21.5}", "{\"ok\": true}"},
+    {Method::POST, "/room-temperature", Action::ROOM_TEMPERATURE, true, FK_PARAMS(ROOM_TEMPERATURE_PARAMS),
+     FK_DOC("Send a room temperature reading"),
+     FK_DOC("For a thermometer of your own. The thermostat uses it while the room temperature source is the web API, "
+            "chosen in the app or in Home Assistant. in_use tells if it is; the board keeps the reading in any case. "
+            "A reading is valid for 10 minutes: send one each minute or so. With no valid reading the heater runs at "
+            "the thermostat's power without room temperature, and an alert follows."),
+     "{\"celsius\": 20.5}", "{\"ok\": true, \"in_use\": true}"},
     {Method::POST, "/alerts/clear", Action::ALERTS_CLEAR, true, nullptr, 0, FK_DOC("Clear the alerts"),
      FK_DOC("Clears the alerts that can be cleared; an alert whose cause is still there comes back."), "",
      "{\"ok\": true}"},
@@ -158,7 +169,7 @@ static const Field STATUS_FIELDS[] = {
             "thermostat_pause, unknown")},
     {"target_c", Type::NUMBER, "degC", false, FK_DOC("The target temperature")},
     {"room_c", Type::NUMBER, "degC", true, FK_DOC("The room temperature in use")},
-    {"room_source", Type::STRING, "", false, FK_DOC("wired, bluetooth, home_assistant or intake: where room_c comes from")},
+    {"room_source", Type::STRING, "", false, FK_DOC("wired, bluetooth, home_assistant, intake or web_api (POST /room-temperature): where room_c comes from")},
     {"heat_exchanger_c", Type::NUMBER, "degC", true, FK_DOC("Heat exchanger temperature")},
     {"heat_exchanger_marks_c", Type::OBJECT, "degC", false,
      FK_DOC("The heat exchanger temperatures that matter, as set now: cooldown_end (after a stop the fan runs until "
@@ -251,6 +262,8 @@ static const Field STATUS_FIELDS[] = {
      FK_DOC("Board firmware updates, from the app or POST /update: {\"state\" (none, receiving, installing, or "
             "confirming in the first minute of a new build), \"percent\" (received, 0 with no update), \"last\" (the "
             "last update: none, installed, went_back, dropped)}; null on a board that takes no updates")},
+    {"room_age_s", Type::INTEGER, "s", true,
+     FK_DOC("Seconds since the reading in room_c came; null with none, and for home_assistant and intake")},
 };
 static const size_t STATUS_FIELD_COUNT = sizeof(STATUS_FIELDS) / sizeof(STATUS_FIELDS[0]);
 

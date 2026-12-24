@@ -52,6 +52,7 @@ enum TuningId : uint16_t {
   O_BLUETOOTH,
   O_WIRED,
   O_INTAKE,
+  O_WEB_API,
   B_CUTOFF = 0x160,  // V x10, 0 = off (0x161 to 0x163 are not used)
   M_REMINDER = 0x170,  // "Carbon buildup full after": h under the soot floor for 100 %
   M_LENGTH,            // "Carbon clear time": min at the burn-off temperature for a full drain
@@ -78,7 +79,7 @@ class Tuning {
     StoredValue items[STORE_MAX];
   };
   // The settings kept in extra_ (all but the thermostat, altitude and trims).
-  static const size_t EXTRA = 20;
+  static const size_t EXTRA = 21;
 
   static size_t count();
   static bool info(size_t index, ParamInfo &out);
@@ -113,7 +114,7 @@ class Tuning {
   int fuel_trim_{0};
   int fan_trim_{0};
   int32_t extra_[EXTRA] = {220, 0, 20, 10, 0, 50, 30, 0, 0, 0,  // in EXTRA_IDS order
-                           115, 50, 20, 30, 135, 200, 1, 1, 50, 0};
+                           115, 50, 20, 30, 135, 200, 1, 1, 50, 0, 0};
 };
 
 }  // namespace flamekeeper

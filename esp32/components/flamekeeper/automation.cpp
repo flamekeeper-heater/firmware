@@ -216,7 +216,7 @@ void Automation::step_mcu_(uint32_t now, const Status &s) {
 // ---------------------------------------------------------------- snapshots
 
 static_assert(sizeof(Automation::Snapshot::state) == ble::STATE_SIZE, "State's size");
-static_assert(sizeof(Automation::Snapshot::telemetry) == ble::TELEMETRY_SIZE, "Telemetry's size");
+static_assert(sizeof(Automation::Snapshot::telemetry) <= ble::TELEMETRY_SIZE, "Telemetry's start");
 
 void Automation::use_snapshots(SnapshotLoad &&load, SnapshotSave &&save) {
   this->snap_load_ = std::move(load);
@@ -265,7 +265,9 @@ void Automation::snapshot_(uint32_t seq, uint8_t reason) {
     Status st = this->snap_last_run_ ? this->last_run_ : this->c_.status();
     st.alerts = this->alerts_;  // the bit just raised, before the next refresh
     ble::encode_state(st, s.state);
-    ble::encode_telemetry(st, s.telemetry);
+    uint8_t telemetry[ble::TELEMETRY_SIZE];
+    ble::encode_telemetry(st, telemetry);
+    std::memcpy(s.telemetry, telemetry, sizeof(s.telemetry));
   }
   if (!s.burn && reason >= snap::FADE_WARNING && reason <= snap::FADE_STOP) {
     // The window the burn check judged.
@@ -811,12 +813,12 @@ void Automation::step_(uint32_t now) {
     lost = age == 0xFFFF ? uint32_t(now - this->sensor_chosen_ms_) >= RoomSensors::STALE_MS
                          : uint32_t(age) * 1000 >= RoomSensors::STALE_MS;
   }
-  // The wired or the intake sensor, chosen as the room source, with no reading for 10 minutes
-  // (counted from the choice or the board's start when it never had one; a wired reading stays
-  // valid for 10 minutes).
+  // The wired sensor, the intake sensor or the HTTP API, chosen as the room source, with no reading for 10 minutes
+  // (counted from the choice or the board's start when it never had one; a wired or HTTP API
+  // reading stays valid for 10 minutes).
   const RoomTemperature &room = this->c_.room();
   const RoomSource own = room.source();
-  const bool own_chosen = own == RoomSource::WIRED || own == RoomSource::INTAKE;
+  const bool own_chosen = own == RoomSource::WIRED || own == RoomSource::INTAKE || own == RoomSource::WEB_API;
   if (!own_chosen || own != this->own_source_)
     this->own_chosen_ms_ = now;
   this->own_source_ = own;
@@ -826,6 +828,9 @@ void Automation::step_(uint32_t now) {
   this->set_alert_(alert::SENSOR_LOST, lost || own_lost,
                    !own_lost                     ? "the Bluetooth thermometer has sent no reading for 10 minutes"
                    : own == RoomSource::INTAKE ? "the intake air sensor has given no reading for 10 minutes"
+                   : own == RoomSource::WEB_API
+                       ? this->c_.web_api_on() ? "the web API has sent no room temperature for 10 minutes"
+                                               : "the room temperature comes from the web API, and the API is switched off"
                                                : "the wired sensor has sent no reading for 10 minutes");
 
   const Status s = this->c_.status();

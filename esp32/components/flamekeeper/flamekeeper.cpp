@@ -631,7 +631,7 @@ void AuxSwitch::write_state(bool state) {
 void FlamekeeperSelect::setup() {
   this->hub_->add_view(this);
   // The preference keeps the choice's code: the heat mode's (0-1), the room source's (version 1:
-  // 1-4; 0 is none chosen, so the default stays).
+  // 1-5; 0 is none chosen, so the default stays).
   const bool room = this->kind_ == SelectKind::ROOM_SOURCE;
   this->pref_ = this->make_entity_preference<uint8_t>(room ? 1 : 0);
   uint8_t code;

@@ -11,13 +11,13 @@ FlamekeeperSelect = flamekeeper_ns.class_("FlamekeeperSelect", select.Select, cg
 SelectKind = flamekeeper_ns.enum("SelectKind", is_class=True)
 
 # Option order = the protocol's codes (heat mode 0 power level / 1 temperature; room source 1 Home
-# Assistant / 2 a Bluetooth thermometer / 3 the wired sensor). The board refuses a Bluetooth
+# Assistant / 2 a Bluetooth thermometer / 3 the wired sensor / 4 the intake air / 5 the HTTP API). The board refuses a Bluetooth
 # thermometer without flamekeeper_thermo, and the wired sensor without flamekeeper_wired.
 TYPES = {
     "heat_mode": (SelectKind.HEAT_MODE, ["Power level", "Temperature"], "mdi:tune-variant", None),
     "room_source": (
         SelectKind.ROOM_SOURCE,
-        ["Home Assistant", "Bluetooth thermometer", "Wired sensor", "Intake air"],
+        ["Home Assistant", "Bluetooth thermometer", "Wired sensor", "Intake air", "Web API"],
         "mdi:home-thermometer",
         ENTITY_CATEGORY_CONFIG,
     ),

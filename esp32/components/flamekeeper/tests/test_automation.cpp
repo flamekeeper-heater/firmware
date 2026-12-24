@@ -2050,7 +2050,7 @@ static void test_snapshots() {
           rec.b == fk::snap::FADE_WARNING);
     const uint8_t s0 = uint8_t(seq), s1 = uint8_t(seq >> 8);
     size_t n = cmd({1, ble::op::LOG_DETAIL, s0, s1, 0, 0, 0});
-    CHECK_EQ(n, 3u + 5 + ble::STATE_SIZE + ble::TELEMETRY_SIZE);
+    CHECK_EQ(n, 3u + 5 + ble::STATE_SIZE + 52);  // a stored record: it does not grow with Telemetry
     CHECK(out[2] == 0 && out[3] == s0 && out[4] == s1 && out[7] == fk::snap::FADE_WARNING);
     uint8_t st[ble::STATE_SIZE];
     fk::Status now_st = r.c.status();

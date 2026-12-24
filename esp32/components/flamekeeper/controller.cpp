@@ -21,9 +21,24 @@ float RoomTemperature::reading(RoomSource source, uint32_t now) const {
         v = this->wired_c_;
       break;
     case RoomSource::INTAKE: v = this->intake_c_; break;
+    case RoomSource::WEB_API:
+      if (this->web_ms_ != 0 && uint32_t(now - this->web_ms_) < STALE_MS)
+        v = this->web_c_;
+      break;
     default: return NAN;
   }
   return std::isnan(v) ? NAN : v + this->offset_[uint8_t(source)];
+}
+
+uint32_t RoomTemperature::age_s(uint32_t now) const {
+  if (std::isnan(this->value(now)))
+    return UINT32_MAX;
+  switch (this->source_) {
+    case RoomSource::BLUETOOTH: return uint32_t(now - this->bt_ms_) / 1000;
+    case RoomSource::WIRED: return uint32_t(now - this->wired_ms_) / 1000;
+    case RoomSource::WEB_API: return uint32_t(now - this->web_ms_) / 1000;
+    default: return UINT32_MAX;
+  }
 }
 
 Controller::Controller(Heater *heater) : heater_(heater) {
@@ -223,13 +238,16 @@ Outcome Controller::set_target(float celsius, Source source) {
       celsius > this->heater_->max_target() + 0.01f)
     return this->finish_("target temperature", source,
                          Outcome::refuse(Result::OUT_OF_RANGE, "target temperature out of range"));
+  const bool person = source != Source::BOARD && source != Source::TIMER && source != Source::FROST;
+  if (person && celsius != this->target_c_)  // the same target sent again holds nothing
+    this->thermostat_.target_changed(this->now_);
   this->target_c_ = celsius;
   return this->finish_("target temperature", source, this->heater_->set_target(celsius));
 }
 
 Outcome Controller::set_room_source(RoomSource room, Source source) {
   if (room != RoomSource::HOME_ASSISTANT && room != RoomSource::BLUETOOTH && room != RoomSource::WIRED &&
-      room != RoomSource::INTAKE)
+      room != RoomSource::INTAKE && room != RoomSource::WEB_API)
     return this->finish_("room temperature source", source, Outcome::refuse(Result::OUT_OF_RANGE, "unknown source"));
   if (room == RoomSource::WIRED && !this->wired_room_)
     return this->finish_("room temperature source", source,
@@ -237,11 +255,21 @@ Outcome Controller::set_room_source(RoomSource room, Source source) {
   if (room == RoomSource::BLUETOOTH && !this->bluetooth_room_)
     return this->finish_("room temperature source", source,
                          Outcome::refuse(Result::NOT_SUPPORTED, "this board has no Bluetooth thermometers"));
+  if (room == RoomSource::WEB_API && !this->web_room_)
+    return this->finish_("room temperature source", source,
+                         Outcome::refuse(Result::NOT_SUPPORTED, "this board has no web page and API"));
+  // The board itself puts back the kept choice at its start, also with the API off.
+  if (room == RoomSource::WEB_API && !this->web_api_on_ && source != Source::BOARD)
+    return this->finish_("room temperature source", source,
+                         Outcome::refuse(Result::REFUSED, "switch on the web page and API first"));
   this->room_.set_source(room);
-  const bool person = source != Source::BOARD && source != Source::TIMER && source != Source::FROST;
-  if (person && celsius != this->target_c_)  // the same target sent again holds nothing
-    this->thermostat_.target_changed(this->now_);
   return this->finish_("room temperature source", source, Outcome::ok());
+}
+
+void Controller::set_web_api_on(bool on) {
+  this->web_api_on_ = on;
+  if (!on)
+    this->room_.web_api(NAN, this->now_);
 }
 
 Outcome Controller::stop_prime(Source source) {
@@ -605,7 +633,8 @@ void Controller::load_tuning(const Tuning::Store &store) {
 
 void Controller::apply_tuning_() {
   this->thermostat_.set(this->tuning_.thermostat());
-  for (RoomSource r : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::WIRED, RoomSource::INTAKE})
+  for (RoomSource r : {RoomSource::HOME_ASSISTANT, RoomSource::BLUETOOTH, RoomSource::WIRED, RoomSource::INTAKE,
+                       RoomSource::WEB_API})
     this->room_.set_offset(r, this->tuning_.offset(r));
   this->altitude_.set(this->tuning_.altitude());
   this->send_trims_();
@@ -799,11 +828,12 @@ void Controller::refresh_() {
   s.target_c = this->target_c_;
   s.capabilities = this->heater_->capabilities() | cap::ROOM_SOURCE | cap::TEMPERATURE |
                    (this->bluetooth_room_ ? cap::BLUETOOTH_ROOM : 0) | (this->ha_room_ ? cap::HA_ROOM : 0) |
-                   (this->wired_room_ ? cap::WIRED_ROOM : 0);
+                   (this->wired_room_ ? cap::WIRED_ROOM : 0) | (this->web_room_ ? cap::WEB_ROOM : 0);
   s.room_source = this->room_.source();
   s.room_ha_c = this->room_.reading(RoomSource::HOME_ASSISTANT, this->now_);
   s.room_bt_c = this->room_.reading(RoomSource::BLUETOOTH, this->now_);
   s.room_wired_c = this->room_.reading(RoomSource::WIRED, this->now_);
+  s.room_web_c = this->room_.reading(RoomSource::WEB_API, this->now_);
   s.room_c = this->room_.value(this->now_);
   s.intake_c = this->room_.intake_c();
   if (std::isnan(s.altitude_m))

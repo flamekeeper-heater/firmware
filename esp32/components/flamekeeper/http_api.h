@@ -35,7 +35,9 @@ class HttpApi {
   using Clock = std::function<uint32_t()>;
 
   HttpApi(Controller &controller, Random random, Command command, Clock clock)
-      : controller_(controller), random_(std::move(random)), command_(std::move(command)), clock_(std::move(clock)) {}
+      : controller_(controller), random_(std::move(random)), command_(std::move(command)), clock_(std::move(clock)) {
+    controller.set_web_room(true);
+  }
 
   // --- the switch and the token (from the apps: HTTP_API_* opcodes) ---
   bool on() const { return this->on_; }
