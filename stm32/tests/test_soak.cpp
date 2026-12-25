@@ -613,7 +613,8 @@ struct Bench : HeaterBench<Bench> {
     // A setting applied after the attempt's start does not judge the glow it already had.
     if (glowing && attempt_glow_ms > std::max(attempt_cap_s, cap_now_s) * SEC + TICK)
       fail("glow_caps", "glow over its cap for one attempt");
-    if (s.burn.supply_24v && glow_window_ticks * TICK > uint32_t(p.glow_window_max_s) * SEC + TICK)
+    // Glow from before the supply rose above 18 V had no window: only more glow after that breaks it.
+    if (glowing && s.burn.supply_24v && glow_window_ticks * TICK > uint32_t(p.glow_window_max_s) * SEC + TICK)
       fail("glow_caps", "glow over its cap in 10 minutes");
 
     // Fuel follows air.
