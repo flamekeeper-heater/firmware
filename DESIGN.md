@@ -150,8 +150,9 @@ off -> fan only -> off          off -> pre-check -> priming -> off
 - After a reset with a hot heat exchanger, it cools down first; nothing restarts by itself. A fault
   reset that finds it hot (after a fan lockout) cools it down too; a fan still jammed locks out
   again.
-- Fuel follows air: at a power change the fan and the fuel move together at 5 % of the power
-  line each second, the fan never below the fuel, and the fuel never above what the measured fan speed carries (FAN-11).
+- Fuel follows air, from the ignition on: the fan and the fuel move together at 2.5 % of the power line
+  each second at most, and the fuel rises only as far as the measured fan speed carries it. A fan that
+  falls behind for 1 s takes the fuel down with it at once (FAN-11).
 - A hot board (its thermistor above 85 C) holds the fan back: the allowed fan current falls with
   the temperature, and the run is capped at the highest power level whose fan current fits. Still
   too hot at the lowest level, it stops.

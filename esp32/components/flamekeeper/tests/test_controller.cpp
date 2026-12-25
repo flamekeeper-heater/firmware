@@ -463,6 +463,11 @@ static void test_start_power() {
     c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
     wait(1);
     CHECK_EQ(h.st.power, when == 0 ? 30 : 40);
+    if (when == 1) {  // the fan holds the fuel back in the warm-up: still a start
+      h.st.power_reason = 7;
+      wait(2);
+      CHECK_EQ(h.st.power, 40);
+    }
     off();
   }
 }

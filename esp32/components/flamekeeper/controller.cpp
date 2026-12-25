@@ -682,14 +682,15 @@ void Controller::thermostat_step_(uint32_t now) {
     return;
   }
   float room = this->room_.value(now);
-  const bool warm_up = hs.state == HeaterState::STARTING && hs.power_reason == uint8_t(PowerReason::WARM_UP);
+  const bool starting = hs.state == HeaterState::STARTING;
+  const bool lighting = starting && (before_flame(hs.power_reason) || hs.power_reason == uint8_t(PowerReason::NOT_HEATING));
   if (!this->thermostat_.enabled()) {  // power level to temperature mode in a run: from the power it has
     this->thermostat_.enable(now, room, this->target_c_, hs.power_pct >= 0.0f ? hs.power_pct : float(this->power_));
-    if (warm_up)
+    if (starting && !lighting)
       this->thermostat_.start(float(this->power_));  // the flame is young: what is asked stays
   }
   // THM-2: each start until its flame, also a restart after a pause and the heater's own retry.
-  if ((hs.state == HeaterState::STARTING && !warm_up) || (this->thermo_stopped_ && hs.state == HeaterState::OFF))
+  if (lighting || (this->thermo_stopped_ && hs.state == HeaterState::OFF))
     this->thermostat_.start(float(this->heater_->ignition_power()));
   ThermostatOutput out = this->thermostat_.update(now, room, this->target_c_, hs.state == HeaterState::HEATING);
   int demand = int(std::lround(out.demand));

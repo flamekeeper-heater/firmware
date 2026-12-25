@@ -281,7 +281,7 @@ typedef struct {
   uint32_t floor_ms;       /* when the last floor sample was taken */
   uint8_t stop_glow;       /* an asked stop after the flame: glow_at_stop_s from stop_ms */
   uint32_t stop_ms;
-  uint32_t ignition_mp;    /* where the ignition ramp was at the flame (0.001 %) */
+  uint32_t ignition_mp;    /* the fan's power at the flame (0.001 %): the warm-up starts there */
   uint16_t fan_prev;       /* the fan output of the last pass */
   uint16_t stop_fan_rpm;   /* the fan when the burn-off or cooldown began */
   uint8_t cool_boost;      /* the heat exchanger at the derate limit after a stop: fan at max */
@@ -298,7 +298,8 @@ typedef struct {
   uint8_t retry_step;      /* the step where a fan retry continues */
   uint32_t last_ms;
   uint8_t glow_on;
-  uint32_t fuel_mp, air_mp; /* running: the pump's and the fan's power, milli-percent */
+  uint32_t fuel_mp, air_mp; /* from the ignition on: the pump's and the fan's power, milli-percent */
+  held fuel_ahead;           /* FAN-11: the fuel is more than the measured fan carries */
   uint32_t fuel_sent_mp;     /* the pump rate sent, on the power line, after the trim (OVH-15) */
   uint32_t ramp_rest;        /* FAN-11: the part of a step below 0.001 %, kept for the next step */
   uint16_t fan_cmd, pump_cmd; /* running: the fan speed and pump rate asked, before the trims */

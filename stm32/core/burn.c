@@ -25,6 +25,12 @@ enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3, MODE_CHECKUP =
 #define COOL_BOOST_BAND_C10 100
 /* FAN-11: the fuel may lead the measured fan by this much (0.001 %): the speed loop's own error. */
 #define CARRIED_MARGIN_MP 2000u
+/* FAN-11: the fuel goes down to what the measured fan carries when it leads by more than this share of
+ * the line (0.001 %) and this speed, for this time. PROVISIONAL, from the logs of one fan: in a steady
+ * run its speed was at most 46 rpm (1.4 % of the line) low, and a dip took 0.6 s at most. */
+#define AHEAD_MP 4000u
+#define AHEAD_RPM 100u
+#define AHEAD_MS 1000u
 /* OVH-6: at a start from off, an exchanger reading below 0 C and this far below the board
  * thermistor is an open sensor (it reads -30 C or colder). Below 0 C only: after a hard run the
  * board can stay warmer than a cooled exchanger. */
@@ -270,6 +276,53 @@ uint8_t burn_power_cap(const burn *b, int16_t board_c10) {
       break;
     }
   return (uint8_t) ((level - 1u) * 100u / 9u);
+}
+
+/* FAN-11: one pass of the fuel and the air toward want (0.001 %), change_mp_s at most. The fuel rises
+ * only as far as the measured fan carries it, and goes down at once to that when it leads for AHEAD_MS.
+ * Above cap (FAN-4, PWR-1) it goes down at once. The air never goes below the fuel. Returns 1 while the
+ * fan holds the fuel back. */
+static int fuel_follows_air(burn *b, uint32_t want, uint32_t cap, uint32_t now, uint32_t dt, const burn_inputs *in) {
+  const burn_params *p = &b->p;
+  uint32_t step = (uint32_t) p->change_mp_s * dt + b->ramp_rest;
+  b->ramp_rest = step % 1000u;
+  step /= 1000u;
+  /* The measured speed on the untrimmed fan line (FAN-12). */
+  uint16_t untrimmed = (uint16_t) ((uint32_t) in->fan_rpm * 100u / (uint32_t) (100 + b->fan_trim));
+  uint32_t carries = air_carried_mp(p, untrimmed), top = carries + CARRIED_MARGIN_MP;
+  uint32_t line_rpm = p->fan_max_rpm > p->fan_min_rpm ? (uint32_t) (p->fan_max_rpm - p->fan_min_rpm) : 1u;
+  uint32_t ahead = AHEAD_RPM * 100000u / line_rpm;
+  if (ahead < AHEAD_MP)
+    ahead = AHEAD_MP;
+  if (b->fuel_mp > cap)
+    b->fuel_mp = cap;
+  /* Not during a reshape (FAN-13): the fan is not on its new line yet. The reshape moves the air first. */
+  if (held_for(&b->fuel_ahead, !b->reshape && b->fuel_mp > carries + ahead, now, AHEAD_MS))
+    b->fuel_mp = top;
+  int behind = 0;
+  if (b->fuel_mp > want) {
+    b->fuel_mp = b->fuel_mp > want + step ? b->fuel_mp - step : want;
+  } else {
+    behind = top < want && b->fuel_mp + step >= top;
+    uint32_t to = want < top ? want : top;
+    if (b->fuel_mp < to)
+      b->fuel_mp = b->fuel_mp + step < to ? b->fuel_mp + step : to;
+  }
+  if (b->air_mp < want)
+    b->air_mp = b->air_mp + step < want ? b->air_mp + step : want;
+  else
+    b->air_mp = b->air_mp > want + step ? b->air_mp - step : want;
+  if (b->air_mp < b->fuel_mp)
+    b->air_mp = b->fuel_mp;
+  return behind;
+}
+
+/* The pump rate sent. The flame-out allowance (OVH-11) runs from the end of a fuel decrease. */
+static void pump_sent(burn *b, uint32_t now) {
+  uint32_t before = b->fuel_sent_mp;
+  b->fuel_sent_mp = pump_mp(&b->p, b->out.pump_cHz);
+  if (b->fuel_sent_mp < before)
+    b->fuel_cut_ms = now == 0 ? 1 : now;
 }
 
 /* ---------------------------------------------------------------- glow bookkeeping */
@@ -792,7 +845,8 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       if (in_step >= MS(p->preheat_s)) {
         b->start_c10 = in->hx_c10;
         b->peak_c10 = in->hx_c10;
-        b->rise_held.on = b->flame_held.on = 0;
+        b->rise_held.on = b->flame_held.on = b->fuel_ahead.on = 0;
+        b->fuel_mp = b->air_mp = b->fuel_sent_mp = 0;
         enter(b, BURN_STEP_IGNITION, now);
       }
       break;
@@ -803,9 +857,11 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       uint32_t mp = ramp_mp(in_step), top = (uint32_t) p->ignition_pct * 1000u;
       if (mp > top)
         mp = top;
-      o->fan_rpm = trimmed_fan(b, lerp16(p->fan_min_rpm, p->fan_max_rpm, mp, 100000u));
-      o->pump_cHz = trimmed_pump(b, lerp16(p->pump_min_cHz, p->pump_max_cHz, mp, 100000u), in->hx_c10);
-      b->running_power = (uint8_t) (mp / 1000u);
+      (void) fuel_follows_air(b, mp, 100000u, now, dt, in);
+      o->fan_rpm = trimmed_fan(b, lerp16(p->fan_min_rpm, p->fan_max_rpm, b->air_mp, 100000u));
+      o->pump_cHz = trimmed_pump(b, lerp16(p->pump_min_cHz, p->pump_max_cHz, b->fuel_mp, 100000u), in->hx_c10);
+      pump_sent(b, now);
+      b->running_power = (uint8_t) (b->fuel_mp / 1000u);
       want_glow = 1;
       /* OVH-7: the reading must rise by a share of the flame rise in some attempt of the start. Each
        * rise counts only when it holds RISE_HOLD_MS. */
@@ -816,7 +872,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
         b->rise_seen = 1;
       if (held_for(&b->flame_held, in->hx_c10 >= b->start_c10 + p->flame_rise_c10, now, RISE_HOLD_MS)) {
         b->flame_ms = now;
-        b->ignition_mp = mp;
+        b->ignition_mp = b->air_mp;
         b->peak_c10 = in->hx_c10;
         b->fuel_cut_ms = 0, b->follow_acc = 0;
         b->fall_n = b->fall_i = b->fall_low = 0;
@@ -846,57 +902,27 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       break;
 
     case BURN_STEP_WARM_UP: {
-      reason = BURN_POWER_WARM_UP;
-      uint32_t ramp = MS(p->warm_up_s);
-      uint8_t target = capped_power(b, in);
+      uint32_t ramp = MS(p->warm_up_s), want = (uint32_t) capped_power(b, in) * 1000u;
       /* From where the ignition ramp was to the asked power, up or down. */
-      uint32_t from = b->ignition_mp / 1000u;
-      o->fan_rpm = trimmed_fan(b, lerp16(lerp16(p->fan_min_rpm, p->fan_max_rpm, b->ignition_mp, 100000u),
-                                         fan_for(p, target), in_step, ramp));
-      o->pump_cHz = trimmed_pump(b,
-                                 lerp16(lerp16(p->pump_min_cHz, p->pump_max_cHz, b->ignition_mp, 100000u),
-                                        pump_for(p, target), in_step, ramp),
-                                 in->hx_c10);
-      b->running_power = (uint8_t) lerp16((uint16_t) from, target, in_step, ramp);
-      want_glow = since(now, b->flame_ms) < MS(p->glow_after_flame_s);
-      if (!flame_lost(b, now, dt, in) && in_step >= ramp) {
-        b->fuel_mp = b->air_mp = (uint32_t) target * 1000u;
-        b->fuel_sent_mp = pump_mp(p, o->pump_cHz);
-        enter(b, BURN_STEP_RUNNING, now);
+      if (in_step < ramp) {
+        int32_t from = (int32_t) b->ignition_mp, permille = (int32_t) (in_step / p->warm_up_s);
+        want = (uint32_t) (from + ((int32_t) want - from) * permille / 1000);
       }
+      int behind = fuel_follows_air(b, want, (uint32_t) burn_power_cap(b, in->board_c10) * 1000u, now, dt, in);
+      reason = behind ? BURN_POWER_FAN_BEHIND : BURN_POWER_WARM_UP;
+      o->fan_rpm = trimmed_fan(b, lerp16(p->fan_min_rpm, p->fan_max_rpm, b->air_mp, 100000u));
+      o->pump_cHz = trimmed_pump(b, lerp16(p->pump_min_cHz, p->pump_max_cHz, b->fuel_mp, 100000u), in->hx_c10);
+      pump_sent(b, now);
+      b->running_power = (uint8_t) (b->fuel_mp / 1000u);
+      want_glow = since(now, b->flame_ms) < MS(p->glow_after_flame_s);
+      if (!flame_lost(b, now, dt, in) && in_step >= ramp)
+        enter(b, BURN_STEP_RUNNING, now);
       break;
     }
 
     case BURN_STEP_RUNNING: {
       uint32_t want = (uint32_t) capped_power(b, in) * 1000u;
-      uint32_t step = (uint32_t) p->change_mp_s * dt + b->ramp_rest;
-      b->ramp_rest = step % 1000u;
-      step /= 1000u;
-      int fan_behind = 0;
-      uint32_t sent_before = b->fuel_sent_mp;
-      /* FAN-11: fan and fuel move together at one rate, up and down. The fan is never below the fuel,
-       * and the fuel never above what the measured fan carries. A hot board or the input budget cuts
-       * the fuel at once (FAN-4, PWR-1). */
-      uint32_t cap = (uint32_t) burn_power_cap(b, in->board_c10) * 1000u;
-      if (b->fuel_mp > cap)
-        b->fuel_mp = cap;
-      else if (b->fuel_mp > want)
-        b->fuel_mp = b->fuel_mp > want + step ? b->fuel_mp - step : want;
-      else {
-        /* The measured speed on the untrimmed fan line (FAN-12). */
-        uint16_t untrimmed = (uint16_t) ((uint32_t) in->fan_rpm * 100u / (uint32_t) (100 + b->fan_trim));
-        uint32_t carried = air_carried_mp(p, untrimmed) + CARRIED_MARGIN_MP;
-        uint32_t top = want < carried ? want : carried;
-        fan_behind = carried < want && b->fuel_mp + step >= carried;
-        if (b->fuel_mp < top)
-          b->fuel_mp = b->fuel_mp + step < top ? b->fuel_mp + step : top;
-      }
-      if (b->air_mp < want)
-        b->air_mp = b->air_mp + step < want ? b->air_mp + step : want;
-      else
-        b->air_mp = b->air_mp > want + step ? b->air_mp - step : want;
-      if (b->air_mp < b->fuel_mp)
-        b->air_mp = b->fuel_mp;
+      int fan_behind = fuel_follows_air(b, want, (uint32_t) burn_power_cap(b, in->board_c10) * 1000u, now, dt, in);
       /* OVH-15: the trim of a hot heat exchanger follows the temperature: a slope, not a cut. The
        * running power is the one before the trim, the fan's. */
       uint16_t fan = fan_for(p, (uint8_t) ((b->air_mp + 999u) / 1000u));
@@ -904,6 +930,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       if (b->reshape) {
         /* FAN-13: to the new curve at the FAN-11 rate of each line. Air first: the pump goes up only
          * once the fan is on its curve, and the fan goes down only once the pump is on its curve. */
+        uint32_t step = (uint32_t) p->change_mp_s * dt / 1000u;
         uint32_t fan_step = (uint32_t) (p->fan_max_rpm - p->fan_min_rpm) * step / 100000u + 1u;
         uint32_t pump_step = (uint32_t) (p->pump_max_cHz - p->pump_min_cHz) * step / 100000u + 1u;
         int fan_there = b->fan_cmd >= fan, pump_there = b->pump_cmd <= pump;
@@ -919,10 +946,7 @@ static void sequence(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) 
       b->pump_cmd = pump;
       o->fan_rpm = trimmed_fan(b, fan);
       o->pump_cHz = trimmed_pump(b, pump, in->hx_c10);
-      b->fuel_sent_mp = pump_mp(p, o->pump_cHz);
-      /* OVH-11: the flame-out allowance runs from the end of a fuel decrease. */
-      if (b->fuel_sent_mp < sent_before)
-        b->fuel_cut_ms = now == 0 ? 1 : now;
+      pump_sent(b, now);
       b->running_power = (uint8_t) (b->fuel_mp / 1000u);
       reason = cap_reason(b, in);
       if (reason == 0)

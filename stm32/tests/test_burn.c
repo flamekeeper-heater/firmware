@@ -555,6 +555,94 @@ static void test_board_trims(void) {
   CHECK_EQ(r.b.fuel_trim_applied, -30);
 }
 
+/* The power (%) that the model's fan carries on the fan line. */
+static double carried(const rig *r) {
+  double c = (r->m.fan_rpm - r->b.p.fan_min_rpm) * 100.0 / (r->b.p.fan_max_rpm - r->b.p.fan_min_rpm);
+  return c < 0 ? 0 : c;
+}
+
+/* Runs for ms. Returns the most that the fuel was above what the fan carries (%), and the largest pump
+ * step up of one tick in *up. */
+static double fuel_lead(rig *r, uint32_t ms, int *up) {
+  double lead = -100;
+  for (uint32_t t = 0; t < ms; t += TICK) {
+    double c = carried(r); /* what the pass reads: the speed of the tick before */
+    int was = r->b.out.pump_cHz;
+    tick(r);
+    if (r->b.fuel_mp / 1000.0 - c > lead)
+      lead = r->b.fuel_mp / 1000.0 - c;
+    if (r->b.out.pump_cHz - was > *up)
+      *up = r->b.out.pump_cHz - was;
+  }
+  return lead;
+}
+
+/* FAN-11: the fuel stays behind the measured fan in the ignition, the warm-up and the run. */
+static void test_fuel_behind_fan(void) {
+  rig r;
+  int up = 0;
+  rig_init(&r, 0, 10);
+  /* Ignition: a fan that comes only to 1900 rpm holds the fuel; free again, the fuel catches up on a
+   * ramp. The reason tells the ignition. */
+  r.m.no_ignition = 1;
+  r.m.fan_max_rpm = 1900;
+  CHECK_EQ(start(&r, HEAT, 20), 0);
+  CHECK(run_until_step(&r, BURN_STEP_IGNITION, 2 * MIN));
+  CHECK(fuel_lead(&r, 45 * SEC, &up) < 2.5);
+  CHECK(r.b.fuel_mp < 7000 && r.b.air_mp > 14000);
+  CHECK_EQ(r.b.power_reason, BURN_POWER_IGNITION);
+  r.m.fan_max_rpm = 6000;
+  up = 0;
+  CHECK(fuel_lead(&r, 15 * SEC, &up) < 2.5);
+  CHECK(r.b.fuel_mp >= 19000 && up <= 3); /* 2.5 % a second: 1 cHz a tick */
+
+  /* Warm-up: a new asked power near its end, up and down, makes no step. */
+  r.m.no_ignition = 0;
+  CHECK(run_until_step(&r, BURN_STEP_WARM_UP, 2 * MIN));
+  run(&r, 50 * SEC);
+  burn_set_power(&r.b, 100);
+  up = 0;
+  CHECK(fuel_lead(&r, 5 * SEC, &up) < 2.5);
+  CHECK(r.b.step == BURN_STEP_WARM_UP && up <= 3 && r.b.fuel_mp < 40000);
+  uint16_t pump = r.b.out.pump_cHz;
+  burn_set_power(&r.b, 1);
+  tick(&r);
+  CHECK(pump - r.b.out.pump_cHz <= 3);
+  burn_set_power(&r.b, 100);
+  CHECK(run_until_step(&r, BURN_STEP_RUNNING, MIN));
+  CHECK(fuel_lead(&r, 2 * MIN, &up) < 2.5);
+  CHECK(r.b.running_power == 100 && r.b.power_reason == BURN_POWER_AT_ASKED);
+
+  /* A steady run: the speed loop's error and a dip of 0.9 s change nothing. */
+  pump = r.b.out.pump_cHz;
+  int moved = 0;
+  for (int i = 0; i < 600; i++) {
+    r.m.fan_rpm = i >= 300 && i < 309 ? 3500 : i % 4 < 2 ? 4454 : 4546;
+    tick(&r);
+    moved += r.b.out.pump_cHz != pump;
+  }
+  CHECK_EQ(moved, 0);
+  /* The fan drops to the middle of its line and stays there: the fuel follows 1 s later. */
+  r.m.fan_rpm = r.m.fan_max_rpm = 3150;
+  run(&r, SEC);
+  CHECK_EQ(r.b.out.pump_cHz, pump);
+  run(&r, 2 * TICK);
+  CHECK(r.b.fuel_mp <= 52000 && r.b.fuel_mp >= 50000);
+  CHECK_EQ(r.b.power_reason, BURN_POWER_FAN_BEHIND);
+  CHECK_EQ(r.b.out.fan_rpm, r.b.p.fan_max_rpm); /* the command stays up */
+  CHECK(r.b.fuel_cut_ms != 0);                  /* OVH-11: its allowance runs */
+  pump = r.b.out.pump_cHz;
+  run(&r, 10 * MIN);
+  CHECK(r.b.out.pump_cHz == pump && r.b.step == BURN_STEP_RUNNING && r.b.fault == BURN_FAULT_NONE);
+  /* It recovers: the fuel rises on the ramp. */
+  r.m.fan_max_rpm = 6000;
+  up = 0;
+  CHECK(fuel_lead(&r, 10 * SEC, &up) < 2.5);
+  CHECK(up <= 11 && r.b.running_power < 80); /* 2.5 % a second, in steps of 1 % */
+  run(&r, 20 * SEC);
+  CHECK_EQ(r.b.running_power, 100);
+}
+
 /* OVH-15: a heater that runs too hot at full power. Above 235 C the fuel is trimmed on a line, up to
  * 30 % at 250 C, with no step; the fan keeps its full speed. It holds short of the stop. */
 static void test_overheat_derate_holds(void) {
@@ -1340,6 +1428,7 @@ int main(void) {
   test_flame_out_low_peak();
   test_floor_at_lowest_power();
   test_board_trims();
+  test_fuel_behind_fan();
   test_overheat_derate_holds();
   test_overheat_trim_floor();
   test_overheat_limit();

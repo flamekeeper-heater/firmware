@@ -306,7 +306,7 @@ power: power mode, before the flame, stopping, cooling down, paused, fan only, p
 shorter than 59 bytes has no parts (firmware 1.0.4 and older): the app shows none.
 
 Power reasons (byte 46). When more than one applies, the first in this order is given: 12, 13, 1,
-11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0.
+11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0. In the warm-up, 7 comes before 5 (safety MCU 0.1.40 and newer).
 
 | Code | Meaning |
 |---|---|
@@ -317,7 +317,7 @@ Power reasons (byte 46). When more than one applies, the first in this order is 
 | 4 | purge between two ignition attempts |
 | 5 | warm-up: from the ignition point to the target power |
 | 6 | ramping to the target power, up or down; in temperature mode also the thermostat's own ramp (the Thermostat ramp up and ramp down settings) |
-| 7 | the fan is behind: the fuel is held to what the measured fan speed carries |
+| 7 | the fan is behind: the fuel is held to what the measured fan speed carries (in the warm-up and the run; in the ignition the reason stays 3) |
 | 8 | overheat fuel trim: the heat exchanger is above the Overheat derate setting (the trim in byte 47) |
 | 9 | the board is too hot: the power is capped to cool it |
 | 10 | input current limit: the power is capped to keep the supply current in its budget |
