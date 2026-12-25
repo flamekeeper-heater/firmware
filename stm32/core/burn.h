@@ -300,6 +300,7 @@ typedef struct {
   uint8_t glow_on;
   uint32_t fuel_mp, air_mp; /* from the ignition on: the pump's and the fan's power, milli-percent */
   held fuel_ahead;           /* FAN-11: the fuel is more than the measured fan carries */
+  held fan_slow;             /* FAN-14: fuel, with the fan too slow for the lowest fuel */
   uint32_t fuel_sent_mp;     /* the pump rate sent, on the power line, after the trim (OVH-15) */
   uint32_t ramp_rest;        /* FAN-11: the part of a step below 0.001 %, kept for the next step */
   uint16_t fan_cmd, pump_cmd; /* running: the fan speed and pump rate asked, before the trims */

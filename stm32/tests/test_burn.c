@@ -1163,6 +1163,36 @@ static void test_fan_stall(void) {
   CHECK_EQ(r.b.fan_stalls, 0);
 }
 
+/* FAN-14: a fan that turns under 900 rpm for 5 s while fuel burns is a stall. The least speed that the
+ * burn asks for, 1000 rpm (Fan min 1200 with a fan trim of -30 %), is not. */
+static void test_fan_too_slow_for_fuel(void) {
+  rig r;
+  rig_init(&r, 0, 10);
+  r.b.p.fan_min_rpm = 1200;
+  burn_set_fan_trim(&r.b, -30);
+  CHECK_EQ(start(&r, HEAT, 0), 0);
+  CHECK(run_until_step(&r, BURN_STEP_RUNNING, 5 * MIN));
+  CHECK_EQ(r.b.out.fan_rpm, 1000);
+  for (int i = 0; i < 6000; i++) {
+    r.m.fan_rpm = 954; /* the largest logged error */
+    tick(&r);
+  }
+  CHECK_EQ(r.b.step, BURN_STEP_RUNNING);
+  for (int i = 0; i < 49; i++) {
+    r.m.fan_rpm = 600;
+    tick(&r);
+  }
+  CHECK(r.b.step == BURN_STEP_RUNNING && r.b.out.pump_cHz > 0);
+  run(&r, SEC); /* back at its speed: the time starts again */
+  r.m.fan_max_rpm = 600;
+  CHECK(run_until_step(&r, BURN_STEP_FAN_RETRY, 8 * SEC));
+  CHECK(r.b.fault == BURN_FAULT_FAN && r.b.why == BURN_WHY_FAN_STALL);
+  run(&r, TICK);
+  CHECK_EQ(r.b.out.pump_cHz, 0);
+  CHECK(run_until_step(&r, BURN_STEP_COOLDOWN, 10 * SEC)); /* the run ends */
+  CHECK(run_until_step(&r, BURN_STEP_OFF, 30 * MIN));
+}
+
 static void test_fan_stall_frees(void) {
   /* A stall before any fuel: the start carries on once the fan turns again. */
   rig r;
@@ -1449,6 +1479,7 @@ int main(void) {
   test_checkup_plug_refused();
   test_fan_stall();
   test_fan_stall_frees();
+  test_fan_too_slow_for_fuel();
   test_sensor_open();
   test_board_sensor();
   test_reset_while_hot();

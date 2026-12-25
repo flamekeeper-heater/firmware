@@ -31,6 +31,10 @@ enum { MODE_OFF = 0, MODE_HEAT = 1, MODE_FAN = 2, MODE_PRIME = 3, MODE_CHECKUP =
 #define AHEAD_MP 4000u
 #define AHEAD_RPM 100u
 #define AHEAD_MS 1000u
+/* FAN-14: a fan slower than this while fuel burns is a stall. 100 rpm below the least speed that the
+ * burn asks for (glow_min_fan_rpm, 1000 rpm: a fan trim can ask for it). PROVISIONAL. */
+#define FUEL_FAN_MIN_RPM 900u
+#define FUEL_FAN_MIN_MS 5000u
 /* OVH-6: at a start from off, an exchanger reading below 0 C and this far below the board
  * thermistor is an open sensor (it reads -30 C or colder). Below 0 C only: after a hard run the
  * board can stay warmer than a cooled exchanger. */
@@ -711,6 +715,12 @@ static void checks(burn *b, uint32_t now, uint32_t dt, const burn_inputs *in) {
   int asked = b->out.fan_rpm > 0 && since(now, b->fan_on_ms) >= p->fan_spin_up_ms;
   if (held_for(&b->fan_low, asked && in->fan_rpm < p->fan_stall_rpm, now, p->fan_stall_ms)) {
     fan_stalled(b, BURN_WHY_FAN_STALL, now, in); /* no air: everything off at once */
+    return;
+  }
+  /* FAN-14: the fan turns, but too slowly for the lowest fuel. */
+  int pumping = b->step == BURN_STEP_IGNITION || b->step == BURN_STEP_WARM_UP || b->step == BURN_STEP_RUNNING;
+  if (held_for(&b->fan_slow, pumping && in->fan_rpm < FUEL_FAN_MIN_RPM, now, FUEL_FAN_MIN_MS)) {
+    fan_stalled(b, BURN_WHY_FAN_STALL, now, in);
     return;
   }
   if (asked && in->fan_rpm >= p->fan_stall_rpm && b->fan_stalls > 0) {

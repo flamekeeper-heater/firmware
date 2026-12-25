@@ -152,7 +152,8 @@ off -> fan only -> off          off -> pre-check -> priming -> off
   again.
 - Fuel follows air, from the ignition on: the fan and the fuel move together at 2.5 % of the power line
   each second at most, and the fuel rises only as far as the measured fan speed carries it. A fan that
-  falls behind for 1 s takes the fuel down with it at once (FAN-11).
+  falls behind for 1 s takes the fuel down with it at once (FAN-11). Under 900 rpm for 5 s with fuel, it
+  counts as a stall (FAN-14).
 - A hot board (its thermistor above 85 C) holds the fan back: the allowed fan current falls with
   the temperature, and the run is capped at the highest power level whose fan current fits. Still
   too hot at the lowest level, it stops.
