@@ -55,7 +55,7 @@ SENSORS = {
     # The power that the heater heads for, and two of the three parts that it is made of in temperature
     # mode: the third is the "Thermostat min power" setting. Whole %, sent on a change.
     "target_power": (SensorKey.TARGET_POWER, _s("%", 0, icon="mdi:bullseye-arrow")),
-    "power_from_room": (SensorKey.POWER_FROM_ROOM, _s("%", 0, icon="mdi:home-thermometer")),
+    "power_from_thermostat": (SensorKey.POWER_FROM_THERMOSTAT, _s("%", 0, icon="mdi:thermostat")),
     "power_from_boost": (SensorKey.POWER_FROM_BOOST, _s("%", 0, icon="mdi:chevron-double-up")),
     "altitude": (SensorKey.ALTITUDE, _s("m", 0, icon="mdi:image-filter-hdr")),
     "priming_time_left": (SensorKey.PRIMING_TIME_LEFT, _s("s", 0, icon="mdi:timer-sand")),

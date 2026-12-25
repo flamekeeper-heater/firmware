@@ -624,8 +624,8 @@ sensor:
       name: Power demand
     target_power:
       name: Target power
-    power_from_room:
-      name: Power from room temperature
+    power_from_thermostat:
+      name: Power from thermostat
     power_from_boost:
       name: Power from boost
     altitude:

@@ -487,7 +487,7 @@ std::string HttpApi::status_json() const {
     t.str("limit", LIMITS[p.code]);
     t.integer("asked_percent", p.asked);
     t.integer("minimum_percent", p.minimum);
-    t.integer("room_percent", p.room);
+    t.integer("thermostat_percent", p.room);
     t.integer("boost_percent", p.boost);
     const ThermostatSettings &ts = this->controller_.tuning().thermostat();
     const float ramp = p.asked < s.target_pct ? ts.ramp_up : p.asked > s.target_pct ? ts.ramp_down : 0.0f;

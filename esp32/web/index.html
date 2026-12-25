@@ -62,7 +62,7 @@ input{background:var(--card);border:1px solid var(--line);border-radius:12px;pad
 .ticks span:first-child{transform:none}.ticks span:last-child{transform:translateX(-100%);white-space:nowrap}
 .why{font-size:.88rem;margin-top:4px}
 .dot:before{content:"";display:inline-block;width:.55rem;height:.55rem;border-radius:50%;background:var(--d);margin-right:6px}
-#line{min-height:1.35em;margin-top:4px}#line span{white-space:nowrap;margin-right:12px}
+#line{min-height:1.35em;margin-top:4px;font-size:min(.8rem,3.15vw)}#line span{white-space:nowrap}#line .dot+.dot{margin-left:8px}#line .dot:before{margin-right:5px}
 #power.can{cursor:pointer}#open{border:0;background:none;padding:6px;margin:0 -6px 0 4px;color:var(--ink2)}#open[aria-expanded=true] svg{transform:rotate(180deg)}
 #parts{border-top:1px solid var(--line);margin-top:10px;padding-top:4px;font-size:.88rem}#parts .row{padding:5px 0}#parts b{font-weight:600;margin-left:12px;white-space:nowrap}
 .cells{display:flex;justify-content:space-between;margin-top:8px}.cells div:last-child{text-align:right}.cells b{display:block;font-weight:600;font-size:.88rem}
@@ -375,7 +375,6 @@ const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n) + ' %';
 const byThermostat = (s, p, aim) => s.power_reason === 'at_target' || (s.power_reason === 'ramping' && Math.abs(p - aim) < 2);
 /** "Room 0.1 °C below target", to 0.1 in °F too. */
 function roomText(s) {
-  if (s.room_c == null) return 'Room';
   const d = Math.round((s.target_c - s.room_c) * (unit === 'F' ? 18 : 10)) / 10;
   return d ? `Room ${Math.abs(d).toFixed(1)} °${unit} ${d > 0 ? 'below' : 'above'} target` : 'Room at target';
 }
@@ -384,7 +383,7 @@ function thermostatWhy(s, p, aim) {
   const t = s.thermostat_power;
   if (!t) return s.power_reason === 'at_target' && s.state === 'heating' ? ['Set by you', 'green'] : null;
   if (!byThermostat(s, p, aim)) return null;
-  return t.limit === 'no_room_temperature' ? ['No room temperature', 'orange'] : [roomText(s), 'heating'];
+  return t.limit === 'no_room_temperature' || s.room_c == null ? ['No room temperature', 'orange'] : [roomText(s), 'heating'];
 }
 /** The line under the reason: what holds the thermostat's power; '' while its parts show. */
 function holds(s, p, aim) {
@@ -401,13 +400,13 @@ function paintParts(s, p, aim) {
   line.textContent = box.textContent = '';
   if (!t) return;
   const words = own ? '' : holds(s, p, aim), whole = t.limit !== 'no_room_temperature';
-  const list = whole ? [['Minimum', t.minimum_percent + ' %', 'grey', 'Minimum power'], ['Room', signed(t.room_percent), 'blue', roomText(s)], ['Boost', signed(t.boost_percent), 'heating', 'Boost below target']] : [];
+  const list = whole ? [['Minimum', t.minimum_percent + ' %', 'grey', 'Minimum power'], ['Thermostat', signed(t.thermostat_percent), 'blue'], ['Boost', signed(t.boost_percent), 'heating', 'Boost below target']] : [];
   if (whole) {
-    // The bar in pieces up to the running power. A room part below 0 shortens the boost's piece; what is
+    // The bar in pieces up to the running power. A thermostat part below 0 shortens the boost's piece; what is
     // above the parts, while the power eases down, is pale.
     const b = $('power').querySelector('.bar'), fill = b.querySelector('i');
     let left = p, from = 0;
-    const cut = [[t.minimum_percent, 'grey'], [t.room_percent, 'blue'], [t.boost_percent + Math.min(0, t.room_percent), 'heating'], [100, '']].map(([n, c]) => {
+    const cut = [[t.minimum_percent, 'grey'], [t.thermostat_percent, 'blue'], [t.boost_percent + Math.min(0, t.thermostat_percent), 'heating'], [100, '']].map(([n, c]) => {
       const size = clamp(n, 0, left), start = from; left -= size; from += size;
       return `${c ? `var(--${c})` : 'var(--pale)'} ${start / p * 100}% ${from / p * 100}%`;
     });

@@ -239,9 +239,9 @@ struct PowerParts {
   Code code{NONE};    // NONE: the power is not the thermostat's now
   uint8_t asked{0};   // the power asked of the heater, after the thermostat's ramp
   // Codes 1 to 3: these three add up to the power that the thermostat wants (target_pct). At a limit,
-  // the room part is what is left of it inside the limit. NO_ROOM: all 0, the power is the fallback's.
+  // the thermostat part is what is left of it inside the limit. NO_ROOM: all 0, the power is the fallback's.
   uint8_t minimum{0};
-  int8_t room{0};     // from the difference to the target; negative above the target
+  int8_t room{0};     // the thermostat part, from the difference to the target; negative above the target
   uint8_t boost{0};   // the integral
   bool add_up() const { return this->code == SUM || this->code == AT_MAX || this->code == AT_MIN; }
 };

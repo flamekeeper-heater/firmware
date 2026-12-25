@@ -419,7 +419,7 @@ void FlamekeeperHub::publish_(uint32_t now, bool force) {
       case SensorKey::BOARD_TEMPERATURE: v = s.board_temp_c; break;
       case SensorKey::POWER_DEMAND: v = s.power_pct; break;
       case SensorKey::TARGET_POWER: v = s.target_pct == 0 ? NAN : float(s.target_pct); break;
-      case SensorKey::POWER_FROM_ROOM: v = s.power_parts.add_up() ? float(s.power_parts.room) : NAN; break;
+      case SensorKey::POWER_FROM_THERMOSTAT: v = s.power_parts.add_up() ? float(s.power_parts.room) : NAN; break;
       case SensorKey::POWER_FROM_BOOST: v = s.power_parts.add_up() ? float(s.power_parts.boost) : NAN; break;
       case SensorKey::ALTITUDE: v = s.altitude_m; break;
       case SensorKey::PRIMING_TIME_LEFT: v = s.prime_left_s; break;

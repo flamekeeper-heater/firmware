@@ -372,7 +372,7 @@ static void test_status_readback() {
   r.c.tick(2000, true);
   s = r.a.status_json();
   CHECK(has(s, "\"target_power_percent\":26") && has(s, "\"thermostat_power\":{\"limit\":\"none\",\"asked_percent\":"));
-  CHECK(has(s, "\"minimum_percent\":1,\"room_percent\":25,\"boost_percent\":0,"));
+  CHECK(has(s, "\"minimum_percent\":1,\"thermostat_percent\":25,\"boost_percent\":0,"));
   CHECK(has(s, "\"ramp_percent_per_minute\":10,\"pauses_at_c\":null}"));
   Rig q;  // a check up: no heat run
   q.h.st.state = fk::HeaterState::FAN_ONLY;

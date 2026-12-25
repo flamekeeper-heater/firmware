@@ -86,7 +86,7 @@ enum class SensorKey : uint8_t {
   FAN_CURRENT,
   PUMP_CURRENT,
   TARGET_POWER,      // %, unknown with none (off, priming)
-  POWER_FROM_ROOM,   // what the thermostat's power is made of (PowerParts), unknown without parts
+  POWER_FROM_THERMOSTAT,  // what the thermostat's power is made of (PowerParts), unknown without parts
   POWER_FROM_BOOST,
 };
 
