@@ -63,7 +63,7 @@ input{background:var(--card);border:1px solid var(--line);border-radius:12px;pad
 .why{font-size:.88rem;margin-top:4px}
 .dot:before{content:"";display:inline-block;width:.55rem;height:.55rem;border-radius:50%;background:var(--d);margin-right:6px}
 #line{min-height:1.35em;margin-top:4px;font-size:min(.8rem,3.15vw)}#line span{white-space:nowrap}#line .dot+.dot{margin-left:8px}#line .dot:before{margin-right:5px}
-#power.can{cursor:pointer}#open{border:0;background:none;padding:6px;margin:0 -6px 0 4px;color:var(--ink2)}#open[aria-expanded=true] svg{transform:rotate(180deg)}
+#power .head{min-height:35px}#power.can{cursor:pointer}#open{border:0;background:none;padding:6px;margin:0 -6px 0 4px;color:var(--ink2)}#open[aria-expanded=true] svg{transform:rotate(180deg)}
 #parts{border-top:1px solid var(--line);margin-top:10px;padding-top:4px;font-size:.88rem}#parts .row{padding:5px 0}#parts b{font-weight:600;margin-left:12px;white-space:nowrap}
 .cells{display:flex;justify-content:space-between;margin-top:8px}.cells div:last-child{text-align:right}.cells b{display:block;font-weight:600;font-size:.88rem}
 .two{display:flex}.two .card{flex:1;min-width:0}.two .card+.card{margin-left:12px}
@@ -163,7 +163,7 @@ const BY = { phone: 'Phone', wifi_app: 'Phone (Wi-Fi)', relay_app: 'Phone (inter
 const WHY = {
   at_target: ['At target', 'green'], not_heating: ['Not heating'], starting: ['Starting: self-test and preheat', 'priming'],
   ignition: ['Lighting at the ignition power', 'priming'], purge: ['Clearing the burner before the next try', 'priming'],
-  warm_up: ['Warming up to #', 'heating'], ramping: ['Rising to #', 'heating'],
+  warm_up: ['Warming up', 'heating'], ramping: ['Rising to #', 'heating'],
   fan_behind: ['Fuel held back: the fan is behind', 'orange'], overheat_trim: ['Fuel trimmed: heat exchanger hot', 'orange'],
   board_hot: ['Held down: the board is hot', 'orange'], current_limit: ['Held down: supply current at its limit', 'orange'],
   stopping: ['Stopping: flame burning out, then cooling down', 'cooling'], fault: ['Stopped by a fault', 'red'],
@@ -343,13 +343,13 @@ function paint() {
   $('ends').textContent = s.run_ends_at ? new Date(s.run_ends_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : dash;
   $('by').textContent = BY[s.run_started_by] || s.run_started_by;
 
-  const p = s.running_power_percent || 0, aim = s.target_power_percent, idle = s.power_reason === 'not_heating';
+  const p = s.running_power_percent || 0, aim = s.target_power_percent, idle = s.power_reason === 'not_heating', warm = s.power_reason === 'warm_up';
   const why = thermostatWhy(s, p, aim) || (s.power_reason === 'ramping' && p > aim ? ['Easing down to #', 'heating'] : WHY[s.power_reason] || ['Running at ' + p + ' %']);
   colour($('power'), why[1]);
   value('power', idle ? 'Off' : p ? p + ' %' : STEP[s.power_reason] || '0 %');
-  bar('power', '', idle ? 0 : p / 100, aim ? [[aim / 100]] : []);
-  $('aim').textContent = aim ? `Target ${aim} %` : ''; $('why').textContent = why[0].replace('#', aim + ' %');
-  paintParts(s, p, aim);
+  bar('power', '', idle ? 0 : p / 100, aim && !warm ? [[aim / 100]] : []);
+  $('aim').textContent = !aim ? '' : warm ? '\u00a0' : `Target ${aim} %`; $('why').textContent = why[0].replace('#', aim + ' %');
+  paintParts(s, p, aim, warm);
 
   $('pump').textContent = s.pump_hz == null ? dash : s.pump_hz.toFixed(2) + ' Hz';
   $('fan-rpm').textContent = s.fan_rpm == null ? dash : s.fan_rpm + ' rpm';
@@ -385,6 +385,8 @@ function thermostatWhy(s, p, aim) {
   if (t.limit === 'no_room_temperature' && /^(at_target|ramping)$/.test(s.power_reason)) return ['No room temperature', 'orange'];
   return byThermostat(s, p, aim) && s.room_c != null ? [roomText(s), 'heating'] : null;
 }
+/** The line under the reason in the warm-up: the power that comes after it. */
+const after = (s, aim) => (s.heat_mode !== 'temperature' ? `Then your ${aim} %` : s.thermostat_power && s.thermostat_power.limit === 'no_room_temperature' ? `Then the fallback power of ${aim} %` : `Then the thermostat sets ${aim} %`);
 /** The line under the reason: what holds the thermostat's power; '' while its parts show. */
 function holds(s, p, aim) {
   const t = s.thermostat_power;
@@ -393,11 +395,15 @@ function holds(s, p, aim) {
   if (t.limit === 'max') return `At your maximum of ${aim} %`;
   return t.limit === 'min' ? 'At your minimum' + (t.pauses_at_c == null ? '' : ', pauses at ' + temp(t.pauses_at_c, 1)) : '';
 }
-function paintParts(s, p, aim) {
-  const t = s.thermostat_power, line = $('line'), box = $('parts'), own = t && !byThermostat(s, p, aim) && s.power_reason !== 'ramping';
-  line.hidden = $('open').hidden = !t; box.hidden = !t || !opened;
+function paintParts(s, p, aim, warm) {
+  // In the warm-up the heater goes to its power by itself: no parts, only what comes after it.
+  const t = warm ? null : s.thermostat_power, line = $('line'), box = $('parts'), own = t && !byThermostat(s, p, aim) && s.power_reason !== 'ramping';
+  if (warm) opened = false;
+  // The line keeps its place while there is a target power: the card keeps its height.
+  line.hidden = !aim; $('open').hidden = !t; box.hidden = !t || !opened;
   $('power').classList.toggle('can', !!t); $('open').setAttribute('aria-expanded', opened);
   line.textContent = box.textContent = '';
+  if (warm) line.textContent = after(s, aim);
   if (!t) return;
   const words = own ? '' : holds(s, p, aim), whole = t.limit !== 'no_room_temperature';
   const list = whole ? [['Minimum', t.minimum_percent + ' %', 'grey', 'Minimum power'], ['Thermostat', signed(t.thermostat_percent), 'blue'], ['Boost', signed(t.boost_percent), 'heating', 'Boost below target']] : [];
@@ -484,7 +490,7 @@ $('modes').onclick = async (e) => {
   if (!$('mainView').hidden) poll();
 };
 // The whole card opens the list, and the button in it for a keyboard.
-$('power').onclick = () => { if (last && last.thermostat_power) { opened = !opened; paint(); } };
+$('power').onclick = () => { if (!$('open').hidden) { opened = !opened; paint(); } };
 $('clear').onclick = async () => { await send('/alerts/clear'); if (!$('mainView').hidden) poll(); };
 $('units').onclick = (e) => { const u = e.target.dataset.u; if (!u) return; unit = u; keep(UNIT, u); if (last) paint(); };
 $('signOut').onclick = (e) => { e.preventDefault(); keep(KEY, null); token = null; last = null; poll(); };
