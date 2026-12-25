@@ -382,8 +382,8 @@ function roomText(s) {
 function thermostatWhy(s, p, aim) {
   const t = s.thermostat_power;
   if (!t) return s.power_reason === 'at_target' && s.state === 'heating' ? ['Set by you', 'green'] : null;
-  if (!byThermostat(s, p, aim)) return null;
-  return t.limit === 'no_room_temperature' || s.room_c == null ? ['No room temperature', 'orange'] : [roomText(s), 'heating'];
+  if (t.limit === 'no_room_temperature' && /^(at_target|ramping)$/.test(s.power_reason)) return ['No room temperature', 'orange'];
+  return byThermostat(s, p, aim) && s.room_c != null ? [roomText(s), 'heating'] : null;
 }
 /** The line under the reason: what holds the thermostat's power; '' while its parts show. */
 function holds(s, p, aim) {
