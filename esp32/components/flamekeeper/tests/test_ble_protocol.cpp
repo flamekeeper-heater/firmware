@@ -336,7 +336,8 @@ static void test_state_and_telemetry() {
   ble::encode_state(s, out);
   CHECK_EQ(out[12], uint8_t(Source::TIMER));
   s.ending_source = Source::NONE;
-  CHECK_EQ(ble::encode_telemetry(s, out), 54);
+  CHECK_EQ(ble::encode_telemetry(s, out), 59);
+  CHECK_EQ(out[54], 0);  // no parts
   CHECK(out[45] == 0 && out[46] == 0 && out[47] == 0);  // nothing asked, no trim
   CHECK_EQ(u16(out + 48), 0x8000);                      // no board temperature
   CHECK_EQ(u16(out + 0), 0x8000);

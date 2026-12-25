@@ -85,6 +85,9 @@ enum class SensorKey : uint8_t {
   BOARD_TEMPERATURE,  // the board thermistor (safety MCU)
   FAN_CURRENT,
   PUMP_CURRENT,
+  TARGET_POWER,      // %, unknown with none (off, priming)
+  POWER_FROM_ROOM,   // what the thermostat's power is made of (PowerParts), unknown without parts
+  POWER_FROM_BOOST,
 };
 
 enum class TextKey : uint8_t {
@@ -104,6 +107,7 @@ enum class TextKey : uint8_t {
   SETUP,  // set up, or what a run needs first
   AUX1,   // the wire's function and its state in words
   AUX2,
+  POWER_REASON,  // why the heater runs at its power
 };
 
 // The pins of the AUX wires, from the board's YAML (`aux:`). For each wire: its switch, its voltage

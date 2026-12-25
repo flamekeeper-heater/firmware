@@ -15,7 +15,7 @@
 :root{--bg:#f3f1ed;--card:#fff;--ink:#000;--ink2:#6b6863;--track:rgba(70,58,46,.08);--btn:#fff;--line:rgba(70,58,46,.16);--on:#fff;
 --off:#8e8881;--starting:#b47e12;--heating:#de650f;--fan:#2b92bf;--cooling:#7a6ee0;--priming:#8c6d4a;--fault:#c0161f;
 --off-i:#625e58;--starting-i:#7d570c;--heating-i:#9c4105;--fan-i:#1e6584;--cooling-i:#584cbc;--priming-i:#6b5136;--fault-i:#a9131b;
---blue:#378cdf;--blue-i:#1f64ad;--amber:#a86400;--green:#4a9954;--burn:#246334;--red:#bf2a22;--dred:#8a1a13;--orange:#b8600a;--yellow:#ab830b;--glow:#b23f78;
+--blue:#378cdf;--blue-i:#1f64ad;--amber:#a86400;--green:#4a9954;--burn:#246334;--red:#bf2a22;--dred:#8a1a13;--orange:#b8600a;--yellow:#ab830b;--glow:#b23f78;--grey:#8e8e93;--pale:rgba(222,101,15,.35);
 --caut:#855400;--cwash:rgba(255,176,0,.16);--fwash:rgba(200,22,31,.07);
 font:17px/1.35 -apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,sans-serif;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#0d0c0b;--card:#1c1c1e;--ink:#fff;--ink2:#98989f;--track:rgba(255,244,230,.1);--btn:#2b2a29;--line:rgba(255,244,230,.14);--on:#1b1a18;
@@ -61,6 +61,10 @@ input{background:var(--card);border:1px solid var(--line);border-radius:12px;pad
 .ticks{position:relative;height:1.1rem;font-size:.7rem;font-weight:500;color:var(--ink2)}.ticks span{position:absolute;transform:translateX(-50%)}
 .ticks span:first-child{transform:none}.ticks span:last-child{transform:translateX(-100%);white-space:nowrap}
 .why{font-size:.88rem;margin-top:4px}
+.dot:before{content:"";display:inline-block;width:.55rem;height:.55rem;border-radius:50%;background:var(--d);margin-right:6px}
+#line{min-height:1.35em;margin-top:4px}#line span{white-space:nowrap;margin-right:12px}
+#power.can{cursor:pointer}#open{border:0;background:none;padding:6px;margin:0 -6px 0 4px;color:var(--ink2)}#open[aria-expanded=true] svg{transform:rotate(180deg)}
+#parts{border-top:1px solid var(--line);margin-top:10px;padding-top:4px;font-size:.88rem}#parts .row{padding:5px 0}#parts b{font-weight:600;margin-left:12px;white-space:nowrap}
 .cells{display:flex;justify-content:space-between;margin-top:8px}.cells div:last-child{text-align:right}.cells b{display:block;font-weight:600;font-size:.88rem}
 .two{display:flex}.two .card{flex:1;min-width:0}.two .card+.card{margin-left:12px}
 .two h2{font-size:.88rem;font-weight:400;color:var(--ink2);margin:0}.two h2 svg{color:var(--c)}.two b{display:block;font-size:1.55rem;font-weight:600;white-space:nowrap;margin:4px 0 2px}
@@ -85,6 +89,7 @@ input{background:var(--card);border:1px solid var(--line);border-radius:12px;pad
 <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.500a4 4 0 0 1-.5-8 5.500 5.500 0 0 1 10.500 0 4 4 0 0 1 0 8zM10.500 13h-1a1 1 0 0 0-1 1v.500a1 1 0 0 0 1 1h1M13.500 13h1a1 1 0 0 1 1 1v.500a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V14a1 1 0 0 1 1-1"/></symbol>
 <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12h.01"/></symbol>
 <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4L2.800 19.500h18.400zM12 10v4.500M12 17h.01"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.500l6 6 6-6"/></symbol>
 <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
 </svg>
@@ -136,7 +141,7 @@ input{background:var(--card);border:1px solid var(--line);border-radius:12px;pad
     <div class="card" id="hx"><div class="head"><i class="wash"><svg class="i"><use href="#i-temp"/></svg></i><span>Heat exchanger</span><b></b></div><div class="bar"></div><div class="ticks"></div><p class="sub" id="soot"></p></div>
     <div class="card" id="fuel" style="--c:var(--yellow)"><div class="head"><i class="wash"><svg class="i"><use href="#i-fuel"/></svg></i><span>Fuel</span><b style="color:var(--ink)"></b></div><div class="bar"></div><p class="sub" id="fuelNote"></p></div>
     <div class="card" id="run" style="--c:var(--heating)"><div class="head"><i class="wash"><svg class="i"><use href="#i-flame"/></svg></i><span>This run</span><b style="color:var(--ink)"></b></div><div class="cells"><div><span class="sub">Fuel used</span><b id="used"></b></div><div><span class="sub">Stops at</span><b id="ends"></b></div><div><span class="sub">Started by</span><b id="by"></b></div></div></div>
-    <div class="card" id="power"><div class="head"><i class="wash"><svg class="i"><use href="#i-gauge"/></svg></i><span>Power</span><b></b></div><div class="bar"></div><p class="sub" id="aim" style="text-align:right"></p><p class="why" id="why"></p></div>
+    <div class="card" id="power"><div class="head"><i class="wash"><svg class="i"><use href="#i-gauge"/></svg></i><span>Power</span><b></b><button id="open" aria-expanded="false" aria-controls="parts" aria-label="What makes up the power" hidden><svg class="i"><use href="#i-down"/></svg></button></div><div class="bar"></div><p class="sub" id="aim" style="text-align:right"></p><p class="why" id="why"></p><p class="sub num" id="line" hidden></p><div class="num" id="parts" hidden></div></div>
     <div class="two"><div class="card" style="--c:var(--yellow)"><h2><svg class="i"><use href="#i-drop"/></svg> Fuel pump</h2><b id="pump"></b></div><div class="card" style="--c:var(--fan)"><h2><svg class="i"><use href="#i-fan"/></svg> Fan speed</h2><b id="fan-rpm"></b></div></div>
     <div class="card" id="glow" style="--c:var(--glow)"><div class="head"><i class="wash"><svg class="i"><use href="#i-bolt"/></svg></i><span>Glow plug</span><b></b></div><p class="sub" id="glowNote" style="margin-top:6px"></p></div>
     <div class="card" id="co"><div class="head"><i class="wash"><svg class="i"><use href="#i-cloud"/></svg></i><span>Carbon monoxide</span><b></b></div><div class="bar"></div><div class="ticks"></div><p class="sub" id="coNote"></p></div>
@@ -166,7 +171,7 @@ const WHY = {
 };
 const STEP = { starting: 'Starting', ignition: 'Starting', purge: 'Starting', stopping: 'Stopping', fault: 'Stopped', thermostat_pause: 'Paused' };
 const CO = { not_fitted: 'Not reported', warming_up: 'Warming up', learning: 'Learning clean air', ok: 'Sensor OK', fault: 'Sensor fault' };
-let token = null, last = null, timer = null, unit = 'C', polls = 0, want = null, stale = true;
+let token = null, last = null, timer = null, unit = 'C', polls = 0, want = null, stale = true, opened = false;
 try { token = localStorage.getItem(KEY); unit = localStorage.getItem(UNIT) || (/-US$/i.test(navigator.language) ? 'F' : 'C'); } catch (e) { /* no storage: asked again next time */ }
 const keep = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* no storage */ } };
 
@@ -339,11 +344,12 @@ function paint() {
   $('by').textContent = BY[s.run_started_by] || s.run_started_by;
 
   const p = s.running_power_percent || 0, aim = s.target_power_percent, idle = s.power_reason === 'not_heating';
-  const why = s.power_reason === 'ramping' && p > aim ? ['Easing down to #', 'heating'] : WHY[s.power_reason] || ['Running at ' + p + ' %'];
+  const why = thermostatWhy(s, p, aim) || (s.power_reason === 'ramping' && p > aim ? ['Easing down to #', 'heating'] : WHY[s.power_reason] || ['Running at ' + p + ' %']);
   colour($('power'), why[1]);
   value('power', idle ? 'Off' : p ? p + ' %' : STEP[s.power_reason] || '0 %');
   bar('power', '', idle ? 0 : p / 100, aim ? [[aim / 100]] : []);
   $('aim').textContent = aim ? `Target ${aim} %` : ''; $('why').textContent = why[0].replace('#', aim + ' %');
+  paintParts(s, p, aim);
 
   $('pump').textContent = s.pump_hz == null ? dash : s.pump_hz.toFixed(2) + ' Hz';
   $('fan-rpm').textContent = s.fan_rpm == null ? dash : s.fan_rpm + ' rpm';
@@ -361,6 +367,58 @@ function paint() {
   $('coNote').textContent = alarm ? 'Alarm · heater stopped' : co === 'too_cold' ? 'Too cold to trust the reading' : co === 'ok' && zone === 'amber' ? 'Raised · ventilate the space' : co === 'ok' && zone === 'red' ? 'Alarm level · ventilate the space' : CO[co] || co;
   $('coNote').style.color = alarm || (co === 'ok' && zone === 'red') ? 'var(--red)' : co === 'too_cold' || co === 'fault' || (co === 'ok' && zone === 'amber') ? 'var(--amber)' : '';
   $('volt').textContent = s.supply_v == null ? '' : `Supply ${s.supply_v.toFixed(1)} V`;
+}
+
+// ---- what makes up the thermostat's power (the same words as in the app) ----
+const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n) + ' %';
+/** The heater runs at the thermostat's power, or within 1 % of it on its way: no reason of the heater's own. */
+const byThermostat = (s, p, aim) => s.power_reason === 'at_target' || (s.power_reason === 'ramping' && Math.abs(p - aim) < 2);
+/** "Room 0.1 °C below target", to 0.1 in °F too. */
+function roomText(s) {
+  if (s.room_c == null) return 'Room';
+  const d = Math.round((s.target_c - s.room_c) * (unit === 'F' ? 18 : 10)) / 10;
+  return d ? `Room ${Math.abs(d).toFixed(1)} °${unit} ${d > 0 ? 'below' : 'above'} target` : 'Room at target';
+}
+/** The reason and its colour while the thermostat, or the user's own setting, makes the power; else null. */
+function thermostatWhy(s, p, aim) {
+  const t = s.thermostat_power;
+  if (!t) return s.power_reason === 'at_target' && s.state === 'heating' ? ['Set by you', 'green'] : null;
+  if (!byThermostat(s, p, aim)) return null;
+  return t.limit === 'no_room_temperature' ? ['No room temperature', 'orange'] : [roomText(s), 'heating'];
+}
+/** The line under the reason: what holds the thermostat's power; '' while its parts show. */
+function holds(s, p, aim) {
+  const t = s.thermostat_power;
+  if (t.limit === 'no_room_temperature') return 'Running at the fallback power';
+  if (!byThermostat(s, p, aim) && t.ramp_percent_per_minute) return `Limited to ${t.ramp_percent_per_minute} % per minute`;
+  if (t.limit === 'max') return `At your maximum of ${aim} %`;
+  return t.limit === 'min' ? 'At your minimum' + (t.pauses_at_c == null ? '' : ', pauses at ' + temp(t.pauses_at_c, 1)) : '';
+}
+function paintParts(s, p, aim) {
+  const t = s.thermostat_power, line = $('line'), box = $('parts'), own = t && !byThermostat(s, p, aim) && s.power_reason !== 'ramping';
+  line.hidden = $('open').hidden = !t; box.hidden = !t || !opened;
+  $('power').classList.toggle('can', !!t); $('open').setAttribute('aria-expanded', opened);
+  line.textContent = box.textContent = '';
+  if (!t) return;
+  const words = own ? '' : holds(s, p, aim), whole = t.limit !== 'no_room_temperature';
+  const list = whole ? [['Minimum', t.minimum_percent + ' %', 'grey', 'Minimum power'], ['Room', signed(t.room_percent), 'blue', roomText(s)], ['Boost', signed(t.boost_percent), 'heating', 'Boost below target']] : [];
+  if (whole) {
+    // The bar in pieces up to the running power. A room part below 0 shortens the boost's piece; what is
+    // above the parts, while the power eases down, is pale.
+    const b = $('power').querySelector('.bar'), fill = b.querySelector('i');
+    let left = p, from = 0;
+    const cut = [[t.minimum_percent, 'grey'], [t.room_percent, 'blue'], [t.boost_percent + Math.min(0, t.room_percent), 'heating'], [100, '']].map(([n, c]) => {
+      const size = clamp(n, 0, left), start = from; left -= size; from += size;
+      return `${c ? `var(--${c})` : 'var(--pale)'} ${start / p * 100}% ${from / p * 100}%`;
+    });
+    if (fill) fill.style.background = `linear-gradient(90deg,${cut.join()})`;
+  }
+  const add = (el, text, cls, dot) => { const e = document.createElement(cls === 'b' ? 'b' : 'span'); if (dot) { e.className = 'dot'; e.style.setProperty('--d', `var(--${dot})`); } e.textContent = text; el.appendChild(e); };
+  if (words || own) line.textContent = words;
+  else list.forEach(([name, n, c], i) => { if (!i || !/^0 /.test(n)) add(line, name + ' ' + n, '', c); });
+  const total = [Math.abs(p - aim) < 2 ? 'Power' : 'Target power', aim + ' %'];
+  for (const [name, n, c, full] of list.concat([total])) { const r = document.createElement('div'); r.className = 'row'; add(r, full || name, '', c); add(r, n, 'b'); box.appendChild(r); }
+  box.lastChild.style.fontWeight = 600;
 }
 
 /** The controls work only with a live answer from the board. */
@@ -426,6 +484,8 @@ $('modes').onclick = async (e) => {
   if (ok) $('mins').value = '';
   if (!$('mainView').hidden) poll();
 };
+// The whole card opens the list, and the button in it for a keyboard.
+$('power').onclick = () => { if (last && last.thermostat_power) { opened = !opened; paint(); } };
 $('clear').onclick = async () => { await send('/alerts/clear'); if (!$('mainView').hidden) poll(); };
 $('units').onclick = (e) => { const u = e.target.dataset.u; if (!u) return; unit = u; keep(UNIT, u); if (last) paint(); };
 $('signOut').onclick = (e) => { e.preventDefault(); keep(KEY, null); token = null; last = null; poll(); };

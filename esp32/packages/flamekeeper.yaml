@@ -622,6 +622,12 @@ sensor:
       name: Fan voltage
     power_demand:
       name: Power demand
+    target_power:
+      name: Target power
+    power_from_room:
+      name: Power from room temperature
+    power_from_boost:
+      name: Power from boost
     altitude:
       name: Altitude
     priming_time_left:
@@ -665,6 +671,8 @@ text_sensor:
       name: Fault
     fault_reason:
       name: Fault reason
+    power_reason:
+      name: Power reason
     co_sensor:
       name: CO sensor
     run_started_by:

@@ -259,7 +259,7 @@ text is the English name of this code.
 
 ### Telemetry (`1003`)
 
-Measurements. 54 bytes. Notified at most once a second while the heater is not off, and at most
+Measurements. 59 bytes. Notified at most once a second while the heater is not off, and at most
 every 10 s otherwise.
 
 | Offset | Type | Field |
@@ -293,6 +293,17 @@ every 10 s otherwise.
 | 48 | i16 | board temperature (the safety MCU's thermistor), 0.1 °C (`0x8000` unknown) |
 | 50 | u16 | glow plug target power, W: what the safety MCU asks of the plug, after the input budget (byte 46's reason 10). Byte 12 is less while the plug starts gently, and when the plug cannot take it (a 24 V plug on 12 V, the current limits) |
 | 52 | i16 | room temperature from the HTTP API, 0.1 °C, its offset added (`0x8000`: none, more than 10 minutes old, or the API is off). Firmware before 1.0.4 sends 52 bytes, without it |
+| 54 | u8 | what the thermostat's power (byte 45) is made of, the code: 0 no parts now, 1 the sum of the parts, 2 held at the Thermostat max power setting, 3 held at Thermostat min power, 4 no room temperature (byte 45 is the Power without room temperature setting). An app treats a code it does not know as 0 |
+| 55 | u8 | the power asked of the heater, after the thermostat's ramp, %: while it differs from byte 45, the ramp moves it |
+| 56 | u8 | the minimum part, %: Thermostat min power |
+| 57 | i8 | the room part, %, from the difference to the target: negative above the target |
+| 58 | u8 | the boost part, %: what Boost below target (setting 0x111) has added |
+
+**The thermostat's parts (bytes 54-58).** With codes 1 to 3, bytes 56, 57 and 58 add up to byte 45
+exactly. At a limit (2, 3), the room part is what is left of it inside the limit. With code 4, bytes
+56-58 are 0. The code is 0, and bytes 55-58 have no meaning, while the thermostat does not set the
+power: power mode, before the flame, stopping, cooling down, paused, fan only, priming and off. A record
+shorter than 59 bytes has no parts (firmware 1.0.4 and older): the app shows none.
 
 Power reasons (byte 46). When more than one applies, the first in this order is given: 12, 13, 1,
 11, 2, 3, 4, 5, 9, 10, 8, 7, 6, 0.

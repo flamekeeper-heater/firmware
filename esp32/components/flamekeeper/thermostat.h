@@ -7,6 +7,8 @@
 
 #include <cstdint>
 
+#include "heater.h"
+
 namespace esphome {
 namespace flamekeeper {
 
@@ -54,6 +56,8 @@ class Thermostat {
   float demand() const { return demand_; }
   // The power the controller heads for, before the ramp (min_power..max_power).
   float wanted() const { return wanted_; }
+  // What wanted() is made of; its `asked` is not filled.
+  const PowerParts &parts() const { return parts_; }
 
  protected:
   float clamp_power(float p) const;
@@ -67,6 +71,7 @@ class Thermostat {
   float integral_{0.0f};     // 0..1
   float demand_{0.0f};
   float wanted_{0.0f};
+  PowerParts parts_;
   uint32_t last_ms_{0};
   uint32_t heat_since_ms_{0};  // want_heat last became true
   uint32_t off_since_ms_{0};   // want_heat last became false

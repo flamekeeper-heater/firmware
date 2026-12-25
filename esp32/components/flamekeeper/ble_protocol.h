@@ -32,7 +32,7 @@ enum Board : uint8_t { BOARD_FLAMEKEEPER_REV_A2 = 2 };
 static const size_t INFO_FIXED = 16;
 static const size_t INFO_MAX = INFO_FIXED + 1 + HEATER_NAME_MAX + 3;
 static const size_t STATE_SIZE = 40;
-static const size_t TELEMETRY_SIZE = 54;
+static const size_t TELEMETRY_SIZE = 59;
 // The records revision (Info flags bits 4-7) stays 4 in every 1.x firmware: released apps refuse a board
 // with any other number and show no reading and no control. New fields go at the end of a record, and
 // a capability bit tells of a new function.

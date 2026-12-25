@@ -386,6 +386,16 @@ static void test_thermostat_in_controller() {
   c.tick(t += 1000, true);
   CHECK_EQ(c.status().target_pct, 100);
   CHECK_EQ(c.status().power_reason, uint8_t(fk::PowerReason::RAMPING));
+  // The parts of the target power, and the ramped demand that the heater was sent.
+  CHECK(c.status().power_parts.code == fk::PowerParts::AT_MAX);
+  CHECK_EQ(c.status().power_parts.asked, h.st.power);
+  // Home Assistant's words: the ramp, then the limit that holds the power. The heater's reason wins.
+  fk::Status words = c.status();
+  CHECK(std::strcmp(fk::power_reason_text(words), "Ramping") == 0);
+  words.power_reason = 0;
+  CHECK(std::strcmp(fk::power_reason_text(words), "At maximum") == 0);
+  words.power_reason = 7;
+  CHECK(std::strcmp(fk::power_reason_text(words), "Fan behind") == 0);
   h.st.power_reason = 7;  // the fan is behind
   c.tick(t += 1000, true);
   CHECK_EQ(c.status().power_reason, 7);
@@ -396,6 +406,7 @@ static void test_thermostat_in_controller() {
   h.st.target_pct = 25;
   c.tick(t += 1000, true);
   CHECK_EQ(c.status().target_pct, 25);
+  CHECK(c.status().power_parts.code == fk::PowerParts::NONE);
   h.st.state = HeaterState::HEATING;
   h.st.power_reason = 0;
   CHECK(c.status().heat_mode == fk::HeatMode::TEMPERATURE);
@@ -412,6 +423,7 @@ static void test_thermostat_in_controller() {
   CHECK_EQ(int(c.status().run_source), int(Source::PHONE));
   CHECK(c.status().thermo_paused);  // through the pause's cooldown too
   CHECK_EQ(c.status().power_reason, uint8_t(fk::PowerReason::THERMOSTAT_PAUSE));
+  CHECK(c.status().power_parts.code == fk::PowerParts::NONE);
   h.st.state = HeaterState::OFF;
   // Cool again, but the minimum off time (5 min) holds it.
   c.room().home_assistant(19.0f);

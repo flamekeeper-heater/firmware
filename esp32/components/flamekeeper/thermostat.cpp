@@ -37,6 +37,7 @@ void Thermostat::enable(uint32_t now_ms, float room, float target, float initial
   integral_ = 0.0f;
   demand_ = clamp_power(std::isnan(initial_demand) ? s_.min_power : initial_demand);
   wanted_ = demand_;
+  parts_ = PowerParts{};
   last_ms_ = now_ms;
   want_heat_ = true;
   heat_since_ms_ = now_ms;
@@ -109,8 +110,13 @@ ThermostatOutput Thermostat::update(uint32_t now_ms, float room, float target, b
     }
     float raw = hold(p + integral_, 0.0f, 1.0f);
     wanted = s_.min_power + raw * (s_.max_power - s_.min_power);
+    parts_.code = raw >= 1.0f ? PowerParts::AT_MAX : (raw <= 0.0f ? PowerParts::AT_MIN : PowerParts::SUM);
+    parts_.minimum = uint8_t(std::lround(s_.min_power));
+    parts_.boost = uint8_t(std::lround(integral_ * (s_.max_power - s_.min_power)));
+    parts_.room = int8_t(std::lround(wanted) - parts_.minimum - parts_.boost);
   } else {
     wanted = clamp_power(s_.fallback_power);
+    parts_ = PowerParts{PowerParts::NO_ROOM, 0, 0, 0, 0};
   }
 
   wanted_ = wanted;

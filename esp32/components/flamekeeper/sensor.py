@@ -52,6 +52,11 @@ SENSORS = {
     "fan_voltage": (SensorKey.FAN_VOLTAGE, _s("V", 1, DEVICE_CLASS_VOLTAGE)),
     "glow_plug_current": (SensorKey.GLOW_PLUG_CURRENT, _s("A", 1, DEVICE_CLASS_CURRENT)),
     "power_demand": (SensorKey.POWER_DEMAND, _s("%", 0, icon="mdi:fire")),
+    # The power that the heater heads for, and two of the three parts that it is made of in temperature
+    # mode: the third is the "Thermostat min power" setting. Whole %, sent on a change.
+    "target_power": (SensorKey.TARGET_POWER, _s("%", 0, icon="mdi:bullseye-arrow")),
+    "power_from_room": (SensorKey.POWER_FROM_ROOM, _s("%", 0, icon="mdi:home-thermometer")),
+    "power_from_boost": (SensorKey.POWER_FROM_BOOST, _s("%", 0, icon="mdi:chevron-double-up")),
     "altitude": (SensorKey.ALTITUDE, _s("m", 0, icon="mdi:image-filter-hdr")),
     "priming_time_left": (SensorKey.PRIMING_TIME_LEFT, _s("s", 0, icon="mdi:timer-sand")),
     "carbon_monoxide": (SensorKey.CO, _s("ppm", 0, DEVICE_CLASS_CARBON_MONOXIDE)),

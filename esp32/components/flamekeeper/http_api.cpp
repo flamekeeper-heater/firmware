@@ -478,6 +478,23 @@ std::string HttpApi::status_json() const {
     j.null("room_age_s");
   else
     j.integer("room_age_s", long(age_s));
+  const PowerParts &p = s.power_parts;
+  if (p.code == PowerParts::NONE) {
+    j.null("thermostat_power");
+  } else {
+    static const char *const LIMITS[] = {"", "none", "max", "min", "no_room_temperature"};
+    Json t;
+    t.str("limit", LIMITS[p.code]);
+    t.integer("asked_percent", p.asked);
+    t.integer("minimum_percent", p.minimum);
+    t.integer("room_percent", p.room);
+    t.integer("boost_percent", p.boost);
+    const ThermostatSettings &ts = this->controller_.tuning().thermostat();
+    const float ramp = p.asked < s.target_pct ? ts.ramp_up : p.asked > s.target_pct ? ts.ramp_down : 0.0f;
+    t.maybe_int("ramp_percent_per_minute", ramp > 0.0f ? ramp : NAN);
+    t.number("pauses_at_c", ts.cycle ? s.target_c + ts.stop_above : NAN, 1);
+    j.raw("thermostat_power", t.done());
+  }
   return j.done();
 }
 

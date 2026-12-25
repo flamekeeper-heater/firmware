@@ -102,6 +102,7 @@ struct Status : HeaterStatus {
   int8_t altitude_trim_pct{INT8_MIN};  // the altitude's fuel trim, % (INT8_MIN: off, or no altitude yet; Telemetry)
   int8_t fuel_trim_pct{0};             // the fuel trim in effect: as the pump gets it, else the set trim plus the altitude's
   float altitude_smoothed_m{NAN};      // the smoothed altitude the trim follows
+  PowerParts power_parts;              // what the thermostat's target power is made of (Telemetry)
   uint32_t failsafe_left_s{UINT32_MAX};  // UINT32_MAX = not counting
   // Filled by the board's automation (automation.h)
   uint16_t alerts{0};
@@ -119,6 +120,9 @@ struct Status : HeaterStatus {
   bool support_on{false};        // remote support access is on (State flag bit 7)
   const char *wifi_boot{nullptr};  // what the board read for Wi-Fi at its last start (nullptr: no Wi-Fi)
 };
+
+// Why the heater runs at its power, in words: the heater's own reasons first, then the thermostat's limits.
+const char *power_reason_text(const Status &s);
 
 class Automation;
 class AuxIo;

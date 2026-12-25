@@ -492,9 +492,10 @@ static void records() {
     s.power_reason = 8;
     s.overheat_trim_pct = 12;
     s.board_temp_c = 41.26f;
+    s.power_parts = {fk::PowerParts::SUM, 52, 5, -3, 53};
     uint8_t out[ble::TELEMETRY_SIZE];
     size_t n = ble::encode_telemetry(s, out);
-    CHECK_EQ(n, 54);
+    CHECK_EQ(n, 59);
     Obj e;
     e.add("exchangerC", "187.3").add("supplyV", "12.34").add("fanRpm", "3412").add("pumpHz", "2.8")
         .add("glowW", "76").add("powerPercent", "55").add("faultReason", "8").add("intakeC", "-12")
@@ -505,10 +506,24 @@ static void records() {
         .add("altitudeSmoothedM", "1706").add("targetPercent", "55").add("powerReason", "8")
         .add("overheatTrimPercent", "12").add("boardC", "41.3").add("glowTargetW", "90");
     Obj old = e;
+    // What the thermostat's power is made of: a shorter record has none, code 0 has a code only.
+    auto parts = [](Obj &o, const char *code, const char *asked, const char *min, const char *room, const char *boost) {
+      o.add("thermostatPowerCode", code).add("askedPercent", asked).add("minPartPercent", min);
+      o.add("roomPartPercent", room).add("boostPartPercent", boost);
+    };
     e.add("roomWebApiC", "20.5");
+    Obj bench = e, fallback = e;
+    parts(e, "1", "52", "5", "-3", "53");
     record("telemetry, every value", "telemetry", out, n, e);
+    parts(bench, "null", "null", "null", "null", "null");
+    record("telemetry, 54 bytes (no thermostat power parts)", "telemetry", out, 54, bench);
+    s.power_parts = {fk::PowerParts::NO_ROOM, 52, 0, 0, 0};
+    ble::encode_telemetry(s, out);
+    parts(fallback, "4", "52", "0", "0", "0");
+    record("telemetry, thermostat with no room temperature", "telemetry", out, n, fallback);
     // Firmware 1.0.0 to 1.0.3 sends the first 52 bytes: no reading from the HTTP API.
     old.add("roomWebApiC", "null");
+    parts(old, "null", "null", "null", "null", "null");
     record("telemetry, 52 bytes (firmware before 1.0.4)", "telemetry", out, 52, old);
 
     fk::Status u;  // everything unknown
@@ -523,6 +538,7 @@ static void records() {
         .add("altitudeSmoothedM", "null").add("targetPercent", "0").add("powerReason", "0")
         .add("overheatTrimPercent", "0").add("boardC", "null").add("glowTargetW", "null")
         .add("roomWebApiC", "null");
+    parts(z, "0", "null", "null", "null", "null");
     record("telemetry, everything unknown", "telemetry", out, n, z);
   }
 

@@ -18,6 +18,8 @@ TEXTS = {
     "error": (TextKey.ERROR, "mdi:alert-circle-outline", None),
     # The reason for the fault ("The fan stalled: trying again"), and the state of the CO sensor.
     "fault_reason": (TextKey.FAULT_REASON, "mdi:alert-circle-check-outline", None),
+    # Why the heater runs at its power: a limit of the heater first, then the thermostat's.
+    "power_reason": (TextKey.POWER_REASON, "mdi:gauge", None),
     "co_sensor": (TextKey.CO_SENSOR, "mdi:molecule-co", None),
     "run_started_by": (TextKey.RUN_STARTED_BY, "mdi:account-arrow-right", None),
     "alerts": (TextKey.ALERTS, "mdi:bell-alert", None),

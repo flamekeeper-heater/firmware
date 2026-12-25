@@ -233,6 +233,18 @@ enum class PowerReason : uint8_t {
   FAULT = 12,
   THERMOSTAT_PAUSE = 13
 };
+// What the thermostat's power is made of (Telemetry bytes 54-58), whole %.
+struct PowerParts {
+  enum Code : uint8_t { NONE = 0, SUM = 1, AT_MAX = 2, AT_MIN = 3, NO_ROOM = 4 };
+  Code code{NONE};    // NONE: the power is not the thermostat's now
+  uint8_t asked{0};   // the power asked of the heater, after the thermostat's ramp
+  // Codes 1 to 3: these three add up to the power that the thermostat wants (target_pct). At a limit,
+  // the room part is what is left of it inside the limit. NO_ROOM: all 0, the power is the fallback's.
+  uint8_t minimum{0};
+  int8_t room{0};     // from the difference to the target; negative above the target
+  uint8_t boost{0};   // the integral
+  bool add_up() const { return this->code == SUM || this->code == AT_MAX || this->code == AT_MIN; }
+};
 // Before the flame (the target is the Ignition power), from the reason the safety MCU gives.
 inline bool before_flame(uint8_t reason) {
   return reason == uint8_t(PowerReason::STARTING) || reason == uint8_t(PowerReason::IGNITION) ||

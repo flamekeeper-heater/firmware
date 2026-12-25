@@ -863,9 +863,13 @@ void Controller::refresh_() {
   // while it stops); while the ramp still moves the demand to it, the reason is the ramp's.
   const bool phase_target = s.state == HeaterState::STOPPING || s.state == HeaterState::COOLING ||
                             (s.state == HeaterState::STARTING && before_flame(s.power_reason));
+  s.power_parts = PowerParts{};
   if (s.target_pct != 0 && !phase_target && this->heat_mode_ == HeatMode::TEMPERATURE &&
       this->thermostat_.want_heat()) {
     s.target_pct = uint8_t(std::lround(this->thermostat_.wanted()));
+    s.power_parts = this->thermostat_.parts();
+    if (s.power_parts.code != PowerParts::NONE)
+      s.power_parts.asked = uint8_t(std::lround(this->thermostat_.demand()));
     if (s.power_reason == uint8_t(PowerReason::AT_TARGET) && int(s.target_pct) != this->demand_sent_)
       s.power_reason = uint8_t(PowerReason::RAMPING);
   }
@@ -934,6 +938,21 @@ const char *control_status_name(ControlStatus s) {
     case ControlStatus::NO_REPLY: return "No reply from the heater";
     default: return "Unknown";
   }
+}
+
+const char *power_reason_text(const Status &s) {
+  static const char *const NAMES[] = {
+      "At target",      "Not heating",      "Starting",  "Lighting",           "Clearing the burner",
+      "Warming up",     "Ramping",          "Fan behind", "Heat exchanger hot", "Board hot",
+      "Supply current limit", "Stopping", "Fault",     "Paused: warm enough"};
+  const PowerReason r = PowerReason(s.power_reason);
+  if ((r == PowerReason::AT_TARGET || r == PowerReason::RAMPING) && s.power_parts.code == PowerParts::NO_ROOM)
+    return "No room temperature";
+  if (r == PowerReason::AT_TARGET && s.power_parts.code == PowerParts::AT_MAX)
+    return "At maximum";
+  if (r == PowerReason::AT_TARGET && s.power_parts.code == PowerParts::AT_MIN)
+    return "At minimum";
+  return s.power_reason < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[s.power_reason] : "Unknown";
 }
 
 const char *param_group_name(ParamGroup g) {

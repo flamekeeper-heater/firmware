@@ -361,6 +361,19 @@ static void test_status_readback() {
   r.h.st.co_check_recover = 0xFFFF;  // not known yet
   r.c.refresh();
   CHECK(has(r.a.status_json(), "\"board_c\":21.5,\"recover\":null}"));
+  CHECK(has(r.a.status_json(), "\"thermostat_power\":null"));  // power mode
+  // Temperature mode, 0.5 C below the target: a quarter of the band.
+  CHECK(r.c.set_heat_mode(fk::HeatMode::TEMPERATURE, fk::Source::PHONE).accepted());
+  CHECK(r.c.set_target(20.0f, fk::Source::PHONE).accepted());
+  CHECK(r.c.set_room_source(fk::RoomSource::HOME_ASSISTANT, fk::Source::PHONE).accepted());
+  r.c.room().home_assistant(19.5f);
+  r.h.st.target_pct = 50;
+  r.c.tick(1000, true);
+  r.c.tick(2000, true);
+  s = r.a.status_json();
+  CHECK(has(s, "\"target_power_percent\":26") && has(s, "\"thermostat_power\":{\"limit\":\"none\",\"asked_percent\":"));
+  CHECK(has(s, "\"minimum_percent\":1,\"room_percent\":25,\"boost_percent\":0,"));
+  CHECK(has(s, "\"ramp_percent_per_minute\":10,\"pauses_at_c\":null}"));
   Rig q;  // a check up: no heat run
   q.h.st.state = fk::HeaterState::FAN_ONLY;
   q.h.st.mode = fk::Mode::CHECKUP;

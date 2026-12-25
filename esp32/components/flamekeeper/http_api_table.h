@@ -264,6 +264,15 @@ static const Field STATUS_FIELDS[] = {
             "last update: none, installed, went_back, dropped)}; null on a board that takes no updates")},
     {"room_age_s", Type::INTEGER, "s", true,
      FK_DOC("Seconds since the reading in room_c came; null with none, and for home_assistant and intake")},
+    {"thermostat_power", Type::OBJECT, "%", true,
+     FK_DOC("What the thermostat's target_power_percent is made of: minimum_percent, room_percent (from the "
+            "difference to the target; negative above it) and boost_percent add up to it. limit: none, max or min "
+            "(the power is held at that setting; room_percent is what is left of it inside the limit), or "
+            "no_room_temperature (the power without room temperature; the three are 0). asked_percent is the power "
+            "asked of the heater now: it differs from target_power_percent while the thermostat's ramp moves it, by "
+            "ramp_percent_per_minute (null when no ramp holds it). pauses_at_c is the room temperature at which the "
+            "thermostat pauses the heater (null with Pause when warm off). "
+            "null while the thermostat does not set the power: power mode, before the flame, stopping, paused, no run")},
 };
 static const size_t STATUS_FIELD_COUNT = sizeof(STATUS_FIELDS) / sizeof(STATUS_FIELDS[0]);
 

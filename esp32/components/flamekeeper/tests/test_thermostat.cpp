@@ -372,6 +372,37 @@ static void test_long_gap() {
   CHECK_NEAR(c.update(500000, 19.0f, 20.0f, true).demand, d.update(10000, 19.0f, 20.0f, true).demand, 1e-4);
 }
 
+// The parts add up to the wanted power, also at a limit.
+static void test_parts() {
+  Thermostat t;
+  ThermostatSettings s;
+  s.min_power = 5;
+  s.max_power = 90;
+  s.integral_min = 5;
+  t.set(s);
+  t.enable(0, 19.0f, 20.0f, 5.0f);
+  CHECK(t.parts().code == PowerParts::NONE);
+  uint32_t now = 0;
+  auto at = [&](float room, PowerParts::Code code) {
+    t.update(now += 1000, room, 20.0f, true);
+    const PowerParts &p = t.parts();
+    CHECK(p.code == code);
+    CHECK(p.minimum == 5 && p.minimum + p.room + p.boost == std::lround(t.wanted()));
+    return p;
+  };
+  for (int i = 0; i < 120; i++)
+    at(19.0f, PowerParts::SUM);
+  CHECK(at(19.0f, PowerParts::SUM).boost > 10);
+  const PowerParts over = at(20.1f, PowerParts::SUM);  // above the target, the boost holds the power up
+  CHECK(over.room < 0 && over.boost > 10);
+  CHECK(at(20.0f, PowerParts::SUM).room == 0);
+  CHECK(at(10.0f, PowerParts::AT_MAX).room > 0 && std::lround(t.wanted()) == 90);
+  const PowerParts hot = at(25.0f, PowerParts::AT_MIN);
+  CHECK(hot.room == -hot.boost);
+  t.update(now += 1000, NAN, 20.0f, true);
+  CHECK(t.parts().code == PowerParts::NO_ROOM && t.parts().boost == 0);
+}
+
 // A cold start in a van at 0 C, with the default settings: the air, the walls and a slow thermometer.
 // The room comes to the target and stays under the pause point.
 static void test_cold_start() {
@@ -410,6 +441,7 @@ int main() {
   test_enable_hot();
   test_wrap();
   test_long_gap();
+  test_parts();
   test_cold_start();
   printf("%d checks passed, %d failed\n", checks - failures, failures);
   return failures == 0 ? 0 : 1;

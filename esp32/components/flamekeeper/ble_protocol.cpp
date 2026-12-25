@@ -572,6 +572,11 @@ size_t encode_telemetry(const Status &s, uint8_t *out) {
   put_fixed_i16(out + 48, s.board_temp_c, 10.0f);  // the safety MCU's board thermistor
   put_fixed_u16(out + 50, s.glow_target_w, 1.0f);
   put_fixed_i16(out + 52, s.room_web_c, 10.0f);
+  out[54] = s.power_parts.code;
+  out[55] = s.power_parts.asked;
+  out[56] = s.power_parts.minimum;
+  out[57] = uint8_t(s.power_parts.room);
+  out[58] = s.power_parts.boost;
   return TELEMETRY_SIZE;
 }
 
