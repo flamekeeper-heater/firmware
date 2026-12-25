@@ -146,7 +146,9 @@ Outcome Controller::set_mode_(Mode mode, Source source) {
   } else if (mode == Mode::HEAT && this->heat_mode_ == HeatMode::TEMPERATURE &&
              (before.mode == Mode::OFF || before.mode == Mode::FAN)) {
     float room = this->room_.value(this->now_);
-    this->thermostat_.enable(this->now_, room, this->target_c_, float(this->power_));
+    const float start = float(this->heater_->ignition_power());
+    this->thermostat_.enable(this->now_, room, this->target_c_, start);
+    this->thermostat_.start(start);
     if (!this->thermostat_.want_heat()) {
       // The room is warm enough: the run is on, and the heater starts when the room cools down. Only
       // if the heater can start now; fan only stops.
@@ -680,8 +682,15 @@ void Controller::thermostat_step_(uint32_t now) {
     return;
   }
   float room = this->room_.value(now);
-  if (!this->thermostat_.enabled())
+  const bool warm_up = hs.state == HeaterState::STARTING && hs.power_reason == uint8_t(PowerReason::WARM_UP);
+  if (!this->thermostat_.enabled()) {  // power level to temperature mode in a run: from the power it has
     this->thermostat_.enable(now, room, this->target_c_, hs.power_pct >= 0.0f ? hs.power_pct : float(this->power_));
+    if (warm_up)
+      this->thermostat_.start(float(this->power_));  // the flame is young: what is asked stays
+  }
+  // THM-2: each start until its flame, also a restart after a pause and the heater's own retry.
+  if ((hs.state == HeaterState::STARTING && !warm_up) || (this->thermo_stopped_ && hs.state == HeaterState::OFF))
+    this->thermostat_.start(float(this->heater_->ignition_power()));
   ThermostatOutput out = this->thermostat_.update(now, room, this->target_c_, hs.state == HeaterState::HEATING);
   int demand = int(std::lround(out.demand));
   if (demand != this->demand_sent_) {

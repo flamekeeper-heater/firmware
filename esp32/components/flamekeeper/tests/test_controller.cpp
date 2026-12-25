@@ -356,6 +356,117 @@ static void test_target_hold() {
   CHECK(h.st.mode == Mode::OFF);
 }
 
+// THM-2: a start in temperature mode holds Ignition power until the run, then the ramp takes the
+// demand to the thermostat's power.
+static void test_start_power() {
+  FakeHeater h;
+  fk::Controller c(&h);
+  uint32_t t = 1000;
+  auto wait = [&](int seconds) {
+    for (int i = 0; i < seconds; i++)
+      c.tick(t += 1000, true);
+  };
+  auto phase = [&](HeaterState state, fk::PowerReason reason) {
+    h.st.state = state;
+    h.st.power_reason = uint8_t(reason);
+    h.st.target_pct = 25;  // the heater reports some target: the controller shows the thermostat's
+  };
+  auto start_to_warm_up = [&]() {
+    CHECK_EQ(h.st.power, h.ignition);
+    phase(HeaterState::STARTING, fk::PowerReason::IGNITION);
+    wait(60);
+    CHECK_EQ(h.st.power, h.ignition);
+    phase(HeaterState::STARTING, fk::PowerReason::WARM_UP);
+    wait(30);
+    CHECK_EQ(h.st.power, h.ignition);
+  };
+  auto off = [&]() {
+    c.set_mode(Mode::OFF, Source::PHONE);
+    phase(HeaterState::OFF, fk::PowerReason::NOT_HEATING);
+    wait(1);
+  };
+  c.set_room_source(fk::RoomSource::HOME_ASSISTANT, Source::PHONE);
+  c.param_set(fk::T_INTEGRAL, 0, Source::PHONE);
+  c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
+  c.set_target(20.0f, Source::PHONE);
+  c.set_power(40, Source::PHONE);
+  wait(1);
+
+  // Near the target (11 % wanted): not the Power level of 40 %. The parts tell what comes after.
+  c.room().home_assistant(19.8f);
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  start_to_warm_up();
+  CHECK_EQ(c.status().target_pct, 11);
+  CHECK_EQ(c.status().power_parts.asked, 25);
+  phase(HeaterState::HEATING, fk::PowerReason::AT_TARGET);
+  wait(30);
+  CHECK_EQ(h.st.power, 20);  // 10 % a minute
+  wait(120);
+  CHECK_EQ(h.st.power, 11);
+  off();
+
+  // A cold room, with a new Ignition power. The target, the limits and the room do not move it.
+  h.ignition = 30;
+  c.room().home_assistant(5.0f);
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  start_to_warm_up();
+  c.set_target(5.0f, Source::PHONE);
+  c.param_set(fk::T_MAX_POWER, 10, Source::PHONE);
+  wait(5);
+  CHECK_EQ(h.st.power, 30);
+  c.set_target(20.0f, Source::PHONE);
+  wait(5);
+  CHECK_EQ(h.st.power, 30);
+  phase(HeaterState::HEATING, fk::PowerReason::AT_TARGET);
+  wait(60);
+  CHECK_EQ(h.st.power, 20);  // the max power applies from the run on, on the ramp
+  wait(120);
+  CHECK_EQ(h.st.power, 10);
+  c.param_set(fk::T_MAX_POWER, 100, Source::PHONE);
+  wait(60);
+  CHECK_EQ(h.st.power, 20);
+  off();
+
+  // No room temperature: the same start, then the fallback power.
+  c.room().home_assistant(NAN);
+  c.param_set(fk::T_FALLBACK, 15, Source::PHONE);
+  CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+  start_to_warm_up();
+  phase(HeaterState::HEATING, fk::PowerReason::AT_TARGET);
+  wait(120);
+  CHECK_EQ(h.st.power, 15);
+
+  // A restart after a pause.
+  c.param_set(fk::T_CYCLE, 1, Source::PHONE);
+  c.room().home_assistant(23.0f);
+  wait(11 * 60);
+  CHECK(h.st.mode == Mode::OFF && c.status().thermo_paused);
+  phase(HeaterState::OFF, fk::PowerReason::NOT_HEATING);
+  wait(6 * 60);
+  c.room().home_assistant(18.0f);
+  wait(1);
+  CHECK(h.st.mode == Mode::HEAT);
+  start_to_warm_up();
+  off();
+
+  // From power level to temperature mode: before the flame the start's power, in the warm-up what was
+  // asked, in the run the running power.
+  c.param_set(fk::T_CYCLE, 0, Source::PHONE);
+  for (int when = 0; when < 3; when++) {
+    c.set_heat_mode(fk::HeatMode::POWER, Source::PHONE);
+    CHECK(c.set_mode(Mode::HEAT, Source::PHONE).accepted());
+    CHECK_EQ(h.st.power, 40);
+    phase(when == 2 ? HeaterState::HEATING : HeaterState::STARTING,
+          when == 0 ? fk::PowerReason::IGNITION : when == 1 ? fk::PowerReason::WARM_UP : fk::PowerReason::AT_TARGET);
+    h.st.power_pct = when == 2 ? 40.0f : 12.0f;
+    wait(1);
+    c.set_heat_mode(fk::HeatMode::TEMPERATURE, Source::PHONE);
+    wait(1);
+    CHECK_EQ(h.st.power, when == 0 ? 30 : 40);
+    off();
+  }
+}
+
 static void test_thermostat_in_controller() {
   FakeHeater h;
   fk::Controller c(&h);
@@ -1118,6 +1229,7 @@ int main() {
   test_room();
   test_target_hold();
   test_altitude_and_events();
+  test_start_power();
   test_thermostat_in_controller();
   test_thermostat_safety();
   test_tuning_params();

@@ -475,6 +475,9 @@ class Heater {
   virtual float max_target() const { return 35.0f; }
 
   virtual Outcome set_mode(Mode mode) = 0;  // PRIME starts priming
+  // The power that the heater lights at, %: its "Ignition power" setting, or that setting's default (25)
+  // while the board has not read it.
+  virtual uint8_t ignition_power() const { return 25; }
   virtual Outcome set_power_demand(uint8_t percent) = 0;  // 1..100, 1 the low end of the range
   virtual Outcome set_target(float celsius) = 0;
   virtual Outcome stop_prime() { return Outcome::refuse(Result::NOT_SUPPORTED, "stop priming is not supported"); }

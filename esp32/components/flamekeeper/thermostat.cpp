@@ -27,13 +27,15 @@ void Thermostat::set(const ThermostatSettings &in) {
   s.start_below = non_negative(s.start_below);
   s.fallback_power = hold(s.fallback_power, float(s.POWER_MIN), float(s.POWER_MAX));
   s_ = s;
-  demand_ = clamp_power(demand_);
+  if (!start_held_)
+    demand_ = clamp_power(demand_);
 }
 
 float Thermostat::clamp_power(float p) const { return hold(p, s_.min_power, s_.max_power); }
 
 void Thermostat::enable(uint32_t now_ms, float room, float target, float initial_demand) {
   enabled_ = true;
+  start_held_ = false;
   integral_ = 0.0f;
   demand_ = clamp_power(std::isnan(initial_demand) ? s_.min_power : initial_demand);
   wanted_ = demand_;
@@ -54,6 +56,11 @@ void Thermostat::enable(uint32_t now_ms, float room, float target, float initial
 void Thermostat::disable() {
   enabled_ = false;
   want_heat_ = false;
+}
+
+void Thermostat::start(float demand) {
+  demand_ = demand;
+  start_held_ = true;
 }
 
 void Thermostat::target_changed(uint32_t now_ms) {
@@ -88,7 +95,6 @@ ThermostatOutput Thermostat::update(uint32_t now_ms, float room, float target, b
         want_heat_ = true;
         heat_since_ms_ = now_ms;
         integral_ = 0.0f;
-        demand_ = s_.min_power;
       }
     }
   }
@@ -131,8 +137,11 @@ ThermostatOutput Thermostat::update(uint32_t now_ms, float room, float target, b
       else
         demand_ = demand_ - wanted <= step ? wanted : demand_ - step;
     }
+    if (demand_ == clamp_power(demand_))
+      start_held_ = false;  // the ramp brought it between the limits
   }
-  demand_ = clamp_power(demand_);
+  if (!start_held_)
+    demand_ = clamp_power(demand_);
   return {true, demand_};
 }
 

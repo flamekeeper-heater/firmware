@@ -490,7 +490,8 @@ std::string HttpApi::status_json() const {
     t.integer("thermostat_percent", p.room);
     t.integer("boost_percent", p.boost);
     const ThermostatSettings &ts = this->controller_.tuning().thermostat();
-    const float ramp = p.asked < s.target_pct ? ts.ramp_up : p.asked > s.target_pct ? ts.ramp_down : 0.0f;
+    const float ramp = s.state != HeaterState::HEATING ? 0.0f  // a start holds its power
+                       : p.asked < s.target_pct ? ts.ramp_up : p.asked > s.target_pct ? ts.ramp_down : 0.0f;
     t.maybe_int("ramp_percent_per_minute", ramp > 0.0f ? ramp : NAN);
     t.number("pauses_at_c", ts.cycle ? s.target_c + ts.stop_above : NAN, 1);
     j.raw("thermostat_power", t.done());

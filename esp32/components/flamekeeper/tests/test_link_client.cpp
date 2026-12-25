@@ -405,6 +405,7 @@ static void test_phase_target() {
   r.run(150);
   CHECK(r.mcu.state == 2);
   CHECK(r.st().state == HeaterState::STARTING && r.st().target_pct == 20 && r.st().power_reason == 3);
+  CHECK(r.client.ignition_power() == 20);  // as read, not the default
   r.run(1000);
   CHECK(r.mcu.state == 3 && r.st().target_pct == 60);
   CHECK(r.client.set_mode(Mode::OFF).accepted());

@@ -48,6 +48,8 @@ class FakeHeater : public fk::Heater {
     st.mode = m;
     return fk::Outcome::ok();
   }
+  uint8_t ignition{25};
+  uint8_t ignition_power() const override { return ignition; }
   fk::Outcome set_power_demand(uint8_t percent) override {
     st.power = percent;
     return fk::Outcome::ok();

@@ -689,6 +689,11 @@ Outcome LinkClient::set_mode(Mode mode) {
   return Outcome::ok();
 }
 
+uint8_t LinkClient::ignition_power() const {
+  const Param *p = this->param_(IGNITION_POWER_ID);
+  return p != nullptr && (p->value.flags & LINK_PARAM_KNOWN) ? uint8_t(p->value.value) : Heater::ignition_power();
+}
+
 Outcome LinkClient::set_power_demand(uint8_t percent) {
   this->power_ = percent < 1 ? 1 : (percent > 100 ? 100 : percent);
   return Outcome::ok();

@@ -39,9 +39,12 @@ class Thermostat {
   void set(const ThermostatSettings &s);
   const ThermostatSettings &settings() const { return s_; }
 
-  // The user switched heat on in thermostat mode.
+  // The user switched heat on in thermostat mode. The limits hold initial_demand.
   void enable(uint32_t now_ms, float room, float target, float initial_demand);
   void disable();
+  // THM-2: the demand of a start, held as it is until the heater burns: the limits, the room and the
+  // target do not move it. From then on it goes to the wanted power on the ramp.
+  void start(float demand);
   // A person changed the target: no stop for TARGET_HOLD_MS, so a turn of the dial past a low value
   // does not cost a cooldown and a new start. The demand goes down on its ramp meanwhile.
   static const uint32_t TARGET_HOLD_MS = 60 * 1000;
@@ -66,6 +69,7 @@ class Thermostat {
   bool enabled_{false};
   bool want_heat_{false};
   bool off_expired_{false};  // min_off_s already satisfied (enable() above the stop threshold)
+  bool start_held_{false};   // the demand is a start's: not held to the limits yet
   bool target_held_{false};  // target_changed() was less than TARGET_HOLD_MS ago
   uint32_t target_ms_{0};
   float integral_{0.0f};     // 0..1

@@ -294,7 +294,7 @@ every 10 s otherwise.
 | 50 | u16 | glow plug target power, W: what the safety MCU asks of the plug, after the input budget (byte 46's reason 10). Byte 12 is less while the plug starts gently, and when the plug cannot take it (a 24 V plug on 12 V, the current limits) |
 | 52 | i16 | room temperature from the HTTP API, 0.1 °C, its offset added (`0x8000`: none, more than 10 minutes old, or the API is off). Firmware before 1.0.4 sends 52 bytes, without it |
 | 54 | u8 | what the thermostat's power (byte 45) is made of, the code: 0 no parts now, 1 the sum of the parts, 2 held at the Thermostat max power setting, 3 held at Thermostat min power, 4 no room temperature (byte 45 is the Power without room temperature setting). An app treats a code it does not know as 0 |
-| 55 | u8 | the power asked of the heater, after the thermostat's ramp, %: while it differs from byte 45, the ramp moves it |
+| 55 | u8 | the power asked of the heater, after the thermostat's ramp, %: while it differs from byte 45 in the run, the ramp moves it. In the warm-up it is the Ignition power setting, held until the run |
 | 56 | u8 | the minimum part, %: Thermostat min power |
 | 57 | i8 | the thermostat part, %, from the difference to the target: negative above the target |
 | 58 | u8 | the boost part, %: what Boost below target (setting 0x111) has added |

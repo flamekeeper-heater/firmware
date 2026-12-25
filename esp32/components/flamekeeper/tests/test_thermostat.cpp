@@ -274,9 +274,10 @@ static void test_cycle_restart_resets() {
   CHECK(t.demand() > 60.0f);
   t.update(now += 1000, 22.0f, 20.0f, true);
   CHECK(!t.want_heat());
+  t.start(5.0f);
   ThermostatOutput o = t.update(now += 1000, 18.0f, 20.0f, true);
   CHECK(o.want_heat);
-  CHECK_NEAR(o.demand, 10.1, 1e-3);  // the restart begins at min_power, then one ramp step
+  CHECK_NEAR(o.demand, 5.1, 1e-3);  // from the start's power, below min_power, one ramp step
   // Cycle off: never stops.
   Thermostat u;
   u.set(plain());

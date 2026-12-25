@@ -153,6 +153,7 @@ class LinkClient : public Heater {
   static const uint32_t AUTO_NOT_COLD_MS = 60000;  // the MCU answered "not off": not a try
   const char *firmware_update_text() const override;
   Outcome set_mode(Mode mode) override;
+  uint8_t ignition_power() const override;
   Outcome set_power_demand(uint8_t percent) override;
   Outcome set_target(float celsius) override;
   Outcome stop_prime() override;

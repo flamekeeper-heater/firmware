@@ -270,7 +270,8 @@ static const Field STATUS_FIELDS[] = {
             "(the power is held at that setting; thermostat_percent is what is left of it inside the limit), or "
             "no_room_temperature (the power without room temperature; the three are 0). asked_percent is the power "
             "asked of the heater now: it differs from target_power_percent while the thermostat's ramp moves it, by "
-            "ramp_percent_per_minute (null when no ramp holds it). pauses_at_c is the room temperature at which the "
+            "ramp_percent_per_minute (null when no ramp holds it). In the warm-up asked_percent is the Ignition "
+            "power setting. pauses_at_c is the room temperature at which the "
             "thermostat pauses the heater (null with Pause when warm off). "
             "null while the thermostat does not set the power: power mode, before the flame, stopping, paused, no run")},
 };
