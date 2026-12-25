@@ -20,7 +20,8 @@ struct Entry {
 };
 
 // Raw value = the shown value x 10^decimals. Each setting has a Home Assistant entity with the same
-// name, range and step (packages/flamekeeper.yaml; tests/test_controller.cpp checks).
+// name, range and step (packages/flamekeeper.yaml; tests/test_controller.cpp checks). Only T_INTEGRAL
+// has another name there: Home Assistant derives the entity id from the name.
 constexpr Entry TABLE[] = {
     {{T_FUEL_TRIM, BOARD, Unit::PERCENT, 0, -LINK_TRIM_MAX_PCT, LINK_TRIM_MAX_PCT, 1, "Fuel trim", G::FUEL_PUMP, L::BASIC},
      "Adds or removes fuel at every power level. Less if the exhaust smokes; more if the flame goes out. 0 after a restart."},
@@ -28,8 +29,8 @@ constexpr Entry TABLE[] = {
      "Adds or removes fan speed at every power level. More air burns cleaner; less is quieter. 0 after a restart."},
     {{T_BAND, BOARD, Unit::CELSIUS_DIFFERENCE, 1, 5, 100, 5, "Thermostat band", G::THERMOSTAT, L::BASIC},
      "How far below the target the room must be for full power. Smaller reacts harder; larger is gentler."},
-    {{T_INTEGRAL, BOARD, Unit::MINUTES, 0, 0, 120, 1, "Thermostat catch-up time", G::THERMOSTAT, L::EXPERT},
-     "Below target, adds as much power again as the gap gives in this time. Shorter catches up faster, may overshoot; 0: off."},
+    {{T_INTEGRAL, BOARD, Unit::MINUTES, 0, 0, 120, 1, "Boost below target", G::THERMOSTAT, L::EXPERT},
+     "Adds power little by little while the room stays below the target. 60 is slow, 30 medium, 15 fast; 0: off."},
     {{T_MIN_POWER, BOARD, Unit::PERCENT, 0, 1, 100, 1, "Thermostat min power", G::THERMOSTAT, L::BASIC},
      "The least power the thermostat asks for. Higher keeps the heater cleaner; lower holds a mild room more evenly."},
     {{T_MAX_POWER, BOARD, Unit::PERCENT, 0, 1, 100, 1, "Thermostat max power", G::THERMOSTAT, L::BASIC},

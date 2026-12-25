@@ -380,7 +380,7 @@ number:
     icon: mdi:arrow-expand-horizontal
   - platform: flamekeeper
     type: parameter
-    name: Thermostat catch-up time
+    name: Thermostat catch-up time  # "Boost below target" in the table: a rename makes a new entity
     parameter: 0x111
     min_value: 0
     max_value: 120

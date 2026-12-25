@@ -649,14 +649,16 @@ static void test_tuning_params() {
   // that the record does not have keeps its default. An out-of-range value is held to its range.
   fk::Tuning::Store old{};
   old.check = fk::Tuning::STORE_CHECK;
-  old.count = 3;
+  old.count = 4;
   old.items[0] = {fk::T_BAND, 30};
   old.items[1] = {0x1FF, 7};             // no such setting
   old.items[2] = {fk::B_CUTOFF, 9999};   // held to 28.0 V
+  old.items[3] = {fk::T_INTEGRAL, 0};    // off, not the default
   FakeHeater h5;
   fk::Controller c5(&h5);
   c5.load_tuning(old);
   CHECK(c5.param_get(fk::T_BAND, v) && v.value == 30);
+  CHECK(c5.param_get(fk::T_INTEGRAL, v) && v.value == 0);
   CHECK(c5.param_get(fk::B_CUTOFF, v) && v.value == 280);
   CHECK(c5.param_get(fk::F_PUMP_SIZE, v) && v.value == 220);  // not in the record: default
   old.count = fk::Tuning::STORE_MAX + 1;
@@ -711,7 +713,7 @@ static void test_tuning_params() {
 }
 
 // Every board setting has its Home Assistant entity in packages/flamekeeper.yaml, with the
-// setting's name, and for a number its range and step: a switch for an on/off setting.
+// setting's name (one exception), and for a number its range and step: a switch for an on/off setting.
 static void test_home_assistant_names() {
   struct Item {
     std::string section, name;
@@ -775,8 +777,10 @@ static void test_home_assistant_names() {
       continue;
     }
     const Item &e = it->second;
-    if (e.name != pi.name) {
-      std::printf("FAIL 0x%X: Home Assistant \"%s\", the table \"%s\"\n", pi.id, e.name.c_str(), pi.name);
+    // The one entity with a name of its own: a rename makes a new entity.
+    const char *name = pi.id == fk::T_INTEGRAL ? "Thermostat catch-up time" : pi.name;
+    if (e.name != name) {
+      std::printf("FAIL 0x%X: Home Assistant \"%s\", expected \"%s\"\n", pi.id, e.name.c_str(), name);
       g_failures++;
     }
     if (pi.unit == fk::Unit::ON_OFF) {

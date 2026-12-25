@@ -30,6 +30,7 @@ using namespace esphome::flamekeeper;
 
 static ThermostatSettings plain() {
   ThermostatSettings s;
+  s.integral_min = 0;
   s.ramp_up = 0;  // most tests check the static mapping; test_ramps checks the ramps
   s.ramp_down = 0;
   return s;
@@ -371,6 +372,31 @@ static void test_long_gap() {
   CHECK_NEAR(c.update(500000, 19.0f, 20.0f, true).demand, d.update(10000, 19.0f, 20.0f, true).demand, 1e-4);
 }
 
+// A cold start in a van at 0 C, with the default settings: the air, the walls and a slow thermometer.
+// The room comes to the target and stays under the pause point.
+static void test_cold_start() {
+  Thermostat t;
+  ThermostatSettings s;
+  s.cycle = true;
+  t.set(s);
+  double air = 0, walls = 0, sensor = 0, top = 0;
+  uint32_t now = 0;
+  t.enable(0, 0.0f, 20.0f, 1.0f);
+  for (int i = 0; i < 6 * 3600; i++) {
+    const bool burning = i > 240;
+    const float demand = t.update(now += 1000, float(sensor), 20.0f, burning).demand;
+    const double heat = burning ? 1000 + 4000 * (demand - 1) / 99 : 0;  // W
+    const double to_walls = 150 * (air - walls);
+    air += (heat - to_walls - 100 * air) / 1e5;
+    walls += to_walls / 1e6;
+    sensor += (air - sensor) / 180;
+    top = std::fmax(top, sensor);
+  }
+  CHECK(t.want_heat());
+  CHECK(top < 20.5);
+  CHECK_NEAR(sensor, 20.0, 0.1);
+}
+
 int main() {
   test_sanitise();
   test_proportional();
@@ -384,6 +410,7 @@ int main() {
   test_enable_hot();
   test_wrap();
   test_long_gap();
+  test_cold_start();
   printf("%d checks passed, %d failed\n", checks - failures, failures);
   return failures == 0 ? 0 : 1;
 }

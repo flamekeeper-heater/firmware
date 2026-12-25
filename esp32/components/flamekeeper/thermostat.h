@@ -12,7 +12,7 @@ namespace flamekeeper {
 
 struct ThermostatSettings {
   float band{2.0f};           // degrees C of error that moves the proportional term from 0 to 100 %
-  float integral_min{0.0f};   // integral (reset) time in minutes; 0 = proportional only
+  float integral_min{30.0f};  // integral (reset) time in minutes; 0 = proportional only
   float min_power{1.0f};      // demand limits, percent (1..100, 1 the low end)
   float max_power{100.0f};
   float ramp_up{10.0f};       // slew limits, percent per minute (0 = unlimited)
