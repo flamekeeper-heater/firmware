@@ -28,7 +28,7 @@ static const uint32_t APP_END = G030_APP_END;      // 0x0800F000
 static const uint32_t RAM_BASE = G030_RAM_BASE;
 static const uint32_t RAM_END = G030_RAM_END;
 // The option bytes: double words, the value in the low word and its complement in the high word.
-// UNVERIFIED (WDG-13): the bootloader reads and writes this area in this layout, and its length.
+// The bootloader reads and writes this area in this layout (WDG-13).
 static const uint32_t OPTION_BASE = G030_OPTION_BASE;
 static const uint16_t OPTION_SIZE = 128;
 // FLASH_OPTR, the first option word.
@@ -81,7 +81,7 @@ class Stm32Boot {
   // page 30. If not, returns false and sends nothing.
   bool write(uint32_t address, const uint8_t *data, uint16_t len);
   // Write Memory to the option bytes (the full area, OPTION_SIZE bytes). The bootloader resets the
-  // MCU after its ACK. UNVERIFIED (WDG-13).
+  // MCU after its ACK (WDG-13).
   bool write_options(const uint8_t *data, uint16_t len);
   // Extended Erase of application pages (0..29), never a mass or bank erase. If not, false.
   bool erase(const uint16_t *pages, uint8_t count);

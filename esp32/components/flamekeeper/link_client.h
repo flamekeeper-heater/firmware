@@ -30,7 +30,7 @@ class LinkTransport {
 enum class McuJob : uint8_t {
   UPDATE,         // install the firmware image this build carries
   READ_OPTIONS,   // read the option bytes
-  WRITE_OPTIONS,  // write the option bits WDG-1 asks for (UNVERIFIED, WDG-13)
+  WRITE_OPTIONS,  // write the option bits WDG-1 asks for (WDG-13)
   FIRST_INSTALL,  // at a power-on start: an MCU in its ROM loader with page 0 erased (WDG-17)
 };
 

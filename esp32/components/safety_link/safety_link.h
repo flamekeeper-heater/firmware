@@ -41,7 +41,7 @@ class SafetyLink : public Component, public uart::UARTDevice, public fk::BootPor
     const uint8_t version[3] = {major, minor, patch};
     this->updater_.set_image(data, size, version);
   }
-  // For a YAML lambda at bring-up: the option bytes (WDG-1). The write is UNVERIFIED (WDG-13).
+  // For a YAML lambda at bring-up: the option bytes (WDG-1).
   fk::Outcome read_option_bytes() { return this->start_mcu_job(fk::McuJob::READ_OPTIONS); }
   fk::Outcome write_option_bytes() { return this->start_mcu_job(fk::McuJob::WRITE_OPTIONS); }
 

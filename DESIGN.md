@@ -286,7 +286,7 @@ cuts keep their speed.
 `stm32/hal/` is that interface on the STM32G030's registers (no vendor HAL, no C library), with the
 start-up code, the linker script and `main`. It runs on the first rev A2 boards. Some details still
 need a check on the chip, each marked UNVERIFIED in the code: among them the interrupt latencies
-of the ADC, and the option-byte write (WDG-13).
+of the ADC.
 
 `stm32/bringup/` is the bring-up image (`build.sh bringup`): the production start-up, board layer
 and core, plus a text console on the link UART that sits between the board layer and the chip's
@@ -342,9 +342,9 @@ HELLO text is not the version in `stm32/core/safety.h`. An update:
   with every output off, and the update can be run again: the ESP32 remembers it over a restart
   and takes the MCU without `UPDATE_PREPARE` once it has been silent for 5 s.
 - Writing the option bytes (the watchdog in hardware, boot from the BOOT0 pin) is a separate step,
-  not part of an update, and not yet proven on a chip.
+  not part of an update. The first install on a blank STM32 does it before the image (WDG-13, WDG-17).
 
-In production a blank STM32 is programmed over SWD instead (`stm32/tools/program.py`: the image,
+A blank STM32 can also be programmed over SWD (`stm32/tools/program.py`: the image,
 then the option bytes, then an option reload, all by register writes as RM0454 describes), and
 `factory_test.py` runs the bring-up console's checks on a fixture before the production image goes
 on; each board's report is named by its unique id.

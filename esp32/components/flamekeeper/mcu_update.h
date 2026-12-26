@@ -48,9 +48,8 @@
 //
 // The option bytes (WDG-1, WDG-13) are a separate, explicit job, not part of an update.
 // READ_OPTIONS reads FLASH_OPTR. WRITE_OPTIONS writes the bits that WDG-1 asks for and reads them
-// back. UNVERIFIED until a test on the first board: the bootloader accepts Write Memory at
-// 0x1FFF7800, the layout of the area (value and complement for each double word) and its length,
-// and the reset that the MCU does after the write.
+// back. The area is at 0x1FFF7800, with value and complement for each double word. The MCU resets
+// after the write.
 //
 // Plain C++. Host tests in tests/test_mcu_update.cpp use a simulated STM32 bootloader.
 #pragma once

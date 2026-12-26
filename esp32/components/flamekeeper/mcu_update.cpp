@@ -630,7 +630,7 @@ void McuUpdate::command_ok_(uint32_t now) {
         this->leave_by_go_(now);
         return;
       }
-      // WRITE_OPTIONS. UNVERIFIED (WDG-13): the area holds value and complement for each double word.
+      // WRITE_OPTIONS (WDG-13): the area holds value and complement for each double word.
       if ((this->optr_ & g030::OPTR_RDP) != g030::RDP_LEVEL_0) {
         this->fail_(now, "the chip's read-out protection is on: option bytes not written");
         return;
