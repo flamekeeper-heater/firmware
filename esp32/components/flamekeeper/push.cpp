@@ -476,7 +476,6 @@ bool PushEngine::live_send_(uint8_t event, uint8_t flags, uint32_t run_id, const
     if (!this->relay_.send_control(m, sizeof(m)))
       return false;
     seq++;
-    this->live_sent_++;
   }
   this->live_sent_ms_ = now == 0 ? 1 : now;
   if (run_id == this->live_card_) {  // not the unsent end of an earlier card

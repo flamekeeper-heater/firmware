@@ -295,8 +295,6 @@ static uint32_t glow_window_ms(const burn *b) {
   return sum;
 }
 
-uint16_t burn_glow_window_s(const burn *b) { return (uint16_t) (glow_window_ms(b) / 1000u); }
-
 /* GLW-1: on a 12 V supply an attempt may glow as long as its settings ask, the stop glow included;
  * on 24 V, glow_attempt_max_s. */
 static uint32_t glow_attempt_cap_ms(const burn *b) {

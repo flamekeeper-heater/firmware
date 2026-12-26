@@ -254,7 +254,6 @@ class FlamekeeperHub : public Component {
   struct ZoneName {
     char name[Automation::ZONE_NAME_MAX + 1];
   };
-  uint32_t app_clock_ms_{0};
   std::string alerts_text_;
   char reason_text_[128]{};
   char heater_log_text_[200]{};  // TextKey::LAST_HEATER_FAULT

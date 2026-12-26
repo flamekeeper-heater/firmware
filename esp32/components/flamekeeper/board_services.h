@@ -191,7 +191,6 @@ class BoardServices : public BoardSettings, public SupportControl {
   std::vector<std::function<void(uint32_t)>> pin_cbs_;
   std::vector<std::function<void(const uint8_t *, size_t)>> record_cbs_;
   std::function<void()> forget_bonds_;
-  bool resetting_{false};
   bool bluetooth_settled_{false};
   std::unique_ptr<RelayClient> relay_;
   ESPPreferenceObject relay_pref_;

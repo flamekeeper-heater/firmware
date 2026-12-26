@@ -8,12 +8,12 @@ air heaters. The current hardware revision is rev A2. The board has two processo
 - an **STM32G030 safety MCU** that owns the burn: the start and stop sequences, the glow plug,
   fuel pump and fan, and every fault check. The ESP32 can only ask it for things.
 
-This repository holds the ESP32 firmware (ESPHome on ESP-IDF) and the C code shared with the
-safety MCU (the link protocol between the two, and the CO alarm).
+This repository holds the firmware of both: ESPHome on ESP-IDF for the ESP32, and C for the
+safety MCU.
 
-> **Status: in development.** The first rev A2 boards are built and run a heater, with the safety
-> MCU firmware on their STM32. The app protocol may still change. The install steps below have
-> not been tried on a real board.
+The version tags are the releases that the app installs. From 1.0.0 on, the app protocol, the HTTP
+API and the Home Assistant entities change only by addition ([PROTOCOL.md](PROTOCOL.md),
+Versioning).
 
 ## What it does
 
@@ -33,7 +33,7 @@ safety MCU (the link protocol between the two, and the CO alarm).
 | `esp32/flamekeeper-rev-a2.yaml` | The board configuration (rev A2). Build this. |
 | `esp32/packages/flamekeeper.yaml` | Everything shared: the hub, Bluetooth, Wi-Fi and every Home Assistant entity. |
 | `esp32/components/` | The ESPHome components. `flamekeeper/` is the core: plain C++ with host tests. |
-| `esp32/tools/` | Signing, release, network flashing and a QEMU boot test. |
+| `esp32/tools/` | Signing, release, USB and network flashing, provisioning and a QEMU boot test. |
 | `esp32/keys/` | The project's public release key. |
 | `stm32/` | The safety MCU firmware: its core (`core/`: the burn sequencer, the glow pulse planner, the fan controller, the pump stroke driver, the interlock self-tests, the glow plug type check, the parameter table and the link glue), host-tested against a heater model; the board layer (`board/`) and the STM32G030 driver (`hal/`), which run on the first rev A2 boards. |
 | `common/` | C99 shared with the safety MCU: the link codec (`link/`), the CO alarm (`co/`), the STM32G030's flash map and option bits (`g030/`), and the host tests' checks (`test/`). |
@@ -154,7 +154,8 @@ and runs single, time-limited uses of each stage through the same drivers and in
 
 ## Production
 
-Two tools in `stm32/tools/`, neither tried on a chip yet. They need an SWD probe (ST-Link, CMSIS-DAP
+Two tools in `stm32/tools/`. `program.py` has programmed a rev A2 board; `factory_test.py` has not
+run on one yet. They need an SWD probe (ST-Link, CMSIS-DAP
 or J-Link) on J_DEBUG pins 1-5 (GND, V3V3, SWDIO, SWCLK, NRST), with the ESP32 kept off the
 STM32's boot pin, and [pyocd](https://pyocd.io), which uv fetches:
 

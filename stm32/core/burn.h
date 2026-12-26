@@ -345,8 +345,6 @@ uint8_t burn_power_pct(const burn *b);
 uint8_t burn_power_cap(const burn *b, int16_t board_c10);
 /* Seconds of priming left (0 when not priming). */
 uint16_t burn_prime_left_s(const burn *b, uint32_t now);
-/* Glow seconds counted in the last 10 minutes. */
-uint16_t burn_glow_window_s(const burn *b);
 /* 1 from a start until a stop request: the dead-man stops an active run. */
 int burn_active(const burn *b);
 /* 1 from ignition until the stop: fuel has gone in (the run time counts). */

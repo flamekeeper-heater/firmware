@@ -253,7 +253,6 @@ class Controller : public HeaterListener {
   bool set_ha_entity(const char *id, size_t len);  // false: not valid, nothing changed
   const char *ha_entity() const { return this->ha_entity_; }
   bool ha_connected() const { return this->ha_connected_; }  // as at the last tick
-  bool bluetooth_room() const { return this->bluetooth_room_; }
   // A board firmware update runs (board_update.h): the board refuses every start, from any source.
   void set_board_updating(bool on) {
     this->board_updating_ = on;

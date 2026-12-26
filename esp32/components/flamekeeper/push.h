@@ -107,8 +107,6 @@ class PushEngine : public PushControl {
 
   // The number of PUSH messages sent (tests).
   uint32_t sent() const { return this->sent_; }
-  // The number of LIVE messages sent (tests).
-  uint32_t live_sent() const { return this->live_sent_; }
 
   // The live card's content (PROTOCOL.md "Live card").
   struct LiveContent {
@@ -228,7 +226,6 @@ class PushEngine : public PushControl {
   bool live_important_{false};   // ...and the change gets priority
   bool live_prompt_{false};      // ...or the change goes out soon (LIVE_PROMPT_GAP_MS)
   bool live_was_ready_{false};
-  uint32_t live_sent_{0};
 };
 
 }  // namespace flamekeeper

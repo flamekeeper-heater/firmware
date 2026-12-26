@@ -114,8 +114,6 @@ static const uint32_t PASSKEY_LIMIT = 1000000;  // six digits: 000000..999999
 // The PIN of a board with no board key (not provisioned yet).
 static const uint32_t UNPROVISIONED_PIN = 123456;
 inline bool passkey_valid(uint32_t key) { return key < PASSKEY_LIMIT; }
-// "012345": always six digits; out holds 7 bytes.
-void format_passkey(uint32_t key, char *out);
 
 // The label PIN: HMAC(board key, "fk1 pin" || counter), first four bytes big-endian, counters 0,
 // 1, ... until one value is below the unbiased limit. hmac computes HMAC-SHA256 with the board's

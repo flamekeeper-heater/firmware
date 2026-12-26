@@ -1,6 +1,5 @@
 #include "pairing.h"
 
-#include <cstdio>
 #include <cstring>
 
 namespace esphome {
@@ -121,8 +120,6 @@ bool BondRecency::deserialize(const uint8_t *in, size_t len) {
   memcpy(this->list_, in + 1, this->n_ * 6);
   return true;
 }
-
-void format_passkey(uint32_t key, char *out) { snprintf(out, 7, "%06u", unsigned(key % PASSKEY_LIMIT)); }
 
 bool label_pin(const PinHmac &hmac, uint32_t *pin) {
   const uint32_t limit = UINT32_MAX - (UINT32_MAX % PASSKEY_LIMIT);

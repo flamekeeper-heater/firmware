@@ -150,11 +150,6 @@ static void test_recency() {
 }
 
 static void test_passkey() {
-  char s[7];
-  fk::format_passkey(42, s);
-  CHECK(std::strcmp(s, "000042") == 0);
-  fk::format_passkey(999999, s);
-  CHECK(std::strcmp(s, "999999") == 0);
   CHECK(fk::passkey_valid(0));
   CHECK(fk::passkey_valid(999999));
   CHECK(!fk::passkey_valid(1000000));
