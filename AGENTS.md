@@ -32,8 +32,8 @@ board after any change to the ESPHome components or YAML.
   record, new settings. Nothing that a release has shipped is changed or removed. An update keeps
   the settings, the pairings and the history. The link between the two chips can change in place,
   but a new board firmware must still update a safety MCU that runs firmware from any 1.x release.
-- **Golden vectors.** `tests/dump_vectors.cpp` produces the bytes app developers test against. A
-  change to its output is a protocol change: say so in the commit message.
+- **Golden vectors.** `esp32/components/flamekeeper/tests/dump_vectors.cpp` produces the bytes app
+  developers test against. A change to its output is a protocol change: say so in the commit message.
 - **ESPHome is pinned** to 2026.10.2 (`esp32/tools/common.sh`, README.md). `board_services.cpp`
   reads one ESPHome preference id directly; check it before moving to a newer ESPHome.
 - **No secrets in the repository.** No signing keys, Wi-Fi credentials or API keys; the board gets
